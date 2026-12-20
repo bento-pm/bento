@@ -14,8 +14,7 @@ handlers, as in the first version, makes both a rewrite.
 
 `bento-domain` holds entities, rules and port traits, and depends on neither sqlx, actix nor object_store. Each
 technology is an adapter crate implementing those ports. `bento-server` picks the adapters from the settings.
-
-File storage is the exception: the `ObjectStore` trait of object_store already covers a disk and S3, so it is the port.
+Files go through `BlobStore`, on a disk or in S3, and an admin can change which one while Bento runs.
 
 ## Alternatives considered
 
@@ -27,6 +26,4 @@ File storage is the exception: the `ObjectStore` trait of object_store already c
 
 - The compiler refuses a forbidden dependency between layers.
 - A new technology is a new crate and a line in the settings.
-- The accounts, workspace and storage pages came first and still run their SQL from `bento-server`, through
-  `Postgres::pool`. They move behind ports as they change; nothing new uses it.
 - Reading a feature from the handler to its SQL crosses three crates.
