@@ -377,6 +377,7 @@ name = "bento-app"
 version = "0.1.0"
 dependencies = [
  "bento-api",
+ "bento-collab",
  "js-sys",
  "rune",
  "rune-kit",

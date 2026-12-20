@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 bento-api.workspace = true
+bento-collab.workspace = true
 rune-kit = { workspace = true, features = ["markdown", "menu"] }
 serde.workspace = true
 serde_json.workspace = true

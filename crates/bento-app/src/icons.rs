@@ -19,6 +19,7 @@ icons! {
     PLUS = r#"<path d="M8 3.5v9M3.5 8h9"/>"#;
     SEARCH = r#"<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>"#;
     COMPOSE = r#"<path d="M10 2.5H4.5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V6M12 1.5l2.5 2.5L9 9.5H6.5V7z"/>"#;
+    EDIT = r#"<path d="m10.5 3 2.5 2.5L6 12.5l-3 .5.5-3z"/>"#;
     INBOX = r#"<path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/>"#;
     ISSUES = r#"<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/>"#;
     PROJECTS = r#"<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 6.5h11"/>"#;
