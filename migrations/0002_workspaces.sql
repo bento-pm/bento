@@ -3,8 +3,8 @@ CREATE TABLE workspaces (
     name       TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
     url_key    TEXT NOT NULL UNIQUE CHECK (url_key ~ '^[a-z0-9][a-z0-9-]{1,31}$'),
     color      TEXT NOT NULL DEFAULT 'indigo',
-    -- Optional uploaded logo (PNG/JPEG/WebP/GIF, checked by magic bytes, never SVG).
-    icon       BYTEA,
+    -- Optional uploaded logo: object key in the file storage (src/storage.rs) and its sniffed type.
+    icon_key   TEXT,
     icon_type  TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()

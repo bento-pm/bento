@@ -1,27 +1,27 @@
     <p class="settings-flash" role="status" {{flash_hidden}}>{{flash}}</p>
     <p class="settings-flash settings-flash-error" role="alert" {{error_hidden}}>{{error}}</p>
-    <form method="post" action="{{form_action}}" enctype="multipart/form-data" data-ws-form>
+    <form method="post" action="{{form_action}}" enctype="multipart/form-data" data-form>
       <h2 class="settings-section">General</h2>
       <div class="settings-card">
-        <div class="identity">
-          <div class="logo-pick">
-            <span class="field-label">Logo</span>
-            <label class="logo-button" title="Change logo">
-              <span data-ws-preview>{{preview_html}}</span>
-              <input class="sr-only" type="file" name="icon" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Upload a logo (PNG, JPEG, WebP or GIF, 512 KB max)" data-ws-file>
-            </label>
-            <label class="logo-remove" {{remove_hidden}}><input type="checkbox" name="remove_icon" value="1"> Remove</label>
-          </div>
-          <div class="fields">
-            <label><span class="field-label">Name</span>
-              <input class="input" name="name" value="{{ws_name}}" maxlength="64" required autocomplete="organization" data-ws-name></label>
-            <label><span class="field-label">URL <span>· used in links</span></span>
-              <span class="input input-addon">
-                <span class="input-addon-prefix">{{host}}</span>
-                <input name="url_key" value="{{url_key}}" maxlength="32" pattern="[a-z0-9][a-z0-9\-]{1,31}" autocomplete="off" spellcheck="false" aria-label="Workspace URL" data-ws-url>
-              </span></label>
+        <div class="settings-row">
+          <span class="settings-text"><span class="settings-label">Logo</span><span class="settings-desc">PNG, JPEG, WebP or GIF, 512 KB max. Without one, the initials show on the color below.</span></span>
+          <div class="image-field">
+            <span class="image-preview" data-preview data-preview-class="ws-icon ws-icon-md">{{preview_html}}</span>
+            <label class="btn btn-secondary btn-sm">Upload<input class="sr-only" type="file" name="icon" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Upload a logo" data-file></label>
+            <label class="btn btn-ghost btn-sm" {{remove_hidden}} data-remove-button><input class="sr-only" type="checkbox" name="remove_icon" value="1" data-remove>Remove</label>
           </div>
         </div>
+        <label class="settings-row" for="ws-name">
+          <span class="settings-text"><span class="settings-label">Name</span><span class="settings-desc">Shown in the sidebar and the workspace menu.</span></span>
+          <input class="input settings-input" id="ws-name" name="name" value="{{ws_name}}" maxlength="64" required autocomplete="organization" data-name>
+        </label>
+        <label class="settings-row" for="ws-url">
+          <span class="settings-text"><span class="settings-label">URL</span><span class="settings-desc">Lowercase letters, digits and dashes. Used in links.</span></span>
+          <span class="input input-addon settings-input">
+            <span class="input-addon-prefix">{{host}}</span>
+            <input id="ws-url" name="url_key" value="{{url_key}}" maxlength="32" pattern="[a-z0-9][a-z0-9\-]{1,31}" autocomplete="off" spellcheck="false" data-url>
+          </span>
+        </label>
         <div class="settings-row">
           <span class="settings-text"><span class="settings-label">Color</span><span class="settings-desc">Behind the initials when there is no logo.</span></span>
           <span class="swatches">{{colors_html}}</span>
@@ -33,4 +33,4 @@
       </div>
     </form>
     {{danger_html}}
-<script src="/assets/js/workspace-form.js" defer></script>
+<script src="/assets/js/image-form.js" defer></script>

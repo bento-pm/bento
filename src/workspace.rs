@@ -6,6 +6,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::auth::{User, current_user};
+use crate::storage::{self, ImageChange, Storage};
 use crate::web::{escape, initials, redirect, settings_page};
 
 const LIST: &str = include_str!("../html/settings/workspaces.html");
@@ -17,7 +18,6 @@ pub const ICON_GENERAL: &str = r#"<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5"
 const ICON_CHECK: &str = r#"<svg class="menu-check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>"#;
 const ICON_CHEVRON: &str = r#"<svg class="settings-chevron" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg>"#;
 const CRUMB: &str = r#"<a class="crumb" href="/settings/workspaces"><svg viewBox="0 0 16 16"><path d="M10 4 6 8l4 4"/></svg>Workspaces</a>"#;
-const ICON_MAX: usize = 512 * 1024;
 
 pub struct Workspace {
     pub id: Uuid,
@@ -52,7 +52,7 @@ impl Workspace {
 /// Workspaces the user belongs to, with their role and the member count, by name.
 pub async fn list_for(pool: &PgPool, user_id: Uuid) -> Vec<Workspace> {
     sqlx::query_as::<_, (Uuid, String, String, String, bool, i64, String, i64)>(
-        "SELECT w.id, w.name, w.url_key, w.color, w.icon IS NOT NULL,
+        "SELECT w.id, w.name, w.url_key, w.color, w.icon_key IS NOT NULL,
                 extract(epoch FROM w.updated_at)::bigint, m.role,
                 (SELECT count(*) FROM workspace_members x WHERE x.workspace_id = w.id)
          FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $1
@@ -153,26 +153,31 @@ fn form_page(
     values: &Values, error: &str, status: StatusCode,
 ) -> HttpResponse {
     let colors: String = COLORS.iter().map(|c| format!(
-        r#"<label class="swatch" title="{c}"><input type="radio" name="color" value="{c}" {checked} data-ws-color><span style="--ws-color: var(--color-{c})"></span></label>"#,
+        r#"<label class="swatch" title="{c}"><input type="radio" name="color" value="{c}" {checked} data-color><span style="--ws-color: var(--color-{c})"></span></label>"#,
         checked = if *c == values.color { "checked" } else { "" },
     )).collect();
     // Live preview; the uploaded logo wins over initials when there is one.
     let preview = match editing {
-        Some(ws) if ws.has_icon => ws.icon_html("xl"),
+        Some(ws) if ws.has_icon => ws.icon_html("md"),
         _ => format!(
-            r#"<span class="ws-icon ws-icon-xl" style="--ws-color: var(--color-{})" aria-hidden="true">{}</span>"#,
+            r#"<span class="ws-icon ws-icon-md" style="--ws-color: var(--color-{})" aria-hidden="true">{}</span>"#,
             values.color, escape(&initials(&values.name)),
         ),
     };
     let saved = req.query_string().contains("saved=1");
     let delete_error = req.query_string().contains("delete_error=1");
+    let error = if error.is_empty() && req.query_string().contains("image_error=1") {
+        "The logo could not be stored, check Settings → Storage. Everything else was saved."
+    } else {
+        error
+    };
     // Deletion is a plain card with a danger button (spec §7); the name check happens in a dialog.
     let danger = match editing {
         Some(ws) => format!(
-            r#"<h2 class="settings-section">Delete workspace</h2>
+            r#"<h2 class="settings-section">Danger zone</h2>
     <div class="settings-card">
       <div class="settings-row">
-        <span class="settings-text"><span class="settings-label">Delete this workspace</span><span class="settings-desc">Removes the workspace and every membership in it. This cannot be undone.</span>{err}</span>
+        <span class="settings-text"><span class="settings-label">Delete workspace</span><span class="settings-desc">Removes the workspace and every membership in it. This cannot be undone.</span>{err}</span>
         <button class="btn btn-danger" type="button" popovertarget="delete-dialog">Delete workspace…</button>
       </div>
     </div>
@@ -248,23 +253,6 @@ struct WorkspaceForm {
     remove_icon: Option<Text<String>>,
 }
 
-enum IconChange {
-    Keep,
-    Remove,
-    Set(Vec<u8>, &'static str),
-}
-
-/// Content type from the file's first bytes, never from what the browser claims. No SVG: it can carry script.
-fn sniff_image(data: &[u8]) -> Option<&'static str> {
-    match data {
-        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
-        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
-        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
-        _ => None,
-    }
-}
-
 /// "My Team!" → "my-team". Falls back to "workspace" when nothing usable is left.
 fn slugify(name: &str) -> String {
     let mut slug = String::new();
@@ -300,7 +288,7 @@ fn valid_url_key(key: &str) -> bool {
 }
 
 /// Checks the form; on refusal returns the message and what to show back in the form.
-fn validate(form: WorkspaceForm) -> Result<(Values, IconChange), (String, Values)> {
+fn validate(form: WorkspaceForm) -> Result<(Values, ImageChange), (String, Values)> {
     let name = form.name.trim().to_string();
     let typed_key = form.url_key.map(|k| k.trim().to_lowercase()).unwrap_or_default();
     let url_key = if typed_key.is_empty() { slugify(&name) } else { typed_key };
@@ -314,16 +302,10 @@ fn validate(form: WorkspaceForm) -> Result<(Values, IconChange), (String, Values
     if !valid_url_key(&values.url_key) {
         return Err(("URL can use 2 to 32 lowercase letters, digits and dashes, and must start with a letter or digit.".into(), values));
     }
-    let icon = match form.icon.filter(|f| !f.data.is_empty()) {
-        Some(file) if file.data.len() > ICON_MAX => return Err(("Logo must be 512 KB or smaller.".into(), values)),
-        Some(file) => match sniff_image(&file.data) {
-            Some(kind) => IconChange::Set(file.data.to_vec(), kind),
-            None => return Err(("Logo must be a PNG, JPEG, WebP or GIF image.".into(), values)),
-        },
-        None if form.remove_icon.is_some() => IconChange::Remove,
-        None => IconChange::Keep,
-    };
-    Ok((values, icon))
+    match storage::image_change(form.icon, form.remove_icon.is_some()) {
+        Ok(icon) => Ok((values, icon)),
+        Err(msg) => Err((msg.into(), values)),
+    }
 }
 
 fn is_unique_violation(e: &sqlx::Error) -> bool {
@@ -333,8 +315,15 @@ fn is_unique_violation(e: &sqlx::Error) -> bool {
 const URL_TAKEN: &str = "This URL is already used by another workspace.";
 const SAVE_FAILED: &str = "Something went wrong, nothing was saved. Try again.";
 
+/// Sets a workspace's logo from $1 key / $2 type; returns the key it replaces (see storage::apply_image).
+const SET_ICON: &str = "WITH old AS (SELECT icon_key FROM workspaces WHERE id = $3)
+     UPDATE workspaces SET icon_key = $1, icon_type = $2, updated_at = now() FROM old
+     WHERE workspaces.id = $3 RETURNING old.icon_key";
+
 #[post("/api/v1/workspaces")]
-async fn create(req: HttpRequest, pool: web::Data<PgPool>, MultipartForm(form): MultipartForm<WorkspaceForm>) -> HttpResponse {
+async fn create(
+    req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, MultipartForm(form): MultipartForm<WorkspaceForm>,
+) -> HttpResponse {
     let Some(user) = current_user(&req, &pool).await else {
         return redirect("/login");
     };
@@ -343,30 +332,30 @@ async fn create(req: HttpRequest, pool: web::Data<PgPool>, MultipartForm(form): 
         Ok(v) => v,
         Err((msg, values)) => return form_page(&req, &user, &list, None, &values, &msg, StatusCode::UNPROCESSABLE_ENTITY),
     };
-    let (icon, icon_type) = match icon {
-        IconChange::Set(data, kind) => (Some(data), Some(kind)),
-        _ => (None, None),
-    };
     // One statement: the workspace, the creator as admin, and it becomes their current one.
-    let created = sqlx::query_scalar::<_, Uuid>(
-        "WITH w AS (INSERT INTO workspaces (name, url_key, color, icon, icon_type) VALUES ($1, $2, $3, $4, $5) RETURNING id),
-              m AS (INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $6, 'admin' FROM w)
-         UPDATE users SET current_workspace_id = (SELECT id FROM w) WHERE id = $6 RETURNING current_workspace_id",
+    let id = Uuid::new_v4();
+    let created = sqlx::query(
+        "WITH w AS (INSERT INTO workspaces (id, name, url_key, color) VALUES ($1, $2, $3, $4) RETURNING id),
+              m AS (INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $5, 'admin' FROM w)
+         UPDATE users SET current_workspace_id = (SELECT id FROM w) WHERE id = $5",
     )
-    .bind(&values.name).bind(&values.url_key).bind(&values.color).bind(icon).bind(icon_type).bind(user.id)
-    .fetch_one(pool.get_ref()).await;
-    match created {
-        Ok(_) => redirect("/settings/workspaces?created=1"),
-        Err(e) => {
-            let msg = if is_unique_violation(&e) { URL_TAKEN } else { SAVE_FAILED };
-            form_page(&req, &user, &list, None, &values, msg, StatusCode::UNPROCESSABLE_ENTITY)
-        }
+    .bind(id).bind(&values.name).bind(&values.url_key).bind(&values.color).bind(user.id)
+    .execute(pool.get_ref()).await;
+    if let Err(e) = created {
+        let msg = if is_unique_violation(&e) { URL_TAKEN } else { SAVE_FAILED };
+        return form_page(&req, &user, &list, None, &values, msg, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    // The workspace exists now; a logo that fails to store is reported on its settings page.
+    match storage::apply_image(&files, &pool, icon, &format!("workspaces/{id}"), SET_ICON, id).await {
+        Ok(()) => redirect("/settings/workspaces?created=1"),
+        Err(_) => redirect(&format!("/settings/workspaces/{id}?image_error=1")),
     }
 }
 
 #[post("/api/v1/workspaces/{id}")]
 async fn update(
-    req: HttpRequest, pool: web::Data<PgPool>, id: web::Path<Uuid>, MultipartForm(form): MultipartForm<WorkspaceForm>,
+    req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, id: web::Path<Uuid>,
+    MultipartForm(form): MultipartForm<WorkspaceForm>,
 ) -> HttpResponse {
     let Some(user) = current_user(&req, &pool).await else {
         return redirect("/login");
@@ -379,27 +368,18 @@ async fn update(
         Ok(v) => v,
         Err((msg, values)) => return form_page(&req, &user, &list, Some(ws), &values, &msg, StatusCode::UNPROCESSABLE_ENTITY),
     };
-    // $4 = 'keep' | 'remove' | 'set'; icon columns only change when asked to.
-    let (mode, data, kind) = match icon {
-        IconChange::Keep => ("keep", None, None),
-        IconChange::Remove => ("remove", None, None),
-        IconChange::Set(d, k) => ("set", Some(d), Some(k)),
-    };
-    let saved = sqlx::query(
-        "UPDATE workspaces SET name = $1, url_key = $2, color = $3,
-                icon      = CASE $4 WHEN 'keep' THEN icon      ELSE $5 END,
-                icon_type = CASE $4 WHEN 'keep' THEN icon_type ELSE $6 END,
-                updated_at = now()
-         WHERE id = $7",
-    )
-    .bind(&values.name).bind(&values.url_key).bind(&values.color)
-    .bind(mode).bind(data).bind(kind).bind(ws.id)
-    .execute(pool.get_ref()).await;
-    match saved {
-        Ok(_) => redirect(&format!("/settings/workspaces/{}?saved=1", ws.id)),
+    let saved = sqlx::query("UPDATE workspaces SET name = $1, url_key = $2, color = $3, updated_at = now() WHERE id = $4")
+        .bind(&values.name).bind(&values.url_key).bind(&values.color).bind(ws.id)
+        .execute(pool.get_ref()).await;
+    if let Err(e) = saved {
+        let msg = if is_unique_violation(&e) { URL_TAKEN } else { SAVE_FAILED };
+        return form_page(&req, &user, &list, Some(ws), &values, msg, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    match storage::apply_image(&files, &pool, icon, &format!("workspaces/{}", ws.id), SET_ICON, ws.id).await {
+        Ok(()) => redirect(&format!("/settings/workspaces/{}?saved=1", ws.id)),
         Err(e) => {
-            let msg = if is_unique_violation(&e) { URL_TAKEN } else { SAVE_FAILED };
-            form_page(&req, &user, &list, Some(ws), &values, msg, StatusCode::UNPROCESSABLE_ENTITY)
+            tracing::warn!("workspace {} logo: {e}", ws.id);
+            redirect(&format!("/settings/workspaces/{}?image_error=1", ws.id))
         }
     }
 }
@@ -410,7 +390,9 @@ struct DeleteForm {
 }
 
 #[post("/api/v1/workspaces/{id}/delete")]
-async fn delete(req: HttpRequest, pool: web::Data<PgPool>, id: web::Path<Uuid>, form: web::Form<DeleteForm>) -> HttpResponse {
+async fn delete(
+    req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, id: web::Path<Uuid>, form: web::Form<DeleteForm>,
+) -> HttpResponse {
     let Some(user) = current_user(&req, &pool).await else {
         return redirect("/login");
     };
@@ -421,8 +403,13 @@ async fn delete(req: HttpRequest, pool: web::Data<PgPool>, id: web::Path<Uuid>, 
     if form.confirm.trim() != ws.name {
         return redirect(&format!("/settings/workspaces/{}?delete_error=1", ws.id));
     }
-    match sqlx::query("DELETE FROM workspaces WHERE id = $1").bind(ws.id).execute(pool.get_ref()).await {
-        Ok(_) => redirect("/settings/workspaces?deleted=1"),
+    let deleted: Result<Option<String>, _> = sqlx::query_scalar("DELETE FROM workspaces WHERE id = $1 RETURNING icon_key")
+        .bind(ws.id).fetch_one(pool.get_ref()).await;
+    match deleted {
+        Ok(icon_key) => {
+            if let Some(key) = icon_key { files.delete(&key).await }
+            redirect("/settings/workspaces?deleted=1")
+        }
         Err(_) => redirect(&format!("/settings/workspaces/{}", ws.id)),
     }
 }
@@ -443,25 +430,22 @@ async fn switch(req: HttpRequest, pool: web::Data<PgPool>, id: web::Path<Uuid>) 
 }
 
 #[get("/workspaces/{id}/icon")]
-async fn icon_file(req: HttpRequest, pool: web::Data<PgPool>, id: web::Path<Uuid>) -> HttpResponse {
+async fn icon_file(req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, id: web::Path<Uuid>) -> HttpResponse {
     let Some(user) = current_user(&req, &pool).await else {
         return HttpResponse::NotFound().finish();
     };
-    let row: Option<(Vec<u8>, String)> = sqlx::query_as(
-        "SELECT w.icon, w.icon_type FROM workspaces w
+    // Members only: someone else's workspace is a plain 404.
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT w.icon_key, w.icon_type FROM workspaces w
          JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2
-         WHERE w.id = $1 AND w.icon IS NOT NULL",
+         WHERE w.id = $1 AND w.icon_key IS NOT NULL",
     )
     .bind(*id).bind(user.id)
     .fetch_optional(pool.get_ref()).await.ok().flatten();
-    match row {
-        Some((data, kind)) => HttpResponse::Ok()
-            .content_type(kind)
-            // URL carries ?v=updated_at, so it can be cached for good.
-            .insert_header(("Cache-Control", "private, max-age=31536000, immutable"))
-            .body(data),
-        None => HttpResponse::NotFound().finish(),
-    }
+    let Some((key, kind)) = row else {
+        return HttpResponse::NotFound().finish();
+    };
+    crate::web::image_response(files.get(&key).await, &kind)
 }
 
 #[cfg(test)]
@@ -480,13 +464,5 @@ mod tests {
         assert!(!valid_url_key("Bento"));
         assert!(!valid_url_key("b"));
         assert!(!valid_url_key("a/b"));
-    }
-
-    #[test]
-    fn sniffs_images_not_svg() {
-        assert_eq!(sniff_image(b"\x89PNG\r\n\x1a\n"), Some("image/png"));
-        assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
-        assert_eq!(sniff_image(b"<svg onload=alert(1)>"), None);
-        assert_eq!(sniff_image(b""), None);
     }
 }

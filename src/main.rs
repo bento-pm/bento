@@ -1,4 +1,6 @@
+mod admin;
 mod auth;
+mod storage;
 mod web;
 mod workspace;
 
@@ -18,6 +20,7 @@ async fn main() -> std::io::Result<()> {
         .expect("cannot reach Postgres");
     sqlx::migrate!().run(&pool).await.expect("migrations failed");
     auth::ensure_admin(&pool).await;
+    let files = Data::new(storage::Storage::start(&pool).await);
 
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
     tracing::info!("bento listening on 0.0.0.0:{port}");
@@ -33,6 +36,7 @@ async fn main() -> std::io::Result<()> {
                  object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"));
         App::new()
             .app_data(pool.clone())
+            .app_data(files.clone())
             .wrap(headers)
             .wrap(middleware::Compress::default())
             .service(actix_files::Files::new("/assets", "./assets"))
@@ -40,6 +44,8 @@ async fn main() -> std::io::Result<()> {
             .service(auth::logout)
             .service(web::login_page)
             .service(auth::update_profile)
+            .service(auth::avatar_file)
+            .service(admin::save_storage)
             .service(web::dashboard)
             .service(web::settings_home)
             // Before web::settings, whose /settings/{page} would shadow them; "new" before "{id}".
@@ -51,6 +57,7 @@ async fn main() -> std::io::Result<()> {
             .service(workspace::delete)
             .service(workspace::update)
             .service(workspace::icon_file)
+            .service(admin::storage_page)
             .service(web::settings)
     })
     .bind(("0.0.0.0", port))?

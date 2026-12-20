@@ -1,11 +1,14 @@
 use actix_web::cookie::{Cookie, SameSite, time::Duration};
-use actix_web::{HttpRequest, HttpResponse, post, web};
+use actix_multipart::form::{MultipartForm, bytes::Bytes, text::Text};
+use actix_web::{HttpRequest, HttpResponse, get, post, web};
 use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use argon2::Argon2;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+use crate::storage::{self, Storage};
 
 const COOKIE: &str = "bento_session";
 const SESSION_DAYS: i64 = 30;
@@ -15,6 +18,9 @@ pub struct User {
     pub email: String,
     pub name: String,
     pub current_workspace_id: Option<Uuid>,
+    /// Instance admin: manages instance-wide settings such as file storage.
+    pub is_admin: bool,
+    pub avatar_key: Option<String>,
 }
 
 /// 244 bits of OS randomness, hex. Two v4 UUIDs avoid pulling `rand` in.
@@ -67,13 +73,14 @@ pub async fn ensure_admin(pool: &PgPool) {
 
 pub async fn current_user(req: &HttpRequest, pool: &PgPool) -> Option<User> {
     let token = req.cookie(COOKIE)?;
-    let row: (Uuid, String, String, Option<Uuid>) = sqlx::query_as(
-        "SELECT u.id, u.email, u.name, u.current_workspace_id FROM sessions s JOIN users u ON u.id = s.user_id
+    let row: (Uuid, String, String, Option<Uuid>, bool, Option<String>) = sqlx::query_as(
+        "SELECT u.id, u.email, u.name, u.current_workspace_id, u.is_admin, u.avatar_key
+         FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = $1 AND s.expires_at > now()",
     )
     .bind(sha256(token.value()))
     .fetch_optional(pool).await.ok()??;
-    Some(User { id: row.0, email: row.1, name: row.2, current_workspace_id: row.3 })
+    Some(User { id: row.0, email: row.1, name: row.2, current_workspace_id: row.3, is_admin: row.4, avatar_key: row.5 })
 }
 
 fn redirect(to: &str) -> HttpResponse {
@@ -140,23 +147,64 @@ async fn logout(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
     res
 }
 
-#[derive(Deserialize)]
+#[derive(MultipartForm)]
 struct ProfileForm {
-    name: String,
+    name: Text<String>,
+    #[multipart(limit = "512KB")]
+    avatar: Option<Bytes>,
+    remove_avatar: Option<Text<String>>,
 }
 
 #[post("/api/v1/me/profile")]
-async fn update_profile(req: HttpRequest, pool: web::Data<PgPool>, form: web::Form<ProfileForm>) -> HttpResponse {
+async fn update_profile(
+    req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, MultipartForm(form): MultipartForm<ProfileForm>,
+) -> HttpResponse {
     let Some(user) = current_user(&req, &pool).await else {
         return redirect("/login");
     };
     let name = form.name.trim();
     if name.is_empty() || name.chars().count() > 64 {
-        return redirect("/settings/profile");
+        return redirect("/settings/profile?error=name");
     }
-    let saved = sqlx::query("UPDATE users SET name = $1 WHERE id = $2")
-        .bind(name)
-        .bind(user.id)
-        .execute(pool.get_ref()).await;
-    redirect(if saved.is_ok() { "/settings/profile?saved=1" } else { "/settings/profile" })
+    let avatar = match storage::image_change(form.avatar, form.remove_avatar.is_some()) {
+        Ok(a) => a,
+        Err(_) => return redirect("/settings/profile?error=image"),
+    };
+    if sqlx::query("UPDATE users SET name = $1 WHERE id = $2").bind(name).bind(user.id).execute(pool.get_ref()).await.is_err() {
+        return redirect("/settings/profile?error=save");
+    }
+    let saved = storage::apply_image(
+        &files, &pool, avatar, &format!("users/{}", user.id),
+        "WITH old AS (SELECT avatar_key FROM users WHERE id = $3)
+         UPDATE users SET avatar_key = $1, avatar_type = $2 FROM old WHERE users.id = $3 RETURNING old.avatar_key",
+        user.id,
+    ).await;
+    match saved {
+        Ok(()) => redirect("/settings/profile?saved=1"),
+        Err(e) => {
+            tracing::warn!("user {} avatar: {e}", user.id);
+            redirect("/settings/profile?error=storage")
+        }
+    }
+}
+
+/// Profile photo, for the user and the people who share a workspace with them.
+#[get("/users/{id}/avatar")]
+async fn avatar_file(req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, id: web::Path<Uuid>) -> HttpResponse {
+    let Some(viewer) = current_user(&req, &pool).await else {
+        return HttpResponse::NotFound().finish();
+    };
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT u.avatar_key, u.avatar_type FROM users u
+         WHERE u.id = $1 AND u.avatar_key IS NOT NULL
+           AND (u.id = $2 OR EXISTS (
+                SELECT 1 FROM workspace_members a JOIN workspace_members b ON a.workspace_id = b.workspace_id
+                WHERE a.user_id = $1 AND b.user_id = $2))",
+    )
+    .bind(*id).bind(viewer.id)
+    .fetch_optional(pool.get_ref()).await.ok().flatten();
+    let Some((key, kind)) = row else {
+        return HttpResponse::NotFound().finish();
+    };
+    crate::web::image_response(files.get(&key).await, &kind)
 }

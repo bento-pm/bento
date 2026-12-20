@@ -203,27 +203,30 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round
 .crumb svg { width: 12px; height: 12px; }
 .crumb:hover { color: var(--text-primary); }
 .settings-section {
-  margin: var(--space-12) 0 var(--space-3); color: var(--text-primary);
+  margin: 0 0 var(--space-3); color: var(--text-primary);
   font-size: var(--font-size-regular); font-weight: var(--font-weight-medium); letter-spacing: var(--letter-spacing-text);
 }
-.settings-section:first-child, .settings-flash + .settings-section, .settings-flash[hidden] + .settings-section { margin-top: 0; }
+/* 48px between groups (spec §7), whatever wraps them (form, per-backend block):
+   a section gets it as soon as a card comes before it on the page. */
+.settings-card ~ .settings-section, .settings-card ~ * .settings-section { margin-top: var(--space-12); }
+/* Separate rule: a :has() inside :is() is dropped, and would take the whole list with it. */
+:has(.settings-card) ~ .settings-section, :has(.settings-card) ~ * .settings-section { margin-top: var(--space-12); }
 .settings-card { background: var(--bg-shade-hover); border: var(--hairline) solid var(--border-solid); border-radius: 10px; }
 .settings-row {
   position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
   min-height: 60px; padding: var(--space-3) var(--space-4); color: inherit;
 }
 /* Separators stop 16px short of the card edges. */
-.settings-row + .settings-row::before, .identity + .settings-row::before {
+.settings-row + .settings-row::before {
   content: ""; position: absolute; top: 0; left: var(--space-4); right: var(--space-4); height: var(--hairline); background: var(--border);
 }
 a.settings-row:hover { background: color-mix(in srgb, var(--bg-sub) 60%, transparent); }
 .settings-card > .settings-row:first-child { border-radius: 10px 10px 0 0; }
 .settings-card > .settings-row:last-child { border-radius: 0 0 10px 10px; }
 .settings-card > .settings-row:only-child { border-radius: 10px; }
-.settings-row-head { justify-content: flex-start; padding: var(--space-5) var(--space-4); }
 .settings-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .settings-label { display: block; color: var(--text-primary); font-weight: var(--font-weight-medium); }
-.settings-desc { display: block; color: var(--text-secondary); }
+.settings-desc { display: block; color: var(--text-secondary); text-wrap: pretty; }
 .settings-meta { color: var(--text-secondary); font-size: var(--font-size-mini); white-space: nowrap; }
 .settings-chevron { width: 14px; height: 14px; flex-shrink: 0; color: var(--text-tertiary); }
 .settings-input { width: clamp(200px, 40%, 360px); flex-shrink: 0; height: var(--control-height-lg); }
@@ -250,25 +253,16 @@ a.settings-row:hover { background: color-mix(in srgb, var(--bg-sub) 60%, transpa
 }
 .current-dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
 
-/* Workspace form: identity block (logo + name + URL), as Linear's "Icon & Name" (S3) */
-.identity { display: grid; grid-template-columns: auto 1fr; gap: var(--space-4); align-items: end; padding: var(--space-4); }
-.logo-pick { display: grid; gap: 6px; justify-items: start; }
-.logo-button { position: relative; display: block; border-radius: var(--radius-8); cursor: pointer; }
-.logo-button:hover::after, .logo-button:focus-within::after {
-  content: "Change"; position: absolute; inset: 0; display: grid; place-items: center; border-radius: var(--radius-8);
-  background: #00000080; color: #fff; font-size: var(--font-size-micro); font-weight: var(--font-weight-medium);
-}
-.logo-remove { color: var(--text-secondary); font-size: var(--font-size-mini); cursor: pointer; }
-.logo-remove input { accent-color: var(--accent); vertical-align: -2px; }
-.fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
-.field-label { display: flex; gap: var(--space-1); margin-bottom: 6px; color: var(--text-primary); font-size: var(--font-size-mini); font-weight: var(--font-weight-medium); }
-.field-label span { color: var(--text-secondary); font-weight: var(--font-weight-normal); }
-.identity .input { height: var(--control-height-lg); }
-
-/* Input with a fixed prefix (workspace URL) */
+/* Image field (workspace logo, profile photo): preview, Upload, Remove; at the right of its row. */
+.image-field { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
+.image-preview { display: contents; }
+.image-field .btn { position: relative; height: 28px; cursor: pointer; }
+.image-field .btn:focus-within { outline: 1px solid var(--focus-ring, var(--accent)); outline-offset: 1px; }
+img.avatar { object-fit: cover; }
+.avatar-md { width: 28px; height: 28px; font-size: var(--font-size-mini); }
 .input-addon { display: flex; align-items: center; padding: 0; overflow: hidden; }
 .input-addon:focus-within { border-color: var(--input-border-focus); }
-.input-addon-prefix { padding: 0 2px 0 10px; color: var(--text-tertiary); white-space: nowrap; }
+.input-addon-prefix { padding: 0 2px 0 12px; color: var(--text-tertiary); white-space: nowrap; }
 .input-addon input { flex: 1; min-width: 0; height: 100%; padding: 0 10px 0 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; outline: none; }
 
 .swatches { display: flex; gap: 6px; }
@@ -300,9 +294,14 @@ a.settings-row:hover { background: color-mix(in srgb, var(--bg-sub) 60%, transpa
 @media (max-width: 760px) {
   .sidebar { width: 200px; }
   .settings-row:not(a) { flex-wrap: wrap; }
-  .settings-row:not(a) > .settings-input, .settings-row:not(a) > .swatches { width: 100%; }
-  .identity, .fields { grid-template-columns: 1fr; }
-  .identity { align-items: start; }
-  .logo-pick { justify-items: start; }
+  .settings-row:not(a) > .settings-input { width: 100%; }
   .settings-meta { display: none; }
 }
+
+/* Settings → Storage: only the chosen backend's fields show (no JS, :has). */
+.storage-form:has(select[name="backend"] option[value="fs"]:checked) [data-backend="s3"],
+.storage-form:has(select[name="backend"] option[value="s3"]:checked) [data-backend="fs"] { display: none; }
+.status-row .settings-label { display: flex; align-items: center; gap: var(--space-2); }
+.status-dot { width: 8px; height: 8px; border-radius: var(--radius-circle); background: var(--color-green); }
+.status-dot.is-down { background: var(--danger); }
+.env-pill { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--font-size-micro); color: var(--text-secondary); }

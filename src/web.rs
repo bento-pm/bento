@@ -4,6 +4,7 @@ use sqlx::PgPool;
 
 use crate::auth::{User, current_user};
 use crate::workspace::{self, Workspace};
+use uuid::Uuid;
 
 // Templates are baked into the binary; `{{key}}` placeholders, mlab-style.
 const LOGIN: &str = include_str!("../html/login.html");
@@ -67,6 +68,27 @@ pub fn initials(name: &str) -> String {
         .flat_map(char::to_uppercase).collect()
 }
 
+/// A stored image (logo, photo). Its URL changes with each upload, so it can be cached for good.
+pub fn image_response(data: Option<web::Bytes>, kind: &str) -> HttpResponse {
+    match data {
+        Some(data) => HttpResponse::Ok()
+            .content_type(kind.to_string())
+            .insert_header(("Cache-Control", "private, max-age=31536000, immutable"))
+            .body(data),
+        None => HttpResponse::NotFound().finish(),
+    }
+}
+
+/// Profile photo, or initials. `size` is an `.avatar-*` modifier ("" for the default).
+pub fn avatar_html(id: Uuid, name: &str, avatar_key: Option<&str>, size: &str) -> String {
+    let class = if size.is_empty() { "avatar".to_string() } else { format!("avatar avatar-{size}") };
+    match avatar_key {
+        // The key is a fresh UUID per upload: a perfect cache-buster.
+        Some(key) => format!(r#"<img class="{class}" src="/users/{id}/avatar?v={}" alt="">"#, escape(key.rsplit('/').next().unwrap_or(key))),
+        None => format!(r#"<span class="{class}" aria-hidden="true">{}</span>"#, escape(&initials(name))),
+    }
+}
+
 /// Settings pages share one layout: the sidebar marks `active` and shows the
 /// Workspace section only when the user administers their current workspace.
 #[allow(clippy::too_many_arguments)]
@@ -85,6 +107,15 @@ pub fn settings_page(
         ),
         _ => String::new(),
     };
+    let instance_nav = if user.is_admin {
+        format!(r#"<div class="sb-section">Instance</div>
+  <nav class="sb-nav">
+    <a class="sb-item {}" href="/settings/storage"><svg viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5.5" ry="2"/><path d="M2.5 4v8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V4M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/></svg>Storage</a>
+  </nav>"#, nav("storage"))
+    } else {
+        String::new()
+    };
+    let workspace_nav = workspace_nav + &instance_nav;
     let user_initials = initials(&user.name);
     let mut vars: Vec<(&str, &str)> = extra.to_vec();
     vars.extend([
@@ -161,8 +192,19 @@ async fn settings(req: HttpRequest, pool: web::Data<PgPool>, page: web::Path<Str
     let list = workspace::list_for(&pool, user.id).await;
     let theme = theme(&req);
     let selected = |t: &str| if theme == t { "selected" } else { "" };
+    let error = match req.query_string() {
+        q if q.contains("error=name") => "Name must be between 1 and 64 characters.",
+        q if q.contains("error=image") => "The photo must be a PNG, JPEG, WebP or GIF file of 512 KB or less.",
+        q if q.contains("error=storage") => "Your name was saved, but the photo could not be stored. An admin can check Settings → Storage.",
+        q if q.contains("error=save") => "Something went wrong, nothing was saved. Try again.",
+        _ => "",
+    };
     settings_page(&req, &user, workspace::current(&list, &user), StatusCode::OK, &page, title, body, &[
         ("saved_hidden", if req.query_string().contains("saved=1") { "" } else { "hidden" }),
+        ("error", error),
+        ("error_hidden", if error.is_empty() { "hidden" } else { "" }),
+        ("avatar_html", &avatar_html(user.id, &user.name, user.avatar_key.as_deref(), "md")),
+        ("remove_hidden", if user.avatar_key.is_some() { "" } else { "hidden" }),
         ("theme_system", selected("system")),
         ("theme_light", selected("light")),
         ("theme_dark", selected("dark")),

@@ -393,6 +393,7 @@ Log out                              ⌥ ⇧ Q
 **Contenu :**
 
 - Colonne centrée, **largeur max 640px** (mesuré sur S2), marge haute ~64px.
+  - **Choix de Bento : 960px**, et non 640px, pour réduire les marges sur un petit écran (décision de l'utilisateur). C'est voulu : ne pas le signaler comme un écart.
 - Fil d'Ariane optionnel en haut à gauche (« ‹ Teams », 13px secondaire).
 - Titre de page en 24px/500 `--text-title` (S2 : « Preferences »), puis ~32px d'espace.
 - Titre de groupe en 15px/500 primaire, 12px au-dessus de sa carte, et ~48px entre deux groupes.

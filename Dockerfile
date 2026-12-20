@@ -20,7 +20,9 @@ RUN apt-get update \
 WORKDIR /bento
 COPY --from=build /bento/target/release/bento .
 COPY assets ./assets
+# Uploads on local disk by default; the volume mounted here inherits this owner.
+RUN mkdir -p /data/uploads && chown 10001 /data/uploads
 USER 10001
-ENV PORT=8080
+ENV PORT=8080 STORAGE_FS_PATH=/data/uploads
 EXPOSE 8080
 CMD ["./bento"]
