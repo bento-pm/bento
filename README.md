@@ -1,6 +1,7 @@
 # bento
 
-Self-hosted issue tracker, Linear-style. Rust (actix-web) + Postgres.
+Self-hosted issue tracker, Linear-style. Rust (actix-web) + Postgres, with one [Rune](https://github.com/anomalyco/rune)
+client for the desktop and the browser.
 
 ## Self-host
 
@@ -19,14 +20,33 @@ Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL`
 | `PUBLIC_URL` | `http://localhost:8080` | `https://…` turns on Secure cookies. |
 | `BENTO_PORT` | `8080` | Host port. |
 
+These are the common ones. [bento.example.toml](bento.example.toml) lists every setting: use it as `bento.toml`, or
+set `BENTO__<SECTION>__<NAME>` variables. Attached files go to the `bento-data` volume, or to an S3 bucket.
+
 Put it behind a TLS reverse proxy for anything outside localhost.
 
 ## Dev
 
+Needs [mise](https://mise.jdx.dev), rustup, and docker or podman.
+
 ```bash
-docker compose up -d db
-cp .env.example .env
-cargo run
+mise trust && mise install && task init
+task db            # Postgres
+task app:web       # the client for the browser, served on /app
+task dev           # the server, http://localhost:8080
+task app           # the native client
+task test lint     # what CI runs; `task --list` has the rest
 ```
 
-Design spec: [docs/design/linear-style.md](docs/design/linear-style.md), tokens in `assets/css/tokens.css`.
+| Crate | Holds |
+|---|---|
+| `bento-domain` | Entities, rules, and the ports: what the application needs from the outside |
+| `bento-postgres`, `bento-blob` | Adapters: Postgres, and files on disk or S3 |
+| `bento-server` | HTTP, settings, wiring |
+| `bento-api` | What the server and its clients exchange |
+| `bento-collab` | Text edited by several people at once, on both sides |
+| `bento-app` | The client, native and wasm |
+
+Why it is built this way: [docs/adr](docs/adr/README.md). Schema:
+[0002_core.sql](crates/bento-postgres/migrations/0002_core.sql). Design spec:
+[docs/design/linear-style.md](docs/design/linear-style.md), tokens in `assets/css/tokens.css`.

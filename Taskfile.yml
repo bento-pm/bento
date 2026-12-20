@@ -1,0 +1,27 @@
+version: "3"
+
+# One file per domain. `flatten` keeps the name a task is declared with.
+includes:
+  mise: .tasks/mise.yaml
+  rust: { taskfile: .tasks/rust.yaml, flatten: true }
+  app: { taskfile: .tasks/app.yaml, flatten: true }
+
+dotenv: [ .env ]
+
+tasks:
+  init:
+    desc: "Set the project up: tools, git hooks, .env"
+    cmds:
+      - task: mise:install
+      - cog install-hook -a -o
+      - test -f .env || cp .env.example .env
+
+  recu:
+    desc: "Regenerate tracked files (run by the pre-commit hook)"
+    cmds:
+      - task: openapi
+
+  lint:
+    desc: "Lint the whole project (run by the pre-commit hook)"
+    cmds:
+      - task: rust:lint
