@@ -151,6 +151,8 @@ impl State {
             }
             match created {
                 Ok(issue) => {
+                    // Created one by one, it opens; with Create more, the dialog stays for the next.
+                    let open = if s.compose.more { None } else { s.issue_route(&issue) };
                     if s.compose.more {
                         // The next issue keeps the team and the properties chosen.
                         let form = &mut s.compose;
@@ -162,6 +164,9 @@ impl State {
                     }
                     s.done(format!("{} created.", issue.identifier));
                     s.add_issue(issue);
+                    if let Some(route) = open {
+                        s.go(route, tx);
+                    }
                 }
                 Err(failure) => {
                     s.compose.sending = false;

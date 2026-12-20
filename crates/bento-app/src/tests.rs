@@ -538,17 +538,26 @@ fn an_issue_is_created_from_the_keyboard_and_shows_up_in_the_list() {
     let created = Issue { assignee: Some("m1".into()), ..issue("2", "eng-todo", Priority::None) };
     let sent: bento_api::NewIssue = serde_json::from_str(&app.answer(CREATE, Ok(&json(&created)))).unwrap();
     assert_eq!((sent.title.as_str(), sent.assignee.as_deref()), ("Fix it", Some("m1")));
-    assert!(!app.0.state.compose.open && app.0.find("issue-2").is_some());
-    assert_eq!(app.0.state.issues.selected_row().as_deref(), Some("issue-2"));
-    assert!(matches!(&app.0.state.notice, Some(Notice::Done(m)) if m == "ENG-2 created."));
-    assert!(app.focused().contains("new-issue"), "{}", app.focused());
+    // The new issue opens.
+    assert!(!app.0.state.compose.open);
+    assert_eq!(app.route(), &issue_route("ENG-2"));
+    assert!(app.0.state.issues.order().any(|id| id == "2"), "it is in the list too");
+}
 
-    // Assigned to nobody: not one of mine.
-    app.click("compose");
+#[test]
+fn an_issue_assigned_to_nobody_is_not_one_of_mine() {
+    let mut app = App::signed_in(Route::Issues, account(false));
+    app.answer(MINE, Ok(&page(vec![assigned(issue("1", "eng-todo", Priority::None))], None)));
+    app.answer(PEOPLE, Ok(&people()));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    // With Create more the list stays in sight.
+    app.click("new-issue");
     app.answer(PEOPLE, Ok(&people()));
     app.press(Key::Text("Other".into()));
+    app.click("compose-more");
     app.click("compose-create");
     app.answer(CREATE, Ok(&json(&issue("3", "eng-todo", Priority::None))));
+    assert_eq!(app.route(), &Route::Issues);
     assert!(app.0.find("issue-3").is_none() && app.0.state.notice.is_some());
 }
 
