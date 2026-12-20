@@ -10,10 +10,24 @@
 </head>
 <body class="app">
 <aside class="sidebar">
-  <div class="sb-workspace">
+  <button class="sb-workspace" type="button" popovertarget="user-menu" aria-haspopup="menu">
     <img src="/assets/img/bento-symbol-inverted-256.png" alt="" width="20" height="20">
     <span class="sb-ws-name">Bento</span>
-    <span class="avatar" title="{{email}}">{{initial}}</span>
+    <svg class="sb-chevron" viewBox="0 0 16 16"><path d="m5 6.5 3 3 3-3"/></svg>
+    <span class="avatar" aria-hidden="true">{{initial}}</span>
+  </button>
+  <div class="menu" id="user-menu" popover role="menu" aria-label="Account">
+    <div class="menu-header">
+      <span class="avatar avatar-lg" aria-hidden="true">{{initial}}</span>
+      <span><span class="menu-name">{{name}}</span><span class="menu-sub">{{email}}</span></span>
+    </div>
+    <div class="menu-sep"></div>
+    <a class="menu-item" role="menuitem" href="/settings/profile"><svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.6-2.4 2.6-3.5 5-3.5s4.4 1.1 5 3.5"/></svg>Profile</a>
+    <a class="menu-item" role="menuitem" href="/settings/preferences"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>Settings</a>
+    <div class="menu-sep"></div>
+    <form method="post" action="/api/v1/auth/logout">
+      <button class="menu-item" role="menuitem" type="submit"><svg viewBox="0 0 16 16"><path d="M6.5 13.5h-3v-11h3M10 5l3 3-3 3M13 8H6.5"/></svg>Log out</button>
+    </form>
   </div>
   <a class="sb-item" href="#"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>Search<kbd>⌘K</kbd></a>
   <nav class="sb-nav">
@@ -29,14 +43,7 @@
   <nav class="sb-nav">
     <a class="sb-item" href="#"><span class="team-icon"></span>Core</a>
   </nav>
-  <div class="sb-bottom">
-  <button class="sb-item" type="button" data-theme-toggle><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor"/></svg>Theme<span class="sb-meta" data-theme-label>{{theme_label}}</span></button>
-  <form method="post" action="/api/v1/auth/logout">
-    <button class="sb-item" type="submit"><svg viewBox="0 0 16 16"><path d="M6.5 13.5h-3v-11h3M10 5l3 3-3 3M13 8H6.5"/></svg>Log out</button>
-  </form>
-  </div>
 </aside>
-<script src="/assets/js/theme.js" defer></script>
 <main class="main">
   <header class="view-header">
     <h1>My issues</h1>

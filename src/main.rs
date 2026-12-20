@@ -38,7 +38,10 @@ async fn main() -> std::io::Result<()> {
             .service(auth::login)
             .service(auth::logout)
             .service(web::login_page)
+            .service(auth::update_profile)
             .service(web::dashboard)
+            .service(web::settings_home)
+            .service(web::settings)
     })
     .bind(("0.0.0.0", port))?
     .run()

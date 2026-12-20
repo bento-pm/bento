@@ -74,9 +74,18 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round
   width: var(--sidebar-width); flex-shrink: 0; display: flex; flex-direction: column;
   padding: var(--space-2); background: var(--sidebar-bg);
 }
-.sb-workspace { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height-lg); padding: 0 var(--space-2); margin-bottom: var(--space-2); }
+.sb-workspace {
+  display: flex; align-items: center; gap: var(--space-2); width: 100%;
+  height: var(--control-height-lg); padding: 0 var(--space-2); margin-bottom: var(--space-2);
+  border: 0; border-radius: var(--radius-6); background: none; color: var(--text-primary);
+  font: inherit; text-align: left; cursor: pointer;
+  transition: background-color var(--speed-highlightFadeOut);
+}
+.sb-workspace:hover, .sb-workspace:has(+ .menu:popover-open) { background: var(--sidebar-item-hover-bg); transition-duration: var(--speed-highlightFadeIn); }
+.sb-chevron { width: 12px; height: 12px; margin-left: -4px; color: var(--text-secondary); }
+.sb-workspace .avatar { margin-left: auto; }
 .sb-workspace img { border-radius: var(--radius-4); }
-.sb-ws-name { flex: 1; font-weight: var(--font-weight-medium); }
+.sb-ws-name { font-weight: var(--font-weight-medium); }
 .avatar {
   width: 20px; height: 20px; border-radius: var(--radius-circle); display: grid; place-items: center;
   background: var(--color-indigo); color: var(--accent-text); font-size: 10px; font-weight: var(--font-weight-semibold);
@@ -96,8 +105,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round
 .sb-item kbd { margin-left: auto; font: var(--font-weight-medium) var(--font-size-micro) var(--font-regular); color: var(--text-tertiary); }
 .sb-section { padding: var(--space-4) var(--space-2) var(--space-1); font-size: var(--font-size-mini); font-weight: var(--font-weight-medium); color: var(--sidebar-section-color); }
 .team-icon { width: 16px; height: 16px; border-radius: var(--radius-4); background: var(--label-cyan); }
-.sb-bottom { margin-top: auto; display: grid; gap: 2px; }
-.sb-meta { margin-left: auto; font-size: var(--font-size-mini); color: var(--text-tertiary); }
+.sb-back { margin-bottom: var(--space-2); color: var(--text-primary); }
 
 .main {
   flex: 1; min-width: 0; display: flex; flex-direction: column;
@@ -123,3 +131,50 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round
 .empty-icon { width: 48px; height: 48px; color: var(--text-tertiary); stroke-width: 1.5; margin-bottom: var(--space-5); }
 .empty h2 { font-size: var(--font-size-regular); font-weight: var(--font-weight-medium); color: var(--text-title); margin-bottom: var(--space-1); }
 .empty p { color: var(--text-secondary); }
+
+.avatar-lg { width: 32px; height: 32px; font-size: var(--font-size-small); }
+.avatar-xl { width: 64px; height: 64px; font-size: var(--font-size-title2); font-weight: var(--font-weight-medium); }
+
+/* Dropdown menu (spec §5 "Menus contextuels"): native popover, so Esc and click-outside come free. */
+.menu {
+  position: fixed; inset: 46px auto auto var(--space-2); margin: 0;
+  width: 240px; padding: var(--space-1);
+  background: var(--popover-bg); color: var(--text-primary);
+  border: var(--hairline) solid var(--popover-border); border-radius: var(--radius-8);
+  box-shadow: var(--popover-shadow); z-index: var(--layer-popover);
+}
+.menu:popover-open { animation: menu-in var(--speed-quickTransition) var(--ease-out-quad); }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-2px) scale(.98); } }
+.menu-header { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); }
+.menu-name, .menu-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 168px; }
+.menu-name { font-weight: var(--font-weight-medium); }
+.menu-sub { color: var(--text-secondary); font-size: var(--font-size-mini); }
+.menu-sep { height: 1px; margin: var(--space-1) 0; background: var(--border); }
+.menu-item {
+  display: flex; align-items: center; gap: var(--space-2); width: 100%;
+  height: 32px; padding: 0 var(--space-2);
+  border: 0; border-radius: var(--radius-6); background: none; color: var(--text-primary);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.menu-item svg { width: 16px; height: 16px; color: var(--text-secondary); }
+.menu-item:hover, .menu-item:focus-visible { background: var(--menu-item-hover-bg); outline: none; }
+
+/* Settings */
+.settings { flex: 1; min-height: 0; width: 100%; max-width: 640px; margin: 0 auto; padding: 64px var(--space-6); overflow-y: auto; }
+.settings h1 { font-size: var(--font-size-title2); font-weight: var(--font-weight-semibold); letter-spacing: var(--letter-spacing-title); color: var(--text-title); margin-bottom: var(--space-8); }
+.settings-section { font-size: var(--font-size-small); font-weight: var(--font-weight-medium); color: var(--text-primary); margin-bottom: var(--space-3); }
+.settings-card { border: var(--hairline) solid var(--border-solid); border-radius: var(--radius-8); background: var(--bg-shade); }
+.settings-row {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-6);
+  min-height: 60px; padding: var(--space-3) var(--space-4);
+}
+.settings-row + .settings-row { border-top: var(--hairline) solid var(--border); }
+.settings-row-head { justify-content: flex-start; padding: var(--space-5) var(--space-4); }
+.settings-label { display: block; color: var(--text-primary); font-weight: var(--font-weight-medium); }
+.settings-desc { display: block; color: var(--text-secondary); font-size: var(--font-size-mini); }
+.settings-input { width: 240px; flex-shrink: 0; }
+.settings-input:disabled { color: var(--text-secondary); cursor: not-allowed; }
+.settings-select { appearance: none; cursor: pointer; padding-right: 28px;
+  background: var(--input-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23949597' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath d='m5 6.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 8px center / 14px; }
+.settings-actions { display: flex; justify-content: flex-end; margin-top: var(--space-4); }
+.settings-flash { margin-bottom: var(--space-4); padding: var(--space-2) var(--space-3); border-radius: var(--radius-6); background: var(--success-tint); color: var(--text-primary); }

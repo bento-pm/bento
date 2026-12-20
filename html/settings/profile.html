@@ -1,0 +1,17 @@
+    <p class="settings-flash" role="status" {{saved_hidden}}>Profile saved.</p>
+    <form method="post" action="/api/v1/me/profile">
+      <div class="settings-card">
+        <div class="settings-row settings-row-head">
+          <span class="avatar avatar-xl" aria-hidden="true">{{initial}}</span>
+        </div>
+        <label class="settings-row" for="email">
+          <span><span class="settings-label">Email</span><span class="settings-desc">Used to log in. Ask an admin to change it.</span></span>
+          <input class="input settings-input" id="email" type="email" value="{{email}}" disabled>
+        </label>
+        <label class="settings-row" for="name">
+          <span><span class="settings-label">Full name</span><span class="settings-desc">Shown on issues, comments and mentions.</span></span>
+          <input class="input settings-input" id="name" name="name" value="{{name}}" maxlength="64" required autocomplete="name">
+        </label>
+      </div>
+      <div class="settings-actions"><button class="btn btn-primary" type="submit">Save changes</button></div>
+    </form>

@@ -11,6 +11,7 @@ const COOKIE: &str = "bento_session";
 const SESSION_DAYS: i64 = 30;
 
 pub struct User {
+    pub id: Uuid,
     pub email: String,
     pub name: String,
 }
@@ -59,13 +60,13 @@ pub async fn ensure_admin(pool: &PgPool) {
 
 pub async fn current_user(req: &HttpRequest, pool: &PgPool) -> Option<User> {
     let token = req.cookie(COOKIE)?;
-    let row: (String, String) = sqlx::query_as(
-        "SELECT u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+    let row: (Uuid, String, String) = sqlx::query_as(
+        "SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = $1 AND s.expires_at > now()",
     )
     .bind(sha256(token.value()))
     .fetch_optional(pool).await.ok()??;
-    Some(User { email: row.0, name: row.1 })
+    Some(User { id: row.0, email: row.1, name: row.2 })
 }
 
 fn redirect(to: &str) -> HttpResponse {
@@ -130,4 +131,25 @@ async fn logout(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
     let mut res = redirect("/login");
     let _ = res.add_cookie(&session_cookie(String::new(), Duration::ZERO));
     res
+}
+
+#[derive(Deserialize)]
+struct ProfileForm {
+    name: String,
+}
+
+#[post("/api/v1/me/profile")]
+async fn update_profile(req: HttpRequest, pool: web::Data<PgPool>, form: web::Form<ProfileForm>) -> HttpResponse {
+    let Some(user) = current_user(&req, &pool).await else {
+        return redirect("/login");
+    };
+    let name = form.name.trim();
+    if name.is_empty() || name.chars().count() > 64 {
+        return redirect("/settings/profile");
+    }
+    let saved = sqlx::query("UPDATE users SET name = $1 WHERE id = $2")
+        .bind(name)
+        .bind(user.id)
+        .execute(pool.get_ref()).await;
+    redirect(if saved.is_ok() { "/settings/profile?saved=1" } else { "/settings/profile" })
 }
