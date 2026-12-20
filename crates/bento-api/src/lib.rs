@@ -242,7 +242,7 @@ pub struct NewIssue {
     pub estimate: Option<u8>,
     /// Such as `2026-12-31`.
     pub due_date: Option<String>,
-    /// Id of a membership in the workspace, of someone who sees the team.
+    /// Id of a membership in the workspace, of a member of the team.
     pub assignee: Option<String>,
 }
 
@@ -269,7 +269,7 @@ pub struct IssueChange {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     pub due_date: Option<Option<String>>,
-    /// Id of a membership in the workspace, of someone who sees the team.
+    /// Id of a membership in the workspace, of a member of the team.
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     pub assignee: Option<Option<String>>,

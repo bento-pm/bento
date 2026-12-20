@@ -1,5 +1,6 @@
-//! Issues. Whoever sees a team creates and changes its issues.
+//! Issues. Whoever sees a team reads its issues; only its members create and change them.
 
+use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, delete, get, patch, post, put};
 use bento_api::{Issue, IssueChange, IssuePage, NewIssue, Priority, Problem, rules};
@@ -15,7 +16,7 @@ use crate::Stores;
 
 const PAGE: u16 = 100;
 const STATE_INVALID: &str = "This state is not one of the team's.";
-const ASSIGNEE_INVALID: &str = "The assignee cannot see this team.";
+const ASSIGNEE_INVALID: &str = "The assignee is not a member of this team.";
 
 fn refusal(e: &StoreError) -> Refusal {
     match e {
@@ -32,6 +33,22 @@ async fn find(stores: &Stores, workspace: &Workspace, name: &str) -> Result<(ben
     let found = stores.issues.read(workspace.id, &name).await.map_err(|e| refusal(&e))?;
     seen(stores, workspace, found.0.team).await?;
     Ok(found)
+}
+
+/// The admins of the workspace too must join a team to work in it.
+fn members_only(team: &bento_domain::Team) -> Result<(), Refusal> {
+    if team.joined {
+        Ok(())
+    } else {
+        Err(Refusal::new(StatusCode::FORBIDDEN, "Only the members of this team can do this."))
+    }
+}
+
+/// An issue they may change.
+async fn own(stores: &Stores, workspace: &Workspace, name: &str) -> Result<bento_domain::Issue, Refusal> {
+    let (issue, _) = find(stores, workspace, name).await?;
+    members_only(&seen(stores, workspace, issue.team).await?)?;
+    Ok(issue)
 }
 
 /// Reads the issue again, so the answer shows what was really saved.
@@ -135,6 +152,7 @@ pub async fn read_issues(
     ("team" = String, Path, description = "Id of the team"),
 ), responses(
     (status = 200, description = "Created", body = Issue),
+    (status = 403, description = "Not a member of this team", body = Problem),
     (status = 404, description = "No such team", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
 ), security(("session" = [])))]
@@ -147,7 +165,7 @@ pub async fn create_issue(
 ) -> Answer<Issue> {
     let (id, team) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    seen(&stores, &workspace, team).await?;
+    members_only(&seen(&stores, &workspace, team).await?)?;
     let body = body.into_inner();
     if body.description.contains('\0') {
         return Err(Refusal::invalid("The description holds a character that is not text."));
@@ -188,6 +206,7 @@ pub async fn read_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(Work
     ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
 ), responses(
     (status = 200, description = "Saved", body = Issue),
+    (status = 403, description = "Not a member of its team, or of the one it moves to", body = Problem),
     (status = 404, description = "No such issue or team, or the issue is in the trash", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
 ), security(("session" = [])))]
@@ -200,11 +219,12 @@ pub async fn change_issue(
 ) -> Answer<Issue> {
     let (id, name) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let (issue, _) = find(&stores, &workspace, &name).await?;
+    let issue = own(&stores, &workspace, &name).await?;
     let team = match &body.team {
         Some(team) => {
             let team = TeamId(Uuid::try_parse(team).map_err(|_| not_found())?);
-            Some(seen(&stores, &workspace, team).await?.id)
+            members_only(&seen(&stores, &workspace, team).await?)?;
+            Some(team)
         }
         None => None,
     };
@@ -229,13 +249,14 @@ pub async fn change_issue(
     ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
 ), responses(
     (status = 200, description = "In the trash", body = Issue),
+    (status = 403, description = "Not a member of this team", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
 ), security(("session" = [])))]
 #[delete("/api/v1/workspaces/{id}/issues/{issue}")]
 pub async fn trash_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, String)>) -> Answer<Issue> {
     let (id, name) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let (issue, _) = find(&stores, &workspace, &name).await?;
+    let issue = own(&stores, &workspace, &name).await?;
     stores.issues.trash(id, workspace.member, issue.id).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue.id).await
 }
@@ -246,13 +267,14 @@ pub async fn trash_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(Wor
     ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
 ), responses(
     (status = 200, description = "Restored", body = Issue),
+    (status = 403, description = "Not a member of this team", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
 ), security(("session" = [])))]
 #[put("/api/v1/workspaces/{id}/issues/{issue}/restore")]
 pub async fn restore_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, String)>) -> Answer<Issue> {
     let (id, name) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let (issue, _) = find(&stores, &workspace, &name).await?;
+    let issue = own(&stores, &workspace, &name).await?;
     stores.issues.restore(id, workspace.member, issue.id).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue.id).await
 }

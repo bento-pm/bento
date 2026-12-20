@@ -104,10 +104,10 @@ pub trait TeamStore: Send + Sync {
     async fn leave(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()>;
 }
 
-/// Issues. The caller checks first that the person may see the team.
+/// Issues. The caller checks first that the person may see the team, and is in it to write.
 #[async_trait]
 pub trait IssueStore: Send + Sync {
-    /// Takes the next number of the team. `Invalid`: `state` is not one of the team, or `assignee` cannot see it.
+    /// Takes the next number of the team. `Invalid`: `state` is not one of the team, or `assignee` is not in it.
     async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, issue: &NewIssue) -> Result<IssueId>;
     /// The issue and its description, in the trash or not.
     async fn read(&self, workspace: WorkspaceId, issue: &IssueRef) -> Result<(Issue, String)>;

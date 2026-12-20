@@ -835,6 +835,16 @@
               }
             }
           },
+          "403": {
+            "description": "Not a member of this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such issue",
             "content": {
@@ -895,6 +905,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Issue"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team, or of the one it moves to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -961,6 +981,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Issue"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -1330,6 +1360,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Issue"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -1851,7 +1891,7 @@
               "string",
               "null"
             ],
-            "description": "Id of a membership in the workspace, of someone who sees the team.",
+            "description": "Id of a membership in the workspace, of a member of the team.",
             "default": null
           },
           "due_date": {
@@ -1943,7 +1983,7 @@
               "string",
               "null"
             ],
-            "description": "Id of a membership in the workspace, of someone who sees the team."
+            "description": "Id of a membership in the workspace, of a member of the team."
           },
           "description": {
             "type": "string",

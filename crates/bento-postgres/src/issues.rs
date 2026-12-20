@@ -145,18 +145,16 @@ async fn next_number(tx: &mut PgConnection, workspace: WorkspaceId, team: TeamId
 
 async fn check_assignee(tx: &mut PgConnection, team: TeamId, assignee: Option<MemberId>) -> Result<()> {
     let Some(assignee) = assignee else { return Ok(()) };
-    let sees: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM teams t JOIN workspace_members m ON m.workspace_id = t.workspace_id
-                        WHERE t.id = $1 AND m.id = $2 AND m.deactivated_at IS NULL
-                          AND (NOT t.private OR m.role = 'admin' OR EXISTS (
-                              SELECT 1 FROM team_members x WHERE x.team_id = t.id AND x.member_id = m.id)))",
+    let joined: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM team_members x JOIN workspace_members m ON m.id = x.member_id
+                        WHERE x.team_id = $1 AND x.member_id = $2 AND m.deactivated_at IS NULL)",
     )
     .bind(team.0)
     .bind(assignee.0)
     .fetch_one(tx)
     .await
     .map_err(error)?;
-    if sees { Ok(()) } else { Err(StoreError::Invalid("assignee".into())) }
+    if joined { Ok(()) } else { Err(StoreError::Invalid("assignee".into())) }
 }
 
 /// Puts an issue in the trash or takes it out. Nothing to do, nothing to tell.
@@ -637,14 +635,19 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn the_assignee_must_see_the_team(pool: PgPool) {
+    async fn the_assignee_must_be_in_the_team(pool: PgPool) {
         let f = Fixture::new(pool).await;
         let hidden = f.team("HID", true).await;
         let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
         let id = f.add("One").await;
         let assign = |member| IssueChange { assignee: Some(Some(member)), ..IssueChange::default() };
         let refused = |result: Result<Issue>| matches!(result, Err(StoreError::Invalid(what)) if what == "assignee");
-        assert_eq!(f.change(id, assign(bob)).await.unwrap().assignee, Some(bob), "the team is open");
+        assert!(refused(f.change(id, assign(bob)).await), "seeing an open team is not enough");
+        let new = NewIssue { title: "T".into(), assignee: Some(bob), ..NewIssue::default() };
+        let created = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await;
+        assert!(matches!(created, Err(StoreError::Invalid(what)) if what == "assignee"));
+        f.pg.join(f.ws, f.root, f.team, bob).await.unwrap();
+        assert_eq!(f.change(id, assign(bob)).await.unwrap().assignee, Some(bob));
         let to_hidden = IssueChange { team: Some(hidden), ..IssueChange::default() };
         assert!(refused(f.change(id, to_hidden.clone()).await));
         f.pg.join(f.ws, f.root, hidden, bob).await.unwrap();

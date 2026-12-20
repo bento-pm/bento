@@ -296,7 +296,7 @@ impl IssueStore for Memory {
         Ok(wanted.take(n.into()).cloned().collect())
     }
     async fn change(&self, _: WorkspaceId, _: MemberId, issue: IssueId, change: &IssueChange) -> Result<()> {
-        if change.assignee.flatten().is_some_and(|member| self.data().users.iter().all(|(u, _)| u.id.0 != member.0)) {
+        if change.assignee.flatten().is_some_and(|member| !self.data().teams.iter().any(|t| t.3.contains(&member))) {
             return Err(StoreError::Invalid("assignee".into()));
         }
         self.edit(issue, |i| {
@@ -626,7 +626,7 @@ fn clients_and_server_agree_on_team_keys() {
 }
 
 #[actix_web::test]
-async fn issues_are_for_whoever_sees_their_team() {
+async fn issues_are_changed_by_the_members_of_their_team() {
     let dir = tempfile::tempdir().unwrap();
     let (memory, stores, files) = fixture(dir.path()).await;
     let app = app!(stores, files);
@@ -657,17 +657,36 @@ async fn issues_are_for_whoever_sees_their_team() {
         assert_eq!(bob.send(TestRequest::with_uri(&open)).await.0, status);
         assert_eq!(bob.send(TestRequest::with_uri(&of(0))).await.0, status);
         assert_eq!(bob.send(TestRequest::with_uri(&format!("{ws}/teams/{}/states", team(0)))).await.0, status);
-        assert_eq!(bob.json(Method::PATCH, &open, json!({ "title": "Ship it" })).await.0, status);
+        // Reading is not enough to write.
+        let refused = if status == 200 { 403 } else { 404 };
+        assert_eq!(bob.json(Method::POST, &of(0), json!({ "title": "X" })).await.0, refused);
+        assert_eq!(bob.json(Method::PATCH, &open, json!({ "title": "X" })).await.0, refused);
+        assert_eq!(bob.bytes(Method::DELETE, &open, b"").await.0, refused);
+        assert_eq!(bob.bytes(Method::PUT, &format!("{open}/restore"), b"").await.0, refused);
         for path in [&secret, &of(1), &format!("{ws}/teams/{}/states", team(1))] {
             assert_eq!(bob.send(TestRequest::with_uri(path)).await.0, 404, "{path}");
         }
         assert_eq!(bob.json(Method::POST, &of(1), json!({ "title": "X" })).await.0, 404);
         assert_eq!(bob.json(Method::PATCH, &secret, json!({ "title": "X" })).await.0, 404);
-        assert_eq!(bob.json(Method::PATCH, &open, json!({ "team": team(1) })).await.0, 404, "to a team unseen");
         assert_eq!(bob.bytes(Method::DELETE, &secret, b"").await.0, 404);
         assert_eq!(bob.bytes(Method::PUT, &format!("{secret}/restore"), b"").await.0, 404);
     }
-    assert_eq!(memory.data().issues[1].1.title, "Secret");
+    let titles: Vec<_> = memory.data().issues.iter().map(|(_, i, _)| i.title.clone()).collect();
+    assert_eq!(titles, ["Ship", "Secret"]);
+
+    let join = format!("{ws}/teams/{}/members/{bob_id}", team(0));
+    assert_eq!(bob.bytes(Method::PUT, &join, b"").await.0, 200);
+    assert_eq!(bob.json(Method::PATCH, &open, json!({ "title": "Ship it" })).await.0, 200);
+    assert_eq!(bob.json(Method::PATCH, &open, json!({ "team": team(1) })).await.0, 404, "to a team unseen");
+
+    // Moving takes both teams, and an admin must join like anyone else.
+    let mine = json!({ "key": "BOB", "name": "Mine", "private": true });
+    let (_, list) = bob.json(Method::POST, &format!("{ws}/teams"), mine).await;
+    let mine = list.as_array().unwrap().iter().find(|t| t["key"] == "BOB").unwrap()["id"].clone();
+    assert_eq!(ann.json(Method::PATCH, &open, json!({ "team": mine })).await.0, 403);
+    let path = format!("{ws}/teams/{}/issues", mine.as_str().unwrap());
+    assert_eq!(ann.send(TestRequest::with_uri(&path)).await.0, 200);
+    assert_eq!(ann.json(Method::POST, &path, json!({ "title": "X" })).await.0, 403);
 
     // Left out keeps, null empties.
     let (_, issue) = bob.json(Method::PATCH, &open, json!({ "due_date": null, "assignee": bob_id.0 })).await;
@@ -680,7 +699,7 @@ async fn issues_are_for_whoever_sees_their_team() {
         (json!({ "title": "x".repeat(256) }), 422, rules::TITLE_INVALID),
         (json!({ "due_date": "31/12/2026" }), 422, "The due date must look like 2026-12-31."),
         (json!({ "state": "done" }), 422, "This state is not one of the team's."),
-        (json!({ "assignee": MemberId::new().0 }), 422, "The assignee cannot see this team."),
+        (json!({ "assignee": MemberId::new().0 }), 422, "The assignee is not a member of this team."),
         (json!({ "team": "ops" }), 404, "Not found."),
     ] {
         let (got, problem) = ann.json(Method::PATCH, &open, change.clone()).await;
