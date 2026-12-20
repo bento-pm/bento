@@ -14,6 +14,7 @@ mod inbox;
 mod issue;
 mod issues;
 mod labels;
+mod links;
 mod list;
 mod live;
 mod login;

@@ -336,6 +336,9 @@ pub struct Issue {
     /// Ids of its labels.
     #[serde(default)]
     pub labels: Vec<String>,
+    /// Id of the issue it is a sub-issue of.
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -368,6 +371,9 @@ pub struct NewIssue {
     /// Ids of labels shared by the workspace or of the team, one of each group at most.
     #[serde(default)]
     pub labels: Vec<String>,
+    /// Id of the issue it is a sub-issue of, in any team they see.
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 /// Fields left out keep their value. `null` empties an estimate, a due date or an assignee.
@@ -400,6 +406,10 @@ pub struct IssueChange {
     /// All its labels: those left out are taken off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<String>>,
+    /// Id of the issue it becomes a sub-issue of, never one of its own. `null`: none.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Option<String>>,
     /// Markdown, the whole text. It is merged with what others changed since `description_version`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -463,6 +473,67 @@ pub enum IssueField {
     Description,
     /// Values are JSON lists of ids, such as `["…","…"]`.
     Labels,
+    /// This and those below: identifiers, such as `ENG-12`, as they were then.
+    Parent,
+    Blocks,
+    BlockedBy,
+    Relates,
+    Duplicates,
+    DuplicatedBy,
+}
+
+/// How an issue stands to another, said from the first one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RelationKind {
+    Blocks,
+    BlockedBy,
+    Relates,
+    Duplicates,
+    DuplicatedBy,
+}
+
+impl RelationKind {
+    pub const ALL: [Self; 5] = [Self::Blocks, Self::BlockedBy, Self::Relates, Self::Duplicates, Self::DuplicatedBy];
+
+    /// As in the path of a relation, such as `blocked_by`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::BlockedBy => "blocked_by",
+            Self::Relates => "relates",
+            Self::Duplicates => "duplicates",
+            Self::DuplicatedBy => "duplicated_by",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RelatedIssue {
+    pub kind: RelationKind,
+    /// Without its description.
+    pub issue: Issue,
+}
+
+/// The issues an issue is linked to, in teams they see and out of the trash, without their descriptions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct IssueLinks {
+    pub parent: Option<Issue>,
+    /// The first created first.
+    pub children: Vec<Issue>,
+    pub relations: Vec<RelatedIssue>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewRelation {
+    pub kind: RelationKind,
+    /// Id or identifier of the other issue, in a team they see.
+    pub issue: String,
 }
 
 /// A tag on issues.

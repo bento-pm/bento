@@ -12,8 +12,8 @@ use crate::{
     Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, Invitation, InvitationId,
     InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup,
     LabelGroupId, LabelId, Member, MemberId, NewInvitation, NewIssue, Notice, Notification, NotificationId, Presence,
-    PurgedIssues, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace,
-    WorkspaceDetails, WorkspaceId,
+    PurgedIssues, Relation, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState,
+    Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -162,6 +162,12 @@ pub trait IssueStore: Send + Sync {
     async fn restore(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()>;
     /// Deletes for good some of the issues trashed before `before`. Call it again until it finds none.
     async fn purge_trash(&self, before: DateTime<Utc>) -> Result<PurgedIssues>;
+    /// Those it is in, either way, with issues in the trash or not.
+    async fn relations(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Relation>>;
+    /// Nothing when it is there already. `NotFound`: one of the two is in the trash.
+    async fn relate(&self, workspace: WorkspaceId, by: MemberId, relation: Relation) -> Result<()>;
+    /// Nothing when it is not there.
+    async fn unrelate(&self, workspace: WorkspaceId, by: MemberId, relation: Relation) -> Result<()>;
 }
 
 /// Read side of the events. Operations write theirs in their own transaction.

@@ -20,7 +20,9 @@ pub use ids::{
     UserId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
-pub use issues::{Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues};
+pub use issues::{
+    Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues, Relation, RelationKind,
+};
 pub use labels::{Label, LabelDetails, LabelGroup};
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
 pub use members::{Invitation, InvitationPreview, Member, NewInvitation};

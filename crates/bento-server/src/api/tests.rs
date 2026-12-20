@@ -16,9 +16,9 @@ use bento_domain::ports::{
 use bento_domain::{
     Change, ChangeOp, Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, EventSubject,
     Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label,
-    LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, NewIssue, Notice, Presence, PurgedIssues, Role, Sign,
-    StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId,
-    Workspace, WorkspaceDetails, WorkspaceId,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, NewIssue, Notice, Presence, PurgedIssues, Relation,
+    Role, Sign, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState,
+    WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -49,6 +49,7 @@ struct Rows {
     comments: Vec<Comment>,
     labels: Vec<Label>,
     groups: Vec<LabelGroup>,
+    relations: Vec<Relation>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
     invitations: Vec<(WorkspaceId, Invitation, String)>,
@@ -462,6 +463,7 @@ impl IssueStore for Memory {
             creator: by,
             assignee: new.assignee,
             labels: new.labels.clone(),
+            parent: new.parent,
             created_at: Utc::now(),
             updated_at: Utc::now(),
             started_at: None,
@@ -493,6 +495,7 @@ impl IssueStore for Memory {
                 && (f.assignee.is_none() || i.assignee == f.assignee)
                 && f.creator.is_none_or(|member| i.creator == member)
                 && before.is_none_or(|before| i.id.0 < before.0)
+                && f.parent.is_none_or(|parent| i.parent == Some(parent))
         });
         Ok(wanted.take(n.into()).cloned().collect())
     }
@@ -513,7 +516,22 @@ impl IssueStore for Memory {
             i.due_date = change.due_date.unwrap_or(i.due_date);
             i.assignee = change.assignee.unwrap_or(i.assignee);
             i.labels = change.labels.clone().unwrap_or(i.labels.clone());
+            i.parent = change.parent.unwrap_or(i.parent);
         })
+    }
+    async fn relations(&self, _: WorkspaceId, issue: IssueId) -> Result<Vec<Relation>> {
+        Ok(self.data().relations.iter().filter(|r| r.issue == issue || r.related == issue).copied().collect())
+    }
+    async fn relate(&self, _: WorkspaceId, _: MemberId, relation: Relation) -> Result<()> {
+        let mut data = self.data();
+        if !data.relations.contains(&relation) {
+            data.relations.push(relation);
+        }
+        Ok(())
+    }
+    async fn unrelate(&self, _: WorkspaceId, _: MemberId, relation: Relation) -> Result<()> {
+        self.data().relations.retain(|kept| *kept != relation);
+        Ok(())
     }
     async fn document(&self, _: WorkspaceId, issue: IssueId) -> Result<DocumentId> {
         Ok(DocumentId(issue.0))
@@ -1151,6 +1169,54 @@ fn clients_and_server_agree_on_team_keys() {
     for key in ["E", "ENG", "A1", "ABCDEFG", "", "eng", "1A", "ENG-1", "ABCDEFGH", "ÉA"] {
         assert_eq!(rules::valid_team_key(key), bento_domain::TeamKey::try_from(key.to_string()).is_ok(), "{key}");
     }
+}
+
+#[actix_web::test]
+async fn sub_issues_and_relations_are_set_by_the_members_and_shown_where_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let hidden = json!({ "key": "HID", "name": "Hidden", "private": true });
+    let (_, teams) = ann.json(Method::POST, &format!("{ws}/teams"), hidden).await;
+    let of = |n: usize| format!("{ws}/teams/{}/issues", teams[n]["id"].as_str().unwrap());
+    let (_, top) = ann.json(Method::POST, &of(0), json!({ "title": "Top" })).await;
+    let (status, child) = ann.json(Method::POST, &of(0), json!({ "title": "Child", "parent": "COR-1" })).await;
+    assert_eq!((status, &child["parent"]), (200, &top["id"]));
+    assert_eq!(ann.json(Method::POST, &of(0), json!({ "title": "X", "parent": "COR-99" })).await.0, 422);
+    let (_, secret) = ann.json(Method::POST, &of(1), json!({ "title": "Secret" })).await;
+    let [top_path, child_path] = ["COR-1", "COR-2"].map(|name| format!("{ws}/issues/{name}"));
+    let relations = format!("{top_path}/relations");
+    let blocked = json!({ "kind": "blocked_by", "issue": "COR-2" });
+    let (status, links) = ann.json(Method::POST, &relations, blocked).await;
+    assert_eq!(
+        (status, &links["relations"][0]["kind"], &links["children"][0]["id"]),
+        (200, &json!("blocked_by"), &child["id"])
+    );
+    let (_, links) = ann.send(TestRequest::with_uri(&format!("{child_path}/links"))).await;
+    assert_eq!((&links["parent"]["id"], &links["relations"][0]["kind"]), (&top["id"], &json!("blocks")));
+    assert_eq!(memory.data().relations.len(), 1, "kept once, from the side that blocks");
+    for wrong in [json!({ "kind": "relates", "issue": "COR-1" }), json!({ "kind": "relates", "issue": "COR-9" })] {
+        assert_eq!(ann.json(Method::POST, &relations, wrong).await.0, 422);
+    }
+    ann.json(Method::POST, &relations, json!({ "kind": "relates", "issue": secret["id"] })).await;
+
+    // Bob reads what he sees, and changes nothing until he joins.
+    let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
+    memory.data().workspaces[0].1.push((bob_id, Role::Member));
+    let (status, links) = bob.send(TestRequest::with_uri(&format!("{top_path}/links"))).await;
+    assert_eq!((status, links["relations"].as_array().unwrap().len()), (200, 1), "not the hidden one");
+    assert_eq!(bob.json(Method::POST, &relations, json!({ "kind": "relates", "issue": "COR-2" })).await.0, 403);
+    let unblock = format!("{relations}/blocked_by/{}", child["id"].as_str().unwrap());
+    assert_eq!(bob.bytes(Method::DELETE, &unblock, b"").await.0, 403);
+    assert_eq!(bob.json(Method::PATCH, &child_path, json!({ "parent": null })).await.0, 403);
+    assert_eq!(ann.json(Method::PATCH, &child_path, json!({ "parent": secret["id"] })).await.0, 200, "ann sees it");
+    assert_eq!(bob.send(TestRequest::with_uri(&format!("{child_path}/links"))).await.1["parent"], Value::Null);
+    let (status, links) = ann.bytes(Method::DELETE, &unblock, b"").await;
+    assert_eq!((status, links["relations"].as_array().unwrap().len()), (200, 1));
 }
 
 #[actix_web::test]

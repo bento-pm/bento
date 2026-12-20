@@ -85,6 +85,17 @@ impl App {
         }
     }
 
+    /// Answers the links of an issue, wherever they are asked: none, unless the test says otherwise.
+    fn skip_links(&mut self) {
+        let asked = |sent: &(crate::client::Request, _)| sent.0.method == "GET" && sent.0.path.ends_with("/links");
+        while let Some(at) = self.0.state.client.sent.iter().position(asked) {
+            let (_, then) = self.0.state.client.sent.remove(at);
+            let reply = json(&bento_api::IssueLinks::default()).into_bytes();
+            self.0.update(move |s, tx| then(s, Ok(reply), tx));
+            self.frame();
+        }
+    }
+
     fn frame(&mut self) {
         self.1 += 1.0;
         self.0.frame(self.1);
@@ -100,6 +111,9 @@ impl App {
     fn answer(&mut self, expected: &str, reply: Result<&str, u16>) -> String {
         if !expected.ends_with("/labels") {
             self.skip_labels();
+        }
+        if !expected.ends_with("/links") {
+            self.skip_links();
         }
         let (request, then) = self.0.state.client.sent.remove(0);
         assert_eq!(format!("{} {}", request.method, request.path), expected);
@@ -1629,4 +1643,37 @@ fn the_inbox_is_read_cleared_and_opens_the_issues() {
     app.changes(9, vec![Change::Inbox]);
     app.answer(&format!("GET {inbox}"), Ok(&json(&Vec::<Notification>::new())));
     assert!(app.0.find("empty-state").is_some());
+}
+
+#[test]
+fn an_issue_is_linked_by_identifier_and_unlinked() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    let links = bento_api::IssueLinks {
+        parent: Some(issue("7", "eng-todo", Priority::None)),
+        children: vec![issue("8", "eng-todo", Priority::None)],
+        relations: vec![bento_api::RelatedIssue {
+            kind: bento_api::RelationKind::Blocks,
+            issue: issue("9", "eng-todo", Priority::None),
+        }],
+    };
+    let shown = links.clone();
+    app.0.update(move |s, _| s.detail.links.links = shown);
+    app.frame();
+    for key in ["link-parent", "sub-issue-8", "link-blocks-9", "add-sub-issue"] {
+        assert!(app.0.find(key).is_some(), "{key}");
+    }
+    app.click("link-button");
+    app.click("link-as-blocked_by");
+    app.type_in("link-issue", "ENG-4");
+    app.press(Key::Enter);
+    let sent = app.answer(&format!("POST {ISSUE}/relations"), Ok(&json(&links)));
+    assert_eq!(sent, r#"{"kind":"blocked_by","issue":"ENG-4"}"#);
+    assert!(app.0.find("link-issue").is_none(), "the form closes");
+    app.click("unlink-blocks-9");
+    app.answer(&format!("DELETE {ISSUE}/relations/blocks/9"), Ok(&json(&links)));
+    app.click("unlink-parent");
+    assert_eq!(
+        app.answer(&format!("PATCH {ISSUE}"), Ok(&json(&issue("1", "eng-todo", Priority::None)))),
+        r#"{"parent":null}"#
+    );
 }

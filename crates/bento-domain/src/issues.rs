@@ -31,6 +31,8 @@ pub struct Issue {
     pub assignee: Option<MemberId>,
     /// Sorted.
     pub labels: Vec<LabelId>,
+    /// The issue it is a part of.
+    pub parent: Option<IssueId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
@@ -58,6 +60,7 @@ pub struct NewIssue {
     pub assignee: Option<MemberId>,
     /// Shared ones, or of the team; one of each group at most.
     pub labels: Vec<LabelId>,
+    pub parent: Option<IssueId>,
 }
 
 /// The description of an issue, and which version of it this is.
@@ -79,6 +82,8 @@ pub struct IssueChange {
     pub assignee: Option<Option<MemberId>>,
     /// All of them: those left out are taken off.
     pub labels: Option<Vec<LabelId>>,
+    /// Not in the trash, and never one of its own sub-issues.
+    pub parent: Option<Option<IssueId>>,
     /// The new text, with the version it was written from: what others changed since is kept.
     pub description: Option<Description>,
 }
@@ -91,8 +96,47 @@ pub struct IssueFilter {
     pub assignee: Option<MemberId>,
     pub creator: Option<MemberId>,
     pub label: Option<LabelId>,
+    /// Only its sub-issues.
+    pub parent: Option<IssueId>,
     /// The trash instead of the issues.
     pub trashed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RelationKind {
+    Blocks,
+    /// Both ways.
+    Relates,
+    Duplicates,
+}
+
+impl RelationKind {
+    pub const ALL: [Self; 3] = [Self::Blocks, Self::Relates, Self::Duplicates];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::Relates => "relates",
+            Self::Duplicates => "duplicates",
+        }
+    }
+
+    /// What the other issue says: `blocked_by` for `blocks`.
+    pub fn reverse_name(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocked_by",
+            Self::Relates => "relates",
+            Self::Duplicates => "duplicated_by",
+        }
+    }
+}
+
+/// `issue` blocks, relates to or duplicates `related`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Relation {
+    pub issue: IssueId,
+    pub related: IssueId,
+    pub kind: RelationKind,
 }
 
 /// How people and links name an issue.
