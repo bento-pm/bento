@@ -10,11 +10,11 @@ use crate::{Postgres, error};
 
 const PURGE_BATCH: i64 = 10_000;
 
-/// Writes an event in the transaction of the operation it tells about.
+/// Writes an event in the transaction of the operation it tells about. No actor: the server did it.
 pub async fn event(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
-    actor: MemberId,
+    actor: impl Into<Option<MemberId>>,
     name: &str,
     (subject_kind, subject_id): (&str, Uuid),
     payload: &Value,
@@ -25,7 +25,7 @@ pub async fn event(
     )
     .bind(EventId::new().0)
     .bind(workspace.0)
-    .bind(actor.0)
+    .bind(actor.into().map(|actor| actor.0))
     .bind(name)
     .bind(subject_kind)
     .bind(subject_id)

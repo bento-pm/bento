@@ -20,7 +20,7 @@ use actix_web::http::header::{CACHE_CONTROL, HeaderValue};
 use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
-use bento_domain::ports::{AccountStore, InstanceStore, TeamStore, WorkspaceStore};
+use bento_domain::ports::{AccountStore, InstanceStore, IssueStore, TeamStore, WorkspaceStore};
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
 
@@ -31,6 +31,7 @@ pub struct Stores {
     pub accounts: Arc<dyn AccountStore>,
     pub workspaces: Arc<dyn WorkspaceStore>,
     pub teams: Arc<dyn TeamStore>,
+    pub issues: Arc<dyn IssueStore>,
     pub instance: Arc<dyn InstanceStore>,
 }
 
@@ -90,11 +91,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         accounts: postgres.clone(),
         workspaces: postgres.clone(),
         teams: postgres.clone(),
+        issues: postgres.clone(),
         instance: postgres.clone(),
     });
     auth::ensure_admin(&stores).await?;
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
     tokio::spawn(jobs::purge(postgres.clone(), postgres, config.retention));
+    tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
 
     let (assets_dir, web_dir) = (config.server.assets_dir, config.server.web_dir);
     tracing::info!("bento listening on 0.0.0.0:{}", config.server.port);

@@ -2,27 +2,33 @@ use async_trait::async_trait;
 use bento_collab::Document;
 use bento_domain::ports::{DocumentStore, Result, StoreError};
 use bento_domain::{DocumentId, WorkspaceId};
+use sqlx::PgConnection;
 
 use crate::{Postgres, error};
 
 /// Updates kept beside the state before they are merged into it.
 const COMPACT_AFTER: usize = 100;
 
+/// Creates a document in the transaction of the caller.
+pub async fn insert(tx: &mut PgConnection, workspace: WorkspaceId, markdown: &str) -> Result<DocumentId> {
+    let id = DocumentId::new();
+    let doc = Document::default();
+    doc.set_markdown(markdown);
+    sqlx::query("INSERT INTO documents (id, workspace_id, state, markdown) VALUES ($1, $2, $3, $4)")
+        .bind(id.0)
+        .bind(workspace.0)
+        .bind(doc.encode())
+        .bind(markdown)
+        .execute(tx)
+        .await
+        .map_err(error)?;
+    Ok(id)
+}
+
 #[async_trait]
 impl DocumentStore for Postgres {
     async fn create(&self, workspace: WorkspaceId, markdown: &str) -> Result<DocumentId> {
-        let id = DocumentId::new();
-        let doc = Document::default();
-        doc.set_markdown(markdown);
-        sqlx::query("INSERT INTO documents (id, workspace_id, state, markdown) VALUES ($1, $2, $3, $4)")
-            .bind(id.0)
-            .bind(workspace.0)
-            .bind(doc.encode())
-            .bind(markdown)
-            .execute(&self.0)
-            .await
-            .map_err(error)?;
-        Ok(id)
+        insert(&mut *self.0.acquire().await.map_err(error)?, workspace, markdown).await
     }
 
     async fn load(&self, workspace: WorkspaceId, id: DocumentId) -> Result<Vec<u8>> {

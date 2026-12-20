@@ -1,0 +1,111 @@
+use chrono::{DateTime, NaiveDate, Utc};
+use uuid::Uuid;
+
+use crate::{IssueId, MemberId, TeamId, TeamKey, WorkflowStateId};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Priority {
+    #[default]
+    None,
+    Urgent,
+    High,
+    Medium,
+    Low,
+}
+
+/// An issue without its description, which is a document of its own (ADR-0005).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Issue {
+    pub id: IssueId,
+    pub team: TeamId,
+    /// The `ENG` of `ENG-123`.
+    pub key: TeamKey,
+    /// The `123` of `ENG-123`.
+    pub number: i64,
+    pub title: String,
+    pub state: WorkflowStateId,
+    pub priority: Priority,
+    pub estimate: Option<u8>,
+    pub due_date: Option<NaiveDate>,
+    pub creator: MemberId,
+    pub assignee: Option<MemberId>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub canceled_at: Option<DateTime<Utc>>,
+    pub trashed_at: Option<DateTime<Utc>>,
+}
+
+impl Issue {
+    pub fn identifier(&self) -> String {
+        format!("{}-{}", self.key, self.number)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewIssue {
+    pub title: String,
+    /// Markdown.
+    pub description: String,
+    /// `None`: the first state of the team.
+    pub state: Option<WorkflowStateId>,
+    pub priority: Priority,
+    pub estimate: Option<u8>,
+    pub due_date: Option<NaiveDate>,
+    pub assignee: Option<MemberId>,
+}
+
+/// What to change in an issue. `None` leaves the field as it is, `Some(None)` empties it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IssueChange {
+    pub title: Option<String>,
+    pub team: Option<TeamId>,
+    pub state: Option<WorkflowStateId>,
+    pub priority: Option<Priority>,
+    pub estimate: Option<Option<u8>>,
+    pub due_date: Option<Option<NaiveDate>>,
+    pub assignee: Option<Option<MemberId>>,
+}
+
+/// How people and links name an issue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IssueRef {
+    Id(IssueId),
+    /// `ENG-123`, or one it had before.
+    Identifier(TeamKey, i64),
+}
+
+impl IssueRef {
+    pub fn parse(s: &str) -> Option<Self> {
+        if let Ok(id) = Uuid::try_parse(s) {
+            return Some(Self::Id(IssueId(id)));
+        }
+        let (key, number) = s.split_once('-')?;
+        Some(Self::Identifier(TeamKey::try_from(key.to_uppercase()).ok()?, number.parse().ok()?))
+    }
+}
+
+/// What one purge of the trash removed for good.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PurgedIssues {
+    pub issues: usize,
+    /// The keys of their files, still in the file storage.
+    pub files: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issues_are_named_by_id_or_identifier() {
+        let key = TeamKey::try_from("ENG".to_string()).unwrap();
+        assert_eq!(IssueRef::parse("eng-12"), Some(IssueRef::Identifier(key, 12)));
+        let id = IssueId::new();
+        assert_eq!(IssueRef::parse(&id.to_string()), Some(IssueRef::Id(id)));
+        for bad in ["", "ENG", "ENG-", "-1", "ENG-x", "1A-2", "ENG-99999999999999999999"] {
+            assert_eq!(IssueRef::parse(bad), None, "{bad}");
+        }
+    }
+}

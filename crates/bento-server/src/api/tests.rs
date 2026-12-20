@@ -9,9 +9,10 @@ use actix_web::http::Method;
 use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
-use bento_domain::ports::{AccountStore, InstanceStore, Result, TeamStore, WorkspaceStore};
+use bento_domain::ports::{AccountStore, InstanceStore, IssueStore, Result, TeamStore, WorkspaceStore};
 use bento_domain::{
-    Credentials, MemberId, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, Workspace,
+    Credentials, Issue, IssueChange, IssueId, IssueRef, MemberId, NewIssue, PurgedIssues, Role, StateCategory,
+    StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace,
     WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
@@ -30,6 +31,7 @@ struct Rows {
     sessions: HashMap<String, UserId>,
     workspaces: Vec<WorkspaceRow>,
     teams: Vec<(WorkspaceId, TeamId, TeamDetails, Vec<MemberId>)>,
+    issues: Vec<(WorkspaceId, Issue, String)>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
 }
@@ -215,6 +217,11 @@ impl TeamStore for Memory {
         };
         Ok(people.iter().map(|(id, _)| person(*id)).collect())
     }
+    /// One state, which has the id of the team.
+    async fn states(&self, _: WorkspaceId, team: TeamId) -> Result<Vec<WorkflowState>> {
+        let (name, color) = ("Doing".into(), "#f2c94c".into());
+        Ok(vec![WorkflowState { id: WorkflowStateId(team.0), name, category: StateCategory::Started, color }])
+    }
     async fn join(&self, _: WorkspaceId, _: MemberId, team: TeamId, member: MemberId) -> Result<()> {
         self.data().teams.iter_mut().filter(|t| t.1 == team).for_each(|t| t.3.push(member));
         Ok(())
@@ -222,6 +229,92 @@ impl TeamStore for Memory {
     async fn leave(&self, _: WorkspaceId, _: MemberId, team: TeamId, member: MemberId) -> Result<()> {
         self.data().teams.iter_mut().filter(|t| t.1 == team).for_each(|t| t.3.retain(|m| *m != member));
         Ok(())
+    }
+}
+
+impl Memory {
+    fn edit(&self, id: IssueId, edit: impl FnOnce(&mut Issue)) -> Result<()> {
+        let mut data = self.data();
+        edit(&mut data.issues.iter_mut().find(|(_, i, _)| i.id == id).ok_or(StoreError::NotFound)?.1);
+        Ok(())
+    }
+}
+
+/// The rules of the database are tested with the database.
+#[async_trait]
+impl IssueStore for Memory {
+    async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &NewIssue) -> Result<IssueId> {
+        if new.state.is_some_and(|state| state.0 != team.0) {
+            return Err(StoreError::Invalid("state".into()));
+        }
+        let mut data = self.data();
+        let issue = Issue {
+            id: IssueId::new(),
+            team,
+            key: data.teams.iter().find(|t| t.1 == team).unwrap().2.key.clone(),
+            number: i64::try_from(data.issues.len().saturating_add(1)).unwrap(),
+            title: new.title.clone(),
+            state: WorkflowStateId(team.0),
+            priority: new.priority,
+            estimate: new.estimate,
+            due_date: new.due_date,
+            creator: by,
+            assignee: new.assignee,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            started_at: None,
+            completed_at: None,
+            canceled_at: None,
+            trashed_at: None,
+        };
+        let id = issue.id;
+        data.issues.push((workspace, issue, new.description.clone()));
+        Ok(id)
+    }
+    async fn read(&self, workspace: WorkspaceId, name: &IssueRef) -> Result<(Issue, String)> {
+        let data = self.data();
+        let named = |i: &Issue| match name {
+            IssueRef::Id(id) => i.id == *id,
+            IssueRef::Identifier(key, number) => i.key == *key && i.number == *number,
+        };
+        let found = data.issues.iter().find(|(ws, i, _)| *ws == workspace && named(i));
+        found.map(|(_, i, text)| (i.clone(), text.clone())).ok_or(StoreError::NotFound)
+    }
+    async fn list(
+        &self,
+        _: WorkspaceId,
+        team: TeamId,
+        trashed: bool,
+        before: Option<i64>,
+        n: u16,
+    ) -> Result<Vec<Issue>> {
+        let data = self.data();
+        let issues = data.issues.iter().rev().map(|(_, i, _)| i);
+        let wanted = issues.filter(|i| {
+            i.team == team && i.trashed_at.is_some() == trashed && before.is_none_or(|before| i.number < before)
+        });
+        Ok(wanted.take(n.into()).cloned().collect())
+    }
+    async fn change(&self, _: WorkspaceId, _: MemberId, issue: IssueId, change: &IssueChange) -> Result<()> {
+        if change.assignee.flatten().is_some_and(|member| !self.data().teams.iter().any(|t| t.3.contains(&member))) {
+            return Err(StoreError::Invalid("assignee".into()));
+        }
+        self.edit(issue, |i| {
+            i.title = change.title.clone().unwrap_or(i.title.clone());
+            i.team = change.team.unwrap_or(i.team);
+            i.estimate = change.estimate.unwrap_or(i.estimate);
+            i.due_date = change.due_date.unwrap_or(i.due_date);
+            i.assignee = change.assignee.unwrap_or(i.assignee);
+        })
+    }
+    async fn trash(&self, _: WorkspaceId, _: MemberId, issue: IssueId) -> Result<()> {
+        self.edit(issue, |i| i.trashed_at = Some(Utc::now()))
+    }
+    async fn restore(&self, _: WorkspaceId, _: MemberId, issue: IssueId) -> Result<()> {
+        self.edit(issue, |i| i.trashed_at = None)
+    }
+    async fn purge_trash(&self, _: DateTime<Utc>) -> Result<PurgedIssues> {
+        Ok(PurgedIssues::default())
     }
 }
 
@@ -249,6 +342,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         accounts: memory.clone(),
         workspaces: memory.clone(),
         teams: memory.clone(),
+        issues: memory.clone(),
         instance: memory.clone(),
     });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
@@ -344,19 +438,20 @@ async fn a_form_of_another_site_changes_nothing() {
     let spec = serde_json::to_value(crate::openapi::document()).unwrap();
     let paths = spec["paths"].as_object().unwrap();
     let posts: Vec<_> = paths.iter().filter(|(_, item)| item["post"].is_object()).map(|(path, _)| path).collect();
-    assert!(posts.len() >= 3, "only {posts:?}: the check is broken");
+    assert!(posts.len() >= 4, "only {posts:?}: the check is broken");
     for path in posts {
         for kind in ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"] {
             let body = json!({ "email": "ann@b.c", "password": "right", "name": "X", "url_key": "xx", "color": "red",
-                "key": "XX", "private": false });
+                "key": "XX", "private": false, "title": "X" });
             let path = path.replace("{id}", me["current_workspace"].as_str().unwrap());
+            let path = path.replace("{team}", &memory.data().teams[0].1.to_string());
             let request = TestRequest::post().uri(&path).insert_header(("content-type", kind));
             let (status, _) = ann.send(request.set_payload(body.to_string())).await;
             assert!((400..500).contains(&status), "{path} took {kind}: {status}");
         }
     }
     let data = memory.data();
-    assert_eq!((data.workspaces.len(), data.teams.len(), data.sessions.len()), (1, 1, 1));
+    assert_eq!((data.workspaces.len(), data.teams.len(), data.issues.len(), data.sessions.len()), (1, 1, 0, 1));
 }
 
 #[actix_web::test]
@@ -528,4 +623,111 @@ fn clients_and_server_agree_on_team_keys() {
     for key in ["E", "ENG", "A1", "ABCDEFG", "", "eng", "1A", "ENG-1", "ABCDEFGH", "ÉA"] {
         assert_eq!(rules::valid_team_key(key), bento_domain::TeamKey::try_from(key.to_string()).is_ok(), "{key}");
     }
+}
+
+#[actix_web::test]
+async fn issues_are_changed_by_the_members_of_their_team() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let hidden = json!({ "key": "HID", "name": "Hidden", "private": true });
+    let (_, teams) = ann.json(Method::POST, &format!("{ws}/teams"), hidden).await;
+    let team = |n: usize| teams[n]["id"].as_str().unwrap().to_owned();
+    let of = |n: usize| format!("{ws}/teams/{}/issues", team(n));
+
+    let full = json!({ "title": " Ship ", "description": "# Plan", "priority": "high", "estimate": 3,
+        "due_date": "2027-01-31", "state": team(0) });
+    let (status, issue) = ann.json(Method::POST, &of(0), full).await;
+    assert_eq!((status, &issue["identifier"], &issue["title"]), (200, &json!("COR-1"), &json!("Ship")));
+    assert_eq!((&issue["description"], &issue["due_date"]), (&json!("# Plan"), &json!("2027-01-31")));
+    assert_eq!((&issue["priority"], &issue["assignee"]), (&json!("high"), &Value::Null));
+    assert_eq!(ann.json(Method::POST, &of(1), json!({ "title": "Secret" })).await.0, 200);
+    let [open, secret] = ["COR-1", "HID-2"].map(|name| format!("{ws}/issues/{name}"));
+
+    // A stranger sees nothing; a plain member sees all but the private team.
+    let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
+    for (role, status) in [(None, 404), (Some(Role::Member), 200)] {
+        if let Some(role) = role {
+            memory.data().workspaces[0].1.push((bob_id, role));
+        }
+        assert_eq!(bob.send(TestRequest::with_uri(&open)).await.0, status);
+        assert_eq!(bob.send(TestRequest::with_uri(&of(0))).await.0, status);
+        assert_eq!(bob.send(TestRequest::with_uri(&format!("{ws}/teams/{}/states", team(0)))).await.0, status);
+        // Reading is not enough to write.
+        let refused = if status == 200 { 403 } else { 404 };
+        assert_eq!(bob.json(Method::POST, &of(0), json!({ "title": "X" })).await.0, refused);
+        assert_eq!(bob.json(Method::PATCH, &open, json!({ "title": "X" })).await.0, refused);
+        assert_eq!(bob.bytes(Method::DELETE, &open, b"").await.0, refused);
+        assert_eq!(bob.bytes(Method::PUT, &format!("{open}/restore"), b"").await.0, refused);
+        for path in [&secret, &of(1), &format!("{ws}/teams/{}/states", team(1))] {
+            assert_eq!(bob.send(TestRequest::with_uri(path)).await.0, 404, "{path}");
+        }
+        assert_eq!(bob.json(Method::POST, &of(1), json!({ "title": "X" })).await.0, 404);
+        assert_eq!(bob.json(Method::PATCH, &secret, json!({ "title": "X" })).await.0, 404);
+        assert_eq!(bob.bytes(Method::DELETE, &secret, b"").await.0, 404);
+        assert_eq!(bob.bytes(Method::PUT, &format!("{secret}/restore"), b"").await.0, 404);
+    }
+    let titles: Vec<_> = memory.data().issues.iter().map(|(_, i, _)| i.title.clone()).collect();
+    assert_eq!(titles, ["Ship", "Secret"]);
+
+    let join = format!("{ws}/teams/{}/members/{bob_id}", team(0));
+    assert_eq!(bob.bytes(Method::PUT, &join, b"").await.0, 200);
+    assert_eq!(bob.json(Method::PATCH, &open, json!({ "title": "Ship it" })).await.0, 200);
+    assert_eq!(bob.json(Method::PATCH, &open, json!({ "team": team(1) })).await.0, 404, "to a team unseen");
+
+    // Moving takes both teams, and an admin must join like anyone else.
+    let mine = json!({ "key": "BOB", "name": "Mine", "private": true });
+    let (_, list) = bob.json(Method::POST, &format!("{ws}/teams"), mine).await;
+    let mine = list.as_array().unwrap().iter().find(|t| t["key"] == "BOB").unwrap()["id"].clone();
+    assert_eq!(ann.json(Method::PATCH, &open, json!({ "team": mine })).await.0, 403);
+    let path = format!("{ws}/teams/{}/issues", mine.as_str().unwrap());
+    assert_eq!(ann.send(TestRequest::with_uri(&path)).await.0, 200);
+    assert_eq!(ann.json(Method::POST, &path, json!({ "title": "X" })).await.0, 403);
+
+    // Left out keeps, null empties.
+    let (_, issue) = bob.json(Method::PATCH, &open, json!({ "due_date": null, "assignee": bob_id.0 })).await;
+    assert_eq!((&issue["title"], &issue["estimate"]), (&json!("Ship it"), &json!(3)));
+    assert_eq!((&issue["due_date"], &issue["assignee"]), (&Value::Null, &json!(bob_id.0)));
+
+    for (change, status, why) in [
+        (json!({ "title": " " }), 422, rules::TITLE_INVALID),
+        (json!({ "title": "a\nb" }), 422, rules::TITLE_INVALID),
+        (json!({ "title": "x".repeat(256) }), 422, rules::TITLE_INVALID),
+        (json!({ "due_date": "31/12/2026" }), 422, "The due date must look like 2026-12-31."),
+        (json!({ "state": "done" }), 422, "This state is not one of the team's."),
+        (json!({ "assignee": MemberId::new().0 }), 422, "The assignee is not a member of this team."),
+        (json!({ "team": "ops" }), 404, "Not found."),
+    ] {
+        let (got, problem) = ann.json(Method::PATCH, &open, change.clone()).await;
+        assert_eq!((got, &problem["message"]), (status, &json!(why)), "{change}");
+    }
+    for change in [json!({ "description": "x" }), json!({ "estimate": 256 }), json!({ "priority": "top" })] {
+        assert_eq!(ann.json(Method::PATCH, &open, change.clone()).await.0, 400, "{change}");
+    }
+    let nul = json!({ "title": "X", "description": "a\0b" });
+    assert_eq!(ann.json(Method::POST, &of(0), nul).await.0, 422);
+
+    let (status, issue) = bob.bytes(Method::DELETE, &open, b"").await;
+    assert_eq!((status, issue["trashed_at"].is_string()), (200, true));
+    let count = async |query: &str| {
+        let (_, page) = ann.send(TestRequest::with_uri(&format!("{}{query}", of(0)))).await;
+        page["issues"].as_array().map(Vec::len)
+    };
+    assert_eq!((count("").await, count("?trashed=true").await, count("?trashed=x").await), (Some(0), Some(1), None));
+    let (status, issue) = bob.bytes(Method::PUT, &format!("{open}/restore"), b"").await;
+    assert_eq!((status, &issue["trashed_at"]), (200, &Value::Null));
+
+    // Pages follow each other without a hole or a repeat.
+    for _ in 0..100 {
+        ann.json(Method::POST, &of(0), json!({ "title": "More" })).await;
+    }
+    let (_, one) = ann.send(TestRequest::with_uri(&of(0))).await;
+    let (_, two) = ann.send(TestRequest::with_uri(&format!("{}?before={}", of(0), one["next"]))).await;
+    assert_eq!((one["issues"].as_array().unwrap().len(), &one["issues"][0]["description"]), (100, &Value::Null));
+    assert_eq!((two["issues"].as_array().unwrap().len(), &two["next"]), (1, &Value::Null));
+    assert_eq!(two["issues"][0]["identifier"], "COR-1");
 }

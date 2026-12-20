@@ -3,6 +3,7 @@
 mod accounts;
 mod documents;
 mod instance;
+mod issues;
 mod log;
 mod teams;
 mod workspaces;

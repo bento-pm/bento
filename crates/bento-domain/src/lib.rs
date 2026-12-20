@@ -2,6 +2,7 @@
 
 mod accounts;
 mod ids;
+mod issues;
 mod log;
 mod names;
 pub mod ports;
@@ -9,8 +10,9 @@ mod teams;
 mod workflow;
 
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
-pub use ids::{DocumentId, EventId, MemberId, TeamId, UserId, WorkflowStateId, WorkspaceId};
+pub use ids::{DocumentId, EventId, IssueId, MemberId, TeamId, UserId, WorkflowStateId, WorkspaceId};
+pub use issues::{Issue, IssueChange, IssueRef, NewIssue, Priority, PurgedIssues};
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject};
 pub use names::{InvalidTeamKey, TeamKey};
 pub use teams::{Team, TeamDetails, TeamPerson};
-pub use workflow::{DEFAULT_STATES, DefaultState, StateCategory};
+pub use workflow::{DEFAULT_STATES, DefaultState, StateCategory, WorkflowState};

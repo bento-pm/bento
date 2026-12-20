@@ -1,3 +1,5 @@
+use crate::WorkflowStateId;
+
 /// What a state means. Teams name their states freely; cycles and statistics read this.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StateCategory {
@@ -18,6 +20,22 @@ impl StateCategory {
             Self::Canceled => "canceled",
         }
     }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::Backlog, Self::Unstarted, Self::Started, Self::Completed, Self::Canceled]
+            .into_iter()
+            .find(|category| category.as_str() == s)
+    }
+}
+
+/// A step an issue goes through in its team.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkflowState {
+    pub id: WorkflowStateId,
+    pub name: String,
+    pub category: StateCategory,
+    /// `#rrggbb`.
+    pub color: String,
 }
 
 pub struct DefaultState {

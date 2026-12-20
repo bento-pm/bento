@@ -2,7 +2,7 @@
 
 pub mod rules;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// What a client needs to know before anyone signs in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +149,135 @@ pub struct TeamPerson {
     /// Path of the profile photo. It changes with each upload, so it can be cached for good.
     pub avatar: Option<String>,
     pub joined: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StateCategory {
+    Backlog,
+    Unstarted,
+    Started,
+    Completed,
+    Canceled,
+}
+
+/// A step the issues of a team go through.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct WorkflowState {
+    pub id: String,
+    pub name: String,
+    /// What the state means, whatever its name.
+    pub category: StateCategory,
+    /// `#rrggbb`.
+    pub color: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    #[default]
+    None,
+    Urgent,
+    High,
+    Medium,
+    Low,
+}
+
+/// Dates are RFC 3339, in UTC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Issue {
+    pub id: String,
+    /// Such as `ENG-123`. It changes with the issue's team and the team's key; the old ones still find the issue.
+    pub identifier: String,
+    /// Id of its team.
+    pub team: String,
+    pub title: String,
+    /// Markdown. None in a list.
+    pub description: Option<String>,
+    /// Id of one of the team's states.
+    pub state: String,
+    pub priority: Priority,
+    pub estimate: Option<u8>,
+    /// Such as `2026-12-31`.
+    pub due_date: Option<String>,
+    /// Id of a membership in the workspace.
+    pub creator: String,
+    /// Id of a membership in the workspace.
+    pub assignee: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub canceled_at: Option<String>,
+    /// When it went to the trash. It is deleted for good 30 days later.
+    pub trashed_at: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct IssuePage {
+    /// Newest first, 100 at most.
+    pub issues: Vec<Issue>,
+    /// Send it as `before` to get the following ones. None on the last page.
+    pub next: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewIssue {
+    /// 1 to 255 characters, on one line.
+    pub title: String,
+    /// Markdown.
+    #[serde(default)]
+    pub description: String,
+    /// Id of one of the team's states. None: the first one.
+    pub state: Option<String>,
+    #[serde(default)]
+    pub priority: Priority,
+    pub estimate: Option<u8>,
+    /// Such as `2026-12-31`.
+    pub due_date: Option<String>,
+    /// Id of a membership in the workspace, of a member of the team.
+    pub assignee: Option<String>,
+}
+
+/// Fields left out keep their value. `null` empties an estimate, a due date or an assignee.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct IssueChange {
+    /// 1 to 255 characters, on one line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Id of the team to move it to. It gets a new identifier there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// Id of one of the team's states. Left out when moving: the closest one there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Priority>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<u8>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<Option<u8>>,
+    /// Such as `2026-12-31`.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<Option<String>>,
+    /// Id of a membership in the workspace, of a member of the team.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<Option<String>>,
+}
+
+/// Tells `null` from a field left out, which serde reads the same way.
+fn given<'de, T: Deserialize<'de>, D: Deserializer<'de>>(value: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(value).map(Some)
 }
 
 /// Where uploaded files are kept.

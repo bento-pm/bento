@@ -1,0 +1,280 @@
+//! Issues. Whoever sees a team reads its issues; only its members create and change them.
+
+use actix_web::http::StatusCode;
+use actix_web::web::{Data, Json, Path, Query};
+use actix_web::{HttpRequest, delete, get, patch, post, put};
+use bento_api::{Issue, IssueChange, IssuePage, NewIssue, Priority, Problem, rules};
+use bento_domain::ports::StoreError;
+use bento_domain::{IssueRef, MemberId, TeamId, WorkflowStateId, Workspace, WorkspaceId};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use super::teams::{not_found, own_workspace, seen};
+use super::{Answer, Refusal};
+use crate::Stores;
+
+const PAGE: u16 = 100;
+const STATE_INVALID: &str = "This state is not one of the team's.";
+const ASSIGNEE_INVALID: &str = "The assignee is not a member of this team.";
+
+fn refusal(e: &StoreError) -> Refusal {
+    match e {
+        StoreError::NotFound => not_found(),
+        StoreError::Invalid(what) if what == "state" => Refusal::invalid(STATE_INVALID),
+        StoreError::Invalid(what) if what == "assignee" => Refusal::invalid(ASSIGNEE_INVALID),
+        e => Refusal::failed(e),
+    }
+}
+
+/// An issue of a team they may see; any other is a plain 404.
+async fn find(stores: &Stores, workspace: &Workspace, name: &str) -> Result<(bento_domain::Issue, String), Refusal> {
+    let name = IssueRef::parse(name).ok_or_else(not_found)?;
+    let found = stores.issues.read(workspace.id, &name).await.map_err(|e| refusal(&e))?;
+    seen(stores, workspace, found.0.team).await?;
+    Ok(found)
+}
+
+/// The admins of the workspace too must join a team to work in it.
+fn members_only(team: &bento_domain::Team) -> Result<(), Refusal> {
+    if team.joined {
+        Ok(())
+    } else {
+        Err(Refusal::new(StatusCode::FORBIDDEN, "Only the members of this team can do this."))
+    }
+}
+
+/// An issue they may change.
+async fn own(stores: &Stores, workspace: &Workspace, name: &str) -> Result<bento_domain::Issue, Refusal> {
+    let (issue, _) = find(stores, workspace, name).await?;
+    members_only(&seen(stores, workspace, issue.team).await?)?;
+    Ok(issue)
+}
+
+/// Reads the issue again, so the answer shows what was really saved.
+async fn answer(stores: &Stores, workspace: &Workspace, id: bento_domain::IssueId) -> Answer<Issue> {
+    let (issue, description) = stores.issues.read(workspace.id, &IssueRef::Id(id)).await.map_err(|e| refusal(&e))?;
+    Ok(Json(Issue { description: Some(description), ..body(issue) }))
+}
+
+fn body(issue: bento_domain::Issue) -> Issue {
+    let date = |date: DateTime<Utc>| date.to_rfc3339_opts(SecondsFormat::Millis, true);
+    Issue {
+        id: issue.id.to_string(),
+        identifier: issue.identifier(),
+        team: issue.team.to_string(),
+        title: issue.title,
+        description: None,
+        state: issue.state.to_string(),
+        priority: match issue.priority {
+            bento_domain::Priority::None => Priority::None,
+            bento_domain::Priority::Urgent => Priority::Urgent,
+            bento_domain::Priority::High => Priority::High,
+            bento_domain::Priority::Medium => Priority::Medium,
+            bento_domain::Priority::Low => Priority::Low,
+        },
+        estimate: issue.estimate,
+        due_date: issue.due_date.map(|day| day.to_string()),
+        creator: issue.creator.to_string(),
+        assignee: issue.assignee.map(|member| member.to_string()),
+        created_at: date(issue.created_at),
+        updated_at: date(issue.updated_at),
+        started_at: issue.started_at.map(date),
+        completed_at: issue.completed_at.map(date),
+        canceled_at: issue.canceled_at.map(date),
+        trashed_at: issue.trashed_at.map(date),
+    }
+}
+
+fn title(title: &str) -> Result<String, Refusal> {
+    let title = title.trim();
+    if rules::valid_title(title) { Ok(title.into()) } else { Err(Refusal::invalid(rules::TITLE_INVALID)) }
+}
+
+fn priority(priority: Priority) -> bento_domain::Priority {
+    match priority {
+        Priority::None => bento_domain::Priority::None,
+        Priority::Urgent => bento_domain::Priority::Urgent,
+        Priority::High => bento_domain::Priority::High,
+        Priority::Medium => bento_domain::Priority::Medium,
+        Priority::Low => bento_domain::Priority::Low,
+    }
+}
+
+/// Only `2026-12-31`: chrono also takes `+12026-1-1`, which the database may not.
+fn day(text: &str) -> Result<NaiveDate, Refusal> {
+    let day = if text.len() == 10 { text.parse().ok() } else { None };
+    day.ok_or_else(|| Refusal::invalid("The due date must look like 2026-12-31."))
+}
+
+fn state(id: &str) -> Result<WorkflowStateId, Refusal> {
+    Uuid::try_parse(id).map(WorkflowStateId).map_err(|_| Refusal::invalid(STATE_INVALID))
+}
+
+fn member(id: &str) -> Result<MemberId, Refusal> {
+    Uuid::try_parse(id).map(MemberId).map_err(|_| Refusal::invalid(ASSIGNEE_INVALID))
+}
+
+#[derive(Deserialize)]
+pub struct ListQuery {
+    #[serde(default)]
+    trashed: bool,
+    before: Option<i64>,
+}
+
+/// List the issues of a team, or its trash
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+    ("trashed" = Option<bool>, Query, description = "The trash instead of the issues"),
+    ("before" = Option<i64>, Query, description = "The `next` of the page before"),
+), responses(
+    (status = 200, description = "One page, newest first", body = IssuePage),
+    (status = 404, description = "No such team", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/teams/{team}/issues")]
+pub async fn read_issues(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId)>,
+    query: Query<ListQuery>,
+) -> Answer<IssuePage> {
+    let (id, team) = path.into_inner();
+    seen(&stores, &own_workspace(&req, &stores, id).await?, team).await?;
+    let issues = stores.issues.list(id, team, query.trashed, query.before, PAGE).await.map_err(|e| refusal(&e))?;
+    let next = if issues.len() == usize::from(PAGE) { issues.last().map(|issue| issue.number) } else { None };
+    Ok(Json(IssuePage { issues: issues.into_iter().map(body).collect(), next }))
+}
+
+/// Create an issue
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+), responses(
+    (status = 200, description = "Created", body = Issue),
+    (status = 403, description = "Not a member of this team", body = Problem),
+    (status = 404, description = "No such team", body = Problem),
+    (status = 422, description = "A field is not valid", body = Problem),
+), security(("session" = [])))]
+#[post("/api/v1/workspaces/{id}/teams/{team}/issues")]
+pub async fn create_issue(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId)>,
+    body: Json<NewIssue>,
+) -> Answer<Issue> {
+    let (id, team) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    members_only(&seen(&stores, &workspace, team).await?)?;
+    let body = body.into_inner();
+    if body.description.contains('\0') {
+        return Err(Refusal::invalid("The description holds a character that is not text."));
+    }
+    let new = bento_domain::NewIssue {
+        title: title(&body.title)?,
+        description: body.description,
+        state: body.state.as_deref().map(state).transpose()?,
+        priority: priority(body.priority),
+        estimate: body.estimate,
+        due_date: body.due_date.as_deref().map(day).transpose()?,
+        assignee: body.assignee.as_deref().map(member).transpose()?,
+    };
+    let issue = stores.issues.create(id, workspace.member, team, &new).await.map_err(|e| refusal(&e))?;
+    answer(&stores, &workspace, issue).await
+}
+
+/// Read an issue
+///
+/// An identifier it had in another team, or under another key of its team, finds it too.
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "The issue, in the trash or not", body = Issue),
+    (status = 404, description = "No such issue", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/issues/{issue}")]
+pub async fn read_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, String)>) -> Answer<Issue> {
+    let (id, name) = path.into_inner();
+    let (issue, description) = find(&stores, &own_workspace(&req, &stores, id).await?, &name).await?;
+    Ok(Json(Issue { description: Some(description), ..body(issue) }))
+}
+
+/// Change an issue, or move it to another team
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "Saved", body = Issue),
+    (status = 403, description = "Not a member of its team, or of the one it moves to", body = Problem),
+    (status = 404, description = "No such issue or team, or the issue is in the trash", body = Problem),
+    (status = 422, description = "A field is not valid", body = Problem),
+), security(("session" = [])))]
+#[patch("/api/v1/workspaces/{id}/issues/{issue}")]
+pub async fn change_issue(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+    body: Json<IssueChange>,
+) -> Answer<Issue> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    let team = match &body.team {
+        Some(team) => {
+            let team = TeamId(Uuid::try_parse(team).map_err(|_| not_found())?);
+            members_only(&seen(&stores, &workspace, team).await?)?;
+            Some(team)
+        }
+        None => None,
+    };
+    let change = bento_domain::IssueChange {
+        title: body.title.as_deref().map(title).transpose()?,
+        team,
+        state: body.state.as_deref().map(state).transpose()?,
+        priority: body.priority.map(priority),
+        estimate: body.estimate,
+        due_date: body.due_date.as_ref().map(|new| new.as_deref().map(day).transpose()).transpose()?,
+        assignee: body.assignee.as_ref().map(|new| new.as_deref().map(member).transpose()).transpose()?,
+    };
+    stores.issues.change(id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
+    answer(&stores, &workspace, issue.id).await
+}
+
+/// Put an issue in the trash
+///
+/// It can be restored for 30 days, then it is deleted with its files.
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "In the trash", body = Issue),
+    (status = 403, description = "Not a member of this team", body = Problem),
+    (status = 404, description = "No such issue", body = Problem),
+), security(("session" = [])))]
+#[delete("/api/v1/workspaces/{id}/issues/{issue}")]
+pub async fn trash_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, String)>) -> Answer<Issue> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    stores.issues.trash(id, workspace.member, issue.id).await.map_err(|e| refusal(&e))?;
+    answer(&stores, &workspace, issue.id).await
+}
+
+/// Take an issue out of the trash
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "Restored", body = Issue),
+    (status = 403, description = "Not a member of this team", body = Problem),
+    (status = 404, description = "No such issue", body = Problem),
+), security(("session" = [])))]
+#[put("/api/v1/workspaces/{id}/issues/{issue}/restore")]
+pub async fn restore_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, String)>) -> Answer<Issue> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    stores.issues.restore(id, workspace.member, issue.id).await.map_err(|e| refusal(&e))?;
+    answer(&stores, &workspace, issue.id).await
+}
