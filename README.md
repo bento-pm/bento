@@ -40,7 +40,7 @@ Needs [mise](https://mise.jdx.dev), rustup, and docker or podman.
 ```bash
 mise trust && mise install && task init
 task db            # Postgres
-task app:web       # the client for the browser, served on /app
+task app:web       # the client for the browser, served by the server
 task dev           # the server, http://localhost:8080
 task app           # the native client
 task test lint     # what CI runs; `task --list` has the rest
@@ -50,7 +50,7 @@ task test lint     # what CI runs; `task --list` has the rest
 |---|---|
 | `bento-domain` | Entities, rules, and the ports: what the application needs from the outside |
 | `bento-postgres`, `bento-blob` | Adapters: Postgres, and files on disk or S3 |
-| `bento-server` | HTTP, accounts and settings pages, wiring |
+| `bento-server` | The HTTP API, the files of the browser client, wiring |
 | `bento-api` | What the server and its clients exchange |
 | `bento-collab` | Text edited by several people at once, on both sides |
 | `bento-app` | The client, native and wasm |

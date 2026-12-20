@@ -6,7 +6,7 @@
 use actix_web::cookie::Cookie;
 use actix_web::http::StatusCode;
 use actix_web::web::{Bytes, Data, Json, Path};
-use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, guard, patch, post, put};
+use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, patch, post, put};
 use bento_api::{
     Account, Credentials, CurrentWorkspace, DeleteWorkspace, Instance, Problem, Profile, Role, Storage as StorageBody,
     StorageChange, StorageSaved, StorageSetting, Workspace, WorkspaceDetails, rules,
@@ -251,16 +251,11 @@ fn not_saved(e: &StoreError) -> Refusal {
     (status = 409, description = "The URL is taken", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
 ), security(("session" = [])))]
-#[post("/api/v1/workspaces", guard = "is_json")]
+#[post("/api/v1/workspaces")]
 pub async fn create_workspace(req: HttpRequest, stores: Data<Stores>, body: Json<WorkspaceDetails>) -> Answer<Account> {
     let user = signed_in(&req, &stores).await?;
     stores.workspaces.create(&checked(&body)?, user.id).await.map_err(|e| not_saved(&e))?;
     account_of(&req, &stores).await
-}
-
-/// The HTML form posts to the same path.
-fn is_json(ctx: &guard::GuardContext<'_>) -> bool {
-    ctx.head().headers().get("content-type").is_some_and(|t| t.as_bytes().starts_with(b"application/json"))
 }
 
 /// Change a workspace

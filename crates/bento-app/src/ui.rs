@@ -1,4 +1,4 @@
-//! The pieces every screen is made of, as `assets/css/app.css` draws them.
+//! The pieces every screen is made of.
 
 use bento_api::rules::initials;
 use bento_api::{Account, Workspace};

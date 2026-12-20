@@ -7,9 +7,8 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use actix_multipart::form::bytes::Bytes as UploadedFile;
+use actix_web::HttpResponse;
 use actix_web::web::Bytes;
-use bento_api::rules;
 use bento_blob::{Blobs, S3};
 use bento_domain::StoredImage;
 use bento_domain::ports::{self, BlobStore, InstanceStore, StoreError};
@@ -218,17 +217,18 @@ pub async fn copy_all(keys: &[String], from: &dyn BlobStore, to: &dyn BlobStore)
 
 /// What an image field asks for: leave it, take it away, or store this new file.
 pub enum ImageChange {
-    Keep,
     Remove,
     Set(Bytes, &'static str),
 }
 
-/// Reads an optional file field plus its "remove" checkbox.
-pub fn image_change(file: Option<UploadedFile>, remove: bool) -> Result<ImageChange, &'static str> {
-    match file.filter(|f| !f.data.is_empty()) {
-        Some(f) => rules::check_image(&f.data).map(|kind| ImageChange::Set(f.data, kind)),
-        None if remove => Ok(ImageChange::Remove),
-        None => Ok(ImageChange::Keep),
+/// A stored image (logo, photo). Its URL changes with each upload, so it can be cached for good.
+pub fn image_response(data: Option<Bytes>, kind: &str) -> HttpResponse {
+    match data {
+        Some(data) => HttpResponse::Ok()
+            .content_type(kind.to_string())
+            .insert_header(("Cache-Control", "private, max-age=31536000, immutable"))
+            .body(data),
+        None => HttpResponse::NotFound().finish(),
     }
 }
 
@@ -244,7 +244,6 @@ pub async fn apply_image<F: Future<Output = ports::Result<Option<String>>>>(
     storage: &Storage, change: ImageChange, prefix: &str, record: impl FnOnce(Option<StoredImage>) -> F,
 ) -> Result<(), String> {
     let image = match change {
-        ImageChange::Keep => return Ok(()),
         ImageChange::Remove => None,
         ImageChange::Set(data, kind) => {
             let key = new_key(prefix, kind);

@@ -32,8 +32,7 @@ impl utoipa::Modify for Security {
     }
 }
 
-/// The JSON API: the server and the document both come from this list. The form posts of the HTML
-/// pages are not part of it.
+/// The JSON API: the server and the document both come from this list.
 pub fn routes(cfg: &mut ServiceConfig) {
     cfg.app_data(PayloadConfig::new(IMAGE_MAX))
         .app_data(
