@@ -512,7 +512,7 @@ fn an_issue_is_created_from_the_keyboard_and_shows_up_in_the_list() {
     app.answer(MINE, Ok(&page(vec![assigned(issue("1", "eng-todo", Priority::None))], None)));
     app.answer(PEOPLE, Ok(&people()));
     app.answer(STATES, Ok(&json(&states("eng"))));
-    app.click("new-issue");
+    app.click("compose");
     app.answer(PEOPLE, Ok(&people()));
     assert!(app.focused().contains("compose-title"), "{}", app.focused());
 
@@ -551,7 +551,7 @@ fn an_issue_assigned_to_nobody_is_not_one_of_mine() {
     app.answer(PEOPLE, Ok(&people()));
     app.answer(STATES, Ok(&json(&states("eng"))));
     // With Create more the list stays in sight.
-    app.click("new-issue");
+    app.click("compose");
     app.answer(PEOPLE, Ok(&people()));
     app.press(Key::Text("Other".into()));
     app.click("compose-more");
@@ -564,11 +564,11 @@ fn an_issue_assigned_to_nobody_is_not_one_of_mine() {
 #[test]
 fn closing_keeps_the_draft_and_canceling_drops_it() {
     let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
-    app.click("new-issue");
+    app.click("compose");
     app.press(Key::Text("Draft".into()));
     app.press(Key::Escape);
     assert!(!app.0.state.compose.open);
-    app.click("new-issue");
+    app.click("compose");
     assert_eq!(app.0.state.compose.title.text, "Draft");
     app.press(Key::Tab);
     for key in [Key::Text("One".into()), Key::Enter, Key::Text("two".into())] {
@@ -576,14 +576,14 @@ fn closing_keeps_the_draft_and_canceling_drops_it() {
     }
     assert_eq!(app.0.state.compose.description.text, "One\ntwo");
     app.click("compose-cancel");
-    app.click("new-issue");
+    app.click("compose");
     assert_eq!(app.0.state.compose.title.text, "");
 }
 
 #[test]
 fn create_more_keeps_the_dialog_and_its_properties() {
     let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
-    app.click("new-issue");
+    app.click("compose");
     app.answer(PEOPLE, Ok(&people()));
     app.press(Key::Text("First".into()));
     app.click("compose-priority-trigger");
@@ -1251,4 +1251,35 @@ fn the_open_issue_follows_the_changes_but_what_is_typed_stays() {
     app.answer("GET /api/v1/workspaces/a/teams/eng/members", Ok(&people()));
     app.changes(11, vec![Change::IssueGone { id: "1".into() }]);
     assert_eq!(app.route(), &Route::NotFound);
+}
+
+#[test]
+fn checked_issues_change_together() {
+    let mut app =
+        App::with_issues(vec![issue("1", "eng-todo", Priority::None), issue("2", "eng-todo", Priority::None)]);
+    assert!(app.0.find("bulk-bar").is_none());
+    app.click("check-1");
+    app.click("check-2");
+    app.click("bulk-priority-trigger");
+    app.click("bulk-priority-high");
+    for id in ["1", "2"] {
+        let high = assigned(issue(id, "eng-todo", Priority::High));
+        let sent = app.answer(&format!("PATCH /api/v1/workspaces/a/issues/{id}"), Ok(&json(&high)));
+        assert_eq!(sent, r#"{"priority":"high"}"#);
+    }
+    assert!(app.0.state.issues.checked_issues().all(|issue| issue.priority == Priority::High));
+    app.click("bulk-clear");
+    assert!(app.0.find("bulk-bar").is_none());
+}
+
+#[test]
+fn the_plus_of_a_group_starts_an_issue_in_it() {
+    let mut app = App::with_issues(vec![issue("1", "eng-doing", Priority::None)]);
+    app.click("add-state-0-Doing");
+    app.answer(PEOPLE, Ok(&people()));
+    app.press(Key::Text("In progress".into()));
+    app.click("compose-create");
+    let sent: bento_api::NewIssue =
+        serde_json::from_str(&app.answer(CREATE, Ok(&json(&issue("2", "eng-doing", Priority::None))))).unwrap();
+    assert_eq!(sent.state.as_deref(), Some("eng-doing"));
 }

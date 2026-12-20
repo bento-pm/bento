@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use bento_api::{Account, CurrentWorkspace};
-use bento_api::{Issue, IssuePage, Priority, StateCategory, Team, TeamPerson, WorkflowState};
+use bento_api::{Issue, IssueChange, IssuePage, Priority, StateCategory, Team, TeamPerson, WorkflowState};
 use rune::{Key, KeyEvent, Tx};
 use rune_kit::MenuState;
 
@@ -57,6 +57,29 @@ impl SortBy {
         (Self::Updated, "Last updated"),
         (Self::DueDate, "Due date"),
     ];
+}
+
+/// The tabs of a team's list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    All,
+    /// Started or not yet.
+    Active,
+    Backlog,
+}
+
+impl View {
+    pub const ALL: [(Self, &'static str); 3] =
+        [(Self::All, "All issues"), (Self::Active, "Active"), (Self::Backlog, "Backlog")];
+
+    fn shows(self, category: StateCategory) -> bool {
+        match self {
+            Self::All => true,
+            Self::Active => matches!(category, StateCategory::Started | StateCategory::Unstarted),
+            Self::Backlog => category == StateCategory::Backlog,
+        }
+    }
 }
 
 /// What an issue has that groups and filters tell apart.
@@ -156,6 +179,12 @@ pub struct Issues {
     people: HashMap<String, TeamPerson>,
     pub group: GroupBy,
     pub sort: SortBy,
+    pub view: View,
+    /// Ids of the issues checked, to change them together.
+    pub checked: BTreeSet<String>,
+    pub bulk_state_menu: MenuState,
+    pub bulk_priority_menu: MenuState,
+    pub bulk_assignee_menu: MenuState,
     /// The keys of the traits to keep, by kind. An issue must have one of each kind named.
     wanted: BTreeMap<&'static str, BTreeSet<String>>,
     pub rows: Vec<Row>,
@@ -256,6 +285,13 @@ impl Issues {
         self.person(member).map_or_else(|| "Someone who left".to_owned(), |person| person.name.clone())
     }
 
+    /// Everyone of the workspace, by name.
+    pub fn people(&self) -> Vec<&TeamPerson> {
+        let mut all: Vec<_> = self.people.values().collect();
+        all.sort_by_key(|person| person.name.to_lowercase());
+        all
+    }
+
     pub fn name_of(&self, of: &Trait) -> String {
         match of {
             Trait::State { name, .. } => name.clone(),
@@ -332,6 +368,9 @@ impl Issues {
     }
 
     fn keeps(&self, issue: &Issue) -> bool {
+        if !self.state(issue).is_none_or(|state| self.view.shows(state.category)) {
+            return false;
+        }
         [GroupBy::State, GroupBy::Priority, GroupBy::Assignee].into_iter().all(|by| {
             let Some(of) = self.trait_of(issue, by) else { return true };
             self.wanted.get(kind(&of)).is_none_or(|keys| keys.contains(&of.key()))
@@ -350,6 +389,22 @@ impl Issues {
     pub fn clear_filters(&mut self) {
         self.wanted.clear();
         self.arrange();
+    }
+
+    pub fn show_view(&mut self, view: View) {
+        self.view = view;
+        self.arrange();
+    }
+
+    pub fn toggle_check(&mut self, id: &str) {
+        if !self.checked.remove(id) {
+            self.checked.insert(id.to_owned());
+        }
+    }
+
+    /// The checked issues, in the order of the list.
+    pub fn checked_issues(&self) -> impl Iterator<Item = &Issue> {
+        self.all.iter().map(Rc::as_ref).filter(|issue| self.checked.contains(&issue.id))
     }
 
     pub fn group_by(&mut self, by: GroupBy) {
@@ -398,6 +453,9 @@ impl Issues {
             }));
         }
         self.rows = rows;
+        // What left the list can no longer be changed from it.
+        let shown: HashSet<String> = self.order().map(str::to_owned).collect();
+        self.checked.retain(|id| shown.contains(id));
         self.revision = self.revision.wrapping_add(1);
         if self.place().is_none() {
             self.selected = None;
@@ -445,6 +503,16 @@ impl Issues {
     pub fn key(&mut self, event: &KeyEvent) -> bool {
         if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo {
             return false;
+        }
+        if event.key == Key::Escape && !self.checked.is_empty() {
+            self.checked.clear();
+            return true;
+        }
+        if matches!(&event.key, Key::Text(text) if text == "x") {
+            if let Some(id) = self.selected.clone() {
+                self.toggle_check(&id);
+            }
+            return true;
         }
         let last = self.order().count().saturating_sub(1);
         let place = self.place();
@@ -522,6 +590,8 @@ impl State {
         if list.scope.as_ref() != Some(&scope) {
             list.scope = Some(scope.clone());
             list.wanted.clear();
+            list.view = View::All;
+            list.checked.clear();
             list.selected = None;
         }
         list.loading = !(self.live.on && list.whole.contains(&scope));
@@ -596,6 +666,24 @@ impl State {
                 }
             }
         });
+    }
+
+    /// Changes every checked issue the same way. They stay checked, for the next change.
+    pub fn change_checked(&mut self, change: &IssueChange) {
+        let Some(workspace) = self.workspace_path() else { return };
+        for id in self.issues.checked.clone() {
+            let path = format!("{workspace}/issues/{id}");
+            self.change(
+                request("PATCH", &path, Body::json(change)),
+                |s, saved: Result<Issue, Failure>, _| match saved {
+                    Ok(issue) => {
+                        s.issues.merge(issue);
+                        s.refresh_issues();
+                    }
+                    Err(failure) => s.fail(failure.message),
+                },
+            );
+        }
     }
 
     /// Puts an issue that was just created in the list, if it belongs there.

@@ -38,6 +38,19 @@ pub fn small_button(t: &Theme, name: &str, tone: Tone) -> El {
     button_box(t, tone, true).h(28.0).px(8.0).radius(6.0).child(label(name, MINI_MEDIUM, ink(t, tone))).label(name)
 }
 
+/// A small button with an icon before its name.
+pub fn icon_small_button(t: &Theme, glyph: &'static Icon, name: &str, tone: Tone) -> El {
+    button_box(t, tone, true)
+        .h(28.0)
+        .pl(6.0)
+        .pr(8.0)
+        .gap(6.0)
+        .radius(6.0)
+        .child(icon(glyph, 16.0).color(t.text_secondary))
+        .child(label(name, MINI_MEDIUM, ink(t, tone)))
+        .label(name)
+}
+
 fn ink(t: &Theme, tone: Tone) -> Color {
     match tone {
         Tone::Primary => t.accent_text,

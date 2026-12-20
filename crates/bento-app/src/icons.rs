@@ -41,6 +41,8 @@ icons! {
     PRIORITY_HIGH = r#"<path d="M4 10.500v2M8 7v5.500M12 3.500v9" stroke-width="2.200"/>"#;
     PRIORITY_MEDIUM = r#"<path d="M4 10.500v2M8 7v5.500" stroke-width="2.200"/><path d="M12 3.500v9" stroke-width="2.200" opacity=".3"/>"#;
     PRIORITY_LOW = r#"<path d="M4 10.500v2" stroke-width="2.200"/><path d="M8 7v5.500M12 3.500v9" stroke-width="2.200" opacity=".3"/>"#;
+    FILTER = r#"<path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/>"#;
+    DISPLAY = r#"<path d="M4 2.5v3M4 9.5v4M8 2.5v6M8 12.5v1M12 2.5v1M12 7.5v6"/><circle cx="4" cy="7.5" r="1.5"/><circle cx="8" cy="10.5" r="1.5"/><circle cx="12" cy="5.5" r="1.5"/>"#;
     CLOSE = r#"<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>"#;
     CALENDAR = r#"<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3"/>"#;
     ESTIMATE = r#"<path d="M8 2.5 13.5 12.5h-11z"/>"#;

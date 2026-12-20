@@ -6,7 +6,7 @@ use rune_kit::{ControlSize, Menu, MenuItem, MenuState, Placement, Select, Select
 
 use crate::client::{Body, Failure};
 use crate::icons;
-use crate::issues::priority_name;
+use crate::issues::{Trait, priority_name};
 use crate::list::{priority_icon, state_icon};
 use crate::state::{State, request};
 use crate::theme::{BODY, HAIRLINE, LARGE, MINI, MINI_MEDIUM, NARROW, Theme};
@@ -98,6 +98,20 @@ impl State {
         self.notice = None;
         self.compose.error = None;
         self.compose.open = true;
+    }
+
+    /// From the + of a group: the new issue starts with what the group has.
+    pub fn compose_in(&mut self, of: &Trait, tx: &mut Tx) {
+        self.open_compose(tx);
+        let form = &mut self.compose;
+        match of {
+            Trait::State { name, .. } => {
+                let state = self.issues.states_of(&form.team).iter().find(|state| state.name == *name);
+                form.state = state.map(|state| state.id.clone());
+            }
+            Trait::Priority(priority) => form.priority = *priority,
+            Trait::Assignee(member) => form.assignee.clone_from(member),
+        }
     }
 
     /// States and members belong to one team.
