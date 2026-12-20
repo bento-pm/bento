@@ -1,5 +1,7 @@
 target
 .git
 .env
+.claude
+data
 docs
 *.md

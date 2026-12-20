@@ -1,26 +1,35 @@
-FROM rust:1-trixie AS build
+FROM rust:1.100.1-trixie AS build
 WORKDIR /bento
+# The image's own toolchain, not a download of the one in rust-toolchain.toml.
+ENV RUSTUP_TOOLCHAIN=1.100.1
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/bento/target \
+    cargo build --release --locked -p bento-server && cp target/release/bento /usr/local/bin/bento
 
-# Dependencies first, in their own layer: code changes don't rebuild them.
-COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo 'fn main() {}' > src/main.rs \
-    && cargo build --release --locked \
-    && rm -rf src
-
-# html/ and migrations/ are compiled into the binary (include_str!, sqlx::migrate!).
-COPY src ./src
-COPY html ./html
-COPY migrations ./migrations
-RUN touch src/main.rs && cargo build --release --locked
+FROM rust:1.100.1-trixie AS web
+WORKDIR /bento
+ENV RUSTUP_TOOLCHAIN=1.100.1
+RUN apt-get update && apt-get install -y --no-install-recommends python3 binaryen brotli && rm -rf /var/lib/apt/lists/* \
+    && rustup target add wasm32-unknown-unknown
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/bento/target --mount=type=cache,target=/opt/wasm-bindgen \
+    version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock) \
+    && cargo install wasm-bindgen-cli --version "$version" --locked --root /opt/wasm-bindgen \
+    && PATH="/opt/wasm-bindgen/bin:$PATH" scripts/app-web --size && cp -r target/web /web
 
 FROM debian:trixie-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /bento
-COPY --from=build /bento/target/release/bento .
+COPY --from=build /usr/local/bin/bento .
+COPY --from=web /web ./web
 COPY assets ./assets
+RUN install -d -o 10001 data
 USER 10001
-ENV PORT=8080
+ENV PORT=8080 BENTO__SERVER__WEB_DIR=web
 EXPOSE 8080
+VOLUME /bento/data
 CMD ["./bento"]
