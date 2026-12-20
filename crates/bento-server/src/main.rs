@@ -18,9 +18,9 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use actix_files::Files;
+use actix_files::{Files, NamedFile};
 use actix_web::middleware::{Compress, DefaultHeaders};
-use actix_web::web::{Data, redirect, scope};
+use actix_web::web::{Data, get, redirect, scope};
 use actix_web::{App, HttpServer};
 use bento_domain::ports::{AccountStore, InstanceStore, WorkspaceStore};
 use bento_postgres::Postgres;
@@ -33,6 +33,14 @@ pub struct Stores {
     pub accounts: Arc<dyn AccountStore>,
     pub workspaces: Arc<dyn WorkspaceStore>,
     pub instance: Arc<dyn InstanceStore>,
+}
+
+/// Where the client compiled for the browser is.
+struct WebDir(PathBuf);
+
+/// The page that starts the client, which then opens the screen its URL names.
+async fn client_page(dir: Data<WebDir>) -> std::io::Result<NamedFile> {
+    NamedFile::open(dir.0.join("index.html"))
 }
 
 const PAGES_CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
@@ -81,6 +89,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .into_app()
             .app_data(stores.clone())
             .app_data(files.clone())
+            .app_data(Data::new(WebDir(web_dir.clone())))
             .wrap(headers)
             .wrap(Compress::default())
             .service(Files::new("/assets", &assets_dir))
@@ -89,6 +98,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .service(
                 scope("/app")
                     .wrap(DefaultHeaders::new().add(("Content-Security-Policy", APP_CSP)))
+                    // The screens of the client have their own URLs, and no file there.
+                    .route("/login", get().to(client_page))
+                    .route("/settings{path:(/.*)?}", get().to(client_page))
                     .service(Files::new("/", &web_dir).index_file("index.html")),
             )
             .service(auth::login)
