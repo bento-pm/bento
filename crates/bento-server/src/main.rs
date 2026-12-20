@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use actix_files::Files;
 use actix_web::middleware::{Compress, DefaultHeaders};
-use actix_web::web::{Data, scope};
+use actix_web::web::{Data, redirect, scope};
 use actix_web::{App, HttpServer};
 use bento_blob::{Blobs, S3};
 use bento_domain::ports::{AccountStore, BlobStore};
@@ -79,6 +79,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .wrap(Compress::default())
             .service(Files::new("/assets", &assets_dir))
             // Until the Rune client can sign in, the HTML pages keep `/`.
+            .service(redirect("/app", "/app/"))
             .service(
                 scope("/app")
                     .wrap(DefaultHeaders::new().add(("Content-Security-Policy", APP_CSP)))

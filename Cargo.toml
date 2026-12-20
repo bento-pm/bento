@@ -27,7 +27,7 @@ utoipa = "6"
 uuid = { version = "1.29", features = ["v4", "v7", "serde"] }
 
 # One rev for every Rune crate: cargo treats two revs as two frameworks.
-rune = { git = "https://github.com/anomalyco/rune", rev = "95dbbc8f9f54307b72a31b9f7863000fd8e8c65a" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "95dbbc8f9f54307b72a31b9f7863000fd8e8c65a", default-features = false }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "95dbbc8f9f54307b72a31b9f7863000fd8e8c65a", default-features = false }
 
 [profile.dev]
