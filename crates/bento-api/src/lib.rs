@@ -71,8 +71,12 @@ pub struct Workspace {
     pub color: String,
     /// Path of the logo. It changes with each edit, so it can be cached for good.
     pub icon: Option<String>,
+    /// Id of their membership.
+    pub member: String,
     pub role: Role,
     pub members: i64,
+    /// The number of its last change: what is loaded after this can be followed from there.
+    pub last_change: i64,
 }
 
 impl Workspace {

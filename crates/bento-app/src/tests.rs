@@ -1,12 +1,12 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
 use bento_api::{
-    Account, Action, Activity, ActivityPage, Issue, IssuePage, Priority, Role, Storage, StorageSetting, Team,
-    TeamPerson, Workspace,
+    Account, Action, Activity, ActivityPage, Change, Issue, IssuePage, LiveMessage, Priority, Role, Storage,
+    StorageSetting, Team, TeamPerson, Workspace,
 };
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
-use crate::client::{Body, Failure};
+use crate::client::{Body, Failure, Heard};
 use crate::forms::StorageForm;
 use crate::issues::tests::{issue, states};
 use crate::route::Route;
@@ -20,8 +20,10 @@ fn workspace(id: &str, role: Role) -> Workspace {
         url_key: format!("team-{id}"),
         color: "teal".into(),
         icon: None,
+        member: "m1".into(),
         role,
         members: 2,
+        last_change: 7,
     }
 }
 
@@ -334,6 +336,10 @@ fn page(issues: Vec<Issue>, next: Option<&str>) -> String {
     json(&IssuePage { issues, next: next.map(Into::into) })
 }
 
+fn assigned(issue: Issue) -> Issue {
+    Issue { assignee: Some("m1".into()), ..issue }
+}
+
 fn team_issues(workspace: &str, key: &str) -> Route {
     Route::TeamIssues { workspace: workspace.into(), key: key.into() }
 }
@@ -352,6 +358,7 @@ impl App {
 
     /// My issues, with these ones.
     fn with_issues(issues: Vec<Issue>) -> Self {
+        let issues = issues.into_iter().map(assigned).collect();
         let mut app = Self::signed_in(Route::Issues, account(false));
         app.answer(MINE, Ok(&page(issues, None)));
         app.answer(PEOPLE, Ok("[]"));
@@ -362,7 +369,8 @@ impl App {
 
 #[test]
 fn a_long_list_comes_page_by_page_and_only_the_rows_in_sight_are_built() {
-    let many = |from: u32| (0..100).map(|n| issue(&(from - n).to_string(), "eng-todo", Priority::None)).collect();
+    let many =
+        |from: u32| (0..100).map(|n| assigned(issue(&(from - n).to_string(), "eng-todo", Priority::None))).collect();
     let mut app = App::signed_in(Route::Issues, account(false));
     app.answer(MINE, Ok(&page(many(200), Some("101"))));
     app.answer(PEOPLE, Ok("[]"));
@@ -500,7 +508,7 @@ const CREATE: &str = "POST /api/v1/workspaces/a/teams/eng/issues";
 #[test]
 fn an_issue_is_created_from_the_keyboard_and_shows_up_in_the_list() {
     let mut app = App::signed_in(Route::Issues, account(false));
-    app.answer(MINE, Ok(&page(vec![issue("1", "eng-todo", Priority::None)], None)));
+    app.answer(MINE, Ok(&page(vec![assigned(issue("1", "eng-todo", Priority::None))], None)));
     app.answer(PEOPLE, Ok(&people()));
     app.answer(STATES, Ok(&json(&states("eng"))));
     app.click("new-issue");
@@ -756,4 +764,175 @@ fn a_block_of_the_description_is_edited_on_its_own() {
     app.press(Key::Text("First.".into()));
     app.click("edit-new");
     assert_eq!(app.answer(&patch, Err(500)), r#"{"description":"First.","description_version":0}"#);
+}
+
+impl App {
+    /// What the server tells, on the line that is open.
+    fn hear(&mut self, heard: Heard) {
+        let (path, listener) = self.0.state.client.line.take().unwrap();
+        self.0.update(|s, tx| listener(s, heard, tx));
+        // Not if it was just replaced.
+        self.0.state.client.line.get_or_insert((path, listener));
+        self.frame();
+    }
+
+    fn changes(&mut self, last: i64, changes: Vec<Change>) {
+        self.hear(Heard::Message(json(&LiveMessage::Changes { last, changes })));
+    }
+
+    fn line(&self) -> &str {
+        &self.0.state.client.line.as_ref().unwrap().0
+    }
+
+    fn ids(&self) -> Vec<&str> {
+        self.0.state.issues.order().collect()
+    }
+
+    fn poll(&mut self, now: f64) {
+        self.0.update(|s, tx| assert!(!crate::state::poll(s, now, tx)));
+    }
+}
+
+fn mine(id: &str, at: &str) -> Issue {
+    Issue { updated_at: at.into(), ..assigned(issue(id, "eng-todo", Priority::None)) }
+}
+
+fn upsert(issue: Issue) -> Change {
+    Change::Issue(Box::new(issue))
+}
+
+#[test]
+fn a_list_follows_the_changes_and_is_read_once() {
+    let mut app = App::with_issues(vec![mine("2", "20"), mine("1", "10")]);
+    assert_eq!(app.line(), "/api/v1/workspaces/a/live?after=7", "from before anything was read");
+    app.hear(Heard::Opened);
+    app.0.update(|s, _| s.issues.select("1"));
+    let trashed = Issue { trashed_at: Some("x".into()), ..mine("2", "21") };
+    app.changes(8, vec![upsert(mine("3", "30")), upsert(trashed), upsert(issue("4", "eng-todo", Priority::None))]);
+    assert_eq!(app.ids(), ["3", "1"], "4 is not mine");
+    assert_eq!(app.0.state.issues.selected_row().as_deref(), Some("issue-1"));
+    app.changes(9, vec![Change::IssueGone { id: "3".into() }]);
+    assert_eq!(app.ids(), ["1"]);
+
+    // Seen again at once, without asking; another list is asked for, and shows what is known of it.
+    app.0.update(|s, tx| s.go(team_issues("team-a", "ENG"), tx));
+    assert_eq!(app.ids(), ["4", "1"]);
+    assert_eq!(app.0.state.client.sent.pop().unwrap().0.path, "/api/v1/workspaces/a/teams/eng/members");
+    let (four, one) = (Issue { title: "Old".into(), updated_at: "0".into(), ..mine("4", "0") }, mine("1", "10"));
+    // Read before 3 was gone, before 4 changed and before 5 was created.
+    app.changes(10, vec![upsert(issue("5", "eng-todo", Priority::None))]);
+    app.answer("GET /api/v1/workspaces/a/teams/eng/issues", Ok(&page(vec![four, mine("3", "30"), one], None)));
+    assert_eq!(app.ids(), ["5", "4", "1"]);
+    assert!(app.0.state.issues.issue(1).is_some_and(|issue| issue.title == "Issue 4"));
+    app.0.update(|s, tx| s.go(Route::Issues, tx));
+    app.0.update(|s, tx| s.go(team_issues("team-a", "ENG"), tx));
+    assert!(app.0.state.client.sent.is_empty() && app.ids().len() == 3);
+
+    // Once the line is cut, lists are asked for again.
+    app.hear(Heard::Closed);
+    app.0.update(|s, tx| s.go(Route::Issues, tx));
+    app.answer(MINE, Ok(&page(vec![], None)));
+    assert!(app.ids().is_empty());
+}
+
+#[test]
+fn a_lost_line_is_opened_again_from_the_last_change() {
+    let mut app = App::with_issues(vec![mine("1", "10")]);
+    app.hear(Heard::Opened);
+    app.changes(12, vec![]);
+    let me = "GET /api/v1/me";
+    app.hear(Heard::Closed);
+    app.poll(100.0);
+    app.poll(100.9);
+    assert!(app.0.state.client.sent.is_empty());
+    app.poll(101.0);
+    app.answer(me, Err(0));
+    // Twice as long each time.
+    app.poll(102.0);
+    app.poll(103.9);
+    assert!(app.0.state.client.sent.is_empty());
+    app.poll(104.0);
+    app.answer(me, Ok(&json(&Account { current_workspace: Some("b".into()), ..account(false) })));
+    assert_eq!(app.line(), "/api/v1/workspaces/a/live?after=12", "another window may be in another workspace");
+
+    // Not understood: everything is read again.
+    app.hear(Heard::Opened);
+    app.hear(Heard::Message(r#"{"type":"changes","last":13,"changes":[{"moon":1}]}"#.into()));
+    app.poll(200.0);
+    app.poll(201.0);
+    app.answer(me, Ok(&json(&account(false))));
+    assert_eq!(app.line(), "/api/v1/workspaces/a/live");
+    app.hear(Heard::Closed);
+    app.poll(300.0);
+    app.poll(302.0);
+    app.answer(me, Err(401));
+    assert_eq!(app.route(), &Route::Login);
+}
+
+#[test]
+fn after_a_reload_the_list_goes_on_under_the_new_key_of_its_team() {
+    let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
+    let issues = "GET /api/v1/workspaces/a/teams/eng/issues";
+    let other = Issue { team: "ops".into(), ..mine("9", "9") };
+    app.answer(issues, Ok(&page(vec![issue("1", "eng-todo", Priority::None)], None)));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    app.hear(Heard::Opened);
+    app.changes(8, vec![upsert(other)]);
+    app.hear(Heard::Message(json(&LiveMessage::Reload { last: 20 })));
+    assert_eq!(app.ids(), ["1"], "still there meanwhile");
+    let renamed = Team { key: "CORE".into(), ..team("eng", false, true) };
+    app.answer("GET /api/v1/workspaces/a/teams", Ok(&json(&vec![renamed])));
+    assert_eq!(app.route(), &team_issues("team-a", "CORE"));
+    let sent: Vec<_> = app.0.state.client.sent.iter().map(|(request, _)| request.path.clone()).collect();
+    assert!(sent.iter().any(|path| issues.ends_with(path.as_str())), "{sent:?}");
+    app.0.state.client.sent.clear();
+    app.0.update(|s, tx| s.go(Route::Issues, tx));
+    assert!(app.ids().is_empty(), "the team of 9 is out of sight");
+}
+
+#[test]
+fn a_list_on_its_way_when_a_reload_comes_is_asked_for_again() {
+    let issues = "GET /api/v1/workspaces/a/teams/eng/issues";
+    let mut app = App::with_issues(vec![mine("9", "9")]);
+    app.hear(Heard::Opened);
+    app.0.update(|s, tx| s.go(team_issues("team-a", "ENG"), tx));
+    app.hear(Heard::Message(json(&LiveMessage::Reload { last: 20 })));
+    app.answer(issues, Ok(&page(vec![issue("1", "eng-todo", Priority::None)], None)));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer("GET /api/v1/workspaces/a/teams", Ok(&json(&vec![team("eng", false, true)])));
+    assert_eq!(app.ids(), ["9"], "what came from before the reload is not taken");
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    app.answer(issues, Ok(&page(vec![issue("2", "eng-todo", Priority::None)], None)));
+    assert_eq!(app.ids(), ["2"]);
+}
+
+#[test]
+fn the_open_issue_follows_the_changes_but_what_is_typed_stays() {
+    let one = |title: &str, at: &str| Issue {
+        title: title.into(),
+        description: Some("Text.".into()),
+        description_version: Some(1),
+        ..mine("1", at)
+    };
+    let listed = |issue: Issue| upsert(Issue { description: None, description_version: None, ..issue });
+    let mut app = App::with_issue("ENG-1", &one("One", "10"));
+    app.hear(Heard::Opened);
+    app.changes(8, vec![listed(one("One", "10"))]);
+    assert!(app.0.state.client.sent.is_empty(), "nothing new");
+
+    app.type_in("issue-due-date", "2027");
+    app.changes(9, vec![listed(one("Two", "20"))]);
+    let theirs = Issue { description: Some("By Bob.".into()), ..one("Two", "20") };
+    app.answer(&format!("GET {ISSUE}"), Ok(&json(&theirs)));
+    app.answer(&format!("GET {ISSUE}/activity?after=e1"), Ok(&happened("e2", Action::Restored)));
+    let page = &app.0.state.detail;
+    assert_eq!((page.title.text.as_str(), page.due_date.text.as_str()), ("Two", "2027"));
+    assert_eq!(page.issue().unwrap().description.as_deref(), Some("By Bob."));
+
+    // A new count of people does not touch the rest.
+    app.changes(10, vec![Change::Team(Team { members: 2, ..team("eng", false, true) })]);
+    app.answer("GET /api/v1/workspaces/a/teams/eng/members", Ok(&people()));
+    app.changes(11, vec![Change::IssueGone { id: "1".into() }]);
+    assert_eq!(app.route(), &Route::NotFound);
 }

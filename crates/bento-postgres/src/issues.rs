@@ -164,12 +164,14 @@ async fn set_trashed(pg: &Postgres, workspace: WorkspaceId, by: MemberId, id: Is
     if lock(&mut tx, workspace, id).await?.trashed_at.is_some() == trashed {
         return Ok(());
     }
-    sqlx::query("UPDATE issues SET deleted_at = CASE WHEN $2 THEN now() END, updated_at = now() WHERE id = $1")
-        .bind(id.0)
-        .bind(trashed)
-        .execute(&mut *tx)
-        .await
-        .map_err(error)?;
+    sqlx::query(
+        "UPDATE issues SET deleted_at = CASE WHEN $2 THEN now() END, updated_at = clock_timestamp() WHERE id = $1",
+    )
+    .bind(id.0)
+    .bind(trashed)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
     let name = if trashed { "issue.trashed" } else { "issue.restored" };
     log::event(&mut tx, workspace, by, name, ("issue", id.0), &json!({})).await?;
     let issue = lock(&mut tx, workspace, id).await?;
@@ -362,10 +364,11 @@ impl IssueStore for Postgres {
         if (new.team, new.assignee) != (old.team, old.assignee) {
             check_assignee(&mut tx, new.team, new.assignee).await?;
         }
-        // On the right, `i` is the issue as it was.
+        // On the right, `i` is the issue as it was. Not now(), the start of the transaction: of two changes at
+        // once, the last one must have the last date.
         let saved = sqlx::query(
             "UPDATE issues i SET team_id = $2, number = $3, title = $4, state_id = s.id, priority = $6, estimate = $7,
-                 due_date = $8, assignee_id = $9, updated_at = now(),
+                 due_date = $8, assignee_id = $9, updated_at = clock_timestamp(),
                  cycle_id = CASE WHEN i.team_id = $2 THEN i.cycle_id END,
                  started_at = CASE WHEN s.category IN ('started', 'completed') THEN coalesce(i.started_at, now())
                                    WHEN s.category = 'canceled' THEN i.started_at END,

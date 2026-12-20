@@ -2,21 +2,27 @@
 //! there, sent back as a cookie, and kept in the system's keychain between launches.
 
 use std::io::{self, Read};
-use std::sync::LazyLock;
+use std::net::{Shutdown, TcpStream};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use rune::FileHandle;
 use rune::credentials::Credentials;
+use rustls_platform_verifier::ConfigVerifierExt;
+use tungstenite::client::IntoClientRequest;
+use tungstenite::{Connector, Message, client_tls_with_config};
 use ureq::Agent;
 use ureq::http::{self, HeaderMap};
 use ureq::tls::{RootCerts, TlsConfig};
 
-use super::{Body, Client, Failure, Reply, Request};
+use super::{Body, Client, Failure, Heard, Reply, Request};
 
 const SERVICE: &str = "dev.bento.client";
 const COOKIE: &str = "bento_session";
 /// The server takes images of 512 KB at most, so every answer is small.
 const BODY_MAX: u64 = 8 * 1024 * 1024;
+/// The server sends something every 30 seconds: past this, it is gone.
+const SILENCE_MAX: Duration = Duration::from_secs(75);
 
 /// The server the client talks to, and who it is there.
 #[derive(Clone, Default)]
@@ -84,6 +90,76 @@ pub fn send(client: &Client, request: Request, then: impl FnOnce(Reply) + Send +
     spawn(move || then(exchange(&session, request).map(|(_, body)| body)));
 }
 
+#[derive(Default)]
+enum Wire {
+    #[default]
+    Opening,
+    Open(TcpStream),
+    Dropped,
+}
+
+/// An open WebSocket. Dropping it closes it, which ends its thread.
+pub struct Line(Arc<Mutex<Wire>>);
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        let old = std::mem::replace(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner), Wire::Dropped);
+        if let Wire::Open(stream) = old {
+            // Already closed is fine too.
+            drop(stream.shutdown(Shutdown::Both));
+        }
+    }
+}
+
+pub fn listen(client: &Client, path: &str, heard: impl Fn(Heard) + Send + 'static) -> Option<Line> {
+    let wire = Arc::new(Mutex::new(Wire::Opening));
+    let (line, session, path) = (Line(wire.clone()), client.session.clone(), path.to_owned());
+    spawn(move || {
+        if let Err(e) = follow(&session, &path, &wire, &heard) {
+            eprintln!("live: {e}");
+        }
+        heard(Heard::Closed);
+    });
+    Some(line)
+}
+
+/// Reads until it is closed.
+fn follow(
+    session: &Session,
+    path: &str,
+    wire: &Mutex<Wire>,
+    heard: &impl Fn(Heard),
+) -> Result<(), Box<dyn std::error::Error>> {
+    let url: http::Uri = format!("{}{path}", session.server.replacen("http", "ws", 1)).parse()?;
+    let port = url.port_u16().unwrap_or(if url.scheme_str() == Some("wss") { 443 } else { 80 });
+    let host = url.host().unwrap_or_default().trim_matches(['[', ']']).to_owned();
+    let stream = TcpStream::connect((host, port))?;
+    stream.set_read_timeout(Some(SILENCE_MAX))?;
+    stream.set_write_timeout(Some(SILENCE_MAX))?;
+    {
+        let mut wire = wire.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*wire, Wire::Dropped) {
+            return Ok(());
+        }
+        *wire = Wire::Open(stream.try_clone()?);
+    }
+    let mut request = url.into_client_request()?;
+    if let Some(token) = &session.token {
+        request.headers_mut().insert(http::header::COOKIE, format!("{COOKIE}={token}").parse()?);
+    }
+    let tls = Connector::Rustls(Arc::new(rustls::ClientConfig::with_platform_verifier()?));
+    let (mut socket, _) =
+        client_tls_with_config(request, stream, None, Some(tls)).map_err(|e| format!("not connected: {e}"))?;
+    heard(Heard::Opened);
+    loop {
+        match socket.read()? {
+            Message::Text(text) => heard(Heard::Message(text.to_string())),
+            Message::Close(_) => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
 pub fn read(file: FileHandle, then: impl FnOnce(io::Result<Vec<u8>>) + Send + 'static) {
     spawn(move || then(file.read_bytes()));
 }
@@ -143,6 +219,28 @@ mod tests {
         for bad in ["", "ftp://bento.example.com", "https://me@bento.example.com", "two words"] {
             assert_eq!(server_url(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_line_tells_what_it_hears_and_ends_when_dropped() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let session = Session { server: format!("http://{}", server.local_addr().unwrap()), token: Some("abc".into()) };
+        let client = Client { session, ..Client::default() };
+        let (tell, told) = std::sync::mpsc::channel();
+        let line = listen(&client, "/live?after=7", move |heard| tell.send(heard).unwrap()).unwrap();
+        let check = |request: &tungstenite::handshake::server::Request, response| {
+            assert_eq!(request.uri(), "/live?after=7");
+            assert_eq!(request.headers()["cookie"], "bento_session=abc");
+            Ok(response)
+        };
+        let mut socket = tungstenite::accept_hdr(server.accept().unwrap().0, check).unwrap();
+        socket.send(Message::text("hello")).unwrap();
+        let next = || told.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(next(), Heard::Opened));
+        assert!(matches!(next(), Heard::Message(text) if text == "hello"));
+        drop(line);
+        assert!(matches!(next(), Heard::Closed));
+        assert!(socket.read().is_err());
     }
 
     #[test]

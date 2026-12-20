@@ -142,7 +142,7 @@ impl State {
         self.compose.sending = true;
         self.compose.error = None;
         let path = format!("{workspace}/teams/{}/issues", self.compose.team);
-        self.change(request("POST", &path, Body::json(&issue)), move |s, created: Result<Issue, Failure>, tx| {
+        self.change(request("POST", &path, Body::json(&issue)), move |s, created: Result<Issue, Failure>, _| {
             if s.workspace_path() != Some(workspace) {
                 return;
             }
@@ -150,7 +150,7 @@ impl State {
                 Ok(issue) => {
                     s.compose = Compose::default();
                     s.done(format!("{} created.", issue.identifier));
-                    s.add_issue(issue, tx);
+                    s.add_issue(issue);
                 }
                 Err(failure) => {
                     s.compose.sending = false;

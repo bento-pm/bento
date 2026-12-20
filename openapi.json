@@ -2776,8 +2776,10 @@
           "name",
           "url_key",
           "color",
+          "member",
           "role",
-          "members"
+          "members",
+          "last_change"
         ],
         "properties": {
           "color": {
@@ -2793,6 +2795,15 @@
           },
           "id": {
             "type": "string"
+          },
+          "last_change": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of its last change: what is loaded after this can be followed from there."
+          },
+          "member": {
+            "type": "string",
+            "description": "Id of their membership."
           },
           "members": {
             "type": "integer",

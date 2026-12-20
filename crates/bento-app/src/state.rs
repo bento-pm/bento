@@ -13,6 +13,7 @@ use crate::forms::{LoginForm, ProfileForm, StorageForm, WorkspaceForm};
 use crate::issue::Detail;
 use crate::issues::Issues;
 use crate::list::LIST;
+use crate::live::Live;
 use crate::preference::{self, ThemeChoice};
 use crate::route::Route;
 use crate::teams::Teams;
@@ -46,6 +47,7 @@ pub struct State {
     pub profile: ProfileForm,
     pub workspace: WorkspaceForm,
     pub teams: Teams,
+    pub live: Live,
     pub issues: Issues,
     /// The issue that is open.
     pub detail: Detail,
@@ -70,6 +72,7 @@ impl Default for State {
             profile: ProfileForm::default(),
             workspace: WorkspaceForm::default(),
             teams: Teams::default(),
+            live: Live::default(),
             issues: Issues::default(),
             detail: Detail::default(),
             compose: Compose::default(),
@@ -245,6 +248,7 @@ impl State {
         self.menu.close();
         self.images.loaded.clear();
         self.teams = Teams::default();
+        self.follow(None);
         self.issues = Issues::default();
         self.detail = Detail::default();
         self.compose = Compose::default();
@@ -341,12 +345,13 @@ pub fn request(method: &'static str, path: &str, body: Body) -> Request {
 }
 
 /// Takes the answers of the server in the order they came.
-pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     while let Some(answer) = s.client.next() {
         answer(s, tx);
         changed = true;
     }
+    s.reconnect(now, tx);
     changed
 }
 

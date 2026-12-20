@@ -141,6 +141,7 @@ impl WorkspaceStore for Memory {
             member: MemberId(admin.0),
             role: Role::Admin,
             members: 1,
+            last_change: 0,
         };
         data.workspaces.push((workspace, vec![(admin, Role::Admin)], None));
         data.teams.push((id, TeamId::new(), team.clone(), vec![MemberId(admin.0)]));

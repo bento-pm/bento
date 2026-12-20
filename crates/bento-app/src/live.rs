@@ -1,0 +1,150 @@
+//! Keeps what the client knows up to date with what others do: the changes the server sends, what to do
+//! with them, and the connection that carries them.
+
+use std::time::Duration;
+
+use bento_api::{Account, Change, LiveMessage, Team};
+use rune::Tx;
+
+use crate::client::{Failure, Heard};
+use crate::route::Route;
+use crate::state::State;
+
+/// The longest wait before trying again, in seconds.
+const WAIT_MAX: u64 = 60;
+
+#[derive(Default)]
+pub struct Live {
+    /// What is known holds every change up to this one. `None`: ask the server where it is.
+    last: Option<i64>,
+    /// Changes are coming: what is known is up to date.
+    pub on: bool,
+    /// Failures in a row.
+    failures: u32,
+    wait: Option<Duration>,
+    /// When to try again, on the clock of `poll`.
+    due: Option<f64>,
+    /// Goes up with each connection: what an older one still says is ignored.
+    turn: u64,
+}
+
+impl State {
+    /// Follows the current workspace from `last`, or stops.
+    pub fn follow(&mut self, last: Option<i64>) {
+        self.live = Live { last, turn: self.live.turn, ..Live::default() };
+        self.connect();
+    }
+
+    fn connect(&mut self) {
+        self.live.turn = self.live.turn.wrapping_add(1);
+        let turn = self.live.turn;
+        let Some(workspace) = self.workspace_path() else { return self.client.hang_up() };
+        let after = self.live.last.map(|last| format!("?after={last}")).unwrap_or_default();
+        self.client.listen(format!("{workspace}/live{after}"), move |s, heard, tx| {
+            if s.live.turn != turn {
+                return;
+            }
+            match heard {
+                Heard::Opened => (s.live.on, s.live.failures) = (true, 0),
+                Heard::Message(text) => s.hear(&text, tx),
+                Heard::Closed => s.lost(),
+            }
+        });
+    }
+
+    fn lost(&mut self) {
+        let wait = 2u64.saturating_pow(self.live.failures).min(WAIT_MAX);
+        self.live.failures = self.live.failures.saturating_add(1);
+        self.live.on = false;
+        self.live.wait = Some(Duration::from_secs(wait));
+    }
+
+    /// Tries again when it is time. `now` is in seconds.
+    pub fn reconnect(&mut self, now: f64, tx: &mut Tx) {
+        if let Some(wait) = self.live.wait.take() {
+            self.live.due = Some(now + wait.as_secs_f64());
+        }
+        let Some(due) = self.live.due else { return };
+        if due > now {
+            return tx.wake_after(Duration::from_secs_f64(due - now));
+        }
+        self.live.due = None;
+        let turn = self.live.turn;
+        // A browser does not say why a connection is refused: the session may be over.
+        self.get("/api/v1/me", move |s, account: Result<Account, Failure>, tx| {
+            let (true, Some(current)) = (s.live.turn == turn, s.workspace_id()) else { return };
+            match account {
+                Ok(account) if account.workspaces.iter().any(|w| w.id == current) => s.connect(),
+                // They are no longer in this workspace.
+                Ok(account) => {
+                    s.set_account(account);
+                    s.show(Route::Issues, tx);
+                }
+                Err(failure) if failure.status == 401 => s.sign_out(tx),
+                Err(_) => s.lost(),
+            }
+        });
+    }
+
+    fn hear(&mut self, text: &str, tx: &mut Tx) {
+        match serde_json::from_str(text) {
+            Ok(LiveMessage::Reload { last }) => {
+                self.live.last = Some(last);
+                self.issues.forget();
+                self.load_teams();
+            }
+            Ok(LiveMessage::Changes { last, changes }) => {
+                self.live.last = Some(last);
+                self.take(changes, tx);
+            }
+            // The server is newer than this client. Loading everything again still works.
+            Err(e) => {
+                eprintln!("a change is not understood: {e}");
+                self.client.hang_up();
+                self.live.last = None;
+                self.lost();
+            }
+        }
+    }
+
+    fn take(&mut self, changes: Vec<Change>, tx: &mut Tx) {
+        let (mut open_changed, mut open_gone, mut teams) = (false, false, Vec::new());
+        for change in changes {
+            match change {
+                Change::Issue(issue) => {
+                    open_changed |= self.detail.issue().is_some_and(|open| {
+                        let open = bento_api::Issue { description: None, description_version: None, ..open.clone() };
+                        // Not what this page has just saved itself.
+                        open.id == issue.id && open != *issue
+                    });
+                    self.issues.put(*issue);
+                }
+                Change::IssueGone { id } => {
+                    open_gone |= self.detail.issue().is_some_and(|open| open.id == id);
+                    self.issues.remove(&id);
+                }
+                Change::Team(team) => {
+                    teams.push(team.id.clone());
+                    self.put_team(team);
+                }
+            }
+        }
+        self.refresh_issues();
+        if open_gone {
+            self.show(Route::NotFound, tx);
+        } else if open_changed {
+            self.refresh_issue();
+        }
+        if !teams.is_empty() {
+            self.refresh_people(&teams);
+        }
+    }
+
+    fn put_team(&mut self, team: Team) {
+        let Some(list) = &mut self.teams.list else { return };
+        list.retain(|known| known.id != team.id);
+        list.push(team);
+        // As the server orders them.
+        list.sort_by_key(|team| (team.name.to_lowercase(), team.key.clone()));
+    }
+}

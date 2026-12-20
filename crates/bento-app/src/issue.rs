@@ -94,6 +94,31 @@ impl State {
         });
     }
 
+    /// Reads the open issue again, after someone changed it. What is being typed stays.
+    pub fn refresh_issue(&mut self) {
+        let (Some(workspace), Some(open)) = (self.workspace_path(), self.detail.issue()) else { return };
+        let asked = self.detail.asked;
+        self.get(&format!("{workspace}/issues/{}", open.id), move |s, issue: Result<Issue, Failure>, tx| {
+            if s.detail.asked != asked {
+                return;
+            }
+            match issue {
+                // Their own change may have been answered meanwhile.
+                Ok(issue) if s.detail.issue().is_some_and(|open| open.updated_at > issue.updated_at) => {}
+                Ok(issue) => {
+                    s.issues.put(issue.clone());
+                    s.refresh_issues();
+                    s.show_issue(issue, tx);
+                    let last = s.detail.activity.last().map(|known| known.id.clone());
+                    s.load_activity(last);
+                }
+                Err(failure) if failure.status == 401 => s.sign_out(tx),
+                Err(failure) if failure.status == 404 => s.show(Route::NotFound, tx),
+                Err(failure) => s.fail(failure.message),
+            }
+        });
+    }
+
     /// Shows what the server has. What is being typed stays.
     fn show_issue(&mut self, issue: Issue, tx: &mut Tx) {
         let page = &mut self.detail;
@@ -115,14 +140,14 @@ impl State {
         }
         tx.set_title(format!("{} {} · Bento", issue.identifier, issue.title));
         if old.is_none_or(|old| old.team != issue.team) {
+            self.detail.people.clear();
             self.load_team(issue.team);
         }
     }
 
     /// The states and the members of its team.
-    fn load_team(&mut self, team: String) {
+    pub fn load_team(&mut self, team: String) {
         let Some(workspace) = self.workspace_path() else { return };
-        self.detail.people.clear();
         self.load_states([team.clone()]);
         let asked = self.detail.asked;
         let path = format!("{workspace}/teams/{team}/members");
@@ -231,10 +256,14 @@ impl State {
             }
             match saved {
                 Ok(issue) => {
-                    s.issues.replace(&issue);
+                    s.issues.merge(issue.clone());
+                    s.refresh_issues();
                     if here {
                         s.notice = None;
-                        s.show_issue(issue, tx);
+                        // Someone else's change may have been read meanwhile.
+                        if s.detail.issue().is_none_or(|open| open.updated_at <= issue.updated_at) {
+                            s.show_issue(issue, tx);
+                        }
                         if block {
                             s.close_block(tx);
                         }
