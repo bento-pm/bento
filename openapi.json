@@ -867,6 +867,7 @@
           "issues"
         ],
         "summary": "Change an issue, or move it to another team",
+        "description": "A new description is merged with what others wrote since `description_version`: the answer has the result.",
         "operationId": "change_issue",
         "parameters": [
           {
@@ -921,6 +922,16 @@
           },
           "404": {
             "description": "No such issue or team, or the issue is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The version of the description is too old to merge with",
             "content": {
               "application/json": {
                 "schema": {
@@ -2049,6 +2060,14 @@
             ],
             "description": "Markdown. None in a list."
           },
+          "description_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Send it back with a new description. None in a list."
+          },
           "due_date": {
             "type": [
               "string",
@@ -2113,6 +2132,23 @@
               "null"
             ],
             "description": "Id of a membership in the workspace, of a member of the team.",
+            "default": null
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown, the whole text. It is merged with what others changed since `description_version`.",
+            "default": null
+          },
+          "description_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The one read with the text that was changed. Required with a description.",
             "default": null
           },
           "due_date": {
@@ -2180,7 +2216,8 @@
           "priority",
           "estimate",
           "due_date",
-          "assignee"
+          "assignee",
+          "description"
         ]
       },
       "IssuePage": {

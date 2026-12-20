@@ -56,6 +56,13 @@ pub struct NewIssue {
     pub assignee: Option<MemberId>,
 }
 
+/// The description of an issue, and which version of it this is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Description {
+    pub text: String,
+    pub version: i64,
+}
+
 /// What to change in an issue. `None` leaves the field as it is, `Some(None)` empties it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IssueChange {
@@ -66,6 +73,8 @@ pub struct IssueChange {
     pub estimate: Option<Option<u8>>,
     pub due_date: Option<Option<NaiveDate>>,
     pub assignee: Option<Option<MemberId>>,
+    /// The new text, with the version it was written from: what others changed since is kept.
+    pub description: Option<Description>,
 }
 
 /// Which issues to list.

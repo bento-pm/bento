@@ -9,9 +9,9 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 
 use crate::{
-    Changes, Credentials, DocumentId, Event, EventId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId,
-    NewIssue, PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace,
-    WorkspaceDetails, WorkspaceId,
+    Changes, Credentials, Description, DocumentId, Event, EventId, Issue, IssueChange, IssueFilter, IssueId, IssueRef,
+    MemberId, NewIssue, PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState,
+    Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -110,7 +110,7 @@ pub trait IssueStore: Send + Sync {
     /// Takes the next number of the team. `Invalid`: `state` is not one of the team, or `assignee` is not in it.
     async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, issue: &NewIssue) -> Result<IssueId>;
     /// The issue and its description, in the trash or not.
-    async fn read(&self, workspace: WorkspaceId, issue: &IssueRef) -> Result<(Issue, String)>;
+    async fn read(&self, workspace: WorkspaceId, issue: &IssueRef) -> Result<(Issue, Description)>;
     /// The last created first, from the one after `before`.
     async fn list(
         &self,
@@ -121,7 +121,7 @@ pub trait IssueStore: Send + Sync {
     ) -> Result<Vec<Issue>>;
     /// Moving to another team gives a new number, and keeps the old identifier as an alias. Without a `state`,
     /// the issue takes the one closest to its own there. `NotFound` too when it is in the trash; `Invalid` as
-    /// for `create`.
+    /// for `create`, or the description is from a `version` too old to merge.
     async fn change(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId, change: &IssueChange) -> Result<()>;
     async fn trash(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()>;
     async fn restore(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()>;

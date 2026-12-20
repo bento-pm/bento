@@ -600,6 +600,7 @@ pub mod tests {
             team: "eng".into(),
             title: format!("Issue {id}"),
             description: None,
+            description_version: None,
             state: state.into(),
             priority,
             estimate: None,

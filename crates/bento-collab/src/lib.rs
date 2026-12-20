@@ -1,6 +1,8 @@
 //! Markdown text that several people edit at once (ADR-0005). Compiles to wasm: the server and
 //! the clients run this same code.
 
+use std::ops::Range;
+
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{Doc, GetString, OffsetKind, Options, ReadTxn, StateVector, Text, TextRef, Transact, Update};
@@ -64,27 +66,158 @@ impl Document {
         self.doc.transact().encode_state_as_update_v1(&StateVector::default())
     }
 
-    /// Turns the text into `new` and returns the update to send. Only the part that differs is
+    /// Turns the text into `new` and returns the update to send. Only what differs in each block is
     /// rewritten, so call it on the version `new` was written from: what others changed since
     /// is then merged and not undone.
     pub fn set_markdown(&self, new: &str) -> Vec<u8> {
         let old = self.markdown();
-        let start = common_prefix(&old, new);
-        let (old_rest, new_rest) = (old.get(start..).unwrap_or(""), new.get(start..).unwrap_or(""));
-        let end = common_suffix(old_rest, new_rest);
-        let removed = old_rest.len().saturating_sub(end);
-        let inserted = new_rest.get(..new_rest.len().saturating_sub(end)).unwrap_or("");
-
         let mut txn = self.doc.transact_mut();
-        let at = offset(start);
-        if removed > 0 {
-            self.text.remove_range(&mut txn, at, offset(removed));
-        }
-        if !inserted.is_empty() {
-            self.text.insert(&mut txn, at, inserted);
+        // The last one first: what comes before it does not move.
+        for (range, text) in replacements(&old, new).into_iter().rev() {
+            let old = old.get(range.clone()).unwrap_or("");
+            let start = common_prefix(old, text);
+            let (old_rest, new_rest) = (old.get(start..).unwrap_or(""), text.get(start..).unwrap_or(""));
+            let end = common_suffix(old_rest, new_rest);
+            let removed = old_rest.len().saturating_sub(end);
+            let inserted = new_rest.get(..new_rest.len().saturating_sub(end)).unwrap_or("");
+            let at = offset(range.start.saturating_add(start));
+            if removed > 0 {
+                self.text.remove_range(&mut txn, at, offset(removed));
+            }
+            if !inserted.is_empty() {
+                self.text.insert(&mut txn, at, inserted);
+            }
         }
         txn.encode_update_v1()
     }
+}
+
+/// Cuts Markdown where blank lines separate it; fenced code stays in one piece. Each block keeps the
+/// blank lines after it: end to end, they are the text.
+pub fn blocks(markdown: &str) -> Vec<&str> {
+    let mut blocks = Vec::new();
+    let (mut start, mut at) = (0, 0usize);
+    let mut fence = None;
+    let mut after_blank = false;
+    for line in markdown.split_inclusive('\n') {
+        let text = line.trim();
+        if after_blank && !text.is_empty() {
+            blocks.extend(markdown.get(start..at));
+            start = at;
+        }
+        fence = match fence {
+            Some((mark, length)) if closes(text, mark, length) => None,
+            None => opens(text),
+            open => open,
+        };
+        after_blank = fence.is_none() && text.is_empty();
+        at = at.saturating_add(line.len());
+    }
+    blocks.extend(markdown.get(start..).filter(|last| !last.is_empty()));
+    blocks
+}
+
+fn opens(line: &str) -> Option<(char, usize)> {
+    let mark = line.chars().next().filter(|mark| matches!(mark, '`' | '~'))?;
+    let length = line.chars().take_while(|c| *c == mark).count();
+    // Three marks and more further on the line: code inside a sentence.
+    let inline = mark == '`' && line.trim_start_matches(mark).contains(mark);
+    (length >= 3 && !inline).then_some((mark, length))
+}
+
+fn closes(line: &str, mark: char, length: usize) -> bool {
+    line.chars().all(|c| c == mark) && line.chars().count() >= length
+}
+
+/// Above it, comparing every block with every other one is too slow: what differs is one piece.
+const COMPARED: usize = 1_000_000;
+
+/// The parts of `old` to replace to get `new`, in order, each with its new text.
+fn replacements<'a>(old: &str, new: &'a str) -> Vec<(Range<usize>, &'a str)> {
+    let (old_blocks, new_blocks) = (blocks(old), blocks(new));
+    let (from, to) = (starts(&old_blocks), starts(&new_blocks));
+    let mut parts = Vec::new();
+    let mut replace = |olds: Range<usize>, news: Range<usize>| {
+        let place = |starts: &[usize], blocks: &Range<usize>| {
+            starts.get(blocks.start).copied().unwrap_or(0)..starts.get(blocks.end).copied().unwrap_or(0)
+        };
+        parts.push((place(&from, &olds), new.get(place(&to, &news)).unwrap_or("")));
+    };
+    for (olds, news) in changed(&old_blocks, &new_blocks) {
+        if olds.len() == news.len() {
+            olds.zip(news).for_each(|(a, b)| replace(a..a.saturating_add(1), b..b.saturating_add(1)));
+        } else {
+            replace(olds, news);
+        }
+    }
+    parts
+}
+
+/// Where each block starts, then where the last one ends.
+fn starts(blocks: &[&str]) -> Vec<usize> {
+    let ends = blocks.iter().scan(0usize, |at, block| {
+        *at = at.saturating_add(block.len());
+        Some(*at)
+    });
+    std::iter::once(0).chain(ends).collect()
+}
+
+/// The runs of blocks that are not in both, around the longest series of blocks that are.
+fn changed(old: &[&str], new: &[&str]) -> Vec<(Range<usize>, Range<usize>)> {
+    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let (old, new) = (old.get(head..).unwrap_or_default(), new.get(head..).unwrap_or_default());
+    let tail = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
+    let (rows, columns) = (old.len().saturating_sub(tail), new.len().saturating_sub(tail));
+    let shift = |run: Range<usize>| run.start.saturating_add(head)..run.end.saturating_add(head);
+    if rows == 0 && columns == 0 {
+        return Vec::new();
+    }
+    if rows.saturating_mul(columns) > COMPARED {
+        return vec![(shift(0..rows), shift(0..columns))];
+    }
+
+    // How many blocks are in both from here to the end, for each pair of places.
+    let width = columns.saturating_add(1);
+    let cell = |row: usize, column: usize| row.saturating_mul(width).saturating_add(column);
+    let mut common = vec![0u32; cell(rows.saturating_add(1), 0)];
+    let both = |common: &[u32], row, column| common.get(cell(row, column)).copied().unwrap_or(0);
+    for row in (0..rows).rev() {
+        for column in (0..columns).rev() {
+            let (below, right) = (row.saturating_add(1), column.saturating_add(1));
+            let best = if old.get(row) == new.get(column) {
+                both(&common, below, right).saturating_add(1)
+            } else {
+                both(&common, below, column).max(both(&common, row, right))
+            };
+            if let Some(place) = common.get_mut(cell(row, column)) {
+                *place = best;
+            }
+        }
+    }
+
+    let mut runs = Vec::new();
+    let (mut row, mut column) = (0usize, 0usize);
+    let (mut old_start, mut new_start) = (0, 0);
+    while row < rows || column < columns {
+        if row < rows && column < columns && old.get(row) == new.get(column) {
+            if old_start < row || new_start < column {
+                runs.push((shift(old_start..row), shift(new_start..column)));
+            }
+            (row, column) = (row.saturating_add(1), column.saturating_add(1));
+            (old_start, new_start) = (row, column);
+        } else if column >= columns
+            || (row < rows
+                && both(&common, row.saturating_add(1), column) >= both(&common, row, column.saturating_add(1)))
+        {
+            row = row.saturating_add(1);
+        } else {
+            column = column.saturating_add(1);
+        }
+    }
+    if old_start < rows || new_start < columns {
+        runs.push((shift(old_start..rows), shift(new_start..columns)));
+    }
+    runs
 }
 
 #[expect(clippy::expect_used, reason = "yrs addresses text with u32, a 4 GiB text cannot get in")]
@@ -153,6 +286,50 @@ mod tests {
             assert_eq!(doc.markdown(), text);
             assert_eq!(copy_of(&doc).markdown(), text);
         }
+    }
+
+    #[test]
+    fn blocks_are_cut_at_blank_lines_outside_code() {
+        let text = "\n# Plan\nintro\n\n\n- a\n- b\n\n```rust\nfn a() {}\n\n~~~\n```\nafter\n\n~~~~\n~~~\n\nstill code";
+        let cut = blocks(text);
+        assert_eq!(cut.concat(), text);
+        assert_eq!(cut[1..4], ["# Plan\nintro\n\n\n", "- a\n- b\n\n", "```rust\nfn a() {}\n\n~~~\n```\nafter\n\n"]);
+        assert_eq!(cut.len(), 5);
+        assert_eq!(blocks("```a``` b\n\nc"), ["```a``` b\n\n", "c"]);
+        assert!(blocks("").is_empty());
+    }
+
+    #[test]
+    fn a_text_changed_at_both_ends_leaves_the_middle_to_the_others() {
+        let read = "# Plan\n\nWhy.\n\nShip it.\n\nThe end.\n";
+        let alice = Document::default();
+        alice.set_markdown(read);
+        let agent = copy_of(&alice);
+        alice.set_markdown("# Plan\n\nWhy not.\n\nShip it on Monday.\n\nThe end.\n");
+        // A block added, one removed, and two others changed around.
+        let update = agent.set_markdown("# Plan B\n\nFirst.\n\nWhy.\n\nShip it.\n\nThe very end.\n");
+        alice.apply(&update).unwrap();
+        assert_eq!(alice.markdown(), "# Plan B\n\nFirst.\n\nWhy not.\n\nShip it on Monday.\n\nThe very end.\n");
+    }
+
+    #[test]
+    fn any_text_turns_into_any_other() {
+        // Every text of up to 5 blocks among 3.
+        let all: Vec<String> = (0..=5u32)
+            .flat_map(|length| (0..3usize.pow(length)).map(move |n| (n, length)))
+            .map(|(n, length)| (0..length).map(|at| ["a\n\n", "b é\n\n", "b è\n\n"][n / 3usize.pow(at) % 3]).collect())
+            .collect();
+        for (old, new) in all.iter().step_by(7).flat_map(|old| all.iter().map(move |new| (old, new))) {
+            let doc = Document::default();
+            doc.set_markdown(old);
+            doc.set_markdown(new);
+            assert_eq!(doc.markdown(), *new, "from {old:?}");
+        }
+        let many = |word: &str| (0..1500).map(|n| format!("{word} {n}\n\n")).collect::<String>();
+        let doc = Document::default();
+        doc.set_markdown(&many("one"));
+        doc.set_markdown(&many("two"));
+        assert_eq!(doc.markdown(), many("two"));
     }
 
     #[test]

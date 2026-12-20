@@ -338,7 +338,7 @@ fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
         })
 }
 
-/// Read only: several people will write it at once, which the API does not take yet (#11, #16).
+/// Read only, until several people can write it at once (#11).
 fn description(t: &Theme, issue: &Issue) -> El {
     let text = issue.description.as_deref().unwrap_or_default();
     if text.trim().is_empty() {
@@ -501,6 +501,7 @@ fn sentence(list: &Issues, change: &FieldChange) -> Option<String> {
         IssueField::Identifier => {
             return Some(format!("moved the issue from {} to {}", change.before.as_ref()?, change.after.as_ref()?));
         }
+        IssueField::Description => return Some("changed the description".to_owned()),
         IssueField::Title => "title",
         IssueField::State => "status",
         IssueField::Priority => "priority",

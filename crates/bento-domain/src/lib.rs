@@ -11,7 +11,7 @@ mod workflow;
 
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
 pub use ids::{DocumentId, EventId, IssueId, MemberId, TeamId, UserId, WorkflowStateId, WorkspaceId};
-pub use issues::{Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues};
+pub use issues::{Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues};
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject};
 pub use names::{InvalidTeamKey, TeamKey};
 pub use teams::{Team, TeamDetails, TeamPerson};
