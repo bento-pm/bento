@@ -33,7 +33,7 @@ const TEXT: f32 = 720.0;
 pub struct Detail {
     /// Goes up each time an issue is asked for: the answers about an older one are ignored.
     asked: u64,
-    issue: Option<Issue>,
+    pub issue: Option<Issue>,
     pub title: TextEdit,
     estimate: TextEdit,
     pub due_date: TextEdit,
@@ -120,7 +120,10 @@ impl State {
     }
 
     /// Shows what the server has. What is being typed stays.
-    fn show_issue(&mut self, issue: Issue, tx: &mut Tx) {
+    fn show_issue(&mut self, mut issue: Issue, tx: &mut Tx) {
+        self.open_document(&issue.id);
+        // What is being written here may be ahead of the server.
+        issue.description = self.written(&issue.id).or(issue.description);
         let page = &mut self.detail;
         let old = page.issue.replace(issue.clone());
         for (draft, field) in [
@@ -235,7 +238,10 @@ impl State {
             for field in [IssueField::Title, IssueField::Estimate, IssueField::DueDate] {
                 self.save_field(field);
             }
-            self.save_block(false, tx);
+            self.close_block(false, tx);
+        }
+        if let Some(id) = self.detail.issue().map(|issue| issue.id.clone()) {
+            self.leave_document(&id);
         }
         self.detail = Detail { asked: self.detail.asked.wrapping_add(1), ..Detail::default() };
     }
@@ -248,7 +254,6 @@ impl State {
         let path = format!("{workspace}/issues/{}", issue.id);
         let asked = self.detail.asked;
         self.detail.sent = Some(change.clone());
-        let block = change.description.is_some();
         self.change(request("PATCH", &path, Body::json(change)), move |s, saved: Result<Issue, Failure>, tx| {
             let here = s.detail.asked == asked;
             if here {
@@ -264,14 +269,10 @@ impl State {
                         if s.detail.issue().is_none_or(|open| open.updated_at <= issue.updated_at) {
                             s.show_issue(issue, tx);
                         }
-                        if block {
-                            s.close_block(tx);
-                        }
                         let last = s.detail.activity.last().map(|known| known.id.clone());
                         s.load_activity(last);
                     }
                 }
-                Err(failure) if here && block => s.reopen_block(failure.message),
                 Err(failure) => s.fail(failure.message),
             }
         });

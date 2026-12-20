@@ -1,10 +1,11 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
 use bento_api::{
-    Account, Action, Activity, ActivityPage, Change, Issue, IssuePage, LiveMessage, Priority, Role, Storage,
-    StorageSetting, Team, TeamPerson, Workspace,
+    Account, Action, Activity, ActivityPage, Bytes, Change, Issue, IssuePage, LiveMessage, LiveRequest, Priority, Role,
+    Storage, StorageSetting, Team, TeamPerson, Workspace,
 };
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use bento_collab::Document;
+use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
 
 use crate::client::{Body, Failure, Heard};
 use crate::forms::StorageForm;
@@ -704,66 +705,194 @@ fn others_and_the_trash_are_read_only() {
     }
 }
 
-#[test]
-fn a_block_of_the_description_is_edited_on_its_own() {
-    let with = |text: &str, version| Issue {
-        description: Some(text.into()),
-        description_version: Some(version),
-        ..issue("1", "eng-todo", Priority::None)
-    };
-    let mut app = App::with_issue("ENG-1", &with("# Plan\n\nWhy.\n\nThe end.", 3));
-    let patch = format!("PATCH {ISSUE}");
-    let editor = |app: &App| app.focused().contains("block-editor");
+/// The server's side of one description.
+struct Room(Document);
 
-    // Opened and left as it was: nothing is sent, and the focus is back on its button.
-    app.click("edit-1");
-    app.frame();
-    assert!(editor(&app), "{}", app.focused());
-    app.press(Key::Text("!".into()));
-    app.press(Key::Escape);
-    assert_eq!(app.0.state.client.sent.len(), 0, "Escape sends nothing");
-    assert!(app.focused().contains("edit-1"), "focus: {}", app.focused());
-
-    // Return goes to the next line, with Ctrl it saves. A refusal keeps the text.
-    app.click("edit-1");
-    app.frame();
-    app.0.key(KeyEvent { key: Key::Text("a".into()), mods: Mods { cmd: true, ..Mods::default() } });
-    for key in [Key::Text("Why".into()), Key::Enter, Key::Text("not.".into())] {
-        app.press(key);
+impl Room {
+    /// The page of an issue whose description is `text`, once its document is open.
+    fn with(text: &str) -> (App, Self) {
+        let issue = Issue {
+            description: Some(text.into()),
+            description_version: Some(1),
+            ..issue("1", "eng-todo", Priority::None)
+        };
+        let mut app = App::with_issue("ENG-1", &issue);
+        let room = Self(Document::default());
+        room.0.set_markdown(text);
+        app.hear(Heard::Opened);
+        room.open(&mut app);
+        (app, room)
     }
-    let send = KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Mods::default() } };
-    app.0.key(send.clone());
-    app.frame();
-    app.answer(&patch, Err(500));
-    assert!(app.0.find("block-error").is_some() && app.0.find("block-editor").is_some());
-    app.click("block-editor");
-    app.0.key(send);
-    app.frame();
-    assert!(app.0.find("block-editor").is_none());
 
-    // They go to the last block before the answer, which brings a block of someone else.
-    app.click("edit-2");
-    let merged = "# Plan\n\nBy Bob.\n\nWhy\nnot.\n\nThe end.";
-    let sent = app.answer(&patch, Ok(&json(&with(merged, 5))));
-    assert_eq!(sent, r##"{"description":"# Plan\n\nWhy\nnot.\n\nThe end.","description_version":3}"##);
-    app.frame();
-    assert!(editor(&app), "{}", app.focused());
-    app.press(Key::Text(" Really.".into()));
-    app.answer(&format!("GET {ISSUE}/activity?after=e1"), Ok(&happened("e2", Action::Restored)));
+    fn open(&self, app: &mut App) {
+        let [LiveRequest::Open { issue, has }] = &*std::mem::take(&mut app.0.state.client.said) else {
+            panic!("the document is not asked for");
+        };
+        let update = has.as_ref().map_or_else(|| self.0.encode(), |has| self.0.since(&has.0).unwrap());
+        let has = Bytes(self.0.version());
+        app.hear(Heard::Message(json(&LiveMessage::Document { issue: issue.clone(), update: Bytes(update), has })));
+        app.later();
+    }
 
-    // Leaving the page saves it.
+    /// Someone else turns the description into `text`.
+    fn edit(&self, app: &mut App, text: &str) {
+        let update = self.0.set_markdown(text);
+        self.tell(app, update);
+    }
+
+    fn tell(&self, app: &mut App, update: Vec<u8>) {
+        app.hear(Heard::Message(json(&LiveMessage::Edits { issue: "1".into(), updates: vec![Bytes(update)] })));
+        app.later();
+        app.later();
+    }
+
+    /// Takes what the client wrote, and tells it so.
+    fn read(&self, app: &mut App) -> String {
+        app.later();
+        for said in std::mem::take(&mut app.0.state.client.said) {
+            let LiveRequest::Edit { issue, update } = said else { panic!("not an edit: {said:?}") };
+            assert_eq!(issue, "1");
+            assert!(self.0.take(&update.0).unwrap(), "an edit that brings nothing");
+            self.tell(app, update.0);
+        }
+        self.0.markdown()
+    }
+}
+
+impl App {
+    /// A second later.
+    fn later(&mut self) {
+        self.frame();
+        let now = self.1;
+        self.0.update(|s, tx| _ = crate::state::poll(s, now, tx));
+        self.frame();
+    }
+
+    fn draft(&self) -> String {
+        self.0.state.detail.editing.as_ref().expect("no block is open").draft.text.clone()
+    }
+
+    fn with_ctrl(&mut self, key: Key) {
+        self.0.key(KeyEvent { key, mods: Mods { cmd: true, ..Mods::default() } });
+        self.frame();
+        self.frame();
+    }
+}
+
+#[test]
+fn two_people_write_in_the_same_block() {
+    let (mut app, room) = Room::with("# Plan\n\nShip it.\n\nThe end.");
+    app.click("edit-1");
+    app.frame();
+    assert!(app.focused().contains("block-editor"), "{}", app.focused());
+    assert!(app.0.state.client.said.is_empty());
+
+    // The caret stays where they write, whatever is written before it or after it.
+    app.press(Key::Text(" Now".into()));
+    assert_eq!(room.read(&mut app), "# Plan\n\nShip it. Now\n\nThe end.");
+    room.edit(&mut app, "# Plan B\n\nPlease: ship it. Now\n\nThe end.");
+    room.edit(&mut app, "# Plan B\n\nPlease: ship it. Now!\n\nThe end.");
+    assert_eq!(app.draft(), "Please: ship it. Now!");
+    app.press(Key::Text(" or never".into()));
+    assert_eq!(room.read(&mut app), "# Plan B\n\nPlease: ship it. Now or never!\n\nThe end.");
+
+    // Undoing takes back what was written here, only that.
+    // Both parts were typed without a pause: one step.
+    app.with_ctrl(Key::Text("z".into()));
+    app.with_ctrl(Key::Text("z".into()));
+    assert_eq!(room.read(&mut app), "# Plan B\n\nPlease: ship it.!\n\nThe end.");
+    app.with_ctrl(Key::Text("y".into()));
+    assert!(room.read(&mut app).contains("ship it. Now or never!"));
+
+    // A word being composed is not cut by what others write.
+    app.0.ime(Ime::Preedit("に".into(), None, Vec::new()));
+    app.frame();
+    room.edit(&mut app, &room.0.markdown().replace("Please", "Pretty please"));
+    assert!(app.draft().starts_with("Please"), "{}", app.draft());
+    app.0.ime(Ime::Commit("日本".into()));
+    app.frame();
+    let text = room.read(&mut app);
+    assert!(text.contains("Pretty please: ship it. Now or never日本!"), "{text}");
+
+    // What is put before the selection is not part of it.
+    app.with_ctrl(Key::Text("a".into()));
+    room.edit(&mut app, &text.replace("Pretty", "Oh! Pretty"));
+    app.press(Key::Text("Go.".into()));
+    let text = room.read(&mut app);
+    assert!(text.contains("\n\nOh! Go.\n\n"), "{text}");
+
+    app.press(Key::Escape);
+    assert!(app.0.find("block-editor").is_none() && app.focused().contains("edit-1"), "{}", app.focused());
+    assert_eq!(room.read(&mut app), text, "Escape loses nothing");
+}
+
+#[test]
+fn what_is_written_without_a_connection_is_saved_after() {
+    let (mut app, room) = Room::with("One.\n\nTwo.");
+    app.click("edit-0");
+    app.frame();
+    app.press(Key::Text(" Sent".into()));
+    // Sent, and lost on the way.
+    app.later();
+    assert_eq!(app.0.state.client.said.len(), 1);
+    app.0.state.client.said.clear();
+    app.hear(Heard::Closed);
+    app.press(Key::Text(" and not.".into()));
+    assert!(app.0.state.client.said.is_empty());
+    assert!(app.0.find("block-problem").unwrap().0 > 0.0, "they are told");
+
+    // They even leave the page, and come back on a new connection.
     app.0.update(|s, tx| s.go(Route::Preferences, tx));
-    let sent = app.answer(&patch, Ok(&json(&with(merged, 6))));
-    assert!(sent.contains("By Bob.") && sent.contains("The end. Really."), "{sent}");
-    assert!(sent.contains(r#""description_version":5"#) && app.0.state.client.sent.is_empty());
+    room.0.set_markdown("One.\n\nBy Bob.\n\nTwo.");
+    app.later();
+    app.later();
+    app.answer("GET /api/v1/me", Ok(&json(&account(false))));
+    app.hear(Heard::Opened);
+    room.open(&mut app);
+    assert_eq!(room.read(&mut app), "One. Sent and not.\n\nBy Bob.\n\nTwo.");
+    assert!(matches!(&*app.0.state.client.said, [LiveRequest::Close { .. }]), "{:?}", app.0.state.client.said);
+    assert!(app.0.state.documents.is_empty());
+}
 
-    // A new one, in an empty description.
-    let mut app = App::with_issue("ENG-1", &with("", 0));
+#[test]
+fn a_new_block_and_a_description_that_closes() {
+    let (mut app, room) = Room::with("");
     app.click("edit-new");
     app.frame();
     app.press(Key::Text("First.".into()));
+    // A press on another one closes it.
     app.click("edit-new");
-    assert_eq!(app.answer(&patch, Err(500)), r#"{"description":"First.","description_version":0}"#);
+    app.frame();
+    app.press(Key::Text("Second.".into()));
+    for key in [Key::Enter, Key::Enter, Key::Text("Third.".into())] {
+        app.press(key);
+    }
+    assert_eq!(room.read(&mut app), "First.\n\nSecond.\n\nThird.\n");
+    // Those after it already have the number they get once it is closed.
+    app.with_ctrl(Key::Enter);
+    assert!(app.focused().contains("edit-1"), "{}", app.focused());
+
+    // Emptied, it goes.
+    app.click("edit-2");
+    app.frame();
+    app.with_ctrl(Key::Text("a".into()));
+    app.press(Key::Backspace);
+    app.press(Key::Escape);
+    assert_eq!(room.read(&mut app), "First.\n\nSecond.");
+
+    // The issue goes to the trash while they write: the text can still be copied.
+    app.click("edit-1");
+    app.frame();
+    app.press(Key::Text(" Lost".into()));
+    app.hear(Heard::Message(json(&LiveMessage::DocumentClosed { issue: "1".into() })));
+    app.later();
+    assert_eq!(app.0.state.documents.len(), 1, "not before the next frame: a browser would refuse what they type");
+    app.later();
+    assert_eq!(app.draft(), "Second. Lost");
+    app.0.state.client.said.clear();
+    app.press(Key::Text("?".into()));
+    app.press(Key::Escape);
+    assert!(app.0.find("block-editor").is_none() && app.0.state.client.said.is_empty());
 }
 
 impl App {

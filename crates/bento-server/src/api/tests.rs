@@ -1031,12 +1031,11 @@ async fn whoever_sees_an_issue_follows_its_description_and_the_team_writes_it() 
     let got = messages(&connect(&ann, &live, None, &frames(&asked)).await.1);
     assert_eq!((&got[1]["type"], &got[2], &got[3]), (&json!("document"), &closed(&issue), &closed(&hidden)));
 
-    for (asked, code) in [
-        (vec![open(&hidden, None), edit(&hidden, b"garbage")], 1007),
-        (vec![open(&hidden, Some(b"garbage".to_vec()))], 1007),
-    ] {
-        assert_eq!(last_code(&connect(&ann, &live, None, &frames(&asked)).await.1), code);
-    }
+    let asked = [open(&hidden, None), edit(&hidden, b"garbage"), edit(&hidden, &hello)];
+    let got = messages(&connect(&ann, &live, None, &frames(&asked)).await.1);
+    assert_eq!(got[2..], [closed(&hidden), closed(&hidden)], "they open it again before they go on");
+    let asked = [open(&hidden, Some(b"garbage".to_vec()))];
+    assert_eq!(last_code(&connect(&ann, &live, None, &frames(&asked)).await.1), 1007);
 }
 
 #[actix_web::test]

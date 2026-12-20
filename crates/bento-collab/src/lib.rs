@@ -1,8 +1,11 @@
 //! Markdown text that several people edit at once (ADR-0005). Compiles to wasm: the server and
 //! the clients run this same code.
 
+mod passage;
+
 use std::ops::Range;
 
+pub use passage::{Passage, Place};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{Doc, GetString, OffsetKind, Options, ReadTxn, StateVector, Text, TextRef, Transact, Update};
@@ -17,8 +20,12 @@ pub enum CollabError {
     Apply(#[from] yrs::error::UpdateError),
     #[error("the update follows another one that is not there")]
     Missing,
+    #[error("the document is being changed")]
+    Busy,
 }
 
+/// A clone is the same document, not a copy of it.
+#[derive(Clone)]
 pub struct Document {
     doc: Doc,
     text: TextRef,
@@ -75,6 +82,11 @@ impl Document {
         Ok(self.doc.transact().encode_state_as_update_v1(&version))
     }
 
+    /// Whether both copies hold the same changes.
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.doc.transact().snapshot() == other.doc.transact().snapshot()
+    }
+
     /// The whole document.
     pub fn encode(&self) -> Vec<u8> {
         self.doc.transact().encode_state_as_update_v1(&StateVector::default())
@@ -104,6 +116,11 @@ impl Document {
         }
         txn.encode_update_v1()
     }
+}
+
+/// Several updates in one.
+pub fn merge(updates: &[Vec<u8>]) -> Result<Vec<u8>, CollabError> {
+    Ok(yrs::merge_updates_v1(updates)?)
 }
 
 /// Cuts Markdown where blank lines separate it. Fenced code stays in one piece, and what is indented stays
@@ -346,6 +363,22 @@ mod tests {
         doc.set_markdown(&many("one"));
         doc.set_markdown(&many("two"));
         assert_eq!(doc.markdown(), many("two"));
+    }
+
+    #[test]
+    fn copies_are_the_same_once_they_hold_the_same_changes() {
+        let doc = Document::default();
+        let updates: Vec<_> = ["abc", "abcd", "ad", "d", "xd", ""].map(|text| doc.set_markdown(text)).into();
+        let copy = Document::default();
+        assert!(!copy.same_as(&doc));
+        for update in updates.iter().rev().chain(&updates) {
+            copy.apply(update).unwrap();
+        }
+        assert!(copy.same_as(&doc) && doc.same_as(&copy));
+        let copy = Document::from_updates([merge(&updates).unwrap().as_slice()]).unwrap();
+        assert!(copy.same_as(&doc) && copy_of(&doc).same_as(&copy));
+        doc.set_markdown("z");
+        assert!(!copy.same_as(&doc));
     }
 
     #[test]

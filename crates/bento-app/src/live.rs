@@ -7,6 +7,7 @@ use bento_api::{Account, Change, LiveMessage, Team};
 use rune::Tx;
 
 use crate::client::{Failure, Heard};
+use crate::documents::Told;
 use crate::route::Route;
 use crate::state::State;
 
@@ -26,11 +27,17 @@ pub struct Live {
     due: Option<f64>,
     /// Goes up with each connection: what an older one still says is ignored.
     turn: u64,
+    /// What was told about documents, for `hear_documents`.
+    pub documents: Vec<Told>,
+    /// It is heard in the next frame.
+    pub in_frame: bool,
 }
 
 impl State {
     /// Follows the current workspace from `last`, or stops.
     pub fn follow(&mut self, last: Option<i64>) {
+        // They are in the workspace that was left.
+        self.documents.clear();
         self.live = Live { last, turn: self.live.turn, ..Live::default() };
         self.connect();
     }
@@ -45,7 +52,10 @@ impl State {
                 return;
             }
             match heard {
-                Heard::Opened => (s.live.on, s.live.failures) = (true, 0),
+                Heard::Opened => {
+                    (s.live.on, s.live.failures) = (true, 0);
+                    s.open_documents();
+                }
                 Heard::Message(text) => s.hear(&text, tx),
                 Heard::Closed => s.lost(),
             }
@@ -56,6 +66,7 @@ impl State {
         let wait = 2u64.saturating_pow(self.live.failures).min(WAIT_MAX);
         self.live.failures = self.live.failures.saturating_add(1);
         self.live.on = false;
+        self.lose_documents();
         self.live.wait = Some(Duration::from_secs(wait));
     }
 
@@ -97,8 +108,11 @@ impl State {
                 self.live.last = Some(last);
                 self.take(changes, tx);
             }
-            // This client opens no document yet.
-            Ok(LiveMessage::Document { .. } | LiveMessage::Edits { .. } | LiveMessage::DocumentClosed { .. }) => {}
+            Ok(LiveMessage::Document { issue, update, has }) => {
+                self.live.documents.push(Told::Document(issue, update, has));
+            }
+            Ok(LiveMessage::Edits { issue, updates }) => self.live.documents.push(Told::Edits(issue, updates)),
+            Ok(LiveMessage::DocumentClosed { issue }) => self.live.documents.push(Told::Closed(issue)),
             // The server is newer than this client. Loading everything again still works.
             Err(e) => {
                 eprintln!("a change is not understood: {e}");

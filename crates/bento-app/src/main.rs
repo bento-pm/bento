@@ -6,6 +6,7 @@
 mod blocks;
 mod client;
 mod compose;
+mod documents;
 mod forms;
 mod icons;
 mod issue;

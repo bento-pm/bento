@@ -1,8 +1,9 @@
 //! HTTP for the desktop. The session token is only ever in the `Set-Cookie` header: it is read
 //! there, sent back as a cookie, and kept in the system's keychain between launches.
 
-use std::io::{self, Read};
+use std::io::{self, ErrorKind, Read};
 use std::net::{Shutdown, TcpStream};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -10,7 +11,8 @@ use rune::FileHandle;
 use rune::credentials::Credentials;
 use rustls_platform_verifier::ConfigVerifierExt;
 use tungstenite::client::IntoClientRequest;
-use tungstenite::{Connector, Message, client_tls_with_config};
+use tungstenite::stream::MaybeTlsStream;
+use tungstenite::{Connector, Message, WebSocket, client_tls_with_config};
 use ureq::Agent;
 use ureq::http::{self, HeaderMap};
 use ureq::tls::{RootCerts, TlsConfig};
@@ -90,44 +92,35 @@ pub fn send(client: &Client, request: Request, then: impl FnOnce(Reply) + Send +
     spawn(move || then(exchange(&session, request).map(|(_, body)| body)));
 }
 
-#[derive(Default)]
-enum Wire {
-    #[default]
-    Opening,
-    Open(TcpStream),
-    Dropped,
-}
+/// An open WebSocket. Dropping it closes it once everything is said, which ends its threads.
+pub struct Line(Sender<String>);
 
-/// An open WebSocket. Dropping it closes it, which ends its thread.
-pub struct Line(Arc<Mutex<Wire>>);
-
-impl Drop for Line {
-    fn drop(&mut self) {
-        let old = std::mem::replace(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner), Wire::Dropped);
-        if let Wire::Open(stream) = old {
-            // Already closed is fine too.
-            drop(stream.shutdown(Shutdown::Both));
-        }
+impl Line {
+    pub fn say(&self, text: String) {
+        // Nobody listens any more: `Closed` is on its way.
+        drop(self.0.send(text));
     }
 }
 
 pub fn listen(client: &Client, path: &str, heard: impl Fn(Heard) + Send + 'static) -> Option<Line> {
-    let wire = Arc::new(Mutex::new(Wire::Opening));
-    let (line, session, path) = (Line(wire.clone()), client.session.clone(), path.to_owned());
+    let (line, said) = channel();
+    let (session, path) = (client.session.clone(), path.to_owned());
     spawn(move || {
-        if let Err(e) = follow(&session, &path, &wire, &heard) {
+        if let Err(e) = follow(&session, &path, said, &heard) {
             eprintln!("live: {e}");
         }
         heard(Heard::Closed);
     });
-    Some(line)
+    Some(Line(line))
 }
 
-/// Reads until it is closed.
+type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// Reads until it is closed. Another thread says what there is to say.
 fn follow(
     session: &Session,
     path: &str,
-    wire: &Mutex<Wire>,
+    said: Receiver<String>,
     heard: &impl Fn(Heard),
 ) -> Result<(), Box<dyn std::error::Error>> {
     let url: http::Uri = format!("{}{path}", session.server.replacen("http", "ws", 1)).parse()?;
@@ -136,26 +129,53 @@ fn follow(
     let stream = TcpStream::connect((host, port))?;
     stream.set_read_timeout(Some(SILENCE_MAX))?;
     stream.set_write_timeout(Some(SILENCE_MAX))?;
-    {
-        let mut wire = wire.lock().unwrap_or_else(PoisonError::into_inner);
-        if matches!(*wire, Wire::Dropped) {
-            return Ok(());
+    stream.set_nodelay(true)?;
+
+    let socket = Arc::new(Mutex::new(None::<Socket>));
+    let (speaker, wire) = (socket.clone(), stream.try_clone()?);
+    spawn(move || {
+        for text in said {
+            let mut socket = speaker.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(Err(e)) = socket.as_mut().map(|socket| socket.send(Message::text(text))) {
+                eprintln!("live: {e}");
+                break;
+            }
         }
-        *wire = Wire::Open(stream.try_clone()?);
-    }
+        // Already closed is fine too.
+        drop(wire.shutdown(Shutdown::Both));
+    });
+
     let mut request = url.into_client_request()?;
     if let Some(token) = &session.token {
         request.headers_mut().insert(http::header::COOKIE, format!("{COOKIE}={token}").parse()?);
     }
     let tls = Connector::Rustls(Arc::new(rustls::ClientConfig::with_platform_verifier()?));
-    let (mut socket, _) =
-        client_tls_with_config(request, stream, None, Some(tls)).map_err(|e| format!("not connected: {e}"))?;
+    let wire = stream.try_clone()?;
+    let (opened, _) =
+        client_tls_with_config(request, wire, None, Some(tls)).map_err(|e| format!("not connected: {e}"))?;
+    *socket.lock().unwrap_or_else(PoisonError::into_inner) = Some(opened);
     heard(Heard::Opened);
     loop {
-        match socket.read()? {
-            Message::Text(text) => heard(Heard::Message(text.to_string())),
-            Message::Close(_) => return Ok(()),
-            _ => {}
+        // What is there, without keeping the one who speaks waiting for the rest.
+        stream.set_read_timeout(Some(Duration::from_millis(1)))?;
+        loop {
+            let next = socket.lock().unwrap_or_else(PoisonError::into_inner).as_mut().map(WebSocket::read);
+            match next {
+                Some(Ok(Message::Text(text))) => heard(Heard::Message(text.to_string())),
+                None | Some(Ok(Message::Close(_))) => return Ok(()),
+                Some(Ok(_)) => {}
+                Some(Err(tungstenite::Error::Io(e)))
+                    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                {
+                    break;
+                }
+                Some(Err(e)) => return Err(e.into()),
+            }
+        }
+        // Then until there is more.
+        stream.set_read_timeout(Some(SILENCE_MAX))?;
+        if stream.peek(&mut [0])? == 0 {
+            return Ok(());
         }
     }
 }
@@ -238,7 +258,12 @@ mod tests {
         let next = || told.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(next(), Heard::Opened));
         assert!(matches!(next(), Heard::Message(text) if text == "hello"));
+        // Said while nothing comes, and before it closes.
+        line.say("one".into());
+        assert_eq!(socket.read().unwrap(), Message::text("one"));
+        line.say("two".repeat(100_000));
         drop(line);
+        assert_eq!(socket.read().unwrap(), Message::text("two".repeat(100_000)));
         assert!(matches!(next(), Heard::Closed));
         assert!(socket.read().is_err());
     }
