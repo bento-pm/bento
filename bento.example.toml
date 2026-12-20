@@ -1,0 +1,26 @@
+# Settings of a Bento instance. Copy to bento.toml, or point BENTO_CONFIG at it.
+#
+# Every setting has an environment variable that wins over this file: BENTO__<SECTION>__<NAME>,
+# such as BENTO__SERVER__PORT. Add _FILE to read the value from a file, for secrets.
+# DATABASE_URL, PORT and PUBLIC_URL also work.
+#
+# Elsewhere: the first admin (ADMIN_EMAIL, ADMIN_PASSWORD) and the file storage (STORAGE_BACKEND,
+# STORAGE_FS_PATH, S3_*, or Settings > Storage). See .env.example.
+#
+# Values below are the defaults. Lines starting with "#:" show a setting that has none.
+
+[database]
+url = "postgres://bento:bento@127.0.0.1:54329/bento"
+
+[server]
+port = 8080
+# https://... turns on Secure cookies.
+public_url = "http://localhost:8080"
+assets_dir = "assets"
+web_dir = "target/web"
+
+[retention]
+# A client offline for longer loads its workspace again.
+change_log_days = 30
+# Activity and audit. Kept forever when unset.
+#: events_days = 365

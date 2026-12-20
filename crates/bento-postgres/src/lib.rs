@@ -1,0 +1,41 @@
+//! Postgres behind the domain's ports. New SQL goes in this crate.
+
+mod documents;
+mod log;
+mod teams;
+
+use bento_domain::ports::{Result, StoreError};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+
+#[derive(Clone)]
+pub struct Postgres(PgPool);
+
+impl Postgres {
+    /// Connects and brings the schema up to date.
+    pub async fn connect(url: &str) -> Result<Self> {
+        let pool = PgPoolOptions::new().max_connections(10).connect(url).await.map_err(StoreError::backend)?;
+        sqlx::migrate!().run(&pool).await.map_err(StoreError::backend)?;
+        Ok(Self(pool))
+    }
+
+    /// For the accounts, workspace and storage pages, which hold their own SQL until they move
+    /// behind ports. Nothing new should need it.
+    pub fn pool(&self) -> &PgPool {
+        &self.0
+    }
+}
+
+/// Constraint violations are the caller's data, everything else is ours.
+fn error(e: sqlx::Error) -> StoreError {
+    match &e {
+        sqlx::Error::RowNotFound => StoreError::NotFound,
+        sqlx::Error::Database(db) if db.constraint().is_some() => {
+            StoreError::Invalid(db.constraint().unwrap_or_default().to_string())
+        }
+        _ => StoreError::backend(e),
+    }
+}
+
+#[cfg(test)]
+mod schema_tests;

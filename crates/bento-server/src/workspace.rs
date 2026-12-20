@@ -89,7 +89,7 @@ pub fn switch_menu_html(list: &[Workspace], current: &Workspace) -> String {
 }
 
 fn public_host() -> String {
-    let url = std::env::var("PUBLIC_URL").unwrap_or_else(|_| "http://localhost:8080".into());
+    let url = crate::config::PUBLIC_URL.get().cloned().unwrap_or_else(|| "http://localhost:8080".into());
     let host = url.split("://").nth(1).unwrap_or(&url).trim_end_matches('/').to_string();
     format!("{host}/")
 }

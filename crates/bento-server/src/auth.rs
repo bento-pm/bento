@@ -88,7 +88,7 @@ fn redirect(to: &str) -> HttpResponse {
 }
 
 fn session_cookie(value: String, max_age: Duration) -> Cookie<'static> {
-    let secure = std::env::var("PUBLIC_URL").is_ok_and(|u| u.starts_with("https://"));
+    let secure = crate::config::PUBLIC_URL.get().is_some_and(|u| u.starts_with("https://"));
     Cookie::build(COOKIE, value)
         .path("/")
         .http_only(true)

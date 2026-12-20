@@ -1,0 +1,16 @@
+[package]
+name = "bento-api"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The server turns this on to build the OpenAPI document; clients do without it.
+openapi = ["dep:utoipa"]
+
+[dependencies]
+serde.workspace = true
+utoipa = { workspace = true, optional = true }

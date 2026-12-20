@@ -6,3 +6,5 @@ target/
 
 /target
 data/
+/bento.toml
+.task/

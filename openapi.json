@@ -1,0 +1,71 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Bento",
+    "description": "Bento API",
+    "contact": {
+      "name": "Bento",
+      "url": "https://github.com/bento-pm/bento"
+    },
+    "license": {
+      "name": ""
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/instance": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Describe this server",
+        "operationId": "instance",
+        "responses": {
+          "200": {
+            "description": "This server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Instance": {
+        "type": "object",
+        "description": "What a client needs to know before anyone signs in.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Version of the server, such as `0.1.0`."
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "bento_session"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "instance",
+      "description": "This server"
+    }
+  ]
+}
