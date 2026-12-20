@@ -1,14 +1,26 @@
 services:
   db:
+    restart: unless-stopped
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: bento
-      POSTGRES_PASSWORD: bento
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bento}
       POSTGRES_DB: bento
     ports: ["127.0.0.1:54329:5432"]
     volumes: [bento-db:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U bento"]
       interval: 2s
+  app:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://bento:${POSTGRES_PASSWORD:-bento}@db:5432/bento
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@bento.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    ports: ["${BENTO_PORT:-8080}:8080"]
+    restart: unless-stopped
 volumes:
   bento-db:
