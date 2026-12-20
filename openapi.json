@@ -1776,6 +1776,127 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/subscription": {
+      "get": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Whether one follows an issue",
+        "description": "Its creator, its assignee and who commented follow it until they stop.",
+        "operationId": "read_subscription",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether they follow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subscription"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Follow an issue, or stop",
+        "operationId": "change_subscription",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Subscription"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subscription"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/label-groups": {
       "post": {
         "tags": [
@@ -2727,6 +2848,222 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/notifications": {
+      "get": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Read one's inbox",
+        "operationId": "read_inbox",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Not archived, the last first, 200 at most",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/notifications/read": {
+      "put": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Mark everything in one's inbox as read",
+        "operationId": "read_all",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/notifications/{notification}": {
+      "delete": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Take a notification out of one's inbox",
+        "operationId": "archive_notification",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "notification",
+            "in": "path",
+            "description": "Id of the notification",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not in their inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Mark a notification as read, or unread",
+        "operationId": "change_notification",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "notification",
+            "in": "path",
+            "description": "Id of the notification",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not in their inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams": {
       "get": {
         "tags": [
@@ -3595,6 +3932,13 @@
             "description": "Labels or their groups changed: read them again.",
             "enum": [
               "labels"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "Their inbox changed: load it again.",
+            "enum": [
+              "inbox"
             ]
           }
         ]
@@ -4673,6 +5017,140 @@
         },
         "additionalProperties": false
       },
+      "Notification": {
+        "type": "object",
+        "description": "Something someone is told about, in their inbox.",
+        "required": [
+          "id",
+          "kind",
+          "created_at"
+        ],
+        "properties": {
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationActor",
+                "description": "Who did it. None: the server."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comment, while it is not deleted."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The state before, for `state_changed`."
+          },
+          "id": {
+            "type": "string"
+          },
+          "issue": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationIssue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NotificationKind"
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None: unread."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The state after, for `state_changed`."
+          }
+        }
+      },
+      "NotificationActor": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Id of their membership."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "NotificationIssue": {
+        "type": "object",
+        "description": "Enough of the issue to show it in the inbox.",
+        "required": [
+          "id",
+          "identifier",
+          "title",
+          "state",
+          "category",
+          "color"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/StateCategory"
+          },
+          "color": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "`ENG-123`."
+          },
+          "state": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "NotificationKind": {
+        "type": "string",
+        "description": "Why someone is told.",
+        "enum": [
+          "assigned",
+          "commented",
+          "state_changed"
+        ]
+      },
       "Priority": {
         "type": "string",
         "enum": [
@@ -4705,6 +5183,17 @@
           "name": {
             "type": "string",
             "description": "1 to 64 characters."
+          }
+        }
+      },
+      "ReadChange": {
+        "type": "object",
+        "required": [
+          "read"
+        ],
+        "properties": {
+          "read": {
+            "type": "boolean"
           }
         }
       },
@@ -4905,6 +5394,18 @@
           "value": {
             "type": "string",
             "description": "Always empty for a secret."
+          }
+        }
+      },
+      "Subscription": {
+        "type": "object",
+        "description": "Whether someone hears of what happens to an issue.",
+        "required": [
+          "subscribed"
+        ],
+        "properties": {
+          "subscribed": {
+            "type": "boolean"
           }
         }
       },
@@ -5173,6 +5674,10 @@
     {
       "name": "labels",
       "description": "Labels of issues, and their groups"
+    },
+    {
+      "name": "inbox",
+      "description": "What someone is told about, and the issues they follow"
     }
   ]
 }

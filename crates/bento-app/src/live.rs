@@ -103,6 +103,7 @@ impl State {
                 self.live.last = Some(last);
                 self.issues.forget();
                 self.load_teams();
+                self.load_inbox();
             }
             Ok(LiveMessage::Changes { last, changes }) => {
                 self.live.last = Some(last);
@@ -145,6 +146,7 @@ impl State {
                 }
                 Change::Comment(comment) => self.hear_comment(*comment),
                 Change::Labels => self.load_labels(),
+                Change::Inbox => self.load_inbox(),
                 Change::Team(team) => {
                     teams.push(team.id.clone());
                     self.put_team(team);

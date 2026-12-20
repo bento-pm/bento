@@ -159,16 +159,20 @@ pub async fn read_states(
     let states = states.into_iter().map(|s| WorkflowState {
         id: s.id.to_string(),
         name: s.name,
-        category: match s.category {
-            bento_domain::StateCategory::Backlog => StateCategory::Backlog,
-            bento_domain::StateCategory::Unstarted => StateCategory::Unstarted,
-            bento_domain::StateCategory::Started => StateCategory::Started,
-            bento_domain::StateCategory::Completed => StateCategory::Completed,
-            bento_domain::StateCategory::Canceled => StateCategory::Canceled,
-        },
+        category: category(s.category),
         color: s.color,
     });
     Ok(Json(states.collect()))
+}
+
+pub(super) fn category(category: bento_domain::StateCategory) -> StateCategory {
+    match category {
+        bento_domain::StateCategory::Backlog => StateCategory::Backlog,
+        bento_domain::StateCategory::Unstarted => StateCategory::Unstarted,
+        bento_domain::StateCategory::Started => StateCategory::Started,
+        bento_domain::StateCategory::Completed => StateCategory::Completed,
+        bento_domain::StateCategory::Canceled => StateCategory::Canceled,
+    }
 }
 
 /// List the people of a workspace, and who is in the team

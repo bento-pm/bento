@@ -72,7 +72,8 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
     if s.may_compose() {
         all.push(command("compose", "Create new issue", glyph(t, &icons::COMPOSE), "C", Action::Compose));
     }
-    all.push(command("my-issues", "Go to My issues", glyph(t, &icons::ISSUES), "G then I", Action::Go(Route::Issues)));
+    all.push(command("inbox", "Go to Inbox", glyph(t, &icons::INBOX), "G then I", Action::Go(Route::Inbox)));
+    all.push(command("my-issues", "Go to My issues", glyph(t, &icons::ISSUES), "", Action::Go(Route::Issues)));
     let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone()).unwrap_or_default();
     for team in s.teams.list.iter().flatten().filter(|team| team.joined) {
         let to = Route::TeamIssues { workspace: workspace.clone(), key: team.key.clone() };

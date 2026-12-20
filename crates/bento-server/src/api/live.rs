@@ -487,7 +487,7 @@ impl Connection {
             LiveMessage::Changes { changes, .. } => changes.iter().any(|change| match change {
                 Change::Issue(changed) => changed.id == issue.to_string(),
                 Change::IssueGone { id } => *id == issue.to_string(),
-                Change::Team(_) | Change::Comment(_) | Change::Labels => false,
+                Change::Team(_) | Change::Comment(_) | Change::Labels | Change::Inbox => false,
             }),
             _ => true,
         };
@@ -588,11 +588,22 @@ pub(super) async fn next(
             ("member", _) if change.entity_id == workspace.member.0 => return reload().await,
             // The others load the people of a team when they need them; invitations are for the settings.
             ("member" | "invitation", _) => {}
+            // Only its recipient hears that their inbox moved, once per message.
+            ("notification", _) => {
+                let theirs = named_member(payload) == Some(workspace.member);
+                if theirs && !changes.contains(&Change::Inbox) {
+                    changes.push(Change::Inbox);
+                }
+            }
             // Nobody gets what this does not know how to hide.
             (entity, _) => tracing::warn!("changes of {entity} are not sent"),
         }
     }
     Ok(Some((last, LiveMessage::Changes { last, changes })))
+}
+
+fn named_member(payload: &serde_json::Value) -> Option<bento_domain::MemberId> {
+    serde_json::from_value(payload.get("member")?.clone()).ok()
 }
 
 #[cfg(test)]

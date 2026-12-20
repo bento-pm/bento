@@ -60,6 +60,7 @@ pub struct State {
     /// The issue that is open.
     pub detail: Detail,
     pub compose: Compose,
+    pub inbox: crate::inbox::Inbox,
     pub storage: StorageForm,
     pub images: Images,
 }
@@ -89,6 +90,7 @@ impl Default for State {
             labels: LabelBook::default(),
             detail: Detail::default(),
             compose: Compose::default(),
+            inbox: crate::inbox::Inbox::default(),
             storage: StorageForm::default(),
             images: Images::default(),
         }
@@ -240,6 +242,16 @@ impl State {
                 if from_issue && !self.route.is_issue() && self.issues.selected_row().is_some() {
                     tx.focus_when_shown(LIST, false);
                 }
+            }
+            Route::Inbox => {
+                // The workspace is followed and its inbox kept loaded: only the keyboard waits here.
+                if self.inbox.selected.is_none() {
+                    self.inbox.selected = self.inbox.list.iter().flatten().next().map(|n| n.id.clone());
+                    if let Some(id) = self.inbox.selected.clone() {
+                        self.select_notification(id);
+                    }
+                }
+                tx.focus_when_shown(crate::inbox::LIST, false);
             }
             Route::Preferences | Route::Workspaces | Route::Teams | Route::NotFound => {}
         }

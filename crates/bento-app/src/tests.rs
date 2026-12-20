@@ -2,7 +2,8 @@
 
 use bento_api::{
     Account, Action, Activity, ActivityPage, Bytes, Change, Comment, Issue, IssuePage, Label, Labels, LiveMessage,
-    LiveRequest, Priority, Role, Storage, StorageSetting, Team, TeamPerson, Workspace,
+    LiveRequest, Notification, NotificationActor, NotificationIssue, NotificationKind, Priority, Role, StateCategory,
+    Storage, StorageSetting, Team, TeamPerson, Workspace,
 };
 use bento_collab::Document;
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
@@ -57,12 +58,18 @@ impl App {
     }
 
     fn signed_in(route: Route, account: Account) -> Self {
+        Self::signed_in_told(route, account, &[])
+    }
+
+    /// Signed in, with these in their inbox.
+    fn signed_in_told(route: Route, account: Account, inbox: &[Notification]) -> Self {
         let mut app = Self::open(route);
-        let path = account.current_workspace.as_ref().map(|id| format!("GET /api/v1/workspaces/{id}/teams"));
+        let ws = account.current_workspace.as_ref().map(|id| format!("GET /api/v1/workspaces/{id}"));
         app.0.update(move |s, tx| s.sign_in(account, tx));
         app.frame();
-        if let Some(path) = path {
-            app.answer(&path, Ok(&json(&vec![team("eng", false, true), team("ops", false, false)])));
+        if let Some(ws) = ws {
+            app.answer(&format!("{ws}/teams"), Ok(&json(&vec![team("eng", false, true), team("ops", false, false)])));
+            app.answer(&format!("{ws}/notifications"), Ok(&json(&inbox)));
             app.skip_labels();
         }
         app
@@ -319,6 +326,7 @@ fn the_sidebar_shows_the_teams_one_is_in_and_follows_the_workspace() {
     app.frame();
     assert!(app.0.find("team-eng").is_none(), "the teams of the other workspace are gone at once");
     app.answer("GET /api/v1/workspaces/b/teams", Ok(&json(&vec![team("sre", false, true)])));
+    app.answer("GET /api/v1/workspaces/b/notifications", Ok("[]"));
     assert!(app.0.find("team-sre").is_some());
 }
 
@@ -506,6 +514,7 @@ fn a_link_opens_the_workspace_it_names() {
     app.answer("PUT /api/v1/me/current-workspace", Ok(&json(&there)));
     app.0.state.client.sent.retain(|(request, _)| request.method == "GET");
     app.answer("GET /api/v1/workspaces/b/teams", Ok(&json(&vec![team("sre", false, true)])));
+    app.answer("GET /api/v1/workspaces/b/notifications", Ok("[]"));
     app.answer("GET /api/v1/workspaces/b/teams/sre/issues", Ok(&page(vec![], None)));
     assert_eq!(app.route(), &team_issues("team-b", "SRE"));
 
@@ -687,6 +696,7 @@ impl App {
         app.answer(&format!("GET /api/v1/workspaces/a/teams/{}/members", issue.team), Ok(&people()));
         app.answer(&format!("GET {ISSUE}/activity"), Ok(&happened("e1", Action::Created)));
         app.answer(&format!("GET {ISSUE}/comments"), Ok("[]"));
+        app.answer(&format!("GET {ISSUE}/subscription"), Ok(r#"{"subscribed":true}"#));
         app
     }
 
@@ -1347,6 +1357,7 @@ fn a_list_on_its_way_when_a_reload_comes_is_asked_for_again() {
     app.answer(issues, Ok(&page(vec![issue("1", "eng-todo", Priority::None)], None)));
     app.answer(PEOPLE, Ok("[]"));
     app.answer("GET /api/v1/workspaces/a/teams", Ok(&json(&vec![team("eng", false, true)])));
+    app.answer("GET /api/v1/workspaces/a/notifications", Ok("[]"));
     assert_eq!(app.ids(), ["9"], "what came from before the reload is not taken");
     app.answer(STATES, Ok(&json(&states("eng"))));
     app.answer(issues, Ok(&page(vec![issue("2", "eng-todo", Priority::None)], None)));
@@ -1468,6 +1479,27 @@ fn member(id: &str, name: &str, role: Role) -> bento_api::Member {
     }
 }
 
+fn told(id: &str, kind: NotificationKind, read: bool) -> Notification {
+    Notification {
+        id: id.into(),
+        kind,
+        actor: Some(NotificationActor { id: "m2".into(), name: "Grace Hopper".into(), avatar: None }),
+        issue: Some(NotificationIssue {
+            id: "1".into(),
+            identifier: "ENG-1".into(),
+            title: "Ship the inbox".into(),
+            state: "In Progress".into(),
+            category: StateCategory::Started,
+            color: "#f2c94c".into(),
+        }),
+        comment: (kind == NotificationKind::Commented).then(|| "Looks good to me".into()),
+        from: Some("Todo".into()),
+        to: Some("In Progress".into()),
+        created_at: "2026-12-20T10:00:00.000Z".into(),
+        read_at: read.then(|| "2026-12-20T11:00:00.000Z".into()),
+    }
+}
+
 #[test]
 fn an_admin_invites_from_the_members_page_and_gets_the_link_once() {
     let mut app = App::signed_in(Route::Members, account(false));
@@ -1545,4 +1577,56 @@ fn an_invitation_link_makes_the_account_when_signed_out() {
     let sent = app.answer("POST /api/v1/invitations/t0k/account", Ok(&json(&account(false))));
     assert_eq!(sent, r#"{"name":"Ada","password":"long enough"}"#);
     assert_eq!(app.route(), &Route::Issues);
+}
+
+#[test]
+fn the_inbox_is_read_cleared_and_opens_the_issues() {
+    let list = [
+        told("n3", NotificationKind::Commented, false),
+        told("n2", NotificationKind::StateChanged, false),
+        told("n1", NotificationKind::Assigned, true),
+    ];
+    let mut app = App::signed_in_told(Route::Issues, account(false), &list);
+    let inbox = "/api/v1/workspaces/a/notifications";
+    app.0.state.client.sent.clear();
+    // The sidebar counts what is unread; G then I opens the inbox.
+    assert!(app.0.find("nav-inbox-count").is_some());
+    let key = |text: &str| KeyEvent { key: Key::Text(text.into()), mods: Mods::default() };
+    app.0.update(|s, tx| {
+        crate::shell::on_key(s, &key("g"), tx);
+        crate::shell::on_key(s, &key("i"), tx);
+    });
+    app.frame();
+    assert_eq!(app.route(), &Route::Inbox);
+
+    // The first one is open on the right, and read.
+    assert!(app.0.find("inbox-preview").is_some() && app.0.find("inbox-comment").is_some());
+    let sent = app.answer(&format!("PATCH {inbox}/n3"), Ok(&json(&list)));
+    assert_eq!(sent, r#"{"read":true}"#);
+    // J goes to the next one; U marks it unread again.
+    app.press(Key::Text("j".into()));
+    assert_eq!(app.0.state.inbox.selected.as_deref(), Some("n2"));
+    let read = [list[0].clone(), told("n2", NotificationKind::StateChanged, true), list[2].clone()];
+    app.answer(&format!("PATCH {inbox}/n2"), Ok(&json(&read)));
+    app.press(Key::Text("u".into()));
+    assert_eq!(app.answer(&format!("PATCH {inbox}/n2"), Ok(&json(&list))), r#"{"read":false}"#);
+
+    // Backspace archives it and selects the next.
+    app.press(Key::Backspace);
+    assert_eq!(app.0.state.inbox.selected.as_deref(), Some("n1"));
+    let left = [list[0].clone(), list[2].clone()];
+    app.answer(&format!("DELETE {inbox}/n2"), Ok(&json(&left)));
+    assert_eq!(app.0.state.inbox.list.as_ref().map(Vec::len), Some(2));
+
+    // Everything read at once, from the menu.
+    app.click("inbox-more-button");
+    app.click("inbox-read-all");
+    let all_read = [told("n3", NotificationKind::Commented, true), list[2].clone()];
+    app.answer(&format!("PUT {inbox}/read"), Ok(&json(&all_read)));
+    assert_eq!(app.0.state.inbox.unread(), 0);
+
+    // The server says it moved: it is loaded again.
+    app.changes(9, vec![Change::Inbox]);
+    app.answer(&format!("GET {inbox}"), Ok(&json(&Vec::<Notification>::new())));
+    assert!(app.0.find("empty-state").is_some());
 }

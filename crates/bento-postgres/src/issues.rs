@@ -1,15 +1,15 @@
 use async_trait::async_trait;
 use bento_domain::ports::{IssueStore, Result, StoreError};
 use bento_domain::{
-    ChangeOp, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, LabelId, MemberId, NewIssue,
-    Priority, PurgedIssues, TeamId, TeamKey, WorkflowStateId, WorkspaceId,
+    ChangeOp, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Kind, LabelId, MemberId,
+    NewIssue, NewNotification, Priority, PurgedIssues, TeamId, TeamKey, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, documents, error, log};
+use crate::{Postgres, documents, error, inbox, log};
 
 const PURGE_BATCH: i64 = 100;
 
@@ -272,6 +272,30 @@ async fn set_trashed(pg: &Postgres, workspace: WorkspaceId, by: MemberId, id: Is
     tx.commit().await.map_err(error)
 }
 
+/// Who hears about a change: the new assignee, then those who follow the issue.
+async fn tell(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId, old: &Issue, new: &Issue) -> Result<()> {
+    let mut told = Vec::new();
+    if let Some(assignee) = new.assignee.filter(|_| new.assignee != old.assignee) {
+        inbox::subscribe(tx, workspace, new.id, &[assignee]).await?;
+        let what = NewNotification::about_issue(Kind::Assigned, new.id);
+        inbox::notify(tx, workspace, Some(by), &[assignee], &what).await?;
+        told.push(assignee);
+    }
+    if new.state != old.state {
+        let names: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM workflow_states WHERE id IN ($1, $2)")
+            .bind(old.state.0)
+            .bind(new.state.0)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(error)?;
+        let name = |state: WorkflowStateId| names.iter().find(|(id, _)| *id == state.0).map(|(_, name)| name.clone());
+        let what = NewNotification::about_issue(Kind::StateChanged, new.id)
+            .with(json!({ "from": name(old.state), "to": name(new.state) }));
+        inbox::notify_subscribers(tx, workspace, Some(by), &what, &told).await?;
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl IssueStore for Postgres {
     async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &NewIssue) -> Result<IssueId> {
@@ -312,6 +336,12 @@ impl IssueStore for Postgres {
         }
         let issue = lock(&mut tx, workspace, id).await?;
         log::event(&mut tx, workspace, by, "issue.created", ("issue", id.0), &fields(&issue).into()).await?;
+        let followers: Vec<MemberId> = std::iter::once(by).chain(new.assignee).collect();
+        inbox::subscribe(&mut tx, workspace, id, &followers).await?;
+        if let Some(assignee) = new.assignee {
+            let what = NewNotification::about_issue(Kind::Assigned, id);
+            inbox::notify(&mut tx, workspace, Some(by), &[assignee], &what).await?;
+        }
         log_change(&mut tx, workspace, &issue, None).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
@@ -501,6 +531,7 @@ impl IssueStore for Postgres {
         }
         let event = json!({ "before": before, "after": after });
         log::event(&mut tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
+        tell(&mut tx, workspace, by, &old, &new).await?;
         log_change(&mut tx, workspace, &new, (new.team != old.team).then_some(old.team)).await?;
         tx.commit().await.map_err(error)
     }

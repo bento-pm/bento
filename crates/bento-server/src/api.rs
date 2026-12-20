@@ -20,6 +20,7 @@ use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
 use crate::workspace;
 
 pub mod comments;
+pub mod inbox;
 pub mod issues;
 pub mod labels;
 pub mod live;

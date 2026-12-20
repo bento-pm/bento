@@ -11,9 +11,9 @@ use chrono::{DateTime, Utc};
 use crate::{
     Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, Invitation, InvitationId,
     InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup,
-    LabelGroupId, LabelId, Member, MemberId, NewInvitation, NewIssue, Notice, Presence, PurgedIssues, Role,
-    StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace, WorkspaceDetails,
-    WorkspaceId,
+    LabelGroupId, LabelId, Member, MemberId, NewInvitation, NewIssue, Notice, Notification, NotificationId, Presence,
+    PurgedIssues, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace,
+    WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -230,6 +230,21 @@ pub trait LabelStore: Send + Sync {
     async fn rename_group(&self, workspace: WorkspaceId, by: MemberId, id: LabelGroupId, name: &str) -> Result<()>;
     /// Its labels stay, out of any group.
     async fn delete_group(&self, workspace: WorkspaceId, by: MemberId, id: LabelGroupId) -> Result<()>;
+}
+
+/// What one person is told, and the issues they follow. Notifications themselves are written by the operation that
+/// causes them, in its transaction (ADR-0007): the stores call `inbox::notify`, so nothing here creates one.
+#[async_trait]
+pub trait InboxStore: Send + Sync {
+    /// Not archived, the last first, at most `limit`. Only about issues they may still see.
+    async fn notifications(&self, workspace: WorkspaceId, member: MemberId, limit: u16) -> Result<Vec<Notification>>;
+    /// `NotFound`: not theirs.
+    async fn set_read(&self, workspace: WorkspaceId, member: MemberId, id: NotificationId, read: bool) -> Result<()>;
+    /// Out of the inbox. `NotFound`: not theirs.
+    async fn archive(&self, workspace: WorkspaceId, member: MemberId, id: NotificationId) -> Result<()>;
+    async fn read_all(&self, workspace: WorkspaceId, member: MemberId) -> Result<()>;
+    async fn subscribed(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId) -> Result<bool>;
+    async fn subscribe(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId, on: bool) -> Result<()>;
 }
 
 /// What people say about an issue.

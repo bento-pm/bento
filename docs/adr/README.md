@@ -8,3 +8,4 @@
 | [0004](0004-one-operation-one-transaction-two-logs.md) | One port method is one transaction, and writes two logs | 2026-12-20 |
 | [0005](0005-collaborative-markdown-with-yrs.md) | Descriptions are Markdown text in a yrs document | 2026-12-20 |
 | [0006](0006-rest-api-described-by-the-code.md) | The API is REST, and its OpenAPI document comes from the code | 2026-12-20 |
+| [0007](0007-notifications-in-the-transaction-that-causes-them.md) | A notification is written in the transaction of what causes it | 2026-12-20 |

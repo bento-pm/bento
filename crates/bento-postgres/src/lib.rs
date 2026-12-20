@@ -3,6 +3,7 @@
 mod accounts;
 mod comments;
 mod documents;
+pub mod inbox;
 mod instance;
 mod issues;
 mod labels;

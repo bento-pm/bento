@@ -10,6 +10,7 @@ mod compose;
 mod documents;
 mod forms;
 mod icons;
+mod inbox;
 mod issue;
 mod issues;
 mod labels;
