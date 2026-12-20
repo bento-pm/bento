@@ -23,12 +23,13 @@ rustls-platform-verifier = "0.7"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "__rustls-tls"] }
 
 # Rune's defaults without what a browser has no use for: windowing systems, developer tools,
-# codecs the browser already has, video, PDF and terminal. Keeps the download under 5 MB.
+# codecs the browser already has, video, PDF and terminal. Nor what the client does not use:
+# drag and drop, SVG images, spelling. Keeps the download under 5 MB.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rune = { workspace = true, features = [
-    "a11y-tree", "accessibility", "app-drag", "cpu-boot", "css-grid", "embedded-fonts", "full-runtime",
-    "icons", "jspi", "layer-effects", "partial-damage", "png", "retained-paint", "spellcheck", "svg",
-    "text-edit", "text-full", "text-selection", "uber-shaders", "virtual-list", "web-browser", "woff2",
+    "a11y-tree", "accessibility", "cpu-boot", "css-grid", "embedded-fonts", "full-runtime", "icons", "jspi",
+    "layer-effects", "partial-damage", "retained-paint", "text-edit", "text-full", "text-selection",
+    "uber-shaders", "virtual-list", "web-browser", "woff2",
 ] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
