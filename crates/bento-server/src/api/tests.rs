@@ -870,7 +870,7 @@ where
     for header in [
         ("upgrade", "websocket"),
         ("sec-websocket-version", "13"),
-        ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
+        ("sec-websocket-key", "AAAAAAAAAAAAAAAAAAAAAA=="),
         ("host", "b.c"),
     ] {
         request = request.insert_header(header);
