@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{theme}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My issues · Bento</title>
+<link rel="icon" href="/assets/img/bento-favicon-32.png">
+<link rel="stylesheet" href="/assets/css/tokens.css">
+<link rel="stylesheet" href="/assets/css/app.css">
+</head>
+<body class="app">
+<aside class="sidebar">
+  <div class="sb-workspace">
+    <img src="/assets/img/bento-symbol-inverted-256.png" alt="" width="20" height="20">
+    <span class="sb-ws-name">Bento</span>
+    <span class="avatar" title="{{email}}">{{initial}}</span>
+  </div>
+  <a class="sb-item" href="#"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>Search<kbd>⌘K</kbd></a>
+  <nav class="sb-nav">
+    <a class="sb-item" href="#"><svg viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/></svg>Inbox</a>
+    <a class="sb-item active" href="/"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/></svg>My issues</a>
+  </nav>
+  <div class="sb-section">Workspace</div>
+  <nav class="sb-nav">
+    <a class="sb-item" href="#"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 6.5h11"/></svg>Projects</a>
+    <a class="sb-item" href="#"><svg viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7"/></svg>Views</a>
+  </nav>
+  <div class="sb-section">Your teams</div>
+  <nav class="sb-nav">
+    <a class="sb-item" href="#"><span class="team-icon"></span>Core</a>
+  </nav>
+  <div class="sb-bottom">
+  <button class="sb-item" type="button" data-theme-toggle><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor"/></svg>Theme<span class="sb-meta" data-theme-label>{{theme_label}}</span></button>
+  <form method="post" action="/api/v1/auth/logout">
+    <button class="sb-item" type="submit"><svg viewBox="0 0 16 16"><path d="M6.5 13.5h-3v-11h3M10 5l3 3-3 3M13 8H6.5"/></svg>Log out</button>
+  </form>
+  </div>
+</aside>
+<script src="/assets/js/theme.js" defer></script>
+<main class="main">
+  <header class="view-header">
+    <h1>My issues</h1>
+    <div class="tabs"><a class="tab active" href="#">Assigned</a><a class="tab" href="#">Created</a><a class="tab" href="#">Subscribed</a></div>
+    <button class="btn btn-primary" type="button" disabled>New issue</button>
+  </header>
+  <section class="empty">
+    <svg viewBox="0 0 48 48" class="empty-icon"><circle cx="24" cy="24" r="17"/><circle cx="24" cy="24" r="6"/></svg>
+    <h2>No issues assigned to you</h2>
+    <p>Welcome, {{name}}. Issues assigned to you will show up here.</p>
+  </section>
+</main>
+</body>
+</html>

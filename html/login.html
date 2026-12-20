@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{theme}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in · Bento</title>
+<link rel="icon" href="/assets/img/bento-favicon-32.png">
+<link rel="stylesheet" href="/assets/css/tokens.css">
+<link rel="stylesheet" href="/assets/css/app.css">
+</head>
+<body class="auth">
+<main class="auth-card">
+  <img class="auth-logo" src="/assets/img/bento-symbol-inverted-256.png" alt="Bento" width="48" height="48">
+  <h1>Log in to Bento</h1>
+  <form method="post" action="/api/v1/auth/login" class="auth-form">
+    <p class="auth-error" role="alert" {{error_hidden}}>{{error}}</p>
+    <label class="sr-only" for="email">Email</label>
+    <input class="input input-pill" id="email" name="email" type="email" placeholder="Enter your email address…" autocomplete="email" required autofocus>
+    <label class="sr-only" for="password">Password</label>
+    <input class="input input-pill" id="password" name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button class="btn btn-primary btn-pill" type="submit">Continue with email</button>
+  </form>
+  <p class="auth-foot">Accounts are created by your workspace admin.</p>
+</main>
+</body>
+</html>
