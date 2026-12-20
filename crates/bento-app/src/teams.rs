@@ -5,6 +5,7 @@ use rune::{Autofill, El, TextEdit, Tx, col, row, spacer};
 use rune_kit::Switch;
 
 use crate::client::{Body, Failure};
+use crate::compose::Compose;
 use crate::issues::Issues;
 use crate::route::Route;
 use crate::settings::Page;
@@ -90,6 +91,7 @@ impl State {
         }
         self.teams = Teams { workspace: current, ..Teams::default() };
         self.issues = Issues::default();
+        self.compose = Compose::default();
         self.load_teams();
     }
 

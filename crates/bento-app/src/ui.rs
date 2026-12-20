@@ -78,9 +78,7 @@ pub fn icon_button(t: &Theme, glyph: &'static Icon, name: &str) -> El {
 
 fn field_look(t: &Theme, field: El) -> El {
     field
-        .h(32.0)
         .px(12.0)
-        .align_y(Align::Center)
         .radius(6.0)
         .fill(t.base)
         .color(t.text)
@@ -105,11 +103,17 @@ pub fn select_look(t: &Theme, select: El) -> El {
 
 /// A one-line field, 32px high. The caller binds it with `on_edit`.
 pub fn field(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
-    field_look(t, text_input(value, UI).single_line()).key(key.to_owned()).label(name)
+    field_look(t, text_input(value, UI).single_line()).h(32.0).align_y(Align::Center).key(key.to_owned()).label(name)
+}
+
+/// A field of several lines, that grows with its text. Tab leaves it; Ctrl or ⌘ with Return submits.
+pub fn long_field(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
+    let input = text_input(value, UI).return_inserts_newline(true).indent_with_tab(false);
+    field_look(t, input).min_h(112.0).py(8.0).key(key.to_owned()).label(name)
 }
 
 pub fn secret_field(t: &Theme, key: &str, name: &str, value: &SecretInput) -> El {
-    field_look(t, secret_input(value, UI).single_line()).key(key.to_owned()).label(name)
+    field_look(t, secret_input(value, UI).single_line()).h(32.0).align_y(Align::Center).key(key.to_owned()).label(name)
 }
 
 /// A value to read, in the shape of a field.

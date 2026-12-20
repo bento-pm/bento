@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use bento_api::{Account, Issue, Priority, StateCategory, Workspace};
-use rune::{Color, El, GrowthSpec, Icon, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el, icon, row, spacer};
+use rune::{Color, El, GrowthSpec, HasPopup, Icon, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el, icon, row, spacer};
 use rune_kit::{Menu, MenuEntry, MenuItem};
 
 use crate::icons;
@@ -11,7 +11,7 @@ use crate::issues::{Content, GroupBy, Issues, SortBy, Trait, priority_name};
 use crate::route::Route;
 use crate::state::{Images, State};
 use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM};
-use crate::ui::{Tone, button, icon_button, label, link, opens_on, small_button, small_photo};
+use crate::ui::{Tone, button, icon_button, label, link, notice, opens_on, small_button, small_photo};
 
 const ROW: f32 = 40.0;
 const GROUP: f32 = 32.0;
@@ -42,7 +42,8 @@ pub fn view(
         _ => header.child(tabs(s, t).grow(1.0)),
     };
     if !narrow {
-        header = header.child(button(t, "New issue", Tone::Primary, false));
+        let new = button(t, "New issue", Tone::Primary, s.may_compose()).key("new-issue").has_popup(HasPopup::Dialog);
+        header = header.child(if s.may_compose() { new.on_press(State::open_compose) } else { new });
     }
     let list = &s.issues;
     let error = list.error.as_ref().or(s.teams.error.as_ref());
@@ -65,6 +66,10 @@ pub fn view(
     };
     let line = |key| el().key(key).h(HAIRLINE).fill(t.border);
     let page = col().child(header.key("issues-header")).child(line("header-line"));
+    let page = match &s.notice {
+        Some(message) => page.child(col().key("issues-notice").px(16.0).pt(16.0).child(notice(t, message))),
+        None => page,
+    };
     let page = if list.is_empty() { page } else { page.child(toolbar(s, t, layer)).child(line("toolbar-line")) };
     page.key(format!("issues-{}", workspace.id)).child(body.key(LIST))
 }

@@ -4,6 +4,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod client;
+mod compose;
 mod forms;
 mod icons;
 mod issues;
@@ -25,7 +26,7 @@ use std::rc::Rc;
 use rune::{App, AppSpec, Cx, El, el};
 
 use crate::state::{Session, State};
-use crate::theme::{NARROW, Theme};
+use crate::theme::Theme;
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = &Rc::new(Theme::new(s.theme.dark(cx.system_dark())));
@@ -40,7 +41,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             if route.is_list()
                 && let Some(workspace) = account.current() =>
         {
-            shell::view(s, t, account, workspace, window.0 <= NARROW, &mut layer).key("shell")
+            shell::view(s, t, account, workspace, window, &mut layer).key("shell")
         }
         (Session::In(account), _) => settings::Page { s, t, account, window, layer: &mut layer }.view().key("settings"),
     };

@@ -479,3 +479,91 @@ fn the_menus_work_from_the_keyboard() {
     app.press(Key::Enter);
     assert_eq!(app.route(), &Route::Preferences);
 }
+
+/// Ada and Bob are in the team; Cyd is not.
+fn people() -> String {
+    let person = |id: &str, user: &str, joined| TeamPerson {
+        id: id.into(),
+        user: Some(user.into()),
+        name: format!("Person {id}"),
+        avatar: None,
+        joined,
+    };
+    json(&vec![person("m1", "u1", true), person("m2", "u2", true), person("m3", "u3", false)])
+}
+
+const CREATE: &str = "POST /api/v1/workspaces/a/teams/eng/issues";
+
+#[test]
+fn an_issue_is_created_from_the_keyboard_and_shows_up_in_the_list() {
+    let mut app = App::signed_in(Route::Issues, account(false));
+    app.answer(MINE, Ok(&page(vec![issue("1", "eng-todo", Priority::None)], None)));
+    app.answer(PEOPLE, Ok(&people()));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    app.click("new-issue");
+    app.answer(PEOPLE, Ok(&people()));
+    assert!(app.focused().contains("compose-title"), "{}", app.focused());
+
+    // Nothing typed: refused here.
+    app.press(Key::Enter);
+    assert!(app.0.state.client.sent.is_empty() && app.0.find("compose-error").is_some());
+
+    app.press(Key::Text("Fix it".into()));
+    for _ in 0..4 {
+        app.press(Key::Tab);
+    }
+    assert!(app.focused().contains("compose-assignee"), "{}", app.focused());
+    for key in [Key::Enter, Key::Down, Key::Enter] {
+        app.press(key);
+    }
+    app.0.key(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    app.frame();
+
+    // A failure keeps what was typed.
+    app.answer(CREATE, Err(500));
+    assert_eq!(app.0.state.compose.error.as_deref(), Some("refused with 500"));
+    app.click("compose-create");
+    let created = Issue { assignee: Some("m1".into()), ..issue("2", "eng-todo", Priority::None) };
+    let sent: bento_api::NewIssue = serde_json::from_str(&app.answer(CREATE, Ok(&json(&created)))).unwrap();
+    assert_eq!((sent.title.as_str(), sent.assignee.as_deref()), ("Fix it", Some("m1")));
+    assert!(!app.0.state.compose.open && app.0.find("issue-2").is_some());
+    assert_eq!(app.0.state.issues.selected_row().as_deref(), Some("issue-2"));
+    assert!(matches!(&app.0.state.notice, Some(Notice::Done(m)) if m == "ENG-2 created."));
+    assert!(app.focused().contains("new-issue"), "{}", app.focused());
+
+    // Assigned to nobody: not one of mine.
+    app.click("compose");
+    app.answer(PEOPLE, Ok(&people()));
+    app.press(Key::Text("Other".into()));
+    app.click("compose-create");
+    app.answer(CREATE, Ok(&json(&issue("3", "eng-todo", Priority::None))));
+    assert!(app.0.find("issue-3").is_none() && app.0.state.notice.is_some());
+}
+
+#[test]
+fn closing_keeps_the_draft_and_canceling_drops_it() {
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    app.click("new-issue");
+    app.press(Key::Text("Draft".into()));
+    app.press(Key::Escape);
+    assert!(!app.0.state.compose.open);
+    app.click("new-issue");
+    assert_eq!(app.0.state.compose.title.text, "Draft");
+    app.press(Key::Tab);
+    for key in [Key::Text("One".into()), Key::Enter, Key::Text("two".into())] {
+        app.press(key);
+    }
+    assert_eq!(app.0.state.compose.description.text, "One\ntwo");
+    app.click("compose-cancel");
+    app.click("new-issue");
+    assert_eq!(app.0.state.compose.title.text, "");
+}
+
+#[test]
+fn someone_in_no_team_cannot_create() {
+    let mut app = App::open(Route::Issues);
+    app.0.update(|s, tx| s.sign_in(account(false), tx));
+    app.answer("GET /api/v1/workspaces/a/teams", Ok(&json(&vec![team("ops", false, false)])));
+    app.click("compose");
+    assert!(!app.0.state.compose.open);
+}
