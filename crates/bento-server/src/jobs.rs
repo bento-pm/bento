@@ -1,10 +1,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use actix_web::web::Data;
 use bento_domain::ports::{ChangeLog, EventStore};
 use chrono::{DateTime, TimeDelta, Utc};
 
+use crate::Stores;
 use crate::config::Retention;
+use crate::storage::Storage;
+
+const TRASH_DAYS: u16 = 30;
 
 /// Deletes what is past its retention, at start then every hour.
 pub async fn purge(changes: Arc<dyn ChangeLog>, events: Arc<dyn EventStore>, keep: Retention) {
@@ -17,6 +22,29 @@ pub async fn purge(changes: Arc<dyn ChangeLog>, events: Arc<dyn EventStore>, kee
         if let Some(before) = keep.events_days.and_then(|days| days_ago(days.get())) {
             report("events", events.purge_before(before).await);
         }
+    }
+}
+
+/// Deletes for good what stayed in the trash too long, at start then every hour.
+pub async fn empty_trash(stores: Data<Stores>, files: Data<Storage>) {
+    let mut hourly = tokio::time::interval(Duration::from_secs(3600));
+    loop {
+        hourly.tick().await;
+        let Some(before) = days_ago(TRASH_DAYS) else { continue };
+        let mut total = 0u64;
+        let result = loop {
+            match stores.issues.purge_trash(before).await {
+                Ok(purged) if purged.issues == 0 => break Ok(total),
+                Ok(purged) => {
+                    total = total.saturating_add(u64::try_from(purged.issues).unwrap_or(u64::MAX));
+                    for key in &purged.files {
+                        files.delete(key).await;
+                    }
+                }
+                Err(e) => break Err(e),
+            }
+        };
+        report("trashed issues", result);
     }
 }
 

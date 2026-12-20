@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{Result, StoreError, TeamStore};
 use bento_domain::{
-    ChangeOp, DEFAULT_STATES, MemberId, Team, TeamDetails, TeamId, TeamKey, TeamPerson, UserId, WorkflowStateId,
-    WorkspaceId,
+    ChangeOp, DEFAULT_STATES, MemberId, StateCategory, Team, TeamDetails, TeamId, TeamKey, TeamPerson, UserId,
+    WorkflowState, WorkflowStateId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -187,6 +187,25 @@ impl TeamStore for Postgres {
             .collect())
     }
 
+    async fn states(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<WorkflowState>> {
+        let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+            "SELECT id, name, category, color FROM workflow_states
+             WHERE workspace_id = $1 AND team_id = $2 ORDER BY position, id",
+        )
+        .bind(workspace.0)
+        .bind(team.0)
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?;
+        rows.into_iter()
+            .map(|(id, name, category, color)| {
+                let category = StateCategory::parse(&category)
+                    .ok_or_else(|| StoreError::backend(format!("unknown state category {category}")))?;
+                Ok(WorkflowState { id: WorkflowStateId(id), name, category, color })
+            })
+            .collect()
+    }
+
     async fn join(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()> {
         let mut tx = self.0.begin().await.map_err(error)?;
         let added = sqlx::query(
@@ -224,7 +243,7 @@ impl TeamStore for Postgres {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use bento_domain::ports::{DocumentStore, EventStore};
     use sqlx::PgPool;
 
@@ -235,7 +254,7 @@ mod tests {
         TeamDetails { key: TeamKey::try_from(key.to_string()).unwrap(), name: format!("Team {key}"), private }
     }
 
-    async fn new_member(pg: &Postgres, ws: WorkspaceId, email: &str) -> MemberId {
+    pub async fn new_member(pg: &Postgres, ws: WorkspaceId, email: &str) -> MemberId {
         let user = new_user(pg, email).await;
         sqlx::query_scalar(
             "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member') RETURNING id",
@@ -248,7 +267,7 @@ mod tests {
         .unwrap()
     }
 
-    async fn admin(pg: &Postgres, ws: WorkspaceId) -> MemberId {
+    pub async fn admin(pg: &Postgres, ws: WorkspaceId) -> MemberId {
         sqlx::query_scalar("SELECT id FROM workspace_members WHERE workspace_id = $1 AND role = 'admin'")
             .bind(ws.0)
             .fetch_one(&pg.0)

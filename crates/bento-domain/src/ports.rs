@@ -9,8 +9,9 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 
 use crate::{
-    Changes, Credentials, DocumentId, Event, EventId, MemberId, StoredImage, Team, TeamDetails, TeamId, TeamPerson,
-    User, UserId, Workspace, WorkspaceDetails, WorkspaceId,
+    Changes, Credentials, DocumentId, Event, EventId, Issue, IssueChange, IssueId, IssueRef, MemberId, NewIssue,
+    PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace,
+    WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -97,8 +98,36 @@ pub trait TeamStore: Send + Sync {
     async fn change(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, details: &TeamDetails) -> Result<()>;
     /// Every active member of the workspace, by name.
     async fn people(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<TeamPerson>>;
+    /// The states of its issues, in order.
+    async fn states(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<WorkflowState>>;
     async fn join(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()>;
     async fn leave(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()>;
+}
+
+/// Issues. The caller checks first that the person may see the team.
+#[async_trait]
+pub trait IssueStore: Send + Sync {
+    /// Takes the next number of the team. `Invalid`: `state` is not one of the team, or `assignee` cannot see it.
+    async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, issue: &NewIssue) -> Result<IssueId>;
+    /// The issue and its description, in the trash or not.
+    async fn read(&self, workspace: WorkspaceId, issue: &IssueRef) -> Result<(Issue, String)>;
+    /// The issues of a team, or those in its trash, newest first, numbered under `before`.
+    async fn list(
+        &self,
+        workspace: WorkspaceId,
+        team: TeamId,
+        trashed: bool,
+        before: Option<i64>,
+        limit: u16,
+    ) -> Result<Vec<Issue>>;
+    /// Moving to another team gives a new number, and keeps the old identifier as an alias. Without a `state`,
+    /// the issue takes the one closest to its own there. `NotFound` too when it is in the trash; `Invalid` as
+    /// for `create`.
+    async fn change(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId, change: &IssueChange) -> Result<()>;
+    async fn trash(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()>;
+    async fn restore(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()>;
+    /// Deletes for good some of the issues trashed before `before`. Call it again until it finds none.
+    async fn purge_trash(&self, before: DateTime<Utc>) -> Result<PurgedIssues>;
 }
 
 /// Read side of the events. Operations write theirs in their own transaction.

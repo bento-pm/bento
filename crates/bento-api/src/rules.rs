@@ -6,6 +6,7 @@ pub const IMAGE_MAX: usize = 512 * 1024;
 pub const COLORS: [&str; 8] = ["indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink"];
 
 pub const NAME_INVALID: &str = "Name must be between 1 and 64 characters.";
+pub const TITLE_INVALID: &str = "Title must be between 1 and 255 characters, on one line.";
 pub const URL_KEY_INVALID: &str =
     "URL can use 2 to 32 lowercase letters, digits and dashes, and must start with a letter or digit.";
 pub const TEAM_KEY_INVALID: &str = "Key can use 1 to 7 letters and digits, and must start with a letter.";
@@ -15,6 +16,11 @@ pub const IMAGE_UNKNOWN: &str = "The image must be a PNG, JPEG, WebP or GIF file
 /// `name` is already trimmed.
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.chars().count() <= 64
+}
+
+/// `title` is already trimmed.
+pub fn valid_title(title: &str) -> bool {
+    !title.is_empty() && title.chars().count() <= 255 && !title.chars().any(char::is_control)
 }
 
 pub fn valid_url_key(key: &str) -> bool {

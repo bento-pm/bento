@@ -3,14 +3,14 @@
 use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
 use actix_web::{HttpRequest, delete, get, patch, post, put};
-use bento_api::{Problem, Team, TeamDetails, TeamPerson, rules};
+use bento_api::{Problem, StateCategory, Team, TeamDetails, TeamPerson, WorkflowState, rules};
 use bento_domain::ports::StoreError;
 use bento_domain::{MemberId, TeamId, TeamKey, Workspace, WorkspaceId};
 
 use super::{Answer, Refusal, signed_in};
 use crate::{Stores, auth};
 
-fn not_found() -> Refusal {
+pub(super) fn not_found() -> Refusal {
     Refusal::new(StatusCode::NOT_FOUND, "Not found.")
 }
 
@@ -24,14 +24,14 @@ fn refusal(e: &StoreError) -> Refusal {
 }
 
 /// The workspace as the signed-in person sees it. Someone else's is a plain 404.
-async fn own_workspace(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
+pub(super) async fn own_workspace(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
     let user = signed_in(req, stores).await?;
     let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
     list.into_iter().find(|w| w.id == id).ok_or_else(not_found)
 }
 
 /// A team they may see; a private one they are not in is a 404 too.
-async fn seen(stores: &Stores, workspace: &Workspace, id: TeamId) -> Result<bento_domain::Team, Refusal> {
+pub(super) async fn seen(stores: &Stores, workspace: &Workspace, id: TeamId) -> Result<bento_domain::Team, Refusal> {
     let list = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
     list.into_iter().find(|t| t.id == id).ok_or_else(not_found)
 }
@@ -130,6 +130,38 @@ pub async fn change_team(
     let details = details(&body.key, &body.name, body.private)?;
     stores.teams.change(id, workspace.member, team, &details).await.map_err(|e| refusal(&e))?;
     list(&stores, &workspace).await
+}
+
+/// List the states the issues of a team go through
+#[utoipa::path(tag = "teams", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+), responses(
+    (status = 200, description = "The states, in order", body = Vec<WorkflowState>),
+    (status = 404, description = "No such team", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/teams/{team}/states")]
+pub async fn read_states(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId)>,
+) -> Answer<Vec<WorkflowState>> {
+    let (id, team) = path.into_inner();
+    seen(&stores, &own_workspace(&req, &stores, id).await?, team).await?;
+    let states = stores.teams.states(id, team).await.map_err(|e| refusal(&e))?;
+    let states = states.into_iter().map(|s| WorkflowState {
+        id: s.id.to_string(),
+        name: s.name,
+        category: match s.category {
+            bento_domain::StateCategory::Backlog => StateCategory::Backlog,
+            bento_domain::StateCategory::Unstarted => StateCategory::Unstarted,
+            bento_domain::StateCategory::Started => StateCategory::Started,
+            bento_domain::StateCategory::Completed => StateCategory::Completed,
+            bento_domain::StateCategory::Canceled => StateCategory::Canceled,
+        },
+        color: s.color,
+    });
+    Ok(Json(states.collect()))
 }
 
 /// List the people of a workspace, and who is in the team

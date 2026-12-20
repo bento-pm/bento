@@ -1,0 +1,712 @@
+use async_trait::async_trait;
+use bento_domain::ports::{IssueStore, Result, StoreError};
+use bento_domain::{
+    ChangeOp, Issue, IssueChange, IssueId, IssueRef, MemberId, NewIssue, Priority, PurgedIssues, TeamId, TeamKey,
+    WorkflowStateId, WorkspaceId,
+};
+use chrono::{DateTime, NaiveDate, Utc};
+use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::{Postgres, documents, error, log};
+
+const PURGE_BATCH: i64 = 100;
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: Uuid,
+    team_id: Uuid,
+    key: String,
+    number: i64,
+    title: String,
+    state_id: Uuid,
+    priority: i16,
+    estimate: Option<i16>,
+    due_date: Option<NaiveDate>,
+    creator_id: Uuid,
+    assignee_id: Option<Uuid>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    started_at: Option<DateTime<Utc>>,
+    completed_at: Option<DateTime<Utc>>,
+    canceled_at: Option<DateTime<Utc>>,
+    deleted_at: Option<DateTime<Utc>>,
+}
+
+/// A query that returns `Row`s.
+macro_rules! select {
+    ($rest:literal) => {
+        concat!(
+            "SELECT i.id, i.team_id, t.key, i.number, i.title, i.state_id, i.priority, i.estimate, i.due_date,
+                    i.creator_id, i.assignee_id, i.created_at, i.updated_at, i.started_at, i.completed_at,
+                    i.canceled_at, i.deleted_at
+             FROM issues i JOIN teams t ON t.id = i.team_id ",
+            $rest
+        )
+    };
+}
+
+impl TryFrom<Row> for Issue {
+    type Error = StoreError;
+
+    fn try_from(row: Row) -> Result<Self> {
+        Ok(Self {
+            id: IssueId(row.id),
+            team: TeamId(row.team_id),
+            key: TeamKey::try_from(row.key).map_err(StoreError::backend)?,
+            number: row.number,
+            title: row.title,
+            state: WorkflowStateId(row.state_id),
+            priority: match row.priority {
+                0 => Priority::None,
+                1 => Priority::Urgent,
+                2 => Priority::High,
+                3 => Priority::Medium,
+                4 => Priority::Low,
+                other => return Err(StoreError::backend(format!("unknown priority {other}"))),
+            },
+            estimate: row.estimate.map(u8::try_from).transpose().map_err(StoreError::backend)?,
+            due_date: row.due_date,
+            creator: MemberId(row.creator_id),
+            assignee: row.assignee_id.map(MemberId),
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            started_at: row.started_at,
+            completed_at: row.completed_at,
+            canceled_at: row.canceled_at,
+            trashed_at: row.deleted_at,
+        })
+    }
+}
+
+fn priority(priority: Priority) -> i16 {
+    match priority {
+        Priority::None => 0,
+        Priority::Urgent => 1,
+        Priority::High => 2,
+        Priority::Medium => 3,
+        Priority::Low => 4,
+    }
+}
+
+/// What people edit, for the activity of the issue.
+fn fields(issue: &Issue) -> Map<String, Value> {
+    Map::from_iter([
+        ("team".into(), json!(issue.team)),
+        ("identifier".into(), json!(issue.identifier())),
+        ("title".into(), json!(issue.title)),
+        ("state".into(), json!(issue.state)),
+        ("priority".into(), json!(priority(issue.priority))),
+        ("estimate".into(), json!(issue.estimate)),
+        ("due_date".into(), json!(issue.due_date)),
+        ("assignee".into(), json!(issue.assignee)),
+    ])
+}
+
+/// Tells the clients what the issue has become.
+async fn log_change(tx: &mut PgConnection, workspace: WorkspaceId, issue: &Issue) -> Result<()> {
+    let mut payload = fields(issue);
+    payload.extend([
+        ("creator".into(), json!(issue.creator)),
+        ("created_at".into(), json!(issue.created_at)),
+        ("updated_at".into(), json!(issue.updated_at)),
+        ("started_at".into(), json!(issue.started_at)),
+        ("completed_at".into(), json!(issue.completed_at)),
+        ("canceled_at".into(), json!(issue.canceled_at)),
+        ("trashed_at".into(), json!(issue.trashed_at)),
+    ]);
+    log::change(tx, workspace, ("issue", issue.id.0), ChangeOp::Upsert, &payload.into()).await
+}
+
+/// Reads an issue and keeps others from changing it until the end of the transaction.
+async fn lock(tx: &mut PgConnection, workspace: WorkspaceId, id: IssueId) -> Result<Issue> {
+    sqlx::query_as::<_, Row>(select!("WHERE i.workspace_id = $1 AND i.id = $2 FOR UPDATE OF i"))
+        .bind(workspace.0)
+        .bind(id.0)
+        .fetch_one(tx)
+        .await
+        .map_err(error)?
+        .try_into()
+}
+
+/// Waiting writers get their number one after the other: none is given twice or skipped.
+async fn next_number(tx: &mut PgConnection, workspace: WorkspaceId, team: TeamId) -> Result<i64> {
+    sqlx::query_scalar(
+        "UPDATE teams SET next_issue_number = next_issue_number + 1
+         WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL RETURNING next_issue_number - 1",
+    )
+    .bind(workspace.0)
+    .bind(team.0)
+    .fetch_one(tx)
+    .await
+    .map_err(error)
+}
+
+async fn check_assignee(tx: &mut PgConnection, team: TeamId, assignee: Option<MemberId>) -> Result<()> {
+    let Some(assignee) = assignee else { return Ok(()) };
+    let sees: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM teams t JOIN workspace_members m ON m.workspace_id = t.workspace_id
+                        WHERE t.id = $1 AND m.id = $2 AND m.deactivated_at IS NULL
+                          AND (NOT t.private OR m.role = 'admin' OR EXISTS (
+                              SELECT 1 FROM team_members x WHERE x.team_id = t.id AND x.member_id = m.id)))",
+    )
+    .bind(team.0)
+    .bind(assignee.0)
+    .fetch_one(tx)
+    .await
+    .map_err(error)?;
+    if sees { Ok(()) } else { Err(StoreError::Invalid("assignee".into())) }
+}
+
+/// Puts an issue in the trash or takes it out. Nothing to do, nothing to tell.
+async fn set_trashed(pg: &Postgres, workspace: WorkspaceId, by: MemberId, id: IssueId, trashed: bool) -> Result<()> {
+    let mut tx = pg.0.begin().await.map_err(error)?;
+    if lock(&mut tx, workspace, id).await?.trashed_at.is_some() == trashed {
+        return Ok(());
+    }
+    sqlx::query("UPDATE issues SET deleted_at = CASE WHEN $2 THEN now() END, updated_at = now() WHERE id = $1")
+        .bind(id.0)
+        .bind(trashed)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    let name = if trashed { "issue.trashed" } else { "issue.restored" };
+    log::event(&mut tx, workspace, by, name, ("issue", id.0), &json!({})).await?;
+    let issue = lock(&mut tx, workspace, id).await?;
+    log_change(&mut tx, workspace, &issue).await?;
+    tx.commit().await.map_err(error)
+}
+
+#[async_trait]
+impl IssueStore for Postgres {
+    async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &NewIssue) -> Result<IssueId> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let number = next_number(&mut tx, workspace, team).await?;
+        check_assignee(&mut tx, team, new.assignee).await?;
+        let description = documents::insert(&mut tx, workspace, &new.description).await?;
+        let id = IssueId::new();
+        let added = sqlx::query(
+            "INSERT INTO issues (id, workspace_id, team_id, number, title, description_id, state_id, priority,
+                                 estimate, due_date, creator_id, assignee_id, started_at, completed_at, canceled_at)
+             SELECT $1, $2, $3, $4, $5, $6, s.id, $8, $9, $10, $11, $12,
+                    CASE WHEN s.category IN ('started', 'completed') THEN now() END,
+                    CASE WHEN s.category = 'completed' THEN now() END,
+                    CASE WHEN s.category = 'canceled' THEN now() END
+             FROM workflow_states s WHERE s.team_id = $3 AND ($7 IS NULL OR s.id = $7) ORDER BY s.position, s.id LIMIT 1",
+        )
+        .bind(id.0)
+        .bind(workspace.0)
+        .bind(team.0)
+        .bind(number)
+        .bind(&new.title)
+        .bind(description.0)
+        .bind(new.state.map(|state| state.0))
+        .bind(priority(new.priority))
+        .bind(new.estimate.map(i16::from))
+        .bind(new.due_date)
+        .bind(by.0)
+        .bind(new.assignee.map(|member| member.0))
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        if added.rows_affected() == 0 {
+            return Err(StoreError::Invalid("state".into()));
+        }
+        let issue = lock(&mut tx, workspace, id).await?;
+        log::event(&mut tx, workspace, by, "issue.created", ("issue", id.0), &fields(&issue).into()).await?;
+        log_change(&mut tx, workspace, &issue).await?;
+        tx.commit().await.map_err(error)?;
+        Ok(id)
+    }
+
+    async fn read(&self, workspace: WorkspaceId, issue: &IssueRef) -> Result<(Issue, String)> {
+        let row = match issue {
+            IssueRef::Id(id) => {
+                sqlx::query_as::<_, Row>(select!("WHERE i.workspace_id = $1 AND i.id = $2"))
+                    .bind(workspace.0)
+                    .bind(id.0)
+                    .fetch_one(&self.0)
+                    .await
+            }
+            // An identifier in use wins over the same one, used before by another issue.
+            IssueRef::Identifier(key, number) => {
+                sqlx::query_as::<_, Row>(select!(
+                    "WHERE i.workspace_id = $1 AND i.id = coalesce(
+                        (SELECT x.id FROM issues x JOIN teams y ON y.id = x.team_id
+                         WHERE y.workspace_id = $1 AND y.key = $2 AND x.number = $3),
+                        (SELECT issue_id FROM issue_aliases WHERE workspace_id = $1 AND team_key = $2 AND number = $3))"
+                ))
+                .bind(workspace.0)
+                .bind(key.as_str())
+                .bind(number)
+                .fetch_one(&self.0)
+                .await
+            }
+        };
+        let issue = Issue::try_from(row.map_err(error)?)?;
+        let description = sqlx::query_scalar(
+            "SELECT d.markdown FROM documents d JOIN issues i ON i.description_id = d.id WHERE i.id = $1",
+        )
+        .bind(issue.id.0)
+        .fetch_one(&self.0)
+        .await
+        .map_err(error)?;
+        Ok((issue, description))
+    }
+
+    async fn list(
+        &self,
+        workspace: WorkspaceId,
+        team: TeamId,
+        trashed: bool,
+        before: Option<i64>,
+        limit: u16,
+    ) -> Result<Vec<Issue>> {
+        sqlx::query_as::<_, Row>(select!(
+            "WHERE i.workspace_id = $1 AND i.team_id = $2 AND (i.deleted_at IS NOT NULL) = $3
+               AND ($4 IS NULL OR i.number < $4)
+             ORDER BY i.number DESC LIMIT $5"
+        ))
+        .bind(workspace.0)
+        .bind(team.0)
+        .bind(trashed)
+        .bind(before)
+        .bind(i64::from(limit))
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?
+        .into_iter()
+        .map(Issue::try_from)
+        .collect()
+    }
+
+    async fn change(&self, workspace: WorkspaceId, by: MemberId, id: IssueId, change: &IssueChange) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        if let Some(team) = change.team {
+            // Teams before issues, as everywhere else, and always in the same order: no deadlock.
+            sqlx::query(
+                "SELECT 1 FROM teams WHERE workspace_id = $1
+                 AND (id = $2 OR id = (SELECT team_id FROM issues WHERE id = $3)) ORDER BY id FOR UPDATE",
+            )
+            .bind(workspace.0)
+            .bind(team.0)
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        }
+        let old = lock(&mut tx, workspace, id).await?;
+        if old.trashed_at.is_some() {
+            return Err(StoreError::NotFound);
+        }
+        let mut new = Issue {
+            title: change.title.clone().unwrap_or_else(|| old.title.clone()),
+            team: change.team.unwrap_or(old.team),
+            state: change.state.unwrap_or(old.state),
+            priority: change.priority.unwrap_or(old.priority),
+            estimate: change.estimate.unwrap_or(old.estimate),
+            due_date: change.due_date.unwrap_or(old.due_date),
+            assignee: change.assignee.unwrap_or(old.assignee),
+            ..old.clone()
+        };
+        if new == old {
+            return Ok(());
+        }
+        if new.team != old.team {
+            new.number = next_number(&mut tx, workspace, new.team).await?;
+            if change.state.is_none() {
+                new.state = sqlx::query_scalar(
+                    "SELECT n.id FROM workflow_states n JOIN workflow_states o ON o.id = $2 WHERE n.team_id = $1
+                     ORDER BY n.category = o.category DESC, n.name = o.name DESC, n.position, n.id LIMIT 1",
+                )
+                .bind(new.team.0)
+                .bind(old.state.0)
+                .fetch_one(&mut *tx)
+                .await
+                .map(WorkflowStateId)
+                .map_err(error)?;
+            }
+            sqlx::query(
+                "INSERT INTO issue_aliases (workspace_id, team_key, number, issue_id) VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (workspace_id, team_key, number) DO UPDATE SET issue_id = excluded.issue_id",
+            )
+            .bind(workspace.0)
+            .bind(old.key.as_str())
+            .bind(old.number)
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+            sqlx::query(
+                "DELETE FROM issue_labels x USING labels l WHERE x.issue_id = $1 AND l.id = x.label_id AND l.team_id = $2",
+            )
+            .bind(id.0)
+            .bind(old.team.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        }
+        if (new.team, new.assignee) != (old.team, old.assignee) {
+            check_assignee(&mut tx, new.team, new.assignee).await?;
+        }
+        // On the right, `i` is the issue as it was.
+        let saved = sqlx::query(
+            "UPDATE issues i SET team_id = $2, number = $3, title = $4, state_id = s.id, priority = $6, estimate = $7,
+                 due_date = $8, assignee_id = $9, updated_at = now(),
+                 cycle_id = CASE WHEN i.team_id = $2 THEN i.cycle_id END,
+                 started_at = CASE WHEN s.category IN ('started', 'completed') THEN coalesce(i.started_at, now())
+                                   WHEN s.category = 'canceled' THEN i.started_at END,
+                 completed_at = CASE WHEN s.category = 'completed' THEN coalesce(i.completed_at, now()) END,
+                 canceled_at = CASE WHEN s.category = 'canceled' THEN coalesce(i.canceled_at, now()) END
+             FROM workflow_states s WHERE i.id = $1 AND s.id = $5 AND s.team_id = $2",
+        )
+        .bind(id.0)
+        .bind(new.team.0)
+        .bind(new.number)
+        .bind(&new.title)
+        .bind(new.state.0)
+        .bind(priority(new.priority))
+        .bind(new.estimate.map(i16::from))
+        .bind(new.due_date)
+        .bind(new.assignee.map(|member| member.0))
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        if saved.rows_affected() == 0 {
+            return Err(StoreError::Invalid("state".into()));
+        }
+        let new = lock(&mut tx, workspace, id).await?;
+        let (mut before, mut after) = (fields(&old), fields(&new));
+        before.retain(|name, value| after.get(name) != Some(value));
+        after.retain(|name, _| before.contains_key(name));
+        let event = json!({ "before": before, "after": after });
+        log::event(&mut tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
+        log_change(&mut tx, workspace, &new).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn trash(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()> {
+        set_trashed(self, workspace, by, issue, true).await
+    }
+
+    async fn restore(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()> {
+        set_trashed(self, workspace, by, issue, false).await
+    }
+
+    async fn purge_trash(&self, before: DateTime<Utc>) -> Result<PurgedIssues> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let gone: Vec<(Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(
+            "SELECT id, workspace_id, team_id, description_id FROM issues WHERE deleted_at < $1
+             ORDER BY deleted_at LIMIT $2 FOR UPDATE SKIP LOCKED",
+        )
+        .bind(before)
+        .bind(PURGE_BATCH)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(error)?;
+        let ids: Vec<Uuid> = gone.iter().map(|issue| issue.0).collect();
+        let documents: Vec<Uuid> = gone.iter().map(|issue| issue.3).collect();
+        let files = sqlx::query_scalar(
+            "SELECT format('workspaces/%s/attachments/%s', workspace_id, id) FROM attachments WHERE issue_id = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(error)?;
+        sqlx::query("DELETE FROM issues WHERE id = ANY($1)").bind(&ids).execute(&mut *tx).await.map_err(error)?;
+        sqlx::query("DELETE FROM documents WHERE id = ANY($1)")
+            .bind(&documents)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        for (id, workspace, team, _) in &gone {
+            let (workspace, subject, payload) = (WorkspaceId(*workspace), ("issue", *id), json!({ "team": team }));
+            log::event(&mut tx, workspace, None, "issue.deleted", subject, &payload).await?;
+            log::change(&mut tx, workspace, subject, ChangeOp::Delete, &payload).await?;
+        }
+        tx.commit().await.map_err(error)?;
+        Ok(PurgedIssues { issues: gone.len(), files })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bento_domain::ports::{ChangeLog, DocumentStore, EventStore, TeamStore};
+    use bento_domain::{Changes, Event, TeamDetails, WorkflowState};
+    use chrono::TimeDelta;
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::schema_tests::{first_workspace, other_tenant};
+    use crate::teams::tests::{admin, new_member};
+
+    struct Fixture {
+        pg: Postgres,
+        ws: WorkspaceId,
+        root: MemberId,
+        /// `BEN`.
+        team: TeamId,
+    }
+
+    impl Fixture {
+        async fn new(pool: PgPool) -> Self {
+            let pg = Postgres(pool);
+            let ws = first_workspace(&pg).await;
+            let root = admin(&pg, ws).await;
+            let team = TeamStore::list(&pg, ws, root).await.unwrap().remove(0).id;
+            Self { pg, ws, root, team }
+        }
+
+        async fn team(&self, key: &str, private: bool) -> TeamId {
+            let key = TeamKey::try_from(key.to_string()).unwrap();
+            let details = TeamDetails { key, name: "Team".into(), private };
+            TeamStore::create(&self.pg, self.ws, self.root, &details).await.unwrap()
+        }
+
+        async fn states(&self, team: TeamId) -> Vec<WorkflowState> {
+            self.pg.states(self.ws, team).await.unwrap()
+        }
+
+        async fn add(&self, title: &str) -> IssueId {
+            let new = NewIssue { title: title.into(), description: format!("About {title}"), ..NewIssue::default() };
+            IssueStore::create(&self.pg, self.ws, self.root, self.team, &new).await.unwrap()
+        }
+
+        async fn change(&self, id: IssueId, change: IssueChange) -> Result<Issue> {
+            IssueStore::change(&self.pg, self.ws, self.root, id, &change).await?;
+            self.get(&id.to_string()).await
+        }
+
+        async fn get(&self, name: &str) -> Result<Issue> {
+            Ok(self.pg.read(self.ws, &IssueRef::parse(name).unwrap()).await?.0)
+        }
+
+        async fn events(&self, id: IssueId) -> Vec<Event> {
+            self.pg.about(self.ws, id.0, None, 100).await.unwrap()
+        }
+
+        async fn last_change(&self) -> bento_domain::Change {
+            match self.pg.since(self.ws, 0, 1000).await.unwrap() {
+                Changes::Next(mut list) => list.pop().unwrap(),
+                Changes::Expired => panic!("expired"),
+            }
+        }
+    }
+
+    #[sqlx::test]
+    async fn an_issue_is_created_and_read_by_its_identifier(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let states = f.states(f.team).await;
+        let new = NewIssue {
+            title: "Ship".into(),
+            description: "# Plan".into(),
+            state: Some(states[2].id),
+            priority: Priority::High,
+            estimate: Some(3),
+            due_date: NaiveDate::from_ymd_opt(2027, 1, 31),
+            assignee: Some(f.root),
+        };
+        let id = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
+        let (issue, description) = f.pg.read(f.ws, &IssueRef::parse("BEN-1").unwrap()).await.unwrap();
+        assert_eq!((issue.id, issue.identifier().as_str(), description.as_str()), (id, "BEN-1", "# Plan"));
+        assert_eq!((issue.state, issue.priority, issue.estimate), (states[2].id, Priority::High, Some(3)));
+        assert_eq!((issue.due_date, issue.assignee, issue.creator), (new.due_date, Some(f.root), f.root));
+        assert!(issue.started_at.is_some() && issue.completed_at.is_none());
+
+        let two = f.add("Two").await;
+        assert_eq!(f.get("BEN-2").await.unwrap().state, states[0].id, "the first state");
+        let events = f.events(two).await;
+        assert_eq!((events.len(), events[0].name.as_str(), events[0].actor), (1, "issue.created", Some(f.root)));
+        let change = f.last_change().await;
+        assert_eq!((change.entity_id, &change.payload["identifier"]), (two.0, &json!("BEN-2")));
+        assert!(matches!(f.get("BEN-3").await, Err(StoreError::NotFound)));
+    }
+
+    #[sqlx::test]
+    async fn numbers_are_given_once_and_a_failure_takes_none(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let ten = async || {
+            for _ in 0..10 {
+                f.add("T").await;
+            }
+        };
+        tokio::join!(ten(), ten(), ten());
+        let bad = NewIssue { title: "T".into(), state: Some(WorkflowStateId::new()), ..NewIssue::default() };
+        let refused = IssueStore::create(&f.pg, f.ws, f.root, f.team, &bad).await;
+        assert!(matches!(refused, Err(StoreError::Invalid(what)) if what == "state"));
+        f.add("T").await;
+        let list = async |before, limit| -> Vec<i64> {
+            let list = IssueStore::list(&f.pg, f.ws, f.team, false, before, limit).await.unwrap();
+            list.iter().map(|i| i.number).collect()
+        };
+        assert_eq!(list(None, 100).await, (1..=31).rev().collect::<Vec<_>>());
+        assert_eq!(list(Some(30), 2).await, [29, 28]);
+    }
+
+    #[sqlx::test]
+    async fn only_the_fields_given_change(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let states = f.states(f.team).await;
+        let id = f.add("One").await;
+        let change = IssueChange {
+            estimate: Some(Some(5)),
+            assignee: Some(Some(f.root)),
+            state: Some(states[4].id),
+            ..IssueChange::default()
+        };
+        let done = f.change(id, change).await.unwrap();
+        assert_eq!((done.title.as_str(), done.estimate, done.assignee), ("One", Some(5), Some(f.root)));
+        assert!(done.started_at.is_some() && done.completed_at.is_some());
+
+        let change = IssueChange { estimate: Some(None), state: Some(states[3].id), ..IssueChange::default() };
+        let again = f.change(id, change.clone()).await.unwrap();
+        assert_eq!((again.estimate, again.assignee, again.completed_at), (None, Some(f.root), None));
+        assert_eq!(again.started_at, done.started_at);
+
+        let last = f.events(id).await.pop().unwrap();
+        let state = |id: WorkflowStateId, estimate: Value| json!({ "state": id, "estimate": estimate });
+        let expected = json!({ "before": state(states[4].id, json!(5)), "after": state(states[3].id, Value::Null) });
+        assert_eq!((last.name.as_str(), last.payload), ("issue.updated", expected));
+
+        let count = f.events(id).await.len();
+        f.change(id, change).await.unwrap();
+        assert_eq!(f.events(id).await.len(), count, "nothing changed, nothing to tell");
+    }
+
+    #[sqlx::test]
+    async fn moving_to_another_team_keeps_the_old_identifier(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let ops = f.team("OPS", false).await;
+        let id = f.add("One").await;
+        let started = f.states(f.team).await[3].id;
+        f.change(id, IssueChange { state: Some(started), ..IssueChange::default() }).await.unwrap();
+        for (team, name) in [(Some(f.team), "Own"), (None, "Shared")] {
+            sqlx::query(
+                "WITH l AS (INSERT INTO labels (id, workspace_id, team_id, name, color)
+                            VALUES (gen_random_uuid(), $1, $2, $3, '#000000') RETURNING id)
+                 INSERT INTO issue_labels (workspace_id, issue_id, label_id) SELECT $1, $4, id FROM l",
+            )
+            .bind(f.ws.0)
+            .bind(team.map(|team| team.0))
+            .bind(name)
+            .bind(id.0)
+            .execute(&f.pg.0)
+            .await
+            .unwrap();
+        }
+
+        let to = |team| IssueChange { team: Some(team), ..IssueChange::default() };
+        let moved = f.change(id, to(ops)).await.unwrap();
+        assert_eq!((moved.identifier().as_str(), moved.state), ("OPS-1", f.states(ops).await[3].id));
+        assert_eq!(f.get("ben-1").await.unwrap().id, id);
+        let labels: Vec<String> =
+            sqlx::query_scalar("SELECT l.name FROM issue_labels x JOIN labels l ON l.id = x.label_id")
+                .fetch_all(&f.pg.0)
+                .await
+                .unwrap();
+        assert_eq!(labels, ["Shared"]);
+
+        // Back home it gets a new number, and every name it had still works.
+        assert_eq!(f.change(id, to(f.team)).await.unwrap().identifier(), "BEN-2");
+        for name in ["BEN-1", "OPS-1", "BEN-2"] {
+            assert_eq!(f.get(name).await.unwrap().id, id, "{name}");
+        }
+
+        // The state of another team is refused, and nothing of the move stays.
+        let bad = IssueChange { state: Some(started), ..to(ops) };
+        assert!(matches!(f.change(id, bad).await, Err(StoreError::Invalid(what)) if what == "state"));
+        assert_eq!(f.get("BEN-2").await.unwrap().team, f.team);
+    }
+
+    #[sqlx::test]
+    async fn issues_crossing_between_two_teams_do_not_block_each_other(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let ops = f.team("OPS", false).await;
+        let (one, two) = (f.add("One").await, f.add("Two").await);
+        let to = |team| IssueChange { team: Some(team), ..IssueChange::default() };
+        f.change(two, to(ops)).await.unwrap();
+        for _ in 0..10 {
+            let (a, b) = tokio::join!(f.change(one, to(ops)), f.change(two, to(f.team)));
+            a.unwrap();
+            b.unwrap();
+            let (a, b) = tokio::join!(f.change(one, to(f.team)), f.change(two, to(ops)));
+            a.unwrap();
+            b.unwrap();
+        }
+    }
+
+    #[sqlx::test]
+    async fn the_assignee_must_see_the_team(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let hidden = f.team("HID", true).await;
+        let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
+        let id = f.add("One").await;
+        let assign = |member| IssueChange { assignee: Some(Some(member)), ..IssueChange::default() };
+        let refused = |result: Result<Issue>| matches!(result, Err(StoreError::Invalid(what)) if what == "assignee");
+        assert_eq!(f.change(id, assign(bob)).await.unwrap().assignee, Some(bob), "the team is open");
+        let to_hidden = IssueChange { team: Some(hidden), ..IssueChange::default() };
+        assert!(refused(f.change(id, to_hidden.clone()).await));
+        f.pg.join(f.ws, f.root, hidden, bob).await.unwrap();
+        assert_eq!(f.change(id, to_hidden).await.unwrap().assignee, Some(bob));
+
+        let other = other_tenant(&f.pg.0).await;
+        assert!(refused(f.change(id, assign(MemberId(other.3))).await));
+        let away = IssueChange { team: Some(TeamId(other.1)), ..IssueChange::default() };
+        assert!(matches!(f.change(id, away).await, Err(StoreError::NotFound)));
+        let stolen = f.pg.read(WorkspaceId(other.0), &IssueRef::Id(id)).await;
+        assert!(matches!(stolen, Err(StoreError::NotFound)));
+        assert!(matches!(f.pg.trash(WorkspaceId(other.0), bob, id).await, Err(StoreError::NotFound)));
+    }
+
+    #[sqlx::test]
+    async fn the_trash_is_emptied_with_the_files(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let (one, two, kept) = (f.add("One").await, f.add("Two").await, f.add("Kept").await);
+        sqlx::query("UPDATE issues SET parent_id = $1 WHERE id = $2")
+            .bind(one.0)
+            .bind(kept.0)
+            .execute(&f.pg.0)
+            .await
+            .unwrap();
+        let file: Uuid = sqlx::query_scalar(
+            "INSERT INTO attachments (id, workspace_id, issue_id, file_name, content_type, size_bytes, uploaded_by)
+             VALUES (gen_random_uuid(), $1, $2, 'a.txt', 'text/plain', 1, $3) RETURNING id",
+        )
+        .bind(f.ws.0)
+        .bind(one.0)
+        .bind(f.root.0)
+        .fetch_one(&f.pg.0)
+        .await
+        .unwrap();
+
+        for id in [one, one, two] {
+            f.pg.trash(f.ws, f.root, id).await.unwrap();
+        }
+        assert_eq!(f.events(one).await.len(), 2, "nothing for the second time");
+        assert!(f.last_change().await.payload["trashed_at"].is_string());
+        let rename = IssueChange { title: Some("New".into()), ..IssueChange::default() };
+        assert!(matches!(f.change(one, rename).await, Err(StoreError::NotFound)));
+        f.pg.restore(f.ws, f.root, two).await.unwrap();
+        let titles = async |trashed| -> Vec<String> {
+            let list = IssueStore::list(&f.pg, f.ws, f.team, trashed, None, 10).await.unwrap();
+            list.into_iter().map(|i| i.title).collect()
+        };
+        assert_eq!((titles(true).await, titles(false).await), (vec!["One".into()], vec!["Kept".into(), "Two".into()]));
+
+        let hour = |n| Utc::now().checked_add_signed(TimeDelta::hours(n)).unwrap();
+        assert_eq!(f.pg.purge_trash(hour(-1)).await.unwrap(), PurgedIssues::default());
+        let files = vec![format!("workspaces/{}/attachments/{file}", f.ws)];
+        assert_eq!(f.pg.purge_trash(hour(1)).await.unwrap(), PurgedIssues { issues: 1, files });
+        assert_eq!(f.pg.purge_trash(hour(1)).await.unwrap(), PurgedIssues::default());
+        assert!(matches!(f.get("BEN-1").await, Err(StoreError::NotFound)));
+        assert_eq!((f.last_change().await.entity_id, f.last_change().await.op), (one.0, ChangeOp::Delete));
+        assert_eq!(f.events(one).await.pop().map(|e| (e.name, e.actor)), Some(("issue.deleted".into(), None)));
+        let documents: i64 = sqlx::query_scalar("SELECT count(*) FROM documents").fetch_one(&f.pg.0).await.unwrap();
+        assert_eq!(documents, 2, "the description went too");
+        // A number is never given again.
+        f.add("Four").await;
+        assert_eq!(f.get("BEN-4").await.unwrap().title, "Four");
+        assert!(DocumentStore::create(&f.pg, f.ws, "x").await.is_ok());
+    }
+}

@@ -19,6 +19,7 @@ use crate::auth::{self, SignInError};
 use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
 use crate::workspace;
 
+pub mod issues;
 pub mod teams;
 
 const SAVE_FAILED: &str = "Something went wrong, nothing was saved. Try again.";

@@ -1,14 +1,14 @@
 //! The API contract, built from the handlers (ADR-0006). `bento dump-spec` prints it.
 
 use actix_web::http::StatusCode;
-use actix_web::web::{JsonConfig, PayloadConfig};
+use actix_web::web::{JsonConfig, PayloadConfig, QueryConfig};
 use bento_api::rules::IMAGE_MAX;
 use utoipa::OpenApi;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
-use crate::api::{self, Refusal, teams};
+use crate::api::{self, Refusal, issues, teams};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -18,6 +18,7 @@ use crate::api::{self, Refusal, teams};
         (name = "account", description = "The signed-in person"),
         (name = "workspaces", description = "Workspaces and their settings"),
         (name = "teams", description = "Teams of a workspace, and who is in them"),
+        (name = "issues", description = "Issues of a team, and its trash"),
     ),
     modifiers(&Security),
 )]
@@ -39,6 +40,9 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .app_data(
             JsonConfig::default().error_handler(|e, _| Refusal::new(StatusCode::BAD_REQUEST, e.to_string()).into()),
         )
+        .app_data(
+            QueryConfig::default().error_handler(|e, _| Refusal::new(StatusCode::BAD_REQUEST, e.to_string()).into()),
+        )
         .service(api::instance)
         .service(api::read_storage)
         .service(api::change_storage)
@@ -59,7 +63,14 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(teams::change_team)
         .service(teams::read_people)
         .service(teams::add_to_team)
-        .service(teams::remove_from_team);
+        .service(teams::remove_from_team)
+        .service(teams::read_states)
+        .service(issues::read_issues)
+        .service(issues::create_issue)
+        .service(issues::read_issue)
+        .service(issues::change_issue)
+        .service(issues::trash_issue)
+        .service(issues::restore_issue);
 }
 
 pub fn document() -> utoipa::openapi::OpenApi {
@@ -98,6 +109,6 @@ mod tests {
                 }
             }
         }
-        assert!(operations >= 21, "only {operations} operations: route collection is broken");
+        assert!(operations >= 28, "only {operations} operations: route collection is broken");
     }
 }
