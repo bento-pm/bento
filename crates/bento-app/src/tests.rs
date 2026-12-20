@@ -1,8 +1,8 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
 use bento_api::{
-    Account, Action, Activity, ActivityPage, Bytes, Change, Issue, IssuePage, LiveMessage, LiveRequest, Priority, Role,
-    Storage, StorageSetting, Team, TeamPerson, Workspace,
+    Account, Action, Activity, ActivityPage, Bytes, Change, Comment, Issue, IssuePage, LiveMessage, LiveRequest,
+    Priority, Role, Storage, StorageSetting, Team, TeamPerson, Workspace,
 };
 use bento_collab::Document;
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
@@ -605,6 +605,7 @@ impl App {
         app.answer(&format!("GET /api/v1/workspaces/a/teams/{}/states", issue.team), Ok(&json(&states(&issue.team))));
         app.answer(&format!("GET /api/v1/workspaces/a/teams/{}/members", issue.team), Ok(&people()));
         app.answer(&format!("GET {ISSUE}/activity"), Ok(&happened("e1", Action::Created)));
+        app.answer(&format!("GET {ISSUE}/comments"), Ok("[]"));
         app
     }
 
@@ -703,6 +704,77 @@ fn others_and_the_trash_are_read_only() {
         });
         assert!(app.0.state.client.sent.is_empty());
     }
+}
+
+fn said(id: &str, parent: Option<&str>, author: &str, body: &str) -> Comment {
+    Comment {
+        id: id.into(),
+        issue: "1".into(),
+        parent: parent.map(Into::into),
+        author: author.into(),
+        body: body.into(),
+        created_at: format!("2026-12-20T10:00:0{id}.000Z"),
+        edited_at: None,
+        deleted_at: None,
+    }
+}
+
+#[test]
+fn a_thread_is_written_answered_and_changed_by_its_authors() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    let comments = format!("{ISSUE}/comments");
+    assert!(app.0.find("no-comments").is_some());
+
+    // Control and Return sends it; the field empties once it is saved.
+    app.type_in("comment-new", "**Ready?**");
+    app.0.key(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Mods::default() } });
+    app.frame();
+    app.click("comment-new-send");
+    let sent = app.answer(&format!("POST {comments}"), Ok(&json(&said("1", None, "m1", "**Ready?**"))));
+    assert_eq!(sent, r#"{"body":"**Ready?**","parent":null}"#, "sent once");
+    assert!(app.0.state.client.sent.is_empty());
+    assert_eq!(app.0.state.detail.thread.list.len(), 1);
+    assert!(app.0.find("comment-new").is_some() && app.0.find("comment-1-markdown").is_some());
+
+    // Someone else answers, live: only its author may change it, anyone in the team may answer it.
+    let theirs = said("2", Some("1"), "m2", "Yes");
+    app.changes(8, vec![Change::Comment(Box::new(theirs))]);
+    assert!(app.0.find("comment-2").is_some());
+    assert!(app.0.find("comment-edit-1").is_some() && app.0.find("comment-edit-2").is_none());
+    assert!(app.0.find("comment-answer-1").is_some() && app.0.find("comment-answer-2").is_none(), "one reply deep");
+
+    app.click("comment-answer-1");
+    assert!(app.focused().contains("comment-reply-1"), "{}", app.focused());
+    app.press(Key::Text("Good".into()));
+    app.click("comment-reply-1-send");
+    let sent = app.answer(&format!("POST {comments}"), Ok(&json(&said("3", Some("1"), "m1", "Good"))));
+    assert_eq!(sent, r#"{"body":"Good","parent":"1"}"#);
+    assert!(app.0.find("comment-reply-1").is_none(), "closed once sent");
+
+    // A change starts from its text; Escape drops it.
+    app.click("comment-edit-1");
+    assert_eq!(app.0.find("comment-change-1").map(|_| ()), Some(()));
+    app.press(Key::Escape);
+    assert!(app.0.find("comment-change-1").is_none() && app.0.state.client.sent.is_empty());
+    app.click("comment-edit-1");
+    app.press(Key::Text(" Now.".into()));
+    app.click("comment-change-1-send");
+    let edited = Comment { body: "**Ready?** Now.".into(), edited_at: Some("x".into()), ..said("1", None, "m1", "") };
+    let sent = app.answer(&format!("PATCH {comments}/1"), Ok(&json(&edited)));
+    assert_eq!(sent, r#"{"body":"**Ready?** Now."}"#);
+
+    // Deleted while answered: it stays, empty.
+    app.click("comment-delete-1");
+    let gone = Comment { deleted_at: Some("x".into()), ..said("1", None, "m1", "") };
+    app.answer(&format!("DELETE {comments}/1"), Ok(&json(&gone)));
+    assert!(app.0.find("comment-gone-1").is_some() && app.0.find("comment-2").is_some());
+
+    // Empty is refused here; outside the team there is no field.
+    app.click("comment-new-send");
+    assert!(app.0.state.client.sent.is_empty() && app.0.find("notice").is_some());
+    let elsewhere = Issue { team: "ops".into(), ..issue("1", "ops-todo", Priority::None) };
+    let app = App::with_issue("ENG-1", &elsewhere);
+    assert!(app.0.find("comment-new").is_none() && app.0.find("comments").is_some());
 }
 
 /// The server's side of one description.

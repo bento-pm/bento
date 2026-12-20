@@ -143,6 +143,7 @@ impl State {
                     open_gone |= self.detail.issue().is_some_and(|open| open.id == id);
                     self.issues.remove(&id);
                 }
+                Change::Comment(comment) => self.hear_comment(*comment),
                 Change::Team(team) => {
                     teams.push(team.id.clone());
                     self.put_team(team);

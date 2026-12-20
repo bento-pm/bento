@@ -5,6 +5,7 @@
 
 mod blocks;
 mod client;
+mod comments;
 mod compose;
 mod documents;
 mod forms;

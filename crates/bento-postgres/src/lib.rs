@@ -1,6 +1,7 @@
 //! Postgres behind the domain's ports. All the SQL of Bento is in this crate.
 
 mod accounts;
+mod comments;
 mod documents;
 mod instance;
 mod issues;

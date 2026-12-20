@@ -9,9 +9,9 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 
 use crate::{
-    Changes, Credentials, Description, DocumentId, Event, EventId, Issue, IssueChange, IssueFilter, IssueId, IssueRef,
-    MemberId, NewIssue, Notice, Presence, PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User,
-    UserId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, Issue, IssueChange, IssueFilter,
+    IssueId, IssueRef, MemberId, NewIssue, Notice, Presence, PurgedIssues, StoredImage, Team, TeamDetails, TeamId,
+    TeamPerson, User, UserId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -163,6 +163,27 @@ pub trait ChangeLog: Send + Sync {
     async fn watch(&self, heard: &(dyn Fn(Notice) + Send + Sync)) -> Result<()>;
     /// Returns how many changes were deleted.
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64>;
+}
+
+/// What people say about an issue.
+#[async_trait]
+pub trait CommentStore: Send + Sync {
+    /// The oldest first. A deleted comment is left out, unless someone answered it.
+    async fn list(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Comment>>;
+    async fn read(&self, workspace: WorkspaceId, id: CommentId) -> Result<Comment>;
+    /// `Invalid("parent")`: there is no such comment on this issue, or it is a reply, or it was deleted.
+    async fn create(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        issue: IssueId,
+        parent: Option<CommentId>,
+        body: &str,
+    ) -> Result<CommentId>;
+    /// `NotFound` too once deleted.
+    async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: CommentId, body: &str) -> Result<()>;
+    /// Forgets its text. `NotFound` too once deleted.
+    async fn delete(&self, workspace: WorkspaceId, by: MemberId, id: CommentId) -> Result<()>;
 }
 
 /// Collaborative texts (ADR-0005). Updates are yrs updates, encoded as v1.

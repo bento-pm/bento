@@ -1,6 +1,7 @@
 //! Entities, rules and ports. Nothing here knows about SQL, HTTP or a file system (ADR-0002).
 
 mod accounts;
+mod comments;
 mod ids;
 mod issues;
 mod log;
@@ -10,7 +11,8 @@ mod teams;
 mod workflow;
 
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
-pub use ids::{DocumentId, EventId, IssueId, MemberId, TeamId, UserId, WorkflowStateId, WorkspaceId};
+pub use comments::Comment;
+pub use ids::{CommentId, DocumentId, EventId, IssueId, MemberId, TeamId, UserId, WorkflowStateId, WorkspaceId};
 pub use issues::{Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues};
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
 pub use names::{InvalidTeamKey, TeamKey};
