@@ -10,16 +10,19 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, ChangeLog, EventStore, InstanceStore, IssueStore, Result, TeamStore, WorkspaceStore,
+    AccountStore, ChangeLog, DocumentStore, EventStore, InstanceStore, IssueStore, Result, TeamStore, WorkspaceStore,
 };
 use bento_domain::{
-    Change, ChangeOp, Changes, Credentials, Description, Event, EventId, EventSubject, Issue, IssueChange, IssueFilter,
-    IssueId, IssueRef, MemberId, NewIssue, PurgedIssues, Role, StateCategory, StoredImage, Team, TeamDetails, TeamId,
-    TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
+    Change, ChangeOp, Changes, Credentials, Description, DocumentId, Event, EventId, EventSubject, Issue, IssueChange,
+    IssueFilter, IssueId, IssueRef, MemberId, NewIssue, Notice, PurgedIssues, Role, StateCategory, StoredImage, Team,
+    TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails,
+    WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use utoipa_actix_web::AppExt;
+
+use bento_api::{Bytes, LiveRequest};
 
 use super::*;
 
@@ -37,6 +40,8 @@ struct Rows {
     events: Vec<Event>,
     /// The first one has the number 1.
     changes: Vec<Change>,
+    /// What is written in each description after its first text, which has the number 0.
+    updates: Vec<(IssueId, Vec<u8>)>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
 }
@@ -318,6 +323,17 @@ impl IssueStore for Memory {
             i.assignee = change.assignee.unwrap_or(i.assignee);
         })
     }
+    async fn document(&self, _: WorkspaceId, issue: IssueId) -> Result<DocumentId> {
+        Ok(DocumentId(issue.0))
+    }
+    async fn edit(&self, _: WorkspaceId, _: MemberId, issue: IssueId, update: &[u8]) -> Result<()> {
+        bento_collab::Document::default().apply(update).map_err(|e| StoreError::Invalid(e.to_string()))?;
+        self.data().updates.push((issue, update.to_vec()));
+        Ok(())
+    }
+    async fn settle(&self, _: WorkspaceId, _: IssueId) -> Result<()> {
+        Ok(())
+    }
     async fn trash(&self, _: WorkspaceId, _: MemberId, issue: IssueId) -> Result<()> {
         self.edit(issue, |i| i.trashed_at = Some(Utc::now()))
     }
@@ -326,6 +342,21 @@ impl IssueStore for Memory {
     }
     async fn purge_trash(&self, _: DateTime<Utc>) -> Result<PurgedIssues> {
         Ok(PurgedIssues::default())
+    }
+}
+
+#[async_trait]
+impl DocumentStore for Memory {
+    async fn create(&self, _: WorkspaceId, _: &str) -> Result<DocumentId> {
+        Ok(DocumentId::new())
+    }
+    async fn markdown(&self, _: WorkspaceId, _: DocumentId) -> Result<String> {
+        Err(StoreError::NotFound)
+    }
+    async fn updates(&self, _: WorkspaceId, id: DocumentId, _: i64) -> Result<(Vec<Vec<u8>>, i64)> {
+        let data = self.data();
+        let updates = data.updates.iter().filter(|(issue, _)| issue.0 == id.0);
+        Ok((updates.map(|(_, update)| update.clone()).collect(), 0))
     }
 }
 
@@ -354,7 +385,7 @@ impl ChangeLog for Memory {
     async fn last(&self, _: WorkspaceId) -> Result<i64> {
         Ok(self.data().changes.len().try_into().unwrap())
     }
-    async fn watch(&self, _: &(dyn Fn(Option<WorkspaceId>) + Send + Sync)) -> Result<()> {
+    async fn watch(&self, _: &(dyn Fn(Notice) + Send + Sync)) -> Result<()> {
         std::future::pending().await
     }
     async fn purge_before(&self, _: DateTime<Utc>) -> Result<u64> {
@@ -389,6 +420,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         issues: memory.clone(),
         events: memory.clone(),
         changes: memory.clone(),
+        documents: memory.clone(),
         instance: memory.clone(),
     });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
@@ -903,11 +935,11 @@ async fn only_members_connect_and_from_our_own_pages() {
         let (status, sent) = connect(&ann, &path, origin, text).await;
         assert_eq!(status, 101, "{}", String::from_utf8_lossy(&sent));
         assert!(String::from_utf8_lossy(&sent).contains(r#"{"type":"reload","last":0}"#), "{sent:?}");
-        assert!(closed(1003)(&sent), "clients have nothing to say yet: {sent:?}");
+        assert!(closed(1003)(&sent), "not a request: {sent:?}");
     }
     let (_, sent) = connect(&ann, &path, None, too_big).await;
     assert!(closed(1002)(&sent), "{sent:?}");
-    let pings = b"\x89\x80\0\0\0\0".repeat(301);
+    let pings = b"\x89\x80\0\0\0\0".repeat(1001);
     let (_, sent) = connect(&ann, &path, None, &pings).await;
     assert!(closed(1008)(&sent), "too many messages");
 
@@ -917,6 +949,94 @@ async fn only_members_connect_and_from_our_own_pages() {
     assert_eq!(ann.send(TestRequest::with_uri(&path)).await.0, 400, "not a WebSocket");
     assert_eq!(ann.send(TestRequest::delete().uri("/api/v1/session")).await.0, 204);
     assert_eq!(connect(&ann, &path, None, text).await.0, 401);
+}
+
+/// Text frames, with a mask of zeros.
+fn frames(requests: &[LiveRequest]) -> Vec<u8> {
+    let frame = |request| {
+        let text = serde_json::to_vec(request).unwrap();
+        let length = u16::try_from(text.len()).unwrap().to_be_bytes();
+        [&[0x81, 0xfe][..], &length, &[0; 4], &text].concat()
+    };
+    requests.iter().flat_map(frame).collect()
+}
+
+/// The messages of the frames the server sent, up to the one that closes.
+fn messages(mut sent: &[u8]) -> Vec<Value> {
+    let mut messages = Vec::new();
+    while let [0x81, length, rest @ ..] = sent {
+        let (length, rest) = match length {
+            126 => (usize::from(u16::from_be_bytes([rest[0], rest[1]])), &rest[2..]),
+            length => (usize::from(*length), rest),
+        };
+        messages.push(serde_json::from_slice(&rest[..length]).unwrap());
+        sent = &rest[length..];
+    }
+    messages
+}
+
+#[actix_web::test]
+async fn whoever_sees_an_issue_follows_its_description_and_the_team_writes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let bob_id = memory.data().users.iter().find(|(u, _)| u.email == "bob@b.c").unwrap().0.id;
+    memory.data().workspaces[0].1.push((bob_id, Role::Member));
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let (_, teams) = ann
+        .json(Method::POST, &format!("{ws}/teams"), json!({ "key": "HID", "name": "Hidden", "private": true }))
+        .await;
+    let mut ids = Vec::new();
+    for key in ["COR", "HID"] {
+        let team = teams.as_array().unwrap().iter().find(|team| team["key"] == key).unwrap()["id"].as_str().unwrap();
+        let (status, issue) =
+            ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": key })).await;
+        assert_eq!(status, 200, "{issue}");
+        ids.push(issue["id"].as_str().unwrap().to_owned());
+    }
+    let (live, issue, hidden) = (format!("{ws}/live"), ids[0].clone(), ids[1].clone());
+    let open = |issue: &str, has: Option<Vec<u8>>| LiveRequest::Open { issue: issue.into(), has: has.map(Bytes) };
+    let edit = |issue: &str, update: &[u8]| LiveRequest::Edit { issue: issue.into(), update: Bytes(update.into()) };
+    let closed = |issue: &str| json!({ "type": "document_closed", "issue": issue });
+    let last_code = |sent: &[u8]| u16::from_be_bytes(*sent.last_chunk().unwrap());
+
+    let doc = bento_collab::Document::default();
+    let hello = doc.set_markdown("Hello");
+    let version = doc.version();
+    let (_, sent) = connect(&ann, &live, None, &frames(&[open("COR-1", None), edit(&issue, &hello)])).await;
+    let got = messages(&sent);
+    assert_eq!((&got[1]["type"], &got[1]["issue"]), (&json!("document"), &json!(issue)), "{got:?}");
+    let more = doc.set_markdown("Hello all");
+    assert_eq!(memory.data().updates.len(), 1);
+
+    // Bob reads, and gets only what he lacks; he is not in the team.
+    memory.data().updates.push((IssueId(issue.parse().unwrap()), more));
+    let asked = [open(&issue, Some(version.clone())), edit(&issue, &hello), edit(&issue, &hello), open(&hidden, None)];
+    let (_, sent) = connect(&bob, &live, None, &frames(&asked)).await;
+    let got = messages(&sent);
+    let copy = bento_collab::Document::from_updates([hello.as_slice()]).unwrap();
+    let bytes = |value: &Value| Bytes::try_from(value.as_str().unwrap().to_owned()).unwrap().0;
+    assert!(copy.take(&bytes(&got[1]["update"])).unwrap());
+    assert_eq!((copy.markdown().as_str(), copy.version()), ("Hello all", bytes(&got[1]["has"])));
+    assert_eq!(got[2..], [closed(&issue), closed(&issue), closed(&hidden)]);
+    assert_eq!(memory.data().updates.len(), 2, "nothing written");
+
+    // Nobody writes in the trash, or in a document that is not open.
+    assert_eq!(ann.send(TestRequest::delete().uri(&format!("{ws}/issues/{issue}"))).await.0, 200);
+    let asked =
+        [open(&issue, None), edit(&issue, &hello), LiveRequest::Close { issue: issue.clone() }, edit(&hidden, &hello)];
+    let got = messages(&connect(&ann, &live, None, &frames(&asked)).await.1);
+    assert_eq!((&got[1]["type"], &got[2], &got[3]), (&json!("document"), &closed(&issue), &closed(&hidden)));
+
+    for (asked, code) in [
+        (vec![open(&hidden, None), edit(&hidden, b"garbage")], 1007),
+        (vec![open(&hidden, Some(b"garbage".to_vec()))], 1007),
+    ] {
+        assert_eq!(last_code(&connect(&ann, &live, None, &frames(&asked)).await.1), code);
+    }
 }
 
 #[actix_web::test]
@@ -949,7 +1069,7 @@ async fn each_one_is_told_what_they_may_see() {
         let mut all = Vec::new();
         for user in [ann, bob] {
             let workspace = memory.of(user).await.unwrap().remove(0);
-            let message = live::next(&stores, &workspace, Some(seq)).await.unwrap().unwrap();
+            let (_, message) = live::next(&stores, &workspace, Some(seq)).await.unwrap().unwrap();
             let message = serde_json::to_value(message).unwrap();
             assert_eq!(message["last"], seq.saturating_add(1));
             all.push(if message["type"] == "reload" { json!("reload") } else { message["changes"].clone() });
@@ -1001,6 +1121,9 @@ async fn each_one_is_told_what_they_may_see() {
     let last = i64::try_from(memory.data().changes.len()).unwrap();
     assert_eq!(live::next(&stores, &ann, Some(last)).await.unwrap(), None);
     for after in [None, Some(-1), Some(99)] {
-        assert_eq!(live::next(&stores, &ann, after).await.unwrap(), Some(bento_api::LiveMessage::Reload { last }));
+        assert_eq!(
+            live::next(&stores, &ann, after).await.unwrap(),
+            Some((last, bento_api::LiveMessage::Reload { last }))
+        );
     }
 }

@@ -20,6 +20,7 @@ use crate::api::{self, Refusal, issues, live, teams};
         (name = "teams", description = "Teams of a workspace, and who is in them"),
         (name = "issues", description = "Issues of a team, and its trash"),
     ),
+    components(schemas(bento_api::LiveRequest)),
     modifiers(&Security),
 )]
 pub struct ApiDoc;

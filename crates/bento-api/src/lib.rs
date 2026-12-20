@@ -2,6 +2,8 @@
 
 pub mod rules;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// What a client needs to know before anyone signs in.
@@ -361,6 +363,55 @@ pub enum LiveMessage {
     Reload { last: i64 },
     /// In order. `last` is the number to connect again with. Empty: what changed is not for them.
     Changes { last: i64, changes: Vec<Change> },
+    /// The answer to `open`. `update` is what they lack, `has` what the server holds, for them to send back what
+    /// it lacks. `edits` follow.
+    Document { issue: String, update: Bytes, has: Bytes },
+    /// What was written in an open document, by them too: their own edit is saved once it comes back.
+    Edits { issue: String, updates: Vec<Bytes> },
+    /// They may not open this document, or write in it any more. What was not saved is lost.
+    DocumentClosed { issue: String },
+}
+
+/// What a client asks on the same connection, to write a description with others. Documents are Yjs documents,
+/// whose text named `markdown` is the description; updates and state vectors are encoded as v1.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LiveRequest {
+    /// Follow the description of an issue. `has`: the state vector of the copy they hold.
+    Open {
+        issue: String,
+        #[serde(default)]
+        has: Option<Bytes>,
+    },
+    /// Write in an open document. The whole message takes 64 KiB at most.
+    Edit {
+        issue: String,
+        update: Bytes,
+    },
+    Close {
+        issue: String,
+    },
+}
+
+/// Written in base64.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(value_type = String, format = Byte))]
+#[serde(into = "String", try_from = "String")]
+pub struct Bytes(pub Vec<u8>);
+
+impl From<Bytes> for String {
+    fn from(bytes: Bytes) -> Self {
+        BASE64_STANDARD.encode(bytes.0)
+    }
+}
+
+impl TryFrom<String> for Bytes {
+    type Error = base64::DecodeError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        BASE64_STANDARD.decode(text).map(Self)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

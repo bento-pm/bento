@@ -97,6 +97,8 @@ impl State {
                 self.live.last = Some(last);
                 self.take(changes, tx);
             }
+            // This client opens no document yet.
+            Ok(LiveMessage::Document { .. } | LiveMessage::Edits { .. } | LiveMessage::DocumentClosed { .. }) => {}
             // The server is newer than this client. Loading everything again still works.
             Err(e) => {
                 eprintln!("a change is not understood: {e}");

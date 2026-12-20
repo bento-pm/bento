@@ -10,8 +10,8 @@ use chrono::{DateTime, Utc};
 
 use crate::{
     Changes, Credentials, Description, DocumentId, Event, EventId, Issue, IssueChange, IssueFilter, IssueId, IssueRef,
-    MemberId, NewIssue, PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState,
-    Workspace, WorkspaceDetails, WorkspaceId,
+    MemberId, NewIssue, Notice, PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId,
+    WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -123,6 +123,13 @@ pub trait IssueStore: Send + Sync {
     /// the issue takes the one closest to its own there. `NotFound` too when it is in the trash; `Invalid` as
     /// for `create`, or the description is from a `version` too old to merge.
     async fn change(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId, change: &IssueChange) -> Result<()>;
+    /// Where its description is.
+    async fn document(&self, workspace: WorkspaceId, issue: IssueId) -> Result<DocumentId>;
+    /// Merges an update in the description. Called at each few letters: the logs are not told of each one.
+    /// `NotFound` too when the issue is in the trash; `Invalid`: not an update, or the document gets too big.
+    async fn edit(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId, update: &[u8]) -> Result<()>;
+    /// Tells the log of changes about the edits it was not told of. Call it when someone stops writing.
+    async fn settle(&self, workspace: WorkspaceId, issue: IssueId) -> Result<()>;
     async fn trash(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()>;
     async fn restore(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()>;
     /// Deletes for good some of the issues trashed before `before`. Call it again until it finds none.
@@ -149,9 +156,8 @@ pub trait ChangeLog: Send + Sync {
     async fn since(&self, workspace: WorkspaceId, seq: i64, limit: u16) -> Result<Changes>;
     /// The number of the last change.
     async fn last(&self, workspace: WorkspaceId) -> Result<i64>;
-    /// Calls `heard` with each workspace that changes, whichever server changed it. `None`: some may have been
-    /// missed, in any workspace. Only returns when it cannot go on.
-    async fn watch(&self, heard: &(dyn Fn(Option<WorkspaceId>) + Send + Sync)) -> Result<()>;
+    /// Calls `heard` with each workspace and document that changes. Only returns when it cannot go on.
+    async fn watch(&self, heard: &(dyn Fn(Notice) + Send + Sync)) -> Result<()>;
     /// Returns how many changes were deleted.
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64>;
 }
@@ -160,9 +166,8 @@ pub trait ChangeLog: Send + Sync {
 #[async_trait]
 pub trait DocumentStore: Send + Sync {
     async fn create(&self, workspace: WorkspaceId, markdown: &str) -> Result<DocumentId>;
-    /// The whole document as one update.
-    async fn load(&self, workspace: WorkspaceId, id: DocumentId) -> Result<Vec<u8>>;
+    /// What was written after the update number `after`, -1 for the whole document, and the number of the last
+    /// one. May hold older updates too.
+    async fn updates(&self, workspace: WorkspaceId, id: DocumentId, after: i64) -> Result<(Vec<Vec<u8>>, i64)>;
     async fn markdown(&self, workspace: WorkspaceId, id: DocumentId) -> Result<String>;
-    /// Merges an update in. Order does not matter and a repeated update changes nothing.
-    async fn apply(&self, workspace: WorkspaceId, id: DocumentId, update: &[u8]) -> Result<()>;
 }

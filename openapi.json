@@ -1095,7 +1095,7 @@
           "workspaces"
         ],
         "summary": "Follow the changes of a workspace",
-        "description": "A WebSocket. The server sends `LiveMessage`s, as JSON texts. The first connection is answered by a `reload`,\nwhich gives the number to start from; load the workspace after it. When the connection is lost, open another\none with the `last` number received. Changes of a private team only reach those who see it.\n\nA connection closed with the code 1008 must not be opened again before signing in.",
+        "description": "A WebSocket. The server sends `LiveMessage`s, as JSON texts. The first connection is answered by a `reload`,\nwhich gives the number to start from; load the workspace after it. When the connection is lost, open another\none with the `last` number received. Changes of a private team only reach those who see it.\n\nTo write the description of an issue with others, send `LiveRequest`s, as JSON texts too. Whoever sees the issue\nmay follow it; only the members of its team write, and not in the trash. An edit is saved before anyone gets it.\nAfter a lost connection, open the document again with the state vector of one's copy, and send what `has` lacks.\n\nA connection closed with the code 1008 must not be opened again before signing in.",
         "operationId": "follow",
         "parameters": [
           {
@@ -2000,6 +2000,11 @@
           }
         }
       },
+      "Bytes": {
+        "type": "string",
+        "format": "byte",
+        "description": "Written in base64."
+      },
       "Change": {
         "oneOf": [
           {
@@ -2409,9 +2414,156 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "The answer to `open`. `update` is what they lack, `has` what the server holds, for them to send back what\nit lacks. `edits` follow.",
+            "required": [
+              "issue",
+              "update",
+              "has",
+              "type"
+            ],
+            "properties": {
+              "has": {
+                "$ref": "#/components/schemas/Bytes"
+              },
+              "issue": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "document"
+                ]
+              },
+              "update": {
+                "$ref": "#/components/schemas/Bytes"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "What was written in an open document, by them too: their own edit is saved once it comes back.",
+            "required": [
+              "issue",
+              "updates",
+              "type"
+            ],
+            "properties": {
+              "issue": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "edits"
+                ]
+              },
+              "updates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Bytes"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "They may not open this document, or write in it any more. What was not saved is lost.",
+            "required": [
+              "issue",
+              "type"
+            ],
+            "properties": {
+              "issue": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "document_closed"
+                ]
+              }
+            }
           }
         ],
         "description": "What the server tells about a workspace, as it changes."
+      },
+      "LiveRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Follow the description of an issue. `has`: the state vector of the copy they hold.",
+            "required": [
+              "issue",
+              "type"
+            ],
+            "properties": {
+              "has": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Bytes"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "issue": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "open"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Write in an open document. The whole message takes 64 KiB at most.",
+            "required": [
+              "issue",
+              "update",
+              "type"
+            ],
+            "properties": {
+              "issue": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "edit"
+                ]
+              },
+              "update": {
+                "$ref": "#/components/schemas/Bytes"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "issue",
+              "type"
+            ],
+            "properties": {
+              "issue": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "close"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a client asks on the same connection, to write a description with others. Documents are Yjs documents,\nwhose text named `markdown` is the description; updates and state vectors are encoded as v1."
       },
       "NewIssue": {
         "type": "object",

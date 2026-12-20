@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{ChangeLog, EventStore, Result, StoreError};
-use bento_domain::{Change, ChangeOp, Changes, Event, EventId, EventSubject, MemberId, WorkspaceId};
+use bento_domain::{
+    Change, ChangeOp, Changes, DocumentId, Event, EventId, EventSubject, MemberId, Notice, WorkspaceId,
+};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::PgConnection;
@@ -11,6 +13,8 @@ use crate::{Postgres, error};
 
 /// Where the workspaces that change are announced.
 const CHANNEL: &str = "bento_changes";
+/// Where the documents people write in are.
+const DOCUMENTS: &str = "bento_documents";
 const PURGE_BATCH: i64 = 10_000;
 
 /// Writes an event in the transaction of the operation it tells about. No actor: the server did it.
@@ -64,13 +68,17 @@ pub async fn change(
     .execute(&mut *tx)
     .await
     .map_err(error)?;
-    // Postgres sends it at the commit, once per workspace.
-    sqlx::query("SELECT pg_notify($1, $2)")
-        .bind(CHANNEL)
-        .bind(workspace.to_string())
-        .execute(tx)
-        .await
-        .map_err(error)?;
+    notify(tx, CHANNEL, workspace.to_string()).await
+}
+
+/// Tells the servers that someone wrote in a document.
+pub async fn written(tx: &mut PgConnection, document: DocumentId) -> Result<()> {
+    notify(tx, DOCUMENTS, document.to_string()).await
+}
+
+/// Postgres sends it at the commit, once per workspace or document.
+async fn notify(tx: &mut PgConnection, channel: &str, id: String) -> Result<()> {
+    sqlx::query("SELECT pg_notify($1, $2)").bind(channel).bind(id).execute(tx).await.map_err(error)?;
     Ok(())
 }
 
@@ -117,14 +125,22 @@ impl ChangeLog for Postgres {
             .map_err(error)
     }
 
-    async fn watch(&self, heard: &(dyn Fn(Option<WorkspaceId>) + Send + Sync)) -> Result<()> {
+    async fn watch(&self, heard: &(dyn Fn(Notice) + Send + Sync)) -> Result<()> {
         let mut listener = PgListener::connect_with(&self.0).await.map_err(error)?;
-        listener.listen(CHANNEL).await.map_err(error)?;
-        heard(None);
+        listener.listen_all([CHANNEL, DOCUMENTS]).await.map_err(error)?;
+        heard(Notice::Missed);
         loop {
             // None: the connection was lost, and is open again.
-            let workspace = listener.try_recv().await.map_err(error)?;
-            heard(workspace.and_then(|told| told.payload().parse().ok()).map(WorkspaceId));
+            let told = listener.try_recv().await.map_err(error)?;
+            let notice = told.and_then(|told| {
+                let id = told.payload().parse().ok()?;
+                Some(if told.channel() == DOCUMENTS {
+                    Notice::Document(DocumentId(id))
+                } else {
+                    Notice::Workspace(WorkspaceId(id))
+                })
+            });
+            heard(notice.unwrap_or(Notice::Missed));
         }
     }
 
@@ -249,14 +265,17 @@ mod tests {
         let pg = Postgres(pool);
         let ws = first_workspace(&pg).await;
         let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
-        let heard = move |workspace| tell.send(workspace).unwrap();
+        let heard = move |notice| tell.send(notice).unwrap();
         let check = async {
-            assert_eq!(told.recv().await.unwrap(), None, "listening");
+            assert_eq!(told.recv().await.unwrap(), Notice::Missed, "listening");
             let mut tx = pg.0.begin().await.unwrap();
             change(&mut tx, ws, ("issue", Uuid::now_v7()), ChangeOp::Delete, &json!({})).await.unwrap();
             assert!(told.try_recv().is_err());
             tx.commit().await.unwrap();
-            assert_eq!(told.recv().await.unwrap(), Some(ws));
+            assert_eq!(told.recv().await.unwrap(), Notice::Workspace(ws));
+            let document = DocumentId::new();
+            written(&mut pg.0.acquire().await.unwrap(), document).await.unwrap();
+            assert_eq!(told.recv().await.unwrap(), Notice::Document(document));
             assert_eq!(pg.last(ws).await.unwrap(), 2);
         };
         tokio::select! {

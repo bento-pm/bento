@@ -158,6 +158,35 @@ async fn check_assignee(tx: &mut PgConnection, team: TeamId, assignee: Option<Me
     if joined { Ok(()) } else { Err(StoreError::Invalid("assignee".into())) }
 }
 
+/// Where the description of an issue is.
+async fn document(tx: &mut PgConnection, workspace: WorkspaceId, id: IssueId) -> Result<DocumentId> {
+    sqlx::query_scalar("SELECT description_id FROM issues WHERE workspace_id = $1 AND id = $2")
+        .bind(workspace.0)
+        .bind(id.0)
+        .fetch_one(tx)
+        .await
+        .map(DocumentId)
+        .map_err(error)
+}
+
+/// Dates the issue and logs the change, if its description `d` was written and it is time to tell.
+async fn touch(tx: &mut PgConnection, workspace: WorkspaceId, id: IssueId, when: &'static str) -> Result<()> {
+    let touched = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE issues i SET updated_at = clock_timestamp() FROM documents d
+         WHERE i.workspace_id = $1 AND i.id = $2 AND d.id = i.description_id AND {when}"
+    )))
+    .bind(workspace.0)
+    .bind(id.0)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    if touched.rows_affected() > 0 {
+        let issue = lock(tx, workspace, id).await?;
+        log_change(tx, workspace, &issue, None).await?;
+    }
+    Ok(())
+}
+
 /// Puts an issue in the trash or takes it out. Nothing to do, nothing to tell.
 async fn set_trashed(pg: &Postgres, workspace: WorkspaceId, by: MemberId, id: IssueId, trashed: bool) -> Result<()> {
     let mut tx = pg.0.begin().await.map_err(error)?;
@@ -315,12 +344,8 @@ impl IssueStore for Postgres {
         };
         let rewritten = match &change.description {
             Some(description) => {
-                let document = sqlx::query_scalar("SELECT description_id FROM issues WHERE id = $1")
-                    .bind(id.0)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .map_err(error)?;
-                documents::rewrite(&mut tx, workspace, DocumentId(document), description).await?
+                let document = document(&mut tx, workspace, id).await?;
+                documents::rewrite(&mut tx, workspace, document, description).await?
             }
             None => false,
         };
@@ -403,6 +428,44 @@ impl IssueStore for Postgres {
         let event = json!({ "before": before, "after": after });
         log::event(&mut tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
         log_change(&mut tx, workspace, &new, (new.team != old.team).then_some(old.team)).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn document(&self, workspace: WorkspaceId, issue: IssueId) -> Result<DocumentId> {
+        document(&mut *self.0.acquire().await.map_err(error)?, workspace, issue).await
+    }
+
+    async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: IssueId, update: &[u8]) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        if lock(&mut tx, workspace, id).await?.trashed_at.is_some() {
+            return Err(StoreError::NotFound);
+        }
+        let document = document(&mut tx, workspace, id).await?;
+        if !documents::edit(&mut tx, workspace, document, update).await? {
+            return Ok(());
+        }
+        let told: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE workspace_id = $1 AND subject_id = $2 AND actor_id = $3
+                            AND name = 'issue.updated' AND payload->'after' ? 'description'
+                            AND occurred_at > now() - interval '10 minutes')",
+        )
+        .bind(workspace.0)
+        .bind(id.0)
+        .bind(by.0)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+        if !told {
+            let event = json!({ "before": { "description": null }, "after": { "description": null } });
+            log::event(&mut tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
+        }
+        touch(&mut tx, workspace, id, "i.updated_at < clock_timestamp() - interval '10 seconds'").await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn settle(&self, workspace: WorkspaceId, id: IssueId) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        touch(&mut tx, workspace, id, "i.updated_at < d.updated_at").await?;
         tx.commit().await.map_err(error)
     }
 
@@ -512,6 +575,44 @@ mod tests {
                 Changes::Expired => panic!("expired"),
             }
         }
+    }
+
+    #[sqlx::test]
+    async fn writing_is_saved_at_once_and_told_now_and_then(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
+        let id = f.add("Plan").await;
+        let document = f.pg.document(f.ws, id).await.unwrap();
+        let (updates, _) = f.pg.updates(f.ws, document, -1).await.unwrap();
+        let doc = bento_collab::Document::from_updates(updates.iter().map(Vec::as_slice)).unwrap();
+        let write = async |by, text: &str| f.pg.edit(f.ws, by, id, &doc.set_markdown(text)).await;
+        let told = async || (f.events(id).await.len(), f.last_change().await.seq);
+
+        let (_, start) = told().await;
+        let after = |n: i64| start.checked_add(n).unwrap();
+        for text in ["a", "ab", "abc"] {
+            write(f.root, text).await.unwrap();
+        }
+        assert_eq!(f.pg.read(f.ws, &IssueRef::Id(id)).await.unwrap().1, Description { text: "abc".into(), version: 3 });
+        assert_eq!(told().await, (2, start), "one event, and the issue has just been told");
+        f.pg.settle(f.ws, id).await.unwrap();
+        f.pg.settle(f.ws, id).await.unwrap();
+        assert_eq!(told().await, (2, after(1)), "once");
+
+        sqlx::query("UPDATE issues SET updated_at = now() - interval '11 seconds'").execute(&f.pg.0).await.unwrap();
+        write(bob, "abcd").await.unwrap();
+        write(bob, "abcde").await.unwrap();
+        assert_eq!(told().await, (3, after(2)));
+        sqlx::query("UPDATE events SET occurred_at = now() - interval '11 minutes'").execute(&f.pg.0).await.unwrap();
+        write(bob, "abcdef").await.unwrap();
+        assert_eq!(told().await.0, 4);
+
+        f.pg.edit(f.ws, bob, id, &doc.encode()).await.unwrap();
+        assert!(matches!(f.pg.edit(f.ws, bob, id, b"garbage").await, Err(StoreError::Invalid(_))));
+        assert!(matches!(write(bob, "a\0").await, Err(StoreError::Invalid(what)) if what == "text"));
+        f.pg.trash(f.ws, f.root, id).await.unwrap();
+        assert!(matches!(write(bob, "late").await, Err(StoreError::NotFound)));
+        assert_eq!(f.pg.read(f.ws, &IssueRef::Id(id)).await.unwrap().1.text, "abcdef");
     }
 
     #[sqlx::test]
