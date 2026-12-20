@@ -16,6 +16,6 @@ tasks:
     cmds:
       - scripts/app-web --size
       - |
-        size=$(brotli -c -q 11 target/web/app_bg.wasm | wc -c)
+        size=$(cat target/web/app/*/app_bg.wasm.br | wc -c)
         echo "app_bg.wasm: $size bytes with brotli"
         test "$size" -le 5000000

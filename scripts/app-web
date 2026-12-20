@@ -13,5 +13,20 @@ rune=$(cargo metadata --format-version 1 --locked | python3 -c '
 import json, pathlib, sys
 packages = json.load(sys.stdin)["packages"]
 print(next(pathlib.Path(p["manifest_path"]).parents[2] for p in packages if p["name"] == "rune"))')
-"$rune/scripts/web-build.sh" bento-app --out target/web --no-html "$@"
-cp crates/bento-app/web/index.html crates/bento-app/web/boot.js target/web/
+build=target/web-build
+"$rune/scripts/web-build.sh" bento-app --out "$build" --no-html "$@"
+cp crates/bento-app/web/boot.js "$build/"
+
+# assets.json has the hash of every other file. The folder is named after them, so a browser can
+# keep what is in it for good: a new build has new URLs.
+version=$(cat "$build/assets.json" "$build/boot.js" | sha256sum | cut -c1-16)
+rm -rf target/web
+mkdir -p target/web/app
+cp -r "$build" "target/web/app/$version"
+sed "s/__BUILD__/$version/" crates/bento-app/web/index.html > target/web/index.html
+
+# Only for the build that ships: it takes half a minute, and the server compresses the others itself.
+case " $* " in *" --size "*)
+    find "target/web/app/$version" -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.ttf' \) -print0 |
+        xargs -0 -n 1 -P "$(getconf _NPROCESSORS_ONLN)" brotli -q 11 -k
+esac
