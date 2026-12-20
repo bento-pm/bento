@@ -626,6 +626,11 @@ pub(super) async fn next(
                     changes.push(Change::Labels);
                 }
             }
+            // Those who see the team read its cycles again.
+            ("cycles", _) => {
+                let team = seen(Some(TeamId(change.entity_id))).map(|team| team.id.to_string());
+                changes.extend(team.map(|team| Change::Cycles { team }));
+            }
             // Those who see one of its teams, before or after, read the projects again.
             ("project", _) => {
                 let teams_in = |name: &str| -> Vec<TeamId> {

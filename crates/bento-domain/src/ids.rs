@@ -27,6 +27,7 @@ macro_rules! ids {
 
 ids!(
     CommentId,
+    CycleId,
     DocumentId,
     EventId,
     InvitationId,

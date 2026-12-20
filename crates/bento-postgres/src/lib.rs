@@ -2,6 +2,7 @@
 
 mod accounts;
 mod comments;
+mod cycles;
 mod documents;
 pub mod inbox;
 mod instance;

@@ -62,6 +62,7 @@ pub struct State {
     pub compose: Compose,
     pub inbox: crate::inbox::Inbox,
     pub projects: crate::projects::Projects,
+    pub cycles: crate::cycles::Cycles,
     pub storage: StorageForm,
     pub images: Images,
 }
@@ -93,6 +94,7 @@ impl Default for State {
             compose: Compose::default(),
             inbox: crate::inbox::Inbox::default(),
             projects: crate::projects::Projects::default(),
+            cycles: crate::cycles::Cycles::default(),
             storage: StorageForm::default(),
             images: Images::default(),
         }
@@ -251,7 +253,13 @@ impl State {
                 self.load_members();
             }
             Route::Invite(_) => self.load_invitation(),
-            Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. } | Route::Issue { .. } => {
+            Route::Issues
+            | Route::CreatedIssues
+            | Route::TeamIssues { .. }
+            | Route::Issue { .. }
+            | Route::Cycles { .. }
+            | Route::Cycle { .. } => {
+                self.cycles.settings = None;
                 self.open_issues(tx);
                 // Back to the line of the issue they were reading.
                 if from_issue && !self.route.is_issue() && self.issues.selected_row().is_some() {

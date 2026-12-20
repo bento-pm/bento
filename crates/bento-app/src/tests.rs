@@ -42,7 +42,15 @@ fn account(is_admin: bool) -> Account {
 }
 
 fn team(id: &str, private: bool, joined: bool) -> Team {
-    Team { id: id.into(), key: id.to_uppercase(), name: format!("Team {id}"), private, members: 1, joined }
+    Team {
+        id: id.into(),
+        key: id.to_uppercase(),
+        name: format!("Team {id}"),
+        private,
+        members: 1,
+        joined,
+        cycles: false,
+    }
 }
 
 struct App(Runtime<State>, f64);
@@ -1788,4 +1796,84 @@ fn a_project_is_created_and_its_page_says_what_deleting_keeps() {
     app.answer("DELETE /api/v1/workspaces/a/projects/p2", Ok(&json(&vec![project("p1", "Launch")])));
     assert_eq!(app.route(), &Route::Projects);
     assert!(matches!(&app.0.state.notice, Some(Notice::Done(words)) if words.contains("stay")));
+}
+
+fn cycle(id: &str, number: u32, state: bento_api::CycleState, moved: u32) -> bento_api::Cycle {
+    bento_api::Cycle {
+        id: id.into(),
+        team: "eng".into(),
+        number,
+        name: None,
+        starts_at: format!("2026-12-{:02}T00:00:00Z", number.saturating_mul(7)),
+        ends_at: format!("2026-12-{:02}T00:00:00Z", number.saturating_mul(7).saturating_add(7)),
+        starts_on: format!("2026-12-{:02}", number.saturating_mul(7)),
+        ends_on: format!("2026-12-{:02}", number.saturating_mul(7).saturating_add(6)),
+        state,
+        days_left: if state == bento_api::CycleState::Current { 4 } else { 0 },
+        closed_at: None,
+        moved,
+        progress: bento_api::Progress { issues: 4, started: 1, completed: 2 },
+    }
+}
+
+#[test]
+fn cycles_are_enabled_listed_and_each_opens_its_issues() {
+    use bento_api::{CycleSettings, CycleState, TeamCycles};
+    const CYCLES: &str = "GET /api/v1/workspaces/a/teams/eng/cycles";
+    let route = Route::Cycles { workspace: "team-a".into(), key: "ENG".into() };
+    let mut app = App::signed_in(route, account(false));
+    app.answer(CYCLES, Ok(&json(&TeamCycles { settings: None, cycles: vec![] })));
+    assert!(app.0.find("empty-state").is_some() && app.0.find("team-eng-cycles").is_some());
+
+    // Enabled with one-week cycles.
+    app.click("cycles-enable");
+    app.0.update(|s, _| s.cycles.settings.as_mut().unwrap().settings.weeks = 1);
+    app.frame();
+    app.click("cycles-settings-save");
+    let planned = vec![
+        cycle("c1", 1, CycleState::Past, 2),
+        cycle("c2", 2, CycleState::Current, 0),
+        cycle("c3", 3, CycleState::Upcoming, 0),
+    ];
+    let settings = CycleSettings { weeks: 1, ..CycleSettings::default() };
+    let told = TeamCycles { settings: Some(settings), cycles: planned.clone() };
+    let sent = app.answer("PUT /api/v1/workspaces/a/teams/eng/cycles", Ok(&json(&told)));
+    assert_eq!(serde_json::from_str::<Option<CycleSettings>>(&sent).unwrap(), Some(settings));
+    assert!(app.0.state.cycles.settings.is_none(), "the dialog closed");
+    assert!(["cycle-c1", "cycle-c2", "cycle-c3", "cycle-days-left"].iter().all(|key| app.0.find(key).is_some()));
+    assert!(app.0.state.teams.list.iter().flatten().any(|team| team.id == "eng" && team.cycles));
+
+    // The one that runs opens its issues, and is named in place.
+    app.click("cycle-c2");
+    assert_eq!(app.route(), &Route::Cycle { workspace: "team-a".into(), key: "ENG".into(), number: 2 });
+    let of = |id: &str| Issue { cycle: Some("c2".into()), ..issue(id, "eng-todo", Priority::None) };
+    app.answer("GET /api/v1/workspaces/a/cycles/c2/issues", Ok(&self::page(vec![of("1"), of("2")], None)));
+    app.answer(PEOPLE, Ok(&people()));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    assert_eq!(app.0.state.issues.order().count(), 2);
+    assert!(app.0.find("cycle-name").is_some() && app.0.find("cycles-crumb").is_some());
+    app.type_in("cycle-name", "Polish");
+    app.press(Key::Enter);
+    let named = bento_api::Cycle { name: Some("Polish".into()), ..planned[1].clone() };
+    let told = TeamCycles { cycles: vec![planned[0].clone(), named, planned[2].clone()], ..told };
+    let sent = app.answer("PATCH /api/v1/workspaces/a/cycles/c2", Ok(&json(&told)));
+    assert_eq!(sent, r#"{"name":"Polish"}"#);
+    assert_eq!(app.0.state.cycles.get("c2").and_then(|c| c.name.as_deref()), Some("Polish"));
+
+    // An issue taken out of the cycle leaves its list, and the cycles are read again for their progress.
+    let out = Issue { cycle: None, ..of("2") };
+    app.changes(8, vec![upsert(out)]);
+    assert_eq!(app.0.state.issues.order().count(), 1);
+    app.answer(CYCLES, Ok(&json(&told)));
+
+    // Turned off: the past stays.
+    let list = Route::Cycles { workspace: "team-a".into(), key: "ENG".into() };
+    app.0.update(move |s, tx| s.go(list, tx));
+    app.frame();
+    app.answer(CYCLES, Ok(&json(&told)));
+    app.click("cycles-settings");
+    app.click("cycles-settings-off");
+    let off = TeamCycles { settings: None, cycles: vec![planned[0].clone()] };
+    assert_eq!(app.answer("PUT /api/v1/workspaces/a/teams/eng/cycles", Ok(&json(&off))), "null");
+    assert!(app.0.find("cycles-off").is_some() && app.0.find("cycle-c1").is_some());
 }

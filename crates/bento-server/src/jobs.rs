@@ -48,6 +48,20 @@ pub async fn empty_trash(stores: Data<Stores>, files: Data<Storage>) {
     }
 }
 
+/// Plans the cycles ahead and ends those that are over, at start then every minute: cycles end at midnight, and
+/// an ending that failed is tried again a minute later.
+pub async fn roll_cycles(stores: Data<Stores>) {
+    let mut each_minute = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        each_minute.tick().await;
+        match stores.cycles.roll(Utc::now()).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("ended {n} cycles, their unfinished issues went to the next ones"),
+            Err(e) => tracing::error!(error = ?e, "cannot roll the cycles, next try in a minute"),
+        }
+    }
+}
+
 fn days_ago(days: u16) -> Option<DateTime<Utc>> {
     Utc::now().checked_sub_signed(TimeDelta::days(days.into()))
 }

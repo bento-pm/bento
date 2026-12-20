@@ -21,8 +21,8 @@ use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
-    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InboxStore, InstanceStore, IssueStore,
-    LabelStore, MemberStore, ProjectStore, TeamStore, WorkspaceStore,
+    AccountStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, InboxStore, InstanceStore,
+    IssueStore, LabelStore, MemberStore, ProjectStore, TeamStore, WorkspaceStore,
 };
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
@@ -41,6 +41,7 @@ pub struct Stores {
     pub comments: Arc<dyn CommentStore>,
     pub labels: Arc<dyn LabelStore>,
     pub projects: Arc<dyn ProjectStore>,
+    pub cycles: Arc<dyn CycleStore>,
     pub events: Arc<dyn EventStore>,
     pub changes: Arc<dyn ChangeLog>,
     pub documents: Arc<dyn DocumentStore>,
@@ -109,6 +110,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         comments: postgres.clone(),
         labels: postgres.clone(),
         projects: postgres.clone(),
+        cycles: postgres.clone(),
         events: postgres.clone(),
         changes: postgres.clone(),
         documents: postgres.clone(),
@@ -118,6 +120,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
     tokio::spawn(jobs::purge(postgres.clone(), postgres, config.retention));
     tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
+    tokio::spawn(jobs::roll_cycles(stores.clone()));
     let live = Data::new(Live::new());
     tokio::spawn({
         let (live, changes) = (live.clone(), stores.changes.clone());
@@ -154,6 +157,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/{workspace}/team/{key}", get().to(client_page))
             .route("/inbox", get().to(client_page))
             .route("/projects", get().to(client_page))
+            .route("/{workspace}/team/{key}/cycles", get().to(client_page))
+            .route("/{workspace}/team/{key}/cycle/{number}", get().to(client_page))
             .route("/{workspace}/project/{id}", get().to(client_page))
             .route("/{workspace}/project/{id}/issues", get().to(client_page))
             .route("/{workspace}/issue/{identifier}", get().to(client_page))

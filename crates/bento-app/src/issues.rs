@@ -23,6 +23,8 @@ enum Scope {
     Created,
     /// The issues of a project, of the teams they see.
     Project(String),
+    /// The issues of a cycle, by its id.
+    Cycle(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -267,6 +269,7 @@ impl Issues {
                 issue.project.as_ref() == Some(project)
                     && self.milestone.as_ref().is_none_or(|only| issue.milestone.as_ref() == Some(only))
             }
+            Some(Scope::Cycle(cycle)) => issue.cycle.as_ref() == Some(cycle),
             None => false,
         };
         here && issue.trashed_at.is_none()
@@ -655,7 +658,9 @@ impl State {
     pub fn listed_team(&self) -> Option<&Team> {
         let mut teams = self.teams.list.as_ref()?.iter();
         match &self.route {
-            Route::TeamIssues { key, .. } => teams.find(|team| team.key == *key),
+            Route::TeamIssues { key, .. } | Route::Cycles { key, .. } | Route::Cycle { key, .. } => {
+                teams.find(|team| team.key == *key)
+            }
             Route::Issue { .. } => teams.find(|team| self.detail.issue().is_some_and(|issue| issue.team == team.id)),
             _ => None,
         }
@@ -685,6 +690,19 @@ impl State {
             },
             Route::Issue { identifier, .. } => return self.open_issue(&identifier.clone(), tx),
             Route::Project { id, issues: true, .. } => Scope::Project(id.clone()),
+            Route::Cycles { .. } | Route::Cycle { .. } => {
+                let Some(team) = self.listed_team().map(|team| team.id.clone()) else {
+                    return self.show(Route::NotFound, tx);
+                };
+                if matches!(self.route, Route::Cycles { .. }) || self.cycles.of(&team).is_none() {
+                    return self.load_cycles(&team);
+                }
+                self.fill_cycle_name();
+                match self.open_cycle() {
+                    Some(cycle) => Scope::Cycle(cycle.id.clone()),
+                    None => return self.show(Route::NotFound, tx),
+                }
+            }
             _ => return,
         };
         let Some(workspace) = self.workspace_path() else { return };
@@ -711,6 +729,7 @@ impl State {
             Scope::Assigned => format!("{workspace}/my-issues?role=assignee&"),
             Scope::Created => format!("{workspace}/my-issues?role=creator&"),
             Scope::Project(project) => format!("{workspace}/projects/{project}/issues?"),
+            Scope::Cycle(cycle) => format!("{workspace}/cycles/{cycle}/issues?"),
         };
         self.load_page(path, None);
         self.load_people();
@@ -890,6 +909,7 @@ pub mod tests {
             parent: None,
             project: None,
             milestone: None,
+            cycle: None,
         }
     }
 

@@ -10,16 +10,16 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InboxStore, InstanceStore, IssueStore,
-    LabelStore, MemberStore, ProjectStore, Result, TeamStore, WorkspaceStore,
+    AccountStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, InboxStore, InstanceStore,
+    IssueStore, LabelStore, MemberStore, ProjectStore, Result, TeamStore, WorkspaceStore,
 };
 use bento_domain::{
-    Change, ChangeOp, Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, EventSubject,
-    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label,
-    LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, Milestone, MilestoneChange, MilestoneId, NewIssue,
-    Notice, Presence, Progress, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Sign,
-    StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId,
-    Workspace, WorkspaceDetails, WorkspaceId,
+    Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Description, DocumentId,
+    Event, EventId, EventSubject, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter,
+    IssueId, IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, Milestone, MilestoneChange,
+    MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues,
+    Relation, Role, Sign, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId,
+    WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -59,6 +59,8 @@ struct Rows {
     subscriptions: Vec<(MemberId, IssueId)>,
     projects: Vec<(Project, String)>,
     milestones: Vec<Milestone>,
+    cycle_settings: HashMap<TeamId, CycleSettings>,
+    cycles: Vec<Cycle>,
 }
 
 #[derive(Default)]
@@ -205,8 +207,8 @@ impl TeamStore for Memory {
     async fn list(&self, workspace: WorkspaceId, viewer: MemberId) -> Result<Vec<Team>> {
         let theirs = self.of(UserId(viewer.0)).await?.into_iter().find(|w| w.id == workspace);
         let (admin, guest) = theirs.map_or((false, false), |w| (w.is_admin(), w.is_guest()));
-        Ok(self
-            .data()
+        let data = self.data();
+        Ok(data
             .teams
             .iter()
             .filter(|(ws, _, d, members)| {
@@ -217,6 +219,7 @@ impl TeamStore for Memory {
                 details: details.clone(),
                 members: members.len().try_into().unwrap(),
                 joined: members.contains(&viewer),
+                cycles: data.cycle_settings.contains_key(id),
             })
             .collect())
     }
@@ -445,6 +448,63 @@ impl Memory {
     }
 }
 
+/// Plans as the database does, without moving those planned: the job is tested with the database.
+#[async_trait]
+impl CycleStore for Memory {
+    async fn cycles(&self, _: WorkspaceId, team: TeamId) -> Result<(Option<CycleSettings>, Vec<Cycle>)> {
+        let data = self.data();
+        Ok((data.cycle_settings.get(&team).copied(), data.cycles.iter().filter(|c| c.team == team).cloned().collect()))
+    }
+    async fn set_cycles(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        team: TeamId,
+        settings: Option<&CycleSettings>,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let Some(settings) = settings else {
+            data.cycle_settings.remove(&team);
+            return Ok(());
+        };
+        if !settings.valid() {
+            return Err(StoreError::Invalid("settings".into()));
+        }
+        data.cycle_settings.insert(team, *settings);
+        if data.cycles.iter().all(|c| c.team != team) {
+            for (number, (starts_at, ends_at)) in (1..).zip(settings.plan(now, None)) {
+                let progress = Progress::default();
+                let cycle = Cycle {
+                    id: CycleId::new(),
+                    team,
+                    number,
+                    name: None,
+                    starts_at,
+                    ends_at,
+                    closed_at: None,
+                    moved: 0,
+                    progress,
+                };
+                data.cycles.push(cycle);
+            }
+        }
+        Ok(())
+    }
+    async fn rename_cycle(&self, _: WorkspaceId, _: MemberId, id: CycleId, name: Option<&str>) -> Result<()> {
+        let mut data = self.data();
+        let cycle = data.cycles.iter_mut().find(|c| c.id == id).ok_or(StoreError::NotFound)?;
+        cycle.name = name.map(Into::into);
+        Ok(())
+    }
+    async fn team_of(&self, _: WorkspaceId, id: CycleId) -> Result<TeamId> {
+        self.data().cycles.iter().find(|c| c.id == id).map(|c| c.team).ok_or(StoreError::NotFound)
+    }
+    async fn roll(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
+    }
+}
+
 /// The rules of the database are tested with the database: no progress, nor teams taken in.
 #[async_trait]
 impl ProjectStore for Memory {
@@ -572,6 +632,7 @@ impl IssueStore for Memory {
             labels: new.labels.clone(),
             parent: new.parent,
             project: new.project,
+            cycle: new.cycle,
             milestone: new.milestone,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -604,6 +665,7 @@ impl IssueStore for Memory {
                 && (f.assignee.is_none() || i.assignee == f.assignee)
                 && f.creator.is_none_or(|member| i.creator == member)
                 && f.project.is_none_or(|project| i.project == Some(project))
+                && f.cycle.is_none_or(|cycle| i.cycle == Some(cycle))
                 && before.is_none_or(|before| i.id.0 < before.0)
                 && f.parent.is_none_or(|parent| i.parent == Some(parent))
         });
@@ -629,6 +691,7 @@ impl IssueStore for Memory {
             i.parent = change.parent.unwrap_or(i.parent);
             i.project = change.project.unwrap_or(i.project);
             i.milestone = change.milestone.unwrap_or(if change.project.is_some() { None } else { i.milestone });
+            i.cycle = change.cycle.unwrap_or(if change.team.is_some() { None } else { i.cycle });
         })
     }
     async fn relations(&self, _: WorkspaceId, issue: IssueId) -> Result<Vec<Relation>> {
@@ -859,6 +922,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         comments: memory.clone(),
         labels: memory.clone(),
         projects: memory.clone(),
+        cycles: memory.clone(),
         events: memory.clone(),
         changes: memory.clone(),
         documents: memory.clone(),
@@ -2057,4 +2121,45 @@ async fn projects_are_seen_through_their_teams_and_guests_only_read_them() {
     assert_eq!(ann.send(TestRequest::with_uri(&path)).await.0, 404);
     let (_, issue) = ann.send(TestRequest::with_uri(&format!("{ws}/issues/COR-1"))).await;
     assert_eq!((&issue["project"], &issue["milestone"]), (&Value::Null, &Value::Null));
+}
+
+#[actix_web::test]
+async fn cycles_are_scheduled_by_the_team_and_named_by_anyone_but_guests() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let (_, teams) = ann.json(Method::GET, &format!("{ws}/teams"), Value::Null).await;
+    let team = teams[0]["id"].as_str().unwrap().to_owned();
+    let path = format!("{ws}/teams/{team}/cycles");
+
+    let (status, none) = ann.json(Method::GET, &path, Value::Null).await;
+    assert_eq!((status, &none["settings"], &none["cycles"]), (200, &Value::Null, &json!([])));
+    let wrong = json!({ "weeks": 9, "cooldown": 0, "start_day": 0, "upcoming": 2 });
+    assert_eq!(ann.json(Method::PUT, &path, wrong).await.0, 422);
+    let settings = json!({ "weeks": 2, "cooldown": 0, "start_day": 0, "upcoming": 2 });
+    let (status, on) = ann.json(Method::PUT, &path, settings.clone()).await;
+    assert_eq!((status, &on["settings"], on["cycles"].as_array().unwrap().len()), (200, &settings, 3));
+    let cycle = on["cycles"][0]["id"].as_str().unwrap().to_owned();
+
+    // A new issue in the current cycle, listed with it.
+    let issues = format!("{ws}/teams/{team}/issues");
+    let (status, issue) = ann.json(Method::POST, &issues, json!({ "title": "Ship", "cycle": cycle })).await;
+    assert_eq!((status, &issue["cycle"]), (200, &json!(cycle)));
+    let (_, listed) = ann.json(Method::GET, &format!("{ws}/cycles/{cycle}/issues"), Value::Null).await;
+    assert_eq!(listed["issues"].as_array().unwrap().len(), 1);
+
+    // Named, then its number again.
+    let named = ann.json(Method::PATCH, &format!("{ws}/cycles/{cycle}"), json!({ "name": " Launch " })).await;
+    assert_eq!((named.0, &named.1["cycles"][0]["name"]), (200, &json!("Launch")));
+    let again = ann.json(Method::PATCH, &format!("{ws}/cycles/{cycle}"), json!({ "name": "" })).await;
+    assert_eq!(&again.1["cycles"][0]["name"], &Value::Null);
+
+    // Bob, a guest out of the workspace: nothing to see.
+    assert_eq!(bob.json(Method::GET, &path, Value::Null).await.0, 404);
+    assert_eq!(ann.json(Method::PUT, &path, Value::Null).await.0, 200);
+    assert!(memory.data().cycle_settings.is_empty(), "turned off");
 }

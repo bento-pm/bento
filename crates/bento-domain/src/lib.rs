@@ -2,6 +2,7 @@
 
 mod accounts;
 mod comments;
+mod cycles;
 mod ids;
 mod inbox;
 mod issues;
@@ -16,8 +17,9 @@ mod workflow;
 
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
 pub use comments::Comment;
+pub use cycles::{Cycle, CycleSettings};
 pub use ids::{
-    CommentId, DocumentId, EventId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MilestoneId,
+    CommentId, CycleId, DocumentId, EventId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MilestoneId,
     NotificationId, ProjectId, TeamId, UserId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};

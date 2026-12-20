@@ -36,6 +36,8 @@ pub struct Compose {
     people: Vec<TeamPerson>,
     /// Id of a project; its team joins it.
     pub project: Option<String>,
+    /// The team and id of the cycle whose page it was opened on.
+    pub cycle: Option<(String, String)>,
     project_menu: MenuState,
     team_menu: MenuState,
     state_menu: MenuState,
@@ -73,6 +75,8 @@ impl Compose {
             parent: self.parent.as_ref().map(|parent| parent.0.clone()),
             project: self.project.clone(),
             milestone: None,
+            // A cycle is of one team: in another, the issue is in none.
+            cycle: self.cycle.as_ref().filter(|(team, _)| *team == self.team).map(|(_, cycle)| cycle.clone()),
         })
     }
 }
@@ -103,6 +107,8 @@ impl State {
             if let Route::Project { id, .. } = &self.route {
                 self.compose.project = Some(id.clone());
             }
+            // In a cycle, of it.
+            self.compose.cycle = self.open_cycle().map(|cycle| (cycle.team.clone(), cycle.id.clone()));
         }
 
         if !self.own_teams().any(|team| team.id == self.compose.team) {

@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 use bento_domain::ports::{IssueStore, Result, StoreError};
 use bento_domain::{
-    ChangeOp, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Kind, LabelId, MemberId,
-    MilestoneId, NewIssue, NewNotification, Priority, ProjectId, PurgedIssues, Relation, RelationKind, TeamId, TeamKey,
-    WorkflowStateId, WorkspaceId,
+    ChangeOp, CycleId, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Kind, LabelId,
+    MemberId, MilestoneId, NewIssue, NewNotification, Priority, ProjectId, PurgedIssues, Relation, RelationKind,
+    TeamId, TeamKey, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
@@ -31,6 +31,7 @@ struct Row {
     parent_id: Option<Uuid>,
     project_id: Option<Uuid>,
     milestone_id: Option<Uuid>,
+    cycle_id: Option<Uuid>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     started_at: Option<DateTime<Utc>>,
@@ -44,7 +45,7 @@ macro_rules! select {
     ($rest:literal) => {
         concat!(
             "SELECT i.id, i.team_id, t.key, i.number, i.title, i.state_id, i.priority, i.estimate, i.due_date,
-                    i.creator_id, i.assignee_id, i.project_id, i.milestone_id, i.created_at, i.updated_at,
+                    i.creator_id, i.assignee_id, i.project_id, i.milestone_id, i.cycle_id, i.created_at, i.updated_at,
                     i.started_at, i.completed_at, i.canceled_at, i.deleted_at, i.parent_id,
                     ARRAY(SELECT x.label_id FROM issue_labels x WHERE x.issue_id = i.id ORDER BY x.label_id) AS labels
              FROM issues i JOIN teams t ON t.id = i.team_id ",
@@ -80,6 +81,7 @@ impl TryFrom<Row> for Issue {
             parent: row.parent_id.map(IssueId),
             project: row.project_id.map(ProjectId),
             milestone: row.milestone_id.map(MilestoneId),
+            cycle: row.cycle_id.map(CycleId),
             created_at: row.created_at,
             updated_at: row.updated_at,
             started_at: row.started_at,
@@ -115,6 +117,7 @@ fn fields(issue: &Issue) -> Map<String, Value> {
         ("parent".into(), json!(issue.parent)),
         ("project".into(), json!(issue.project)),
         ("milestone".into(), json!(issue.milestone)),
+        ("cycle".into(), json!(issue.cycle)),
     ])
 }
 
@@ -321,6 +324,20 @@ pub(crate) async fn retold(tx: &mut PgConnection, workspace: WorkspaceId, id: Is
     log_change(tx, workspace, &issue, None).await
 }
 
+/// A cycle of the team that is not over. `Invalid("cycle")`.
+async fn check_cycle(tx: &mut PgConnection, team: TeamId, cycle: Option<CycleId>) -> Result<()> {
+    let Some(cycle) = cycle else { return Ok(()) };
+    let open: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM cycles WHERE team_id = $1 AND id = $2 AND closed_at IS NULL AND ends_at > now())",
+    )
+    .bind(team.0)
+    .bind(cycle.0)
+    .fetch_one(tx)
+    .await
+    .map_err(error)?;
+    if open { Ok(()) } else { Err(StoreError::Invalid("cycle".into())) }
+}
+
 async fn check_assignee(tx: &mut PgConnection, team: TeamId, assignee: Option<MemberId>) -> Result<()> {
     let Some(assignee) = assignee else { return Ok(()) };
     let joined: bool = sqlx::query_scalar(
@@ -420,13 +437,14 @@ impl IssueStore for Postgres {
             check_parent(&mut tx, workspace, IssueId::new(), parent).await?;
         }
         projects::take_in(&mut tx, workspace, new.project, new.milestone, team).await?;
+        check_cycle(&mut tx, team, new.cycle).await?;
         let description = documents::insert(&mut tx, workspace, &new.description).await?;
         let id = IssueId::new();
         let added = sqlx::query(
             "INSERT INTO issues (id, workspace_id, team_id, number, title, description_id, state_id, priority,
                                  estimate, due_date, creator_id, assignee_id, parent_id, project_id, milestone_id,
-                                 started_at, completed_at, canceled_at)
-             SELECT $1, $2, $3, $4, $5, $6, s.id, $8, $9, $10, $11, $12, $13, $14, $15,
+                                 cycle_id, started_at, completed_at, canceled_at)
+             SELECT $1, $2, $3, $4, $5, $6, s.id, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                     CASE WHEN s.category IN ('started', 'completed') THEN now() END,
                     CASE WHEN s.category = 'completed' THEN now() END,
                     CASE WHEN s.category = 'canceled' THEN now() END
@@ -447,6 +465,7 @@ impl IssueStore for Postgres {
         .bind(new.parent.map(|parent| parent.0))
         .bind(new.project.map(|project| project.0))
         .bind(new.milestone.map(|milestone| milestone.0))
+        .bind(new.cycle.map(|cycle| cycle.0))
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -518,6 +537,7 @@ impl IssueStore for Postgres {
                AND ($8 IS NULL OR EXISTS (SELECT 1 FROM issue_labels x WHERE x.issue_id = i.id AND x.label_id = $8))
                AND ($9 IS NULL OR i.parent_id = $9)
                AND ($10 IS NULL OR i.project_id = $10)
+               AND ($11 IS NULL OR i.cycle_id = $11)
              ORDER BY i.id DESC LIMIT $7"
         ))
         .bind(workspace.0)
@@ -530,6 +550,7 @@ impl IssueStore for Postgres {
         .bind(filter.label.map(|label| label.0))
         .bind(filter.parent.map(|parent| parent.0))
         .bind(filter.project.map(|project| project.0))
+        .bind(filter.cycle.map(|cycle| cycle.0))
         .fetch_all(&self.0)
         .await
         .map_err(error)?
@@ -576,6 +597,11 @@ impl IssueStore for Postgres {
         new.milestone = match change.milestone {
             Some(milestone) => milestone,
             None if new.project == old.project => old.milestone,
+            None => None,
+        };
+        new.cycle = match change.cycle {
+            Some(cycle) => cycle,
+            None if new.team == old.team => old.cycle,
             None => None,
         };
         let rewritten = match &change.description {
@@ -625,6 +651,9 @@ impl IssueStore for Postgres {
         if let Some(parent) = new.parent.filter(|_| new.parent != old.parent) {
             check_parent(&mut tx, workspace, id, parent).await?;
         }
+        if (new.team, new.cycle) != (old.team, old.cycle) {
+            check_cycle(&mut tx, new.team, new.cycle).await?;
+        }
         if (new.team, new.assignee) != (old.team, old.assignee) {
             check_assignee(&mut tx, new.team, new.assignee).await?;
         }
@@ -641,7 +670,7 @@ impl IssueStore for Postgres {
             "UPDATE issues i SET team_id = $2, number = $3, title = $4, state_id = s.id, priority = $6, estimate = $7,
                  due_date = $8, assignee_id = $9, parent_id = $10, project_id = $11, milestone_id = $12,
                  updated_at = clock_timestamp(),
-                 cycle_id = CASE WHEN i.team_id = $2 THEN i.cycle_id END,
+                 cycle_id = $13,
                  started_at = CASE WHEN s.category IN ('started', 'completed') THEN coalesce(i.started_at, now())
                                    WHEN s.category = 'canceled' THEN i.started_at END,
                  completed_at = CASE WHEN s.category = 'completed' THEN coalesce(i.completed_at, now()) END,
@@ -660,6 +689,7 @@ impl IssueStore for Postgres {
         .bind(new.parent.map(|parent| parent.0))
         .bind(new.project.map(|project| project.0))
         .bind(new.milestone.map(|milestone| milestone.0))
+        .bind(new.cycle.map(|cycle| cycle.0))
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -1030,6 +1060,7 @@ mod tests {
             parent: None,
             project: None,
             milestone: None,
+            cycle: None,
         };
         let id = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
         let (issue, description) = f.pg.read(f.ws, &IssueRef::parse("BEN-1").unwrap()).await.unwrap();

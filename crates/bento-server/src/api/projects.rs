@@ -362,7 +362,7 @@ pub struct RemovalQuery {
 
 #[derive(Deserialize)]
 pub struct IssuesQuery {
-    before: Option<IssueId>,
+    pub(super) before: Option<IssueId>,
 }
 
 /// List the issues of a project

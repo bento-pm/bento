@@ -1,7 +1,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
-use crate::{IssueId, LabelId, MemberId, MilestoneId, ProjectId, TeamId, TeamKey, WorkflowStateId};
+use crate::{CycleId, IssueId, LabelId, MemberId, MilestoneId, ProjectId, TeamId, TeamKey, WorkflowStateId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Priority {
@@ -36,6 +36,8 @@ pub struct Issue {
     pub project: Option<ProjectId>,
     /// Of its project.
     pub milestone: Option<MilestoneId>,
+    /// Of its team.
+    pub cycle: Option<CycleId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
@@ -68,6 +70,8 @@ pub struct NewIssue {
     pub project: Option<ProjectId>,
     /// Of `project`.
     pub milestone: Option<MilestoneId>,
+    /// Of its team, not over yet.
+    pub cycle: Option<CycleId>,
 }
 
 /// The description of an issue, and which version of it this is.
@@ -95,6 +99,8 @@ pub struct IssueChange {
     pub project: Option<Option<ProjectId>>,
     /// Of the project it has then.
     pub milestone: Option<Option<MilestoneId>>,
+    /// Of the team it has then, not over yet. Another team takes the issue out of its cycle, unless one is given.
+    pub cycle: Option<Option<CycleId>>,
     /// The new text, with the version it was written from: what others changed since is kept.
     pub description: Option<Description>,
 }
@@ -110,6 +116,7 @@ pub struct IssueFilter {
     /// Only its sub-issues.
     pub parent: Option<IssueId>,
     pub project: Option<ProjectId>,
+    pub cycle: Option<CycleId>,
     /// The trash instead of the issues.
     pub trashed: bool,
 }

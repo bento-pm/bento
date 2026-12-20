@@ -783,6 +783,157 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/cycles/{cycle}": {
+      "patch": {
+        "tags": [
+          "cycles"
+        ],
+        "summary": "Name a cycle",
+        "operationId": "change_cycle",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cycle",
+            "in": "path",
+            "description": "Id of the cycle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CycleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Named: the cycles of its team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamCycles"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such cycle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/cycles/{cycle}/issues": {
+      "get": {
+        "tags": [
+          "cycles"
+        ],
+        "summary": "List the issues of a cycle",
+        "operationId": "read_cycle_issues",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cycle",
+            "in": "path",
+            "description": "Id of the cycle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The last created first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuePage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such cycle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/icon": {
       "put": {
         "tags": [
@@ -4196,6 +4347,153 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/teams/{team}/cycles": {
+      "get": {
+        "tags": [
+          "cycles"
+        ],
+        "summary": "Read the cycles of a team",
+        "operationId": "read_cycles",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "How it schedules them, and its cycles, first first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamCycles"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "cycles"
+        ],
+        "summary": "Turn cycles on, schedule them, or turn them off",
+        "operationId": "set_cycles",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "`null` turns them off; past cycles stay",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CycleSettings"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved: the cycles to come moved, the one that runs did not",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamCycles"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the team, nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A setting is out of its range",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams/{team}/issues": {
       "get": {
         "tags": [
@@ -4839,6 +5137,27 @@
             "enum": [
               "inbox"
             ]
+          },
+          {
+            "type": "object",
+            "description": "The cycles of a team changed, or how it schedules them: read them again.",
+            "required": [
+              "cycles"
+            ],
+            "properties": {
+              "cycles": {
+                "type": "object",
+                "description": "The cycles of a team changed, or how it schedules them: read them again.",
+                "required": [
+                  "team"
+                ],
+                "properties": {
+                  "team": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         ]
       },
@@ -4929,6 +5248,142 @@
             "type": "string"
           }
         }
+      },
+      "Cycle": {
+        "type": "object",
+        "description": "Weeks a team works in. Its unfinished issues go to the next one when it ends.",
+        "required": [
+          "id",
+          "team",
+          "number",
+          "starts_at",
+          "ends_at",
+          "starts_on",
+          "ends_on",
+          "state",
+          "days_left",
+          "moved",
+          "progress"
+        ],
+        "properties": {
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its unfinished issues went to the next one."
+          },
+          "days_left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days until it ends, today included, while it runs; 0 otherwise.",
+            "minimum": 0
+          },
+          "ends_at": {
+            "type": "string",
+            "description": "The moment it ends, the next day at midnight."
+          },
+          "ends_on": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "moved": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many went then.",
+            "minimum": 0
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`None`: it goes by its number."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 for the first of the team.",
+            "minimum": 0
+          },
+          "progress": {
+            "$ref": "#/components/schemas/Progress"
+          },
+          "starts_at": {
+            "type": "string"
+          },
+          "starts_on": {
+            "type": "string",
+            "description": "Its first and last days, such as `2026-12-21` and `2027-01-03`."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CycleState",
+            "description": "Where it stands when it was read."
+          },
+          "team": {
+            "type": "string"
+          }
+        }
+      },
+      "CycleChange": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty or `null`: it goes by its number again."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CycleSettings": {
+        "type": "object",
+        "description": "How a team schedules its cycles. Cycles start at midnight UTC.",
+        "required": [
+          "weeks",
+          "cooldown",
+          "start_day",
+          "upcoming"
+        ],
+        "properties": {
+          "cooldown": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Weeks between two, 0 to 4.",
+            "minimum": 0
+          },
+          "start_day": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 is Monday, 6 Sunday.",
+            "minimum": 0
+          },
+          "upcoming": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many are planned ahead, 1 to 8.",
+            "minimum": 0
+          },
+          "weeks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long one lasts, 1 to 8.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "CycleState": {
+        "type": "string",
+        "enum": [
+          "past",
+          "current",
+          "upcoming"
+        ]
       },
       "DeleteWorkspace": {
         "type": "object",
@@ -5122,6 +5577,13 @@
             "type": "string",
             "description": "Id of a membership in the workspace."
           },
+          "cycle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a cycle of its team."
+          },
           "description": {
             "type": [
               "string",
@@ -5229,6 +5691,14 @@
               "null"
             ],
             "description": "Id of a membership in the workspace, of a member of the team.",
+            "default": null
+          },
+          "cycle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a cycle of the team it has then, not over yet. Another team takes it out of its cycle.",
             "default": null
           },
           "description": {
@@ -5358,7 +5828,8 @@
           "duplicates",
           "duplicated_by",
           "project",
-          "milestone"
+          "milestone",
+          "cycle"
         ]
       },
       "IssueLinks": {
@@ -5964,6 +6435,13 @@
               "null"
             ],
             "description": "Id of a membership in the workspace, of a member of the team."
+          },
+          "cycle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a cycle of its team, not over yet."
           },
           "description": {
             "type": "string",
@@ -6853,6 +7331,10 @@
           "joined"
         ],
         "properties": {
+          "cycles": {
+            "type": "boolean",
+            "description": "Whether it works in cycles."
+          },
           "id": {
             "type": "string"
           },
@@ -6874,6 +7356,31 @@
           "private": {
             "type": "boolean",
             "description": "Only its members and the admins of the workspace see it."
+          }
+        }
+      },
+      "TeamCycles": {
+        "type": "object",
+        "description": "The cycles of a team, first first, and how it schedules them: `None` when it has none.",
+        "required": [
+          "cycles"
+        ],
+        "properties": {
+          "cycles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Cycle"
+            }
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CycleSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -7110,6 +7617,10 @@
     {
       "name": "projects",
       "description": "Projects across teams, and their milestones"
+    },
+    {
+      "name": "cycles",
+      "description": "The weeks a team works in, one after the other"
     },
     {
       "name": "inbox",

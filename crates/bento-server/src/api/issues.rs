@@ -9,8 +9,8 @@ use bento_api::{
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    Description, Event, EventId, IssueFilter, IssueId, IssueRef, LabelId, MemberId, MilestoneId, ProjectId, Relation,
-    TeamId, WorkflowStateId, Workspace, WorkspaceId,
+    CycleId, Description, Event, EventId, IssueFilter, IssueId, IssueRef, LabelId, MemberId, MilestoneId, ProjectId,
+    Relation, TeamId, WorkflowStateId, Workspace, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
@@ -31,6 +31,7 @@ const PARENT_INVALID: &str =
 const RELATED_INVALID: &str = "The other issue is not one out of the trash, or it is this one.";
 const PROJECT_INVALID: &str = "This project is not one you see.";
 const MILESTONE_INVALID: &str = "This milestone is not one of the issue's project.";
+const CYCLE_INVALID: &str = "This cycle is not one of the issue's team, or it is over.";
 
 fn refusal(e: &StoreError) -> Refusal {
     match e {
@@ -41,6 +42,7 @@ fn refusal(e: &StoreError) -> Refusal {
         StoreError::Invalid(what) if what == "parent" => Refusal::invalid(PARENT_INVALID),
         StoreError::Invalid(what) if what == "project" => Refusal::invalid(PROJECT_INVALID),
         StoreError::Invalid(what) if what == "milestone" => Refusal::invalid(MILESTONE_INVALID),
+        StoreError::Invalid(what) if what == "cycle" => Refusal::invalid(CYCLE_INVALID),
         StoreError::Invalid(what) if what == "version" => Refusal::new(StatusCode::CONFLICT, VERSION_OLD),
         e => Refusal::failed(e),
     }
@@ -119,6 +121,7 @@ fn body(issue: bento_domain::Issue) -> Issue {
         parent: issue.parent.map(|parent| parent.to_string()),
         project: issue.project.map(|project| project.to_string()),
         milestone: issue.milestone.map(|milestone| milestone.to_string()),
+        cycle: issue.cycle.map(|cycle| cycle.to_string()),
     }
 }
 
@@ -187,6 +190,10 @@ async fn project(stores: &Stores, workspace: &Workspace, id: Option<&str>) -> Re
         Ok(_) => Ok(Some(id)),
         Err(_) => Err(Refusal::invalid(PROJECT_INVALID)),
     }
+}
+
+fn cycle(id: &str) -> Result<CycleId, Refusal> {
+    Uuid::try_parse(id).map(CycleId).map_err(|_| Refusal::invalid(CYCLE_INVALID))
 }
 
 fn milestone(id: &str) -> Result<MilestoneId, Refusal> {
@@ -321,6 +328,7 @@ pub async fn create_issue(
         },
         project: project(&stores, &workspace, body.project.as_deref()).await?,
         milestone: body.milestone.as_deref().map(milestone).transpose()?,
+        cycle: body.cycle.as_deref().map(cycle).transpose()?,
     };
     let issue = stores.issues.create(id, workspace.member, team, &new).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue).await
@@ -400,6 +408,7 @@ pub async fn change_issue(
             None => None,
         },
         milestone: body.milestone.as_ref().map(|new| new.as_deref().map(milestone).transpose()).transpose()?,
+        cycle: body.cycle.as_ref().map(|new| new.as_deref().map(cycle).transpose()).transpose()?,
     };
     stores.issues.change(id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue.id).await

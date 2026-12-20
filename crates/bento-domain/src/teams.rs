@@ -8,6 +8,8 @@ pub struct Team {
     pub members: i64,
     /// Whether the viewer is in it.
     pub joined: bool,
+    /// Whether it works in cycles.
+    pub cycles: bool,
 }
 
 /// What people edit in a team.

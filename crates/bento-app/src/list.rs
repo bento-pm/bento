@@ -42,9 +42,23 @@ pub fn view(
         (Route::TeamIssues { .. }, Some(team)) => {
             let settings = icon_button(t, &icons::SETTINGS, "Team settings").hover_fill(t.tertiary_hover);
             let settings = link(settings.help("Team settings"), Route::Team(team.id.clone()));
-            header.child(settings).child(views(s, t)).child(spacer())
+            let header = header.child(settings);
+            let cycles = s.cycles_route(team).filter(|_| team.cycles || s.may_plan_cycles(team));
+            let header = match cycles {
+                Some(to) => {
+                    let name = if team.cycles { "Cycles" } else { "Set up cycles" };
+                    let button = icon_button(t, &icons::CYCLE, name).hover_fill(t.tertiary_hover);
+                    header.child(link(button.key("team-cycles").help(format!("{name}  G then C")), to))
+                }
+                None => header,
+            };
+            header.child(views(s, t)).child(spacer())
         }
         (Route::TeamIssues { .. }, None) => header.child(spacer()),
+        (Route::Cycle { .. }, _) => match crate::cycles::issues_header(s, t, narrow) {
+            Some(cycle) => cycle,
+            None => header.child(spacer()),
+        },
         (Route::Project { .. }, _) => match crate::projects::issues_header(s, t, narrow, layer) {
             Some(project) => project,
             None => header.child(spacer()),
@@ -129,6 +143,10 @@ fn nothing(s: &State, t: &Theme, account: &Account) -> El {
             format!("Welcome, {}. Issues assigned to you will show up here.", account.name),
         ),
         Route::CreatedIssues => ("No issues created by you", "Issues you create will show up here.".to_owned()),
+        Route::Cycle { .. } => (
+            "No issues in this cycle",
+            "Issues created here go in this cycle. Pick a cycle on an issue to add it.".to_owned(),
+        ),
         Route::Project { .. } => (
             "No issues in this project",
             "Issues of this project, from all the teams you see, show up here.".to_owned(),

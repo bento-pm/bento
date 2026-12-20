@@ -32,6 +32,8 @@ pub fn view(
         crate::inbox::view(s, t, narrow, layer)
     } else if s.route == Route::Projects {
         crate::projects::list(s, t, narrow, layer)
+    } else if matches!(s.route, Route::Cycles { .. }) {
+        crate::cycles::list(s, t, narrow, layer)
     } else if matches!(s.route, Route::Project { issues: false, .. }) {
         crate::projects::page(s, t, window, narrow, layer)
     } else if s.route.is_issue() {
@@ -67,6 +69,13 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             "s" => s.go(Route::Preferences, tx),
             "i" => s.go(Route::Inbox, tx),
             "p" => s.go(Route::Projects, tx),
+            "c" => {
+                // The cycles of the team in sight, or of the first of theirs.
+                let team = s.listed_team().or_else(|| s.own_teams().find(|team| team.cycles)).or(s.own_teams().next());
+                if let Some(to) = team.and_then(|team| s.cycles_route(team)) {
+                    s.go(to, tx);
+                }
+            }
             _ => {}
         }
         return true;
@@ -93,7 +102,11 @@ fn step(s: &mut State, down: bool, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if !matches!(
         s.route,
-        Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. } | Route::Project { issues: true, .. }
+        Route::Issues
+            | Route::CreatedIssues
+            | Route::TeamIssues { .. }
+            | Route::Project { issues: true, .. }
+            | Route::Cycle { .. }
     ) {
         return false;
     }
@@ -106,9 +119,19 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
     let nothing_yet = |glyph, name| nav_item(t, nav_icon(glyph), name, false).role("link").aria_disabled(true);
     let mine = matches!(s.route, Route::Issues | Route::CreatedIssues);
     let teams = s.teams.list.iter().flatten().filter(|team| team.joined);
-    let teams = teams.map(|team| {
+    let teams = teams.flat_map(|team| {
         let to = Route::TeamIssues { workspace: workspace.url_key.clone(), key: team.key.clone() };
-        link(nav_item(t, team_mark(), &team.name, s.route == to).key(format!("team-{}", team.id)), to)
+        let mut items =
+            vec![link(nav_item(t, team_mark(), &team.name, s.route == to).key(format!("team-{}", team.id)), to)];
+        // As in Linear, its cycles under it once it works in them.
+        let here = matches!(&s.route, Route::Cycles { key, .. } | Route::Cycle { key, .. } if *key == team.key);
+        if team.cycles || here {
+            let to = Route::Cycles { workspace: workspace.url_key.clone(), key: team.key.clone() };
+            let item =
+                nav_item(t, nav_icon(&icons::CYCLE), "Cycles", here).pl(26.0).key(format!("team-{}-cycles", team.id));
+            items.push(link(item.label(format!("{} cycles", team.name)), to));
+        }
+        items
     });
     col()
         .child(top(s, t, account, workspace, layer))

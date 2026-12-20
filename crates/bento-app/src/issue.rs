@@ -1,8 +1,8 @@
 //! The page of an issue: its title, description and properties, and what happened to it.
 
 use bento_api::{
-    Action, Activity, ActivityPage, FieldChange, Issue, IssueChange, IssueField, Priority, RelationKind, TeamPerson,
-    rules,
+    Action, Activity, ActivityPage, Cycle, FieldChange, Issue, IssueChange, IssueField, Priority, RelationKind,
+    TeamPerson, rules,
 };
 use rune::{Autofill, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text_input};
 use rune_kit::{Menu, MenuItem, MenuState};
@@ -11,6 +11,7 @@ use crate::blocks::{self, Editing};
 use crate::client::{Body, Failure};
 use crate::comments::{self, Thread};
 use crate::compose::{NOBODY, PRIORITIES, estimate};
+use crate::cycles::Cycles;
 use crate::icons;
 use crate::issues::{Issues, priority_name};
 use crate::labels::{self, LabelBook};
@@ -59,6 +60,7 @@ pub struct Detail {
     label_menu: MenuState,
     project_menu: MenuState,
     milestone_menu: MenuState,
+    cycle_menu: MenuState,
     /// Whether they hear of what happens to it; `None` until the server answers.
     pub subscribed: Option<bool>,
     pub links: crate::links::Links,
@@ -166,6 +168,10 @@ impl State {
             if self.projects.list.is_none() {
                 self.load_projects();
             }
+        }
+        // The name of its cycle.
+        if issue.cycle.is_some() && old.as_ref().is_none_or(|old| old.cycle != issue.cycle) {
+            self.know_cycles(&issue.team.clone());
         }
         if old.is_none_or(|old| old.team != issue.team) {
             self.detail.people.clear();
@@ -545,6 +551,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         .into_iter()
         .map(|line| line.hover_fill(rune::Color::TRANSPARENT))
         .chain([labels_line(t, &held, None).key("issue-labels")])
+        .chain(cycle_line(s, t, issue))
         .chain(project_lines(s, t, issue))
         .collect();
     }
@@ -661,8 +668,95 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         labels.key("issue-labels"),
     ]
     .into_iter()
+    .chain(cycle_menu(s, t, issue, layer))
     .chain(project_menus(s, t, issue, layer))
     .collect()
+}
+
+/// Its cycle: its name and dates, or that it is in none.
+fn cycle_shown(s: &State, t: &Theme, issue: &Issue) -> (El, String, bool) {
+    let cycle = issue.cycle.as_deref().and_then(|id| s.cycles.get(id));
+    match cycle {
+        Some(cycle) => (crate::cycles::mark(t, cycle.state), cycle.title(), true),
+        None if issue.cycle.is_some() => (glyph(t, &icons::CYCLE), "A cycle".to_owned(), true),
+        None => (glyph(t, &icons::CYCLE), "Add to cycle".to_owned(), false),
+    }
+}
+
+/// Whether its team works in cycles, or it is in one still.
+fn shows_cycle(s: &State, issue: &Issue) -> bool {
+    issue.cycle.is_some() || s.teams.list.iter().flatten().any(|team| team.id == issue.team && team.cycles)
+}
+
+/// A way to its cycle's page, under the property.
+fn open_cycle(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
+    let cycle = s.cycles.get(issue.cycle.as_deref()?)?;
+    let route = s.cycle_route(cycle)?;
+    let words = format!(
+        "{} · {}",
+        crate::cycles::dates(cycle),
+        match cycle.state {
+            bento_api::CycleState::Past => "Completed".to_owned(),
+            bento_api::CycleState::Current => crate::cycles::days_left(cycle.days_left),
+            bento_api::CycleState::Upcoming => "Upcoming".to_owned(),
+        }
+    );
+    let line = row()
+        .key("issue-open-cycle")
+        .h(24.0)
+        .pl(34.0)
+        .gap(4.0)
+        .center_y()
+        .radius(6.0)
+        .label(format!("Open {}", cycle.title()))
+        .hover_fill(t.tertiary_hover)
+        .focus_ring(1.0, -1.0, t.accent)
+        .child(label(words, MINI, t.text_secondary))
+        .child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.text_secondary).a11y_hidden());
+    Some(link(line, route))
+}
+
+/// Read only.
+fn cycle_line(s: &State, t: &Theme, issue: &Issue) -> Vec<El> {
+    if issue.cycle.is_none() {
+        return Vec::new();
+    }
+    let (mark, name, set) = cycle_shown(s, t, issue);
+    let mut lines = vec![property(t, mark, name, set).key("issue-cycle").hover_fill(rune::Color::TRANSPARENT)];
+    lines.extend(open_cycle(s, t, issue));
+    lines
+}
+
+/// The cycles it can go in: the one that runs and those to come of its team, read when the menu opens.
+fn cycle_menu(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Vec<El> {
+    if !shows_cycle(s, issue) {
+        return Vec::new();
+    }
+    let change = |change: IssueChange| move |s: &mut State| s.save(&change);
+    let current = issue.cycle.as_deref().unwrap_or(NOBODY);
+    let team = issue.team.clone();
+    let menu = menu("issue-cycle", "Cycle", format!("issue-cycle-{current}"), &s.detail.cycle_menu, |s| {
+        &mut s.detail.cycle_menu
+    })
+    .on_toggle(move |s: &mut State| s.know_cycles(&team));
+    let none = MenuItem::new("No cycle").key(format!("issue-cycle-{NOBODY}")).lead(glyph(t, &icons::CYCLE));
+    let none = none.checked(issue.cycle.is_none());
+    let menu = menu.item(none.on_select(change(IssueChange { cycle: Some(None), ..IssueChange::default() })));
+    let menu = s.cycles.open_of(&issue.team).fold(menu, |menu, cycle| {
+        let words = match cycle.state {
+            bento_api::CycleState::Current => format!("{}  ·  current", cycle.title()),
+            _ => format!("{}  ·  {}", cycle.title(), crate::cycles::dates(cycle)),
+        };
+        let item = MenuItem::new(words)
+            .key(format!("issue-cycle-{}", cycle.id))
+            .lead(crate::cycles::mark(t, cycle.state))
+            .checked(issue.cycle.as_deref() == Some(cycle.id.as_str()));
+        menu.item(item.on_select(change(IssueChange { cycle: Some(Some(cycle.id.clone())), ..IssueChange::default() })))
+    });
+    let (mark, name, set) = cycle_shown(s, t, issue);
+    let mut lines = vec![menu.trigger(property(t, mark, name, set).key("issue-cycle")).build(&t.kit, layer)];
+    lines.extend(open_cycle(s, t, issue));
+    lines
 }
 
 fn project_mark(s: &State, t: &Theme, issue: &Issue) -> (El, String, bool) {
@@ -793,7 +887,7 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
             None => "Bento".to_owned(),
         };
         let photo = person.and_then(|person| s.images.get(person.avatar.as_deref()?));
-        for (at, words) in sentences(&s.issues, &s.labels, &s.projects, activity).into_iter().enumerate() {
+        for (at, words) in sentences(&s.issues, &s.labels, &s.projects, &s.cycles, activity).into_iter().enumerate() {
             let line = row()
                 .key(format!("activity-{}-{at}", activity.id))
                 .gap(8.0)
@@ -847,7 +941,13 @@ pub fn moment(at: &str) -> String {
 }
 
 /// What the person did, to read after their name.
-fn sentences(list: &Issues, book: &LabelBook, projects: &Projects, activity: &Activity) -> Vec<String> {
+fn sentences(
+    list: &Issues,
+    book: &LabelBook,
+    projects: &Projects,
+    cycles: &Cycles,
+    activity: &Activity,
+) -> Vec<String> {
     match activity.action {
         Action::Created => vec!["created the issue".to_owned()],
         Action::Trashed => vec!["moved the issue to the trash".to_owned()],
@@ -857,13 +957,13 @@ fn sentences(list: &Issues, book: &LabelBook, projects: &Projects, activity: &Ac
             .iter()
             .flat_map(|change| match change.field {
                 IssueField::Labels => labeled(book, change),
-                _ => sentence(list, projects, change).into_iter().collect(),
+                _ => sentence(list, projects, cycles, change).into_iter().collect(),
             })
             .collect(),
     }
 }
 
-fn sentence(list: &Issues, projects: &Projects, change: &FieldChange) -> Option<String> {
+fn sentence(list: &Issues, projects: &Projects, cycles: &Cycles, change: &FieldChange) -> Option<String> {
     let name = match change.field {
         // The identifier tells it.
         IssueField::Team => return None,
@@ -886,6 +986,7 @@ fn sentence(list: &Issues, projects: &Projects, change: &FieldChange) -> Option<
         IssueField::Assignee => "assignee",
         IssueField::Project => "project",
         IssueField::Milestone => "milestone",
+        IssueField::Cycle => "cycle",
     };
     let shown = |value: &Option<String>| {
         let value = value.as_deref()?;
@@ -903,6 +1004,7 @@ fn sentence(list: &Issues, projects: &Projects, change: &FieldChange) -> Option<
             IssueField::Milestone => {
                 Some(projects.milestone(value).map_or("another milestone".to_owned(), |m| format!("“{}”", m.name)))
             }
+            IssueField::Cycle => Some(cycles.get(value).map_or("another cycle".to_owned(), Cycle::title)),
             _ => Some(value.to_owned()),
         }
     };
@@ -955,8 +1057,13 @@ mod tests {
         let list = list(Vec::new());
         let said = |field, before: &str, after: &str| {
             let value = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
-            sentence(&list, &Projects::default(), &FieldChange { field, before: value(before), after: value(after) })
-                .unwrap_or_default()
+            sentence(
+                &list,
+                &Projects::default(),
+                &Cycles::default(),
+                &FieldChange { field, before: value(before), after: value(after) },
+            )
+            .unwrap_or_default()
         };
         assert_eq!(said(IssueField::Title, "A", "B"), "changed the title from “A” to “B”");
         assert_eq!(said(IssueField::State, "eng-todo", "eng-done"), "changed the status from Todo to Done");

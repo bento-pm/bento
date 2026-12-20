@@ -241,6 +241,9 @@ pub struct Team {
     pub members: i64,
     /// Whether the signed-in person is in it.
     pub joined: bool,
+    /// Whether it works in cycles.
+    #[serde(default)]
+    pub cycles: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,6 +348,9 @@ pub struct Issue {
     /// Id of a milestone of its project.
     #[serde(default)]
     pub milestone: Option<String>,
+    /// Id of a cycle of its team.
+    #[serde(default)]
+    pub cycle: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,6 +392,9 @@ pub struct NewIssue {
     /// Id of a milestone of that project.
     #[serde(default)]
     pub milestone: Option<String>,
+    /// Id of a cycle of its team, not over yet.
+    #[serde(default)]
+    pub cycle: Option<String>,
 }
 
 /// Fields left out keep their value. `null` empties an estimate, a due date or an assignee.
@@ -430,6 +439,10 @@ pub struct IssueChange {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     pub milestone: Option<Option<String>>,
+    /// Id of a cycle of the team it has then, not over yet. Another team takes it out of its cycle.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<Option<String>>,
     /// Markdown, the whole text. It is merged with what others changed since `description_version`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -504,6 +517,8 @@ pub enum IssueField {
     Project,
     /// Values are ids of milestones.
     Milestone,
+    /// Values are ids of cycles.
+    Cycle,
 }
 
 /// How an issue stands to another, said from the first one.
@@ -794,6 +809,8 @@ pub enum Change {
     Projects,
     /// Their inbox changed: load it again.
     Inbox,
+    /// The cycles of a team changed, or how it schedules them: read them again.
+    Cycles { team: String },
 }
 
 /// Why someone is told.
@@ -965,6 +982,86 @@ impl Progress {
     pub fn percent(self) -> u32 {
         self.completed.saturating_mul(100).checked_div(self.issues).unwrap_or(0)
     }
+}
+
+/// How a team schedules its cycles. Cycles start at midnight UTC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CycleSettings {
+    /// How long one lasts, 1 to 8.
+    pub weeks: u8,
+    /// Weeks between two, 0 to 4.
+    pub cooldown: u8,
+    /// 0 is Monday, 6 Sunday.
+    pub start_day: u8,
+    /// How many are planned ahead, 1 to 8.
+    pub upcoming: u8,
+}
+
+impl Default for CycleSettings {
+    fn default() -> Self {
+        Self { weeks: 2, cooldown: 0, start_day: 0, upcoming: 2 }
+    }
+}
+
+/// Weeks a team works in. Its unfinished issues go to the next one when it ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Cycle {
+    pub id: String,
+    pub team: String,
+    /// 1 for the first of the team.
+    pub number: u32,
+    /// `None`: it goes by its number.
+    pub name: Option<String>,
+    pub starts_at: String,
+    /// The moment it ends, the next day at midnight.
+    pub ends_at: String,
+    /// Its first and last days, such as `2026-12-21` and `2027-01-03`.
+    pub starts_on: String,
+    pub ends_on: String,
+    /// Where it stands when it was read.
+    pub state: CycleState,
+    /// Days until it ends, today included, while it runs; 0 otherwise.
+    pub days_left: u32,
+    /// When its unfinished issues went to the next one.
+    pub closed_at: Option<String>,
+    /// How many went then.
+    pub moved: u32,
+    pub progress: Progress,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CycleState {
+    Past,
+    Current,
+    Upcoming,
+}
+
+impl Cycle {
+    /// Its name, or `Cycle 3`.
+    pub fn title(&self) -> String {
+        self.name.clone().unwrap_or_else(|| format!("Cycle {}", self.number))
+    }
+}
+
+/// The cycles of a team, first first, and how it schedules them: `None` when it has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TeamCycles {
+    pub settings: Option<CycleSettings>,
+    pub cycles: Vec<Cycle>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CycleChange {
+    /// Empty or `null`: it goes by its number again.
+    pub name: Option<String>,
 }
 
 /// Work across teams. Seen by whoever sees one of its teams.

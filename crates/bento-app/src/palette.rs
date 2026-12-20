@@ -87,6 +87,12 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
         let to = Route::TeamIssues { workspace: workspace.clone(), key: team.key.clone() };
         let mark = team_mark().size(14.0, 14.0).radius(4.0);
         all.push(command(&format!("team-{}", team.id), &format!("Go to {}", team.name), mark, "", Action::Go(to)));
+        if team.cycles {
+            let to = Route::Cycles { workspace: workspace.clone(), key: team.key.clone() };
+            let glyph = glyph(t, &icons::CYCLE);
+            let name = format!("Go to {} cycles", team.name);
+            all.push(command(&format!("team-{}-cycles", team.id), &name, glyph, "G then C", Action::Go(to)));
+        }
     }
     for project in s.projects.list.iter().flatten() {
         let to = Route::Project { workspace: workspace.clone(), id: project.id.clone(), issues: false };

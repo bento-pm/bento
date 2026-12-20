@@ -22,6 +22,7 @@ icons! {
     EDIT = r#"<path d="m10.5 3 2.5 2.5L6 12.5l-3 .5.5-3z"/>"#;
     INBOX = r#"<path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/>"#;
     ISSUES = r#"<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/>"#;
+    CYCLE = r#"<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v2.5H11"/><path d="M8 5.5V8l1.75 1.25"/>"#;
     PROJECTS = r#"<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 6.5h11"/>"#;
     VIEWS = r#"<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7"/>"#;
     SETTINGS = r#"<path d="M2.5 5h6M12.5 5h1M2.5 11h1M7.5 11h6"/><circle cx="10.5" cy="5" r="1.75"/><circle cx="5.5" cy="11" r="1.75"/>"#;

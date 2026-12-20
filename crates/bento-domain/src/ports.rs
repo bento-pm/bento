@@ -9,12 +9,12 @@ use bytes::Bytes;
 use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::{
-    Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, Invitation, InvitationId,
-    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup,
-    LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewInvitation, NewIssue, Notice,
-    Notification, NotificationId, Presence, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation,
-    Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace, WorkspaceDetails,
-    WorkspaceId,
+    Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Description, DocumentId, Event, EventId,
+    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId,
+    NewInvitation, NewIssue, Notice, Notification, NotificationId, Presence, Project, ProjectChange, ProjectDetails,
+    ProjectId, PurgedIssues, Relation, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId,
+    WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -343,4 +343,29 @@ pub trait ProjectStore: Send + Sync {
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: ProjectId, update: &[u8]) -> Result<()>;
     /// As `IssueStore::settle`.
     async fn settle(&self, workspace: WorkspaceId, id: ProjectId) -> Result<()>;
+}
+
+/// The cycles of teams. Who sees a team, and who may change it, is the caller's business.
+#[async_trait]
+pub trait CycleStore: Send + Sync {
+    /// How the team schedules them, if it has cycles, and all its cycles, first first.
+    async fn cycles(&self, workspace: WorkspaceId, team: TeamId) -> Result<(Option<CycleSettings>, Vec<Cycle>)>;
+    /// Turns cycles on, changes how they are scheduled, or turns them off (`None`). The cycles to come move; the
+    /// one that runs stays as it is. Cycles past and their issues stay when they are turned off.
+    async fn set_cycles(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        settings: Option<&CycleSettings>,
+        now: DateTime<Utc>,
+    ) -> Result<()>;
+    /// `None`: the name is its number again.
+    async fn rename_cycle(&self, workspace: WorkspaceId, by: MemberId, id: CycleId, name: Option<&str>) -> Result<()>;
+    /// The team of a cycle.
+    async fn team_of(&self, workspace: WorkspaceId, id: CycleId) -> Result<TeamId>;
+    /// For every team with cycles: plans those ahead, and ends those that are over, their unfinished issues going
+    /// to the next one. Each team in a transaction of its own: ended once, even if the server stops. Returns how
+    /// many cycles ended.
+    async fn roll(&self, now: DateTime<Utc>) -> Result<u64>;
 }

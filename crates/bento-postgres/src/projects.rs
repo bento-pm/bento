@@ -65,7 +65,7 @@ struct Row {
 }
 
 /// `issues/started/completed`, as `progress!` writes it.
-fn progress(counts: &str) -> Result<Progress> {
+pub(crate) fn progress(counts: &str) -> Result<Progress> {
     let mut counts = counts.split('/').map(str::parse::<u32>);
     match (counts.next(), counts.next(), counts.next()) {
         (Some(Ok(issues)), Some(Ok(started)), Some(Ok(completed))) => Ok(Progress { issues, started, completed }),
