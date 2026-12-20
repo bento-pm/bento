@@ -7,7 +7,9 @@ use rune::time::UNIX_EPOCH;
 use rune::{El, KeyEvent, TextEdit, Tx, col, row};
 use rune_kit::Markdown;
 
+use crate::documents::Shared;
 use crate::icons;
+use crate::presence::{highlights, people, writers};
 use crate::state::State;
 use crate::theme::{MINI, Theme, UI};
 use crate::ui::{Tone, icon_button, label, long_field, small_button};
@@ -143,9 +145,23 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
             markdown(t, "description", text)
         });
     }
-    let shown = |text: &str, from: usize| -> Vec<El> {
-        let blocks = blocks(text).into_iter().enumerate().filter(|(_, block)| !block.trim().is_empty());
-        blocks.map(|(at, block)| closed(t, from.saturating_add(at), block)).collect()
+    let shared = s.documents.get(&issue.id);
+    // `from` blocks and `start` bytes come before this part.
+    let shown = |part: &str, from: usize, mut start: usize| -> Vec<El> {
+        let mut rows = Vec::new();
+        for (at, block) in blocks(part).into_iter().enumerate() {
+            let end = start.saturating_add(block.len());
+            if !block.trim().is_empty() {
+                let at = from.saturating_add(at);
+                // At the end of the text, no block follows for who is there.
+                let last = end.saturating_add(usize::from(end == text.len()));
+                let here = shared.map(|shared| writers(shared, start, last)).unwrap_or_default();
+                let here = people(s, t, &format!("block-{at}-people"), &here, "writing here", false);
+                rows.push(closed(t, at, block, here));
+            }
+            start = end;
+        }
+        rows
     };
     let page = match &s.detail.editing {
         Some(open) => {
@@ -154,10 +170,12 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
             let after = text.get(range.end..).unwrap_or_default().trim_start_matches(['\r', '\n']);
             // As they are numbered once it is closed, so that a press on one still finds it.
             let from = blocks(text.get(..range.end).unwrap_or_default()).len();
-            let connected = s.documents.get(&issue.id).is_some_and(|shared| shared.open);
-            page.children(shown(before, 0)).child(editor(t, open, connected)).children(shown(after, from))
+            let start = text.len().saturating_sub(after.len());
+            let here = shared.map(|shared| writers(shared, range.start, range.end.saturating_add(1)));
+            let here = people(s, t, "block-people", &here.unwrap_or_default(), "writing here", true);
+            page.children(shown(before, 0, 0)).child(editor(t, open, shared, here)).children(shown(after, from, start))
         }
-        None => page.children(shown(text, 0)),
+        None => page.children(shown(text, 0, 0)),
     };
     let name = if text.trim().is_empty() { "Add a description" } else { "Add a block" };
     let add = small_button(t, name, Tone::Ghost).key(NEW).self_start();
@@ -166,7 +184,7 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
 
 /// A block to read, and the button that opens it. The text itself is not pressed: its links, its selection and
 /// what a screen reader says of it stay as they are.
-fn closed(t: &Theme, at: usize, block: &str) -> El {
+fn closed(t: &Theme, at: usize, block: &str, here: Option<El>) -> El {
     let start: String = block.trim().chars().take(40).collect();
     let text = block.to_owned();
     let edit = icon_button(t, &icons::EDIT, &format!("Edit block: {}", start.replace('\n', " ")))
@@ -181,15 +199,20 @@ fn closed(t: &Theme, at: usize, block: &str) -> El {
         .gap(4.0)
         .items_start()
         .child(col().key(key).grow(1.0).min_w(0.0).child(text))
+        .children(here.map(|people| people.h(28.0)))
         .child(edit)
 }
 
-fn editor(t: &Theme, open: &Editing, connected: bool) -> El {
+fn editor(t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) -> El {
+    let connected = shared.is_some_and(|shared| shared.open);
+    let start = open.passage.range().start;
+    let marks = shared.map(|shared| highlights(shared, start, &open.draft.text)).unwrap_or_default();
     let field = long_field(t, EDITOR, "Block, in Markdown", &open.draft)
         .w_full()
         .min_h(64.0)
         .max_len(LENGTH_MAX)
         .read_only(open.lost)
+        .text_highlights(marks)
         .description("Saved as you type. Escape, or Control and Return, closes it.")
         .on_edit_opt(|s: &mut State| s.detail.editing.as_mut().map(|open| &mut open.draft))
         .on_input_change(State::write_block)
@@ -223,5 +246,6 @@ fn editor(t: &Theme, open: &Editing, connected: bool) -> El {
         .on_escape(|s: &mut State, tx: &mut Tx| s.close_block(true, tx))
         .child(field)
         .child(label(problem, UI, t.danger_text).key("block-problem").wrap().role("status"))
+        .children(here)
         .child(hint)
 }

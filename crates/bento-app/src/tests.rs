@@ -750,7 +750,10 @@ impl Room {
     fn read(&self, app: &mut App) -> String {
         app.later();
         for said in std::mem::take(&mut app.0.state.client.said) {
-            let LiveRequest::Edit { issue, update } = said else { panic!("not an edit: {said:?}") };
+            let LiveRequest::Edit { issue, update } = said else {
+                assert!(matches!(said, LiveRequest::Here { .. }), "not an edit: {said:?}");
+                continue;
+            };
             assert_eq!(issue, "1");
             assert!(self.0.take(&update.0).unwrap(), "an edit that brings nothing");
             self.tell(app, update.0);
@@ -827,6 +830,88 @@ fn two_people_write_in_the_same_block() {
 }
 
 #[test]
+fn others_are_seen_where_they_write() {
+    let (mut app, room) = Room::with("One é.\n\nTwo.\n\nThree.");
+    let place = |at| Bytes(room.0.hold(at, true).encode());
+    let hear = |app: &mut App, message: &LiveMessage| {
+        app.hear(Heard::Message(json(message)));
+        app.later();
+        app.later();
+    };
+    let here = |connection: &str, member: &str, name: &str, at: Option<(usize, usize)>| LiveMessage::Here {
+        issue: "1".into(),
+        person: bento_api::Viewer {
+            connection: connection.into(),
+            member: member.into(),
+            name: name.into(),
+            selection: at.map(|(anchor, focus)| bento_api::Selection { anchor: place(anchor), focus: place(focus) }),
+        },
+    };
+    let own = match &app.0.state.session {
+        crate::state::Session::In(account) => account.current().unwrap().member.clone(),
+        _ => panic!("signed out"),
+    };
+    let shown = |app: &App, key: &str| app.0.find(key).is_some();
+    hear(&mut app, &here("a", &own, "Me", None));
+    assert!(!shown(&app, "issue-viewers"), "their own other window");
+
+    // Bob reads in one window, and writes in another.
+    hear(&mut app, &here("b", "bob", "Bob", None));
+    assert!(shown(&app, "issue-viewers") && !shown(&app, "block-1-people"));
+    hear(&mut app, &here("c", "bob", "Bob", Some((11, 13))));
+    assert!(shown(&app, "block-1-people") && !shown(&app, "block-0-people") && !shown(&app, "block-2-people"));
+    assert_eq!(crate::presence::viewers(&app.0.state.documents["1"]).len(), 1);
+
+    // In the block that is open, his selection follows what is written before it.
+    app.click("edit-1");
+    app.later();
+    app.later();
+    let marks = |app: &App| {
+        let open = app.0.state.detail.editing.as_ref().unwrap();
+        let marks = crate::presence::highlights(&app.0.state.documents["1"], 9, &open.draft.text);
+        marks.iter().map(|mark| (mark.start, mark.end)).collect::<Vec<_>>()
+    };
+    assert!(shown(&app, "block-people"));
+    assert_eq!(marks(&app), [(2, 4), (4, 4)]);
+    app.0.state.detail.editing.as_mut().unwrap().draft.set_caret(0);
+    app.press(Key::Text("Oh ".into()));
+    assert_eq!(marks(&app), [(5, 7), (7, 7)]);
+
+    // They are told where this one is, once for each place.
+    app.later();
+    app.0.state.client.said.clear();
+    app.0.state.detail.editing.as_mut().unwrap().draft.set_caret(1);
+    app.later();
+    app.later();
+    let said = std::mem::take(&mut app.0.state.client.said);
+    let [LiveRequest::Here { selection: Some(told), .. }] = &*said else { panic!("{said:?}") };
+    let told = bento_collab::Place::decode(&told.focus.0).unwrap();
+    assert_eq!(app.0.state.documents["1"].document.locate(&told), Some(10));
+    app.press(Key::Escape);
+    app.later();
+    let said = std::mem::take(&mut app.0.state.client.said);
+    assert!(matches!(&*said, [LiveRequest::Here { selection: None, .. }]), "{said:?}");
+
+    // A place nobody can read, or that is not there yet, is not shown. The person is.
+    let odd = Bytes(b"garbage".to_vec());
+    let mut lost = here("c", "bob", "Bob", None);
+    if let LiveMessage::Here { person, .. } = &mut lost {
+        person.selection = Some(bento_api::Selection { anchor: odd.clone(), focus: odd });
+    }
+    hear(&mut app, &lost);
+    assert!(shown(&app, "issue-viewers") && !shown(&app, "block-1-people"));
+
+    for connection in ["b", "c"] {
+        assert!(shown(&app, "issue-viewers"));
+        hear(&mut app, &LiveMessage::Gone { issue: "1".into(), connection: connection.into() });
+    }
+    assert!(!shown(&app, "issue-viewers"));
+    hear(&mut app, &here("c", "bob", "Bob", None));
+    app.hear(Heard::Closed);
+    assert!(!shown(&app, "issue-viewers"), "nobody is known without a connection");
+}
+
+#[test]
 fn what_is_written_without_a_connection_is_saved_after() {
     let (mut app, room) = Room::with("One.\n\nTwo.");
     app.click("edit-0");
@@ -834,7 +919,9 @@ fn what_is_written_without_a_connection_is_saved_after() {
     app.press(Key::Text(" Sent".into()));
     // Sent, and lost on the way.
     app.later();
-    assert_eq!(app.0.state.client.said.len(), 1);
+    let edits =
+        |app: &App| app.0.state.client.said.iter().filter(|said| matches!(said, LiveRequest::Edit { .. })).count();
+    assert_eq!(edits(&app), 1);
     app.0.state.client.said.clear();
     app.hear(Heard::Closed);
     app.press(Key::Text(" and not.".into()));

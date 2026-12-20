@@ -14,9 +14,9 @@ use bento_domain::ports::{
 };
 use bento_domain::{
     Change, ChangeOp, Changes, Credentials, Description, DocumentId, Event, EventId, EventSubject, Issue, IssueChange,
-    IssueFilter, IssueId, IssueRef, MemberId, NewIssue, Notice, PurgedIssues, Role, StateCategory, StoredImage, Team,
-    TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails,
-    WorkspaceId,
+    IssueFilter, IssueId, IssueRef, MemberId, NewIssue, Notice, Presence, PurgedIssues, Role, Sign, StateCategory,
+    StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace,
+    WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -42,6 +42,8 @@ struct Rows {
     changes: Vec<Change>,
     /// What is written in each description after its first text, which has the number 0.
     updates: Vec<(IssueId, Vec<u8>)>,
+    /// Who said where they are.
+    told: Vec<Presence>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
 }
@@ -384,6 +386,10 @@ impl ChangeLog for Memory {
     }
     async fn last(&self, _: WorkspaceId) -> Result<i64> {
         Ok(self.data().changes.len().try_into().unwrap())
+    }
+    async fn tell(&self, presence: &Presence) -> Result<()> {
+        self.data().told.push(presence.clone());
+        Ok(())
     }
     async fn watch(&self, _: &(dyn Fn(Notice) + Send + Sync)) -> Result<()> {
         std::future::pending().await
@@ -1011,6 +1017,23 @@ async fn whoever_sees_an_issue_follows_its_description_and_the_team_writes_it() 
     assert_eq!((&got[1]["type"], &got[1]["issue"]), (&json!("document"), &json!(issue)), "{got:?}");
     let more = doc.set_markdown("Hello all");
     assert_eq!(memory.data().updates.len(), 1);
+
+    // The others hear about Ann, until her connection ends.
+    let here = |issue: &str, place: Vec<u8>| LiveRequest::Here {
+        issue: issue.into(),
+        selection: Some(bento_api::Selection { anchor: Bytes(vec![1]), focus: Bytes(place) }),
+    };
+    memory.data().told.clear();
+    let asked = [here(&issue, vec![2]), open(&issue, None), here(&issue, vec![2]), open(&hidden, None)];
+    connect(&ann, &live, None, &frames(&asked)).await;
+    let told = std::mem::take(&mut memory.data().told);
+    assert!(told.iter().all(|p| p.name == "Ann" && p.connection == told[0].connection), "{told:?}");
+    let (first, rest) = told.split_at(3);
+    let signs = |told: &[Presence]| told.iter().map(|p| p.sign.clone()).collect::<Vec<_>>();
+    assert_eq!(signs(first), [Sign::Arrived, Sign::Here(Some((vec![1], vec![2]))), Sign::Arrived]);
+    assert_eq!(signs(rest), [Sign::Gone, Sign::Gone]);
+    let asked = [open(&issue, None), here(&issue, vec![0; 65])];
+    assert_eq!(last_code(&connect(&ann, &live, None, &frames(&asked)).await.1), 1007);
 
     // Bob reads, and gets only what he lacks; he is not in the team.
     memory.data().updates.push((IssueId(issue.parse().unwrap()), more));

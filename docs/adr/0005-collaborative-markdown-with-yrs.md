@@ -37,6 +37,9 @@ author and stay plain text. Other fields: the last write wins.
 - The issue page writes descriptions only over the WebSocket. Where a proxy
   blocks it, they can be read and not changed.
 - Closing a block keeps what was typed: Escape no longer cancels, undoing does.
+- Who has a description open, and where they write, is never stored: each server tells the others through Postgres'
+  `NOTIFY`, which only those who have the document open hear. A newcomer asks the others where they are; whoever is
+  not heard from for 75 seconds is forgotten, should their server stop without a word.
 - A text can be merged if it was written from one of the last 100 versions; from an older one, it is refused.
 - A document keeps traces of deleted text, so it outgrows its visible size. Past 4 MiB, nobody writes in it live.
 - The server reads the whole document to merge an update. Keep the documents people write in in memory if that shows.

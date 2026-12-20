@@ -12,6 +12,7 @@ use crate::compose::{NOBODY, PRIORITIES, estimate, select};
 use crate::issues::{Issues, priority_name};
 use crate::list::day;
 use crate::preference;
+use crate::presence::{people, viewers};
 use crate::route::Route;
 use crate::state::{State, request};
 use crate::theme::{HAIRLINE, SECTION, TITLE, Theme, UI, UI_MEDIUM};
@@ -317,11 +318,11 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
             lines = lines.child(row().gap(GAP).children(properties.by_ref().take(columns)));
         }
         content = content.child(lines).child(blocks::view(s, t, issue, editable)).child(activity(s, t));
-        return page(s, t, issue, content);
+        return page(s, t, issue, narrow, content);
     }
     let content = content.child(blocks::view(s, t, issue, editable)).child(activity(s, t));
     let aside = col().key("properties").w(ASIDE).gap(GAP).role("group").label("Properties").children(properties);
-    page(s, t, issue, row().gap(PADDING * 2.0).items_start().child(content).child(aside))
+    page(s, t, issue, narrow, row().gap(PADDING * 2.0).items_start().child(content).child(aside))
 }
 
 fn failed(t: &Theme, error: &str, retry: fn(&mut State, &mut Tx)) -> El {
@@ -329,7 +330,7 @@ fn failed(t: &Theme, error: &str, retry: fn(&mut State, &mut Tx)) -> El {
     col().child(words).child(small_button(t, "Try again", Tone::Secondary).key("retry").on_press(retry))
 }
 
-fn page(s: &State, t: &Theme, issue: &Issue, content: El) -> El {
+fn page(s: &State, t: &Theme, issue: &Issue, narrow: bool, content: El) -> El {
     let mut header = row().key("issue-header").h(44.0).px(16.0).gap(8.0).center_y();
     let team = s.teams.list.iter().flatten().find(|team| team.id == issue.team);
     if let (Some(team), Route::Issue { workspace, .. }) = (team, &s.route) {
@@ -339,6 +340,8 @@ fn page(s: &State, t: &Theme, issue: &Issue, content: El) -> El {
         header = header.child(link(name, to)).child(crate::ui::chevron(t));
     }
     let name = label(issue.identifier.clone(), UI_MEDIUM, t.text).role("heading").level(1);
+    let others = s.documents.get(&issue.id).map(viewers).unwrap_or_default();
+    let others = people(s, t, "issue-viewers", &others, "here too", !narrow);
     let body = col()
         .key(PAGE)
         .grow(1.0)
@@ -350,7 +353,8 @@ fn page(s: &State, t: &Theme, issue: &Issue, content: El) -> El {
         .role("region")
         .label(format!("{} {}", issue.identifier, issue.title))
         .child(row().w_full().justify_center().px(PADDING).pt(PADDING).pb(64.0).child(content));
-    col().child(header.child(name)).child(el().key("header-line").h(HAIRLINE).fill(t.border)).child(body)
+    let header = header.child(name).child(el().grow(1.0)).children(others);
+    col().child(header).child(el().key("header-line").h(HAIRLINE).fill(t.border)).child(body)
 }
 
 fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {

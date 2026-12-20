@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use bento_domain::ports::{ChangeLog, EventStore, Result, StoreError};
 use bento_domain::{
-    Change, ChangeOp, Changes, DocumentId, Event, EventId, EventSubject, MemberId, Notice, WorkspaceId,
+    Change, ChangeOp, Changes, DocumentId, Event, EventId, EventSubject, MemberId, Notice, Presence, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -15,6 +15,8 @@ use crate::{Postgres, error};
 const CHANNEL: &str = "bento_changes";
 /// Where the documents people write in are.
 const DOCUMENTS: &str = "bento_documents";
+/// Where the people who have one open are. A message takes 8000 bytes at most.
+const PRESENCE: &str = "bento_presence";
 const PURGE_BATCH: i64 = 10_000;
 
 /// Writes an event in the transaction of the operation it tells about. No actor: the server did it.
@@ -76,9 +78,9 @@ pub async fn written(tx: &mut PgConnection, document: DocumentId) -> Result<()> 
     notify(tx, DOCUMENTS, document.to_string()).await
 }
 
-/// Postgres sends it at the commit, once per workspace or document.
-async fn notify(tx: &mut PgConnection, channel: &str, id: String) -> Result<()> {
-    sqlx::query("SELECT pg_notify($1, $2)").bind(channel).bind(id).execute(tx).await.map_err(error)?;
+/// Postgres sends it at the commit, once if it is the same.
+async fn notify(tx: &mut PgConnection, channel: &str, message: String) -> Result<()> {
+    sqlx::query("SELECT pg_notify($1, $2)").bind(channel).bind(message).execute(tx).await.map_err(error)?;
     Ok(())
 }
 
@@ -125,19 +127,24 @@ impl ChangeLog for Postgres {
             .map_err(error)
     }
 
+    async fn tell(&self, presence: &Presence) -> Result<()> {
+        let message = serde_json::to_string(presence).map_err(StoreError::backend)?;
+        notify(&mut *self.0.acquire().await.map_err(error)?, PRESENCE, message).await
+    }
+
     async fn watch(&self, heard: &(dyn Fn(Notice) + Send + Sync)) -> Result<()> {
         let mut listener = PgListener::connect_with(&self.0).await.map_err(error)?;
-        listener.listen_all([CHANNEL, DOCUMENTS]).await.map_err(error)?;
+        listener.listen_all([CHANNEL, DOCUMENTS, PRESENCE]).await.map_err(error)?;
         heard(Notice::Missed);
         loop {
             // None: the connection was lost, and is open again.
             let told = listener.try_recv().await.map_err(error)?;
             let notice = told.and_then(|told| {
-                let id = told.payload().parse().ok()?;
-                Some(if told.channel() == DOCUMENTS {
-                    Notice::Document(DocumentId(id))
-                } else {
-                    Notice::Workspace(WorkspaceId(id))
+                let message = told.payload();
+                Some(match told.channel() {
+                    PRESENCE => Notice::Presence(serde_json::from_str(message).ok()?),
+                    DOCUMENTS => Notice::Document(DocumentId(message.parse().ok()?)),
+                    _ => Notice::Workspace(WorkspaceId(message.parse().ok()?)),
                 })
             });
             heard(notice.unwrap_or(Notice::Missed));
@@ -228,6 +235,7 @@ mod tests {
 
     use super::*;
     use crate::schema_tests::first_workspace;
+    use bento_domain::Sign;
 
     async fn write(pg: &Postgres, ws: WorkspaceId, n: usize) {
         for _ in 0..n {
@@ -277,6 +285,17 @@ mod tests {
             written(&mut pg.0.acquire().await.unwrap(), document).await.unwrap();
             assert_eq!(told.recv().await.unwrap(), Notice::Document(document));
             assert_eq!(pg.last(ws).await.unwrap(), 2);
+
+            // The largest a server lets through: names take 255 characters.
+            let presence = Presence {
+                document,
+                connection: Uuid::now_v7(),
+                member: MemberId(Uuid::now_v7()),
+                name: "\u{1f371}".repeat(255),
+                sign: Sign::Here(Some((vec![255; 64], vec![255; 64]))),
+            };
+            pg.tell(&presence).await.unwrap();
+            assert_eq!(told.recv().await.unwrap(), Notice::Presence(Box::new(presence)));
         };
         tokio::select! {
             stopped = pg.watch(&heard) => panic!("{stopped:?}"),

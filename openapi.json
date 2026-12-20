@@ -1095,7 +1095,7 @@
           "workspaces"
         ],
         "summary": "Follow the changes of a workspace",
-        "description": "A WebSocket. The server sends `LiveMessage`s, as JSON texts. The first connection is answered by a `reload`,\nwhich gives the number to start from; load the workspace after it. When the connection is lost, open another\none with the `last` number received. Changes of a private team only reach those who see it.\n\nTo write the description of an issue with others, send `LiveRequest`s, as JSON texts too. Whoever sees the issue\nmay follow it; only the members of its team write, and not in the trash. An edit is saved before anyone gets it.\nAfter a lost connection, open the document again with the state vector of one's copy, and send what `has` lacks.\n\nA connection closed with the code 1008 must not be opened again before signing in.",
+        "description": "A WebSocket. The server sends `LiveMessage`s, as JSON texts. The first connection is answered by a `reload`,\nwhich gives the number to start from; load the workspace after it. When the connection is lost, open another\none with the `last` number received. Changes of a private team only reach those who see it.\n\nTo write the description of an issue with others, send `LiveRequest`s, as JSON texts too. Whoever sees the issue\nmay follow it; only the members of its team write, and not in the trash. An edit is saved before anyone gets it.\nAfter a lost connection, open the document again with the state vector of one's copy, and send what `has` lacks.\nEveryone who has it open is told who else does, and where they are in it.\n\nA connection closed with the code 1008 must not be opened again before signing in.",
         "operationId": "follow",
         "parameters": [
           {
@@ -2486,6 +2486,52 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Someone else has the document open, or moved in it. Forget them after `gone`, or once the connection is lost.",
+            "required": [
+              "issue",
+              "person",
+              "type"
+            ],
+            "properties": {
+              "issue": {
+                "type": "string"
+              },
+              "person": {
+                "$ref": "#/components/schemas/Viewer"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "here"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The `connection` of someone who left.",
+            "required": [
+              "issue",
+              "connection",
+              "type"
+            ],
+            "properties": {
+              "connection": {
+                "type": "string"
+              },
+              "issue": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "gone"
+                ]
+              }
+            }
           }
         ],
         "description": "What the server tells about a workspace, as it changes."
@@ -2558,6 +2604,35 @@
                 "type": "string",
                 "enum": [
                   "close"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Tell the others where they are in an open document. It is never stored.",
+            "required": [
+              "issue",
+              "type"
+            ],
+            "properties": {
+              "issue": {
+                "type": "string"
+              },
+              "selection": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Selection"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "here"
                 ]
               }
             }
@@ -2655,6 +2730,22 @@
           "admin",
           "member"
         ]
+      },
+      "Selection": {
+        "type": "object",
+        "description": "Where someone writes. Both ends are Yjs relative positions, encoded as v1; `focus` is the one with the caret.\nEmpty: the start of the document.",
+        "required": [
+          "anchor",
+          "focus"
+        ],
+        "properties": {
+          "anchor": {
+            "$ref": "#/components/schemas/Bytes"
+          },
+          "focus": {
+            "$ref": "#/components/schemas/Bytes"
+          }
+        }
       },
       "StateCategory": {
         "type": "string",
@@ -2891,6 +2982,38 @@
               "null"
             ],
             "description": "Id of their account. None for an agent or an integration."
+          }
+        }
+      },
+      "Viewer": {
+        "type": "object",
+        "description": "Someone who has a document open. One person may have several connections.",
+        "required": [
+          "connection",
+          "member",
+          "name"
+        ],
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "member": {
+            "type": "string",
+            "description": "Id of their membership in the workspace."
+          },
+          "name": {
+            "type": "string"
+          },
+          "selection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Selection",
+                "description": "None: they only read."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

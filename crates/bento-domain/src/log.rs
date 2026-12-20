@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -39,13 +40,33 @@ pub struct Change {
 }
 
 /// What a server hears about, whichever server did it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
     Workspace(WorkspaceId),
     /// Someone wrote in it.
     Document(DocumentId),
+    Presence(Box<Presence>),
     /// Some may have been missed, about anything.
     Missed,
+}
+
+/// Where someone is in a document. Only told, never stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Presence {
+    pub document: DocumentId,
+    pub connection: Uuid,
+    pub member: MemberId,
+    pub name: String,
+    pub sign: Sign,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sign {
+    /// They do not know who else is here: the others tell them.
+    Arrived,
+    /// Both ends of what they selected, the caret last. None: they only read.
+    Here(Option<(Vec<u8>, Vec<u8>)>),
+    Gone,
 }
 
 #[derive(Clone, Debug, PartialEq)]

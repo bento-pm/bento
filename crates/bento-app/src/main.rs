@@ -15,6 +15,7 @@ mod list;
 mod live;
 mod login;
 mod preference;
+mod presence;
 mod route;
 mod settings;
 mod shell;
