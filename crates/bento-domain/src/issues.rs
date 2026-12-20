@@ -68,6 +68,17 @@ pub struct IssueChange {
     pub assignee: Option<Option<MemberId>>,
 }
 
+/// Which issues to list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IssueFilter {
+    /// Only those of these teams: the caller checks that the person sees them.
+    pub teams: Vec<TeamId>,
+    pub assignee: Option<MemberId>,
+    pub creator: Option<MemberId>,
+    /// The trash instead of the issues.
+    pub trashed: bool,
+}
+
 /// How people and links name an issue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IssueRef {

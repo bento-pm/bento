@@ -1,0 +1,358 @@
+//! The screen of a list of issues. Only the rows in sight, and some around them, are built.
+
+use std::rc::Rc;
+
+use bento_api::{Account, Issue, Priority, StateCategory, Workspace};
+use rune::{Color, El, GrowthSpec, Icon, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el, icon, row, spacer};
+use rune_kit::{Menu, MenuEntry, MenuItem};
+
+use crate::icons;
+use crate::issues::{Content, GroupBy, Issues, SortBy, Trait, priority_name};
+use crate::route::Route;
+use crate::state::{Images, State};
+use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM};
+use crate::ui::{Tone, button, icon_button, label, link, opens_on, small_button, small_photo};
+
+const ROW: f32 = 40.0;
+const GROUP: f32 = 32.0;
+pub const LIST: &str = "issue-list";
+
+pub fn view(
+    s: &State,
+    t: &Rc<Theme>,
+    account: &Account,
+    workspace: &Workspace,
+    narrow: bool,
+    layer: &mut Vec<El>,
+) -> El {
+    let team = s.listed_team();
+    let title = team.map_or_else(|| s.route.title().to_owned(), |team| team.name.clone());
+    let mut header = row()
+        .h(44.0)
+        .px(16.0)
+        .gap(12.0)
+        .center_y()
+        .child(label(title.clone(), UI_MEDIUM, t.text).truncate().role("heading").level(1));
+    header = match (&s.route, team) {
+        (Route::TeamIssues { .. }, Some(team)) => {
+            let settings = icon_button(t, &icons::SETTINGS, "Team settings").hover_fill(t.tertiary_hover);
+            header.child(link(settings.help("Team settings"), Route::Team(team.id.clone()))).child(spacer())
+        }
+        (Route::TeamIssues { .. }, None) => header.child(spacer()),
+        _ => header.child(tabs(s, t).grow(1.0)),
+    };
+    if !narrow {
+        header = header.child(button(t, "New issue", Tone::Primary, false));
+    }
+    let list = &s.issues;
+    let error = list.error.as_ref().or(s.teams.error.as_ref());
+    let body = if let Some(error) = error {
+        let words = label(error.clone(), UI, t.danger_text).wrap().role("alert");
+        let again = small_button(t, "Try again", Tone::Secondary).key("retry");
+        let again = again.on_press(|s: &mut State, tx: &mut Tx| s.retry_issues(tx));
+        col().grow(1.0).center().gap(12.0).px(16.0).child(words).child(again)
+    } else if s.teams.list.is_none() || list.waiting() {
+        col().grow(1.0).center().child(label("Loading the issues…", UI, t.text_secondary).role("status"))
+    } else if list.is_empty() {
+        nothing(t, &s.route, account)
+    } else if list.rows.is_empty() {
+        let clear = small_button(t, "Clear filters", Tone::Secondary).key("clear-empty");
+        let clear = clear.on_press(|s: &mut State| s.issues.clear_filters());
+        let words = label("No issue matches these filters", SECTION, t.title).role("heading").level(2);
+        col().grow(1.0).center().gap(12.0).child(words).child(clear)
+    } else {
+        rows(s, t, &title, narrow)
+    };
+    let line = |key| el().key(key).h(HAIRLINE).fill(t.border);
+    let page = col().child(header.key("issues-header")).child(line("header-line"));
+    let page = if list.is_empty() { page } else { page.child(toolbar(s, t, layer)).child(line("toolbar-line")) };
+    page.key(format!("issues-{}", workspace.id)).child(body.key(LIST))
+}
+
+fn tabs(s: &State, t: &Theme) -> El {
+    let tab = |name: &'static str, active: bool| {
+        let ink = if active { t.title } else { t.text_secondary };
+        let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name);
+        let tab = tab.child(label(name, MINI_MEDIUM, ink));
+        if active {
+            t.button_rim(tab.fill(t.tertiary_selected)).current(rune::Current::Page)
+        } else {
+            tab.border(HAIRLINE, t.border)
+        }
+    };
+    let created = s.route == Route::CreatedIssues;
+    row()
+        .gap(4.0)
+        .role("navigation")
+        .label("My issues")
+        .child(link(tab("Assigned", !created), Route::Issues))
+        .child(link(tab("Created", created), Route::CreatedIssues))
+        .child(tab("Subscribed", false).role("link").aria_disabled(true))
+}
+
+fn nothing(t: &Theme, route: &Route, account: &Account) -> El {
+    let (title, words) = match route {
+        Route::Issues => (
+            "No issues assigned to you",
+            format!("Welcome, {}. Issues assigned to you will show up here.", account.name),
+        ),
+        Route::CreatedIssues => ("No issues created by you", "Issues you create will show up here.".to_owned()),
+        _ => ("No issues in this team", "Its issues will show up here.".to_owned()),
+    };
+    let empty = col()
+        .w_full()
+        .max_w(320.0)
+        .items_center()
+        .child(icon(&icons::EMPTY, 48.0).color(t.text_tertiary).mb(20.0))
+        .child(label(title, SECTION, t.title).role("heading").level(2).mb(4.0))
+        .child(label(words, UI, t.text_secondary).wrap().w_full().align(rune::Align::Center));
+    col().grow(1.0).center().child(empty).child(el().h_frac(0.1))
+}
+
+/// The filters, how many issues are left, and how they are shown.
+fn toolbar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
+    let list = &s.issues;
+    let count = list.order().count();
+    let count = if count == 1 { "1 issue".to_owned() } else { format!("{count} issues") };
+    let count = if list.loading { format!("{count}, loading more…") } else { count };
+    let filter = small_button(t, "Filter", Tone::Ghost);
+    let filter = if list.filtered() { t.button_rim(filter.fill(t.tertiary_selected)) } else { filter };
+    let display = small_button(t, "Display", Tone::Secondary);
+    let mut bar = row().key("issues-toolbar").h(40.0).px(12.0).gap(8.0).center_y();
+    bar = bar.child(filter_menu(s, t).trigger(filter).build(&t.kit, layer));
+    if list.filtered() {
+        let clear = small_button(t, "Clear filters", Tone::Ghost).key("clear-filters");
+        bar = bar.child(clear.on_press(|s: &mut State| s.issues.clear_filters()));
+    }
+    bar.child(
+        label(count, MINI, t.text_secondary)
+            .truncate()
+            .role("status")
+            .live_region(LiveRegion::Polite)
+            .key("issue-count"),
+    )
+    .child(spacer().key("toolbar-gap"))
+    .child(display_menu(list).trigger(display).build(&t.kit, layer))
+}
+
+fn filter_menu(s: &State, t: &Theme) -> Menu {
+    let list = &s.issues;
+    let menu = opens_on(Menu::new("filter-menu"), "filter-status")
+        .label("Filter")
+        .gutter(4.0)
+        .min_width(176.0)
+        .open_state(&list.filter_menu, |s: &mut State| &mut s.issues.filter_menu);
+    let mine = s.route == Route::Issues;
+    let kinds = [(GroupBy::State, "Status"), (GroupBy::Priority, "Priority"), (GroupBy::Assignee, "Assignee")];
+    kinds.into_iter().filter(|(by, _)| !(mine && *by == GroupBy::Assignee)).fold(menu, |menu, (by, name)| {
+        let entry = |of: Trait| {
+            let item = MenuItem::new(list.name_of(&of))
+                .key(format!("filter-{}", of.key()))
+                .lead(mark(t, list, &s.images, &of))
+                .checked(list.wants(&of))
+                .close_on_select(false);
+            MenuEntry::item(item.on_select(move |s: &mut State| s.issues.toggle(&of)))
+        };
+        let entries = list.choices(by).into_iter().map(entry).collect();
+        let kind = MenuItem::new(name).key(format!("filter-{}", name.to_lowercase()));
+        menu.item(kind.submenu_entries(entries).submenu_gutter(5.0).submenu_min_width(200.0))
+    })
+}
+
+fn display_menu(list: &Issues) -> Menu {
+    let mut menu = opens_on(Menu::new("display-menu"), "group-by-status")
+        .label("Display")
+        .gutter(4.0)
+        .min_width(200.0)
+        .open_state(&list.display_menu, |s: &mut State| &mut s.issues.display_menu)
+        .group_label("Group by");
+    for (by, name) in GroupBy::ALL {
+        let item = MenuItem::new(name).key(format!("group-by-{}", name.to_lowercase().replace(' ', "-")));
+        let item = item.radio(list.group == by).close_on_select(false);
+        menu = menu.item(item.on_select(move |s: &mut State| s.issues.group_by(by)));
+    }
+    menu = menu.separator().group_label("Order by");
+    for (by, name) in SortBy::ALL {
+        let item = MenuItem::new(name).key(format!("sort-by-{}", name.to_lowercase().replace(' ', "-")));
+        let item = item.radio(list.sort == by).close_on_select(false);
+        menu = menu.item(item.on_select(move |s: &mut State| s.issues.sort_by(by)));
+    }
+    menu
+}
+
+fn rows(s: &State, t: &Rc<Theme>, title: &str, narrow: bool) -> El {
+    let list = &s.issues;
+    let total = list.order().count();
+    let mut place = 0usize;
+    let mut headers = Vec::new();
+    let mut places = Vec::with_capacity(list.rows.len());
+    for (at, row) in list.rows.iter().enumerate() {
+        if matches!(row.content, Content::Group { .. }) {
+            headers.push(at);
+            places.push(None);
+        } else {
+            place = place.saturating_add(1);
+            places.push(Some((place, Some(total))));
+        }
+    }
+    let selected = list.selected_row();
+    let colors = Rc::clone(t);
+    let rows = col()
+        .key("issue-rows")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            list.rows.len(),
+            ROW,
+            |s: &State, at| s.issues.rows.get(at).map_or("", |row| row.key.as_str()).into(),
+            move |s: &State, at| line(s, &colors, at, narrow),
+        )
+        .virtual_rows_version(list.revision)
+        .virtual_row_heights(|s: &State, at| match s.issues.rows.get(at).map(|row| &row.content) {
+            Some(Content::Group { .. }) => GROUP,
+            _ => ROW,
+        })
+        .virtual_sticky_headers(headers)
+        .virtual_row_set_pos(move |at| places.get(at).copied().flatten())
+        .reveal_selected(true)
+        .virtual_selected_row(selected.as_deref());
+    // One Tab stop: the arrows move inside.
+    col()
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_margin(GROUP)
+        .focusable(true)
+        .role("listbox")
+        .label(format!("Issues of {title}"))
+        .active_descendant(selected.unwrap_or_default())
+        .on_focus_change(|s: &mut State, on, _: &mut Tx| {
+            if on {
+                s.issues.focused();
+            }
+        })
+        .on_key(|s: &mut State, event: &KeyEvent, _: &mut Tx| s.issues.key(event))
+        .focus_ring(1.0, -1.0, t.accent)
+        .child(rows)
+}
+
+fn line(s: &State, t: &Theme, at: usize, narrow: bool) -> El {
+    let list = &s.issues;
+    match list.rows.get(at).map(|row| &row.content) {
+        Some(Content::Group { of, count }) => row()
+            .h(GROUP)
+            .w_full()
+            .px(16.0)
+            .gap(8.0)
+            .center_y()
+            .fill(t.sub)
+            // Each issue says its state, priority and assignee itself.
+            .a11y_hidden()
+            .child(mark(t, list, &s.images, of))
+            .child(label(list.name_of(of), UI_MEDIUM, t.text).truncate())
+            .child(label(count.to_string(), MINI, t.text_secondary)),
+        Some(Content::Issue(at)) => list.issue(*at).map_or_else(el, |issue| issue_row(s, t, issue, narrow)),
+        None => el(),
+    }
+}
+
+fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
+    let list = &s.issues;
+    let state = list.state(issue);
+    let assignee = Trait::Assignee(issue.assignee.clone());
+    let mut name = vec![issue.identifier.clone(), issue.title.clone()];
+    name.extend(state.map(|state| state.name.clone()));
+    name.push(priority_name(issue.priority).to_owned());
+    name.push(list.name_of(&assignee));
+    let due = issue.due_date.as_deref().map(day);
+    name.extend(due.iter().map(|due| format!("due {due}")));
+
+    let is_selected = list.selected_row() == Some(crate::issues::row_key(&issue.id));
+    let mut line = row()
+        .h(ROW)
+        .w_full()
+        .px(16.0)
+        .gap(8.0)
+        .center_y()
+        .role("option")
+        .checked(is_selected)
+        .label(name.join(", "))
+        .child(priority_icon(t, issue.priority));
+    if !narrow {
+        line = line.child(label(issue.identifier.clone(), UI, t.text_secondary).min_w(64.0));
+    }
+    if let Some(state) = state {
+        line = line.child(state_icon(state.category, &state.color));
+    }
+    line = line.child(label(issue.title.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0));
+    if let Some(due) = due.filter(|_| !narrow) {
+        line = line.child(label(due, MINI, t.text_secondary));
+    }
+    let line = line.child(mark(t, list, &s.images, &assignee));
+    let line = if is_selected { line.fill(t.translucent_strong) } else { line.hover_fill(t.translucent) };
+    let id = issue.id.clone();
+    line.focusable(false).on_press(move |s: &mut State, tx: &mut Tx| {
+        s.issues.select(&id);
+        tx.focus(LIST, false);
+    })
+}
+
+/// `2026-12-31` → `Dec 31, 2026`.
+fn day(date: &str) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let mut parts = date.split('-').map(str::parse::<usize>);
+    let (Some(Ok(year)), Some(Ok(month)), Some(Ok(day))) = (parts.next(), parts.next(), parts.next()) else {
+        return date.to_owned();
+    };
+    let month = month.checked_sub(1).and_then(|at| MONTHS.get(at));
+    month.map_or_else(|| date.to_owned(), |month| format!("{month} {day}, {year}"))
+}
+
+/// The small drawing that goes with a group, a filter or an issue. Its name is always written beside it.
+fn mark(t: &Theme, list: &Issues, images: &Images, of: &Trait) -> El {
+    match of {
+        Trait::State { category, color, .. } => state_icon(*category, color),
+        Trait::Priority(priority) => priority_icon(t, *priority),
+        Trait::Assignee(Some(member)) => {
+            let photo = list.person(member).and_then(|person| images.get(person.avatar.as_deref()?));
+            small_photo(&list.person_name(Some(member)), photo)
+        }
+        Trait::Assignee(None) => icon(&icons::NOBODY, 18.0).color(t.text_secondary).a11y_hidden(),
+    }
+}
+
+fn state_icon(category: StateCategory, color: &str) -> El {
+    let glyph: &'static Icon = match category {
+        StateCategory::Backlog => &icons::STATE_BACKLOG,
+        StateCategory::Unstarted => &icons::STATE_UNSTARTED,
+        StateCategory::Started => &icons::STATE_STARTED,
+        StateCategory::Completed => &icons::STATE_COMPLETED,
+        StateCategory::Canceled => &icons::STATE_CANCELED,
+    };
+    let color = color.strip_prefix('#').and_then(|hex| u32::from_str_radix(hex, 16).ok());
+    icon(glyph, 16.0).color(Color::srgb(color.unwrap_or(0x95_a2b3))).a11y_hidden()
+}
+
+fn priority_icon(t: &Theme, priority: Priority) -> El {
+    let (glyph, color): (&'static Icon, Color) = match priority {
+        Priority::None => (&icons::PRIORITY_NONE, t.text_secondary),
+        Priority::Urgent => (&icons::PRIORITY_URGENT, Color::srgb(0xfc7840)),
+        Priority::High => (&icons::PRIORITY_HIGH, t.text_secondary),
+        Priority::Medium => (&icons::PRIORITY_MEDIUM, t.text_secondary),
+        Priority::Low => (&icons::PRIORITY_LOW, t.text_secondary),
+    };
+    icon(glyph, 16.0).color(color).a11y_hidden()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::day;
+
+    #[test]
+    fn days_are_short() {
+        assert_eq!(day("2026-12-31"), "Dec 31, 2026");
+        assert_eq!(day("2027-01-02"), "Jan 2, 2027");
+        assert_eq!(day("2027-13-02"), "2027-13-02");
+    }
+}

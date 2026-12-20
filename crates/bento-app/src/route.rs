@@ -3,7 +3,14 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Login,
+    /// The issues assigned to the signed-in person.
     Issues,
+    CreatedIssues,
+    /// The URL key of a workspace, and the key of one of its teams.
+    TeamIssues {
+        workspace: String,
+        key: String,
+    },
     Profile,
     Preferences,
     Workspaces,
@@ -34,14 +41,25 @@ impl Route {
             ["settings", "teams", "new"] => Self::NewTeam,
             ["settings", "teams", id] => Self::Team((*id).to_owned()),
             ["settings", "storage"] => Self::Storage,
+            ["my-issues", "created"] => Self::CreatedIssues,
+            [workspace, "team", key] => {
+                Self::TeamIssues { workspace: (*workspace).to_owned(), key: key.to_uppercase() }
+            }
             _ => Self::NotFound,
         }
+    }
+
+    /// Whether the screen is a list of issues.
+    pub fn is_list(&self) -> bool {
+        matches!(self, Self::Issues | Self::CreatedIssues | Self::TeamIssues { .. })
     }
 
     pub fn url(&self) -> String {
         let path = match self {
             Self::Login => "/login",
             Self::Issues | Self::NotFound => "/",
+            Self::CreatedIssues => "/my-issues/created",
+            Self::TeamIssues { workspace, key } => return format!("/{workspace}/team/{key}"),
             Self::Profile => "/settings/profile",
             Self::Preferences => "/settings/preferences",
             Self::Workspaces => "/settings/workspaces",
@@ -59,7 +77,8 @@ impl Route {
     pub fn title(&self) -> &'static str {
         match self {
             Self::Login => "Log in",
-            Self::Issues => "My issues",
+            Self::Issues | Self::CreatedIssues => "My issues",
+            Self::TeamIssues { .. } => "Issues",
             Self::Profile => "Profile",
             Self::Preferences => "Preferences",
             Self::Workspaces => "Workspaces",
@@ -76,7 +95,8 @@ impl Route {
     pub fn window_title(&self) -> String {
         let title = self.title();
         match self {
-            Self::Login | Self::Issues | Self::NotFound => format!("{title} · Bento"),
+            Self::TeamIssues { key, .. } => format!("{key} · {title} · Bento"),
+            Self::Login | Self::Issues | Self::CreatedIssues | Self::NotFound => format!("{title} · Bento"),
             _ => format!("{title} · Settings · Bento"),
         }
     }
@@ -91,6 +111,8 @@ mod tests {
         for route in [
             Route::Login,
             Route::Issues,
+            Route::CreatedIssues,
+            Route::TeamIssues { workspace: "acme".into(), key: "ENG".into() },
             Route::Profile,
             Route::Preferences,
             Route::Workspaces,

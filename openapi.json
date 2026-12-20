@@ -1013,6 +1013,72 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/my-issues": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "List the signed-in person's issues",
+        "description": "Across the teams they see in this workspace, without the trash.",
+        "operationId": "read_my_issues",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "`assignee`: assigned to them. `creator`: created by them",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, the last created first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuePage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams": {
       "get": {
         "tags": [
@@ -1284,14 +1350,13 @@
             "description": "The `next` of the page before",
             "required": false,
             "schema": {
-              "type": "integer",
-              "format": "int64"
+              "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "One page, newest first",
+            "description": "One page, the last created first",
             "content": {
               "application/json": {
                 "schema": {
@@ -1960,14 +2025,13 @@
             "items": {
               "$ref": "#/components/schemas/Issue"
             },
-            "description": "Newest first, 100 at most."
+            "description": "The last created first, 100 at most."
           },
           "next": {
             "type": [
-              "integer",
+              "string",
               "null"
             ],
-            "format": "int64",
             "description": "Send it as `before` to get the following ones. None on the last page."
           }
         }

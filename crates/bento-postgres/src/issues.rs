@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{IssueStore, Result, StoreError};
 use bento_domain::{
-    ChangeOp, Issue, IssueChange, IssueId, IssueRef, MemberId, NewIssue, Priority, PurgedIssues, TeamId, TeamKey,
-    WorkflowStateId, WorkspaceId,
+    ChangeOp, Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId, NewIssue, Priority, PurgedIssues, TeamId,
+    TeamKey, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
@@ -256,20 +256,22 @@ impl IssueStore for Postgres {
     async fn list(
         &self,
         workspace: WorkspaceId,
-        team: TeamId,
-        trashed: bool,
-        before: Option<i64>,
+        filter: &IssueFilter,
+        before: Option<IssueId>,
         limit: u16,
     ) -> Result<Vec<Issue>> {
         sqlx::query_as::<_, Row>(select!(
-            "WHERE i.workspace_id = $1 AND i.team_id = $2 AND (i.deleted_at IS NOT NULL) = $3
-               AND ($4 IS NULL OR i.number < $4)
-             ORDER BY i.number DESC LIMIT $5"
+            "WHERE i.workspace_id = $1 AND i.team_id = ANY($2) AND (i.deleted_at IS NOT NULL) = $3
+               AND ($4 IS NULL OR i.assignee_id = $4) AND ($5 IS NULL OR i.creator_id = $5)
+               AND ($6 IS NULL OR i.id < $6)
+             ORDER BY i.id DESC LIMIT $7"
         ))
         .bind(workspace.0)
-        .bind(team.0)
-        .bind(trashed)
-        .bind(before)
+        .bind(filter.teams.iter().map(|team| team.0).collect::<Vec<_>>())
+        .bind(filter.trashed)
+        .bind(filter.assignee.map(|member| member.0))
+        .bind(filter.creator.map(|member| member.0))
+        .bind(before.map(|issue| issue.0))
         .bind(i64::from(limit))
         .fetch_all(&self.0)
         .await
@@ -535,11 +537,37 @@ mod tests {
         assert!(matches!(refused, Err(StoreError::Invalid(what)) if what == "state"));
         f.add("T").await;
         let list = async |before, limit| -> Vec<i64> {
-            let list = IssueStore::list(&f.pg, f.ws, f.team, false, before, limit).await.unwrap();
+            let filter = IssueFilter { teams: vec![f.team], ..IssueFilter::default() };
+            let list = IssueStore::list(&f.pg, f.ws, &filter, before, limit).await.unwrap();
             list.iter().map(|i| i.number).collect()
         };
         assert_eq!(list(None, 100).await, (1..=31).rev().collect::<Vec<_>>());
-        assert_eq!(list(Some(30), 2).await, [29, 28]);
+        assert_eq!(list(Some(f.get("BEN-30").await.unwrap().id), 2).await, [29, 28]);
+    }
+
+    #[sqlx::test]
+    async fn issues_are_listed_by_team_and_by_person(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let ops = f.team("OPS", false).await;
+        let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
+        f.pg.join(f.ws, f.root, ops, bob).await.unwrap();
+        f.add("Mine").await;
+        let new = NewIssue { title: "Bob's".into(), assignee: Some(bob), ..NewIssue::default() };
+        IssueStore::create(&f.pg, f.ws, f.root, ops, &new).await.unwrap();
+        let new = NewIssue { title: "By Bob".into(), assignee: Some(f.root), ..NewIssue::default() };
+        IssueStore::create(&f.pg, f.ws, bob, ops, &new).await.unwrap();
+
+        let titles = async |teams: &[TeamId], assignee, creator| -> Vec<String> {
+            let filter = IssueFilter { teams: teams.to_vec(), assignee, creator, trashed: false };
+            let list = IssueStore::list(&f.pg, f.ws, &filter, None, 10).await.unwrap();
+            list.into_iter().map(|i| i.title).collect()
+        };
+        let both = [f.team, ops];
+        assert_eq!(titles(&both, None, None).await, ["By Bob", "Bob's", "Mine"]);
+        assert_eq!(titles(&both, Some(bob), None).await, ["Bob's"]);
+        assert_eq!(titles(&both, None, Some(f.root)).await, ["Bob's", "Mine"]);
+        assert_eq!(titles(&[f.team], Some(f.root), None).await, [""; 0], "of a team left out");
+        assert_eq!(titles(&[], None, None).await, [""; 0]);
     }
 
     #[sqlx::test]
@@ -692,7 +720,8 @@ mod tests {
         assert!(matches!(f.change(one, rename).await, Err(StoreError::NotFound)));
         f.pg.restore(f.ws, f.root, two).await.unwrap();
         let titles = async |trashed| -> Vec<String> {
-            let list = IssueStore::list(&f.pg, f.ws, f.team, trashed, None, 10).await.unwrap();
+            let filter = IssueFilter { teams: vec![f.team], trashed, ..IssueFilter::default() };
+            let list = IssueStore::list(&f.pg, f.ws, &filter, None, 10).await.unwrap();
             list.into_iter().map(|i| i.title).collect()
         };
         assert_eq!((titles(true).await, titles(false).await), (vec!["One".into()], vec!["Kept".into(), "Two".into()]));

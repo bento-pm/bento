@@ -5,6 +5,7 @@ use rune::{Autofill, El, TextEdit, Tx, col, row, spacer};
 use rune_kit::Switch;
 
 use crate::client::{Body, Failure};
+use crate::issues::Issues;
 use crate::route::Route;
 use crate::settings::Page;
 use crate::state::{State, request};
@@ -20,7 +21,7 @@ pub struct Teams {
     /// `None` until the server answers.
     pub list: Option<Vec<Team>>,
     /// Why the server did not give them.
-    error: Option<String>,
+    pub error: Option<String>,
     form: TeamForm,
 }
 
@@ -88,6 +89,12 @@ impl State {
             return;
         }
         self.teams = Teams { workspace: current, ..Teams::default() };
+        self.issues = Issues::default();
+        self.load_teams();
+    }
+
+    pub fn load_teams(&mut self) {
+        self.teams.error = None;
         let Some(path) = self.teams_path() else { return };
         self.get(&path.clone(), move |s, teams: Result<Vec<Team>, Failure>, tx| {
             if s.teams_path() != Some(path) {
@@ -98,6 +105,8 @@ impl State {
                     s.teams.list = Some(teams);
                     if matches!(s.route, Route::Team(_)) {
                         s.open_team(tx);
+                    } else if s.route.is_list() {
+                        s.open_issues(tx);
                     }
                 }
                 Err(failure) => s.teams.error = Some(failure.message),
@@ -105,8 +114,13 @@ impl State {
         });
     }
 
+    /// Where the server has the current workspace.
+    pub fn workspace_path(&self) -> Option<String> {
+        self.teams.workspace.as_ref().map(|id| format!("/api/v1/workspaces/{id}"))
+    }
+
     fn teams_path(&self) -> Option<String> {
-        self.teams.workspace.as_ref().map(|id| format!("/api/v1/workspaces/{id}/teams"))
+        Some(format!("{}/teams", self.workspace_path()?))
     }
 
     fn team_path(&self) -> Option<String> {

@@ -220,10 +220,10 @@ pub struct Issue {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct IssuePage {
-    /// Newest first, 100 at most.
+    /// The last created first, 100 at most.
     pub issues: Vec<Issue>,
     /// Send it as `before` to get the following ones. None on the last page.
-    pub next: Option<i64>,
+    pub next: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

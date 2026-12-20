@@ -156,6 +156,20 @@ pub fn photo(name: &str, image: Option<&rune::Image>) -> El {
     badge(&Badge { size: 28.0, radius: 14.0, letters: 12.0, name, color: vivid("indigo") }, image)
 }
 
+/// Opens the menu on the item keyed `first`. With `Cx::web_focus` a menu keeps the focus to itself, where the
+/// arrows do nothing.
+pub fn opens_on(menu: rune_kit::Menu, first: &'static str) -> rune_kit::Menu {
+    menu.on_toggle_tx(move |_: &mut State, tx: &mut Tx| {
+        let ring = tx.focus_visible();
+        tx.focus_when_shown(first, ring);
+    })
+}
+
+/// A circle of 18px, for the rows of a list.
+pub fn small_photo(name: &str, image: Option<&rune::Image>) -> El {
+    badge(&Badge { size: 18.0, radius: 9.0, letters: 8.0, name, color: vivid("indigo") }, image)
+}
+
 /// The sizes of a workspace's logo: in the menu, the sidebar and the settings.
 #[derive(Clone, Copy)]
 pub enum LogoSize {

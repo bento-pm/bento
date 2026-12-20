@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 
 use crate::client::{Body, Client, Failure, Request};
 use crate::forms::{LoginForm, ProfileForm, StorageForm, WorkspaceForm};
+use crate::issues::Issues;
 use crate::preference::{self, ThemeChoice};
 use crate::route::Route;
 use crate::teams::Teams;
@@ -42,6 +43,7 @@ pub struct State {
     pub profile: ProfileForm,
     pub workspace: WorkspaceForm,
     pub teams: Teams,
+    pub issues: Issues,
     pub storage: StorageForm,
     pub images: Images,
 }
@@ -62,6 +64,7 @@ impl Default for State {
             profile: ProfileForm::default(),
             workspace: WorkspaceForm::default(),
             teams: Teams::default(),
+            issues: Issues::default(),
             storage: StorageForm::default(),
             images: Images::default(),
         }
@@ -156,13 +159,18 @@ impl State {
     fn allowed(&self, route: Route) -> Route {
         let Some(account) = self.account() else { return Route::Login };
         let administers = |id: &str| account.workspaces.iter().any(|w| w.id == id && w.is_admin());
-        match route {
+        match &route {
             Route::Login => self.allowed(Route::Issues),
-            Route::Issues if account.current().is_none() => Route::Workspaces,
-            Route::Workspace(id) if !administers(&id) => Route::Workspaces,
+            Route::TeamIssues { workspace, .. } if !account.workspaces.iter().any(|w| w.url_key == *workspace) => {
+                Route::NotFound
+            }
+            Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. } if account.current().is_none() => {
+                Route::Workspaces
+            }
+            Route::Workspace(id) if !administers(id) => Route::Workspaces,
             Route::Teams | Route::NewTeam | Route::Team(_) if account.current().is_none() => Route::Workspaces,
             Route::Storage if !account.is_admin => Route::NotFound,
-            route => route,
+            _ => route,
         }
     }
 
@@ -185,7 +193,8 @@ impl State {
                 self.load_storage();
             }
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
-            Route::Issues | Route::Preferences | Route::Workspaces | Route::Teams | Route::NotFound => {}
+            Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. } => self.open_issues(tx),
+            Route::Preferences | Route::Workspaces | Route::Teams | Route::NotFound => {}
         }
         if matches!(self.route, Route::Workspaces | Route::NewWorkspace | Route::Workspace(_))
             && self.instance.is_none()
@@ -219,6 +228,7 @@ impl State {
         self.menu.close();
         self.images.loaded.clear();
         self.teams = Teams::default();
+        self.issues = Issues::default();
         self.show(Route::Login, tx);
     }
 
