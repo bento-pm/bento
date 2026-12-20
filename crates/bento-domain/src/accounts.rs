@@ -37,6 +37,8 @@ pub struct Workspace {
     pub member: MemberId,
     pub role: Role,
     pub members: i64,
+    /// The number of its last change.
+    pub last_change: i64,
 }
 
 impl Workspace {

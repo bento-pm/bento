@@ -2,6 +2,7 @@
 //! `list.rs` draws them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use bento_api::{Account, CurrentWorkspace};
 use bento_api::{Issue, IssuePage, Priority, StateCategory, Team, TeamPerson, WorkflowState};
@@ -15,7 +16,7 @@ use crate::state::{State, request};
 /// How far Page Up and Page Down go.
 const PAGE: usize = 10;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Scope {
     Team(String),
     Assigned,
@@ -133,7 +134,18 @@ pub struct Issues {
     scope: Option<Scope>,
     /// Goes up each time a list is asked for: the pages of an older one are ignored.
     asked: u64,
-    all: Vec<Issue>,
+    /// Every issue read in this workspace, by id, without its description.
+    known: HashMap<String, Rc<Issue>>,
+    /// The lists that are whole in `known`. The changes keep them so, once connected.
+    whole: HashSet<Scope>,
+    /// The issues the server still has in the list on its way.
+    seen: HashSet<String>,
+    /// Gone while lists were on their way, which may still hold them.
+    gone: HashSet<String>,
+    /// Their membership in the workspace.
+    me: String,
+    /// Those of `scope`, the last created first.
+    all: Vec<Rc<Issue>>,
     /// More pages are on their way.
     pub loading: bool,
     pub error: Option<String>,
@@ -157,7 +169,7 @@ pub struct Issues {
 
 impl Issues {
     pub fn issue(&self, at: usize) -> Option<&Issue> {
-        self.all.get(at)
+        self.all.get(at).map(Rc::as_ref)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -166,7 +178,69 @@ impl Issues {
 
     /// Nothing to draw yet: no page came, or not the states that go with it.
     pub fn waiting(&self) -> bool {
-        (self.loading && self.all.is_empty()) || self.all.iter().any(|issue| !self.states.contains_key(&issue.team))
+        if self.all.is_empty() { self.loading } else { !self.all.iter().any(|issue| self.placed(issue)) }
+    }
+
+    /// Its states are there: without them, there is no telling where it goes.
+    fn placed(&self, issue: &Issue) -> bool {
+        self.states.contains_key(&issue.team)
+    }
+
+    fn belongs(&self, issue: &Issue) -> bool {
+        let here = match &self.scope {
+            Some(Scope::Team(team)) => *team == issue.team,
+            Some(Scope::Assigned) => issue.assignee.as_ref() == Some(&self.me),
+            Some(Scope::Created) => issue.creator == self.me,
+            None => false,
+        };
+        here && issue.trashed_at.is_none()
+    }
+
+    /// Takes the last version of an issue.
+    pub fn put(&mut self, issue: Issue) {
+        self.gone.remove(&issue.id);
+        self.seen.insert(issue.id.clone());
+        let issue = Issue { description: None, description_version: None, ..issue };
+        self.known.insert(issue.id.clone(), Rc::new(issue));
+    }
+
+    /// Takes an issue read from the server, unless a change told more since.
+    pub fn merge(&mut self, issue: Issue) {
+        let newer = self.known.get(&issue.id).is_some_and(|known| known.updated_at > issue.updated_at);
+        if newer {
+            self.seen.insert(issue.id);
+        } else if !self.gone.contains(&issue.id) {
+            self.put(issue);
+        }
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        self.known.remove(id);
+        self.gone.insert(id.to_owned());
+    }
+
+    /// Changes were missed: what is known is only good until it is read again.
+    pub fn forget(&mut self) {
+        // The pages on their way are from before too.
+        self.asked = self.asked.wrapping_add(1);
+        self.whole.clear();
+        self.gone.clear();
+        self.states_asked.clear();
+    }
+
+    /// Drops the issues of the teams that are out of their sight.
+    pub fn keep_teams(&mut self, teams: &[Team]) {
+        self.known.retain(|_, issue| teams.iter().any(|team| team.id == issue.team));
+        self.gather_all();
+    }
+
+    /// Makes the list again from what is known.
+    fn gather_all(&mut self) {
+        let mut all: Vec<_> = self.known.values().filter(|issue| self.belongs(issue)).cloned().collect();
+        // Ids go up with time. Those of the tests are not all of the same length.
+        all.sort_by(|a, b| (b.id.len(), &b.id).cmp(&(a.id.len(), &a.id)));
+        self.all = all;
+        self.arrange();
     }
 
     pub fn states_of(&self, team: &str) -> &[WorkflowState] {
@@ -290,8 +364,13 @@ impl Issues {
 
     /// Makes the rows again, after anything they depend on changed.
     fn arrange(&mut self) {
-        let mut kept: Vec<usize> =
-            self.all.iter().enumerate().filter(|(_, issue)| self.keeps(issue)).map(|(at, _)| at).collect();
+        let mut kept: Vec<usize> = self
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(_, issue)| self.placed(issue) && self.keeps(issue))
+            .map(|(at, _)| at)
+            .collect();
         // The server sends the last created first, and the sort keeps that order among equals.
         // Dates are all in the same format: their text sorts as they do.
         match self.sort {
@@ -342,16 +421,16 @@ impl Issues {
         self.selected.as_deref().map(row_key)
     }
 
-    /// Takes the new version of an issue, if it is in the list.
-    pub fn replace(&mut self, new: &Issue) {
-        if let Some(old) = self.all.iter_mut().find(|issue| issue.id == new.id) {
-            *old = new.clone();
-            self.arrange();
-        }
-    }
-
     pub fn select(&mut self, id: &str) {
         self.selected = Some(id.to_owned());
+    }
+
+    /// The whole list came: what the server no longer has in it is gone.
+    fn finish(&mut self) {
+        let mut known = std::mem::take(&mut self.known);
+        known.retain(|id, issue| self.seen.contains(id) || !self.belongs(issue));
+        self.known = known;
+        self.whole.extend(self.scope.clone());
     }
 
     /// Keeps the issue the keyboard was on, or starts with the first.
@@ -435,24 +514,29 @@ impl State {
             _ => return,
         };
         let Some(workspace) = self.workspace_path() else { return };
+        let me = self.account().and_then(|account| account.current()).map(|w| w.member.clone());
         let list = &mut self.issues;
+        list.me = me.unwrap_or_default();
+        list.asked = list.asked.wrapping_add(1);
+        list.error = None;
         if list.scope.as_ref() != Some(&scope) {
-            list.all.clear();
+            list.scope = Some(scope.clone());
             list.wanted.clear();
             list.selected = None;
-            list.arrange();
         }
-        list.asked = list.asked.wrapping_add(1);
-        list.loading = true;
-        list.error = None;
+        list.loading = !(self.live.on && list.whole.contains(&scope));
+        list.seen.clear();
+        self.refresh_issues();
+        if !self.issues.loading {
+            return;
+        }
         let path = match &scope {
             Scope::Team(team) => format!("{workspace}/teams/{team}/issues?"),
             Scope::Assigned => format!("{workspace}/my-issues?role=assignee&"),
             Scope::Created => format!("{workspace}/my-issues?role=creator&"),
         };
-        list.scope = Some(scope);
         self.load_page(path, None);
-        self.load_people(&workspace);
+        self.load_people();
     }
 
     /// After a failure: the teams first when they are what failed.
@@ -480,26 +564,27 @@ impl State {
     // shortcut: every issue of the list is loaded, 100 at a time. Past some thousands, filter and sort on the server.
     fn load_page(&mut self, path: String, before: Option<String>) {
         let asked = self.issues.asked;
-        let first = before.is_none();
         let url = match before {
             Some(before) => format!("{path}before={before}"),
             None => path.trim_end_matches(['?', '&']).to_owned(),
         };
         self.get(&url, move |s, page: Result<IssuePage, Failure>, tx| {
-            if s.issues.asked != asked {
+            let here = s.workspace_path().is_some_and(|workspace| path.starts_with(&workspace));
+            if !here || s.issues.asked != asked {
                 return;
             }
             let list = &mut s.issues;
             match page {
                 Ok(page) => {
-                    if first {
-                        list.all.clear();
+                    for issue in page.issues {
+                        list.seen.insert(issue.id.clone());
+                        list.merge(issue);
                     }
-                    list.all.extend(page.issues);
                     list.loading = page.next.is_some();
-                    list.arrange();
-                    let teams: BTreeSet<String> = s.issues.all.iter().map(|issue| issue.team.clone()).collect();
-                    s.load_states(teams);
+                    if !list.loading {
+                        list.finish();
+                    }
+                    s.refresh_issues();
                     if let Some(next) = page.next {
                         s.load_page(path, Some(next));
                     }
@@ -514,28 +599,20 @@ impl State {
     }
 
     /// Puts an issue that was just created in the list, if it belongs there.
-    pub fn add_issue(&mut self, issue: Issue, tx: &mut Tx) {
-        if self.route.is_issue() {
-            return; // The list is read again when they go back to it.
-        }
-        if self.issues.loading || self.issues.error.is_some() {
-            // The pages on their way may have been read before it existed.
-            return self.open_issues(tx);
-        }
-        let me = self.account().map(|account| account.id.as_str());
-        let mine = issue.assignee.as_deref().and_then(|member| self.issues.person(member));
-        let belongs = match &self.issues.scope {
-            Some(Scope::Team(team)) => *team == issue.team,
-            Some(Scope::Created) => true,
-            Some(Scope::Assigned) => mine.is_some_and(|person| person.user.as_deref() == me),
-            None => false,
-        };
-        if belongs {
-            self.load_states([issue.team.clone()]);
+    pub fn add_issue(&mut self, issue: Issue) {
+        if !self.route.is_issue() && self.issues.belongs(&issue) {
             self.issues.select(&issue.id);
-            self.issues.all.insert(0, issue);
-            self.issues.arrange();
         }
+        self.issues.merge(issue);
+        self.refresh_issues();
+    }
+
+    /// Makes the list again after what is known changed, and asks for what it lacks.
+    pub fn refresh_issues(&mut self) {
+        self.issues.gather_all();
+        let list = &self.issues;
+        let teams: BTreeSet<String> = list.all.iter().map(|issue| issue.team.clone()).collect();
+        self.load_states(teams);
     }
 
     /// Asks once for the states of each of these teams.
@@ -566,10 +643,11 @@ impl State {
     }
 
     /// Any team gives everyone of the workspace.
-    fn load_people(&mut self, workspace: &str) {
+    pub fn load_people(&mut self) {
+        let Some(workspace) = self.workspace_path() else { return };
         let Some(team) = self.teams.list.iter().flatten().next() else { return };
         let path = format!("{workspace}/teams/{}/members", team.id);
-        let from = workspace.to_owned();
+        let from = workspace;
         self.get(&path, move |s, people: Result<Vec<TeamPerson>, Failure>, _| {
             if s.workspace_path() != Some(from) {
                 return;
@@ -638,8 +716,9 @@ pub mod tests {
             joined: true,
         };
         let people = [person("m1", "Zoe"), person("m2", "adam")].map(|person| (person.id.clone(), person)).into();
-        let mut list = Issues { all, states, people, ..Issues::default() };
-        list.arrange();
+        let mut list = Issues { states, people, scope: Some(Scope::Created), me: "m1".into(), ..Issues::default() };
+        all.into_iter().for_each(|issue| list.put(issue));
+        list.gather_all();
         list
     }
 

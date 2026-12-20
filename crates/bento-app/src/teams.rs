@@ -7,6 +7,7 @@ use rune_kit::Switch;
 use crate::client::{Body, Failure};
 use crate::compose::Compose;
 use crate::issues::Issues;
+use crate::preference;
 use crate::route::Route;
 use crate::settings::Page;
 use crate::state::{State, request};
@@ -85,13 +86,15 @@ impl Teams {
 impl State {
     /// Loads the teams when the current workspace is not the one they were read for.
     pub fn follow_workspace(&mut self) {
-        let current = self.account().and_then(|account| account.current()).map(|w| w.id.clone());
+        let current = self.account().and_then(|account| account.current());
+        let (current, last) = (current.map(|w| w.id.clone()), current.map(|w| w.last_change));
         if self.teams.workspace == current {
             return;
         }
         self.teams = Teams { workspace: current, ..Teams::default() };
         self.issues = Issues::default();
         self.compose = Compose::default();
+        self.follow(last);
         self.load_teams();
     }
 
@@ -104,9 +107,14 @@ impl State {
             }
             match teams {
                 Ok(teams) => {
-                    s.teams.list = Some(teams);
+                    s.issues.keep_teams(&teams);
+                    s.follow_key(&teams, tx);
+                    let first = s.teams.list.replace(teams).is_none();
                     if matches!(s.route, Route::Team(_)) {
-                        s.open_team(tx);
+                        // What they are typing stays.
+                        if first || s.edited_team().is_none() { s.open_team(tx) } else { s.load_team_people() }
+                    } else if s.detail.issue().is_some() {
+                        s.refresh_issue();
                     } else if s.route.in_shell() {
                         s.open_issues(tx);
                     }
@@ -114,6 +122,20 @@ impl State {
                 Err(failure) => s.teams.error = Some(failure.message),
             }
         });
+    }
+
+    /// The list that is open goes on under the new key of its team.
+    fn follow_key(&mut self, teams: &[Team], tx: &mut Tx) {
+        let Route::TeamIssues { workspace, key } = &self.route else { return };
+        let Some(old) = self.listed_team() else { return };
+        let Some(new) = teams.iter().find(|team| team.id == old.id && team.key != *key) else { return };
+        let route = Route::TeamIssues { workspace: workspace.clone(), key: new.key.clone() };
+        preference::follow(tx.replace_url(&route.url()));
+        self.route = route;
+    }
+
+    pub fn workspace_id(&self) -> Option<String> {
+        self.teams.workspace.clone()
     }
 
     /// Where the server has the current workspace.
@@ -145,6 +167,10 @@ impl State {
         if self.edited_team().is_none() {
             return self.show(Route::Teams, tx);
         }
+        self.load_team_people();
+    }
+
+    fn load_team_people(&mut self) {
         let Some(path) = self.team_path() else { return };
         self.get(&format!("{path}/members"), move |s, people: Result<Vec<TeamPerson>, Failure>, _| {
             if s.team_path() != Some(path) {
@@ -158,6 +184,17 @@ impl State {
                 Err(failure) => s.fail(failure.message),
             }
         });
+    }
+
+    /// After people joined or left these teams.
+    pub fn refresh_people(&mut self, teams: &[String]) {
+        if self.edited_team().is_some_and(|team| teams.contains(&team.id)) {
+            self.load_team_people();
+        }
+        match self.detail.issue().map(|issue| issue.team.clone()).filter(|team| teams.contains(team)) {
+            Some(team) => self.load_team(team),
+            None => self.load_people(),
+        }
     }
 
     fn save_team(&mut self, _: &mut Tx) {

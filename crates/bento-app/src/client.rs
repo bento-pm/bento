@@ -68,15 +68,31 @@ impl Failure {
 }
 
 pub type Reply = Result<Vec<u8>, Failure>;
+
+/// What a connection tells.
+pub enum Heard {
+    Opened,
+    Message(String),
+    Closed,
+}
+
 type Answer = Box<dyn FnOnce(&mut State, &mut Tx) + Send>;
 
 /// What to do with the reply to a request that a test answers itself.
 #[cfg(test)]
 pub type Then = Box<dyn FnOnce(&mut State, Reply, &mut Tx) + Send>;
 
+#[cfg(test)]
+pub type Listener = Box<dyn Fn(&mut State, Heard, &mut Tx) + Send>;
+
 pub struct Client {
     answers: (Sender<Answer>, Receiver<Answer>),
     wake: Option<Waker>,
+    #[cfg(not(test))]
+    line: Option<transport::Line>,
+    /// What is listened to, for a test that speaks itself.
+    #[cfg(test)]
+    pub line: Option<(String, Listener)>,
     /// Requests a test answers itself, instead of a server.
     #[cfg(test)]
     pub sent: Vec<(Request, Then)>,
@@ -89,6 +105,7 @@ impl Default for Client {
         Self {
             answers: channel(),
             wake: None,
+            line: None,
             #[cfg(test)]
             sent: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -107,12 +124,12 @@ impl Client {
     }
 
     /// Hands a result to the state from anywhere.
-    fn answer(&self) -> impl FnOnce(Answer) + Send + 'static {
+    fn answer(&self) -> impl Fn(Answer) + Send + 'static {
         let (answers, wake) = (self.answers.0.clone(), self.wake.clone());
         move |answer| {
             // The receiver only goes away with the window.
             if answers.send(answer).is_ok()
-                && let Some(wake) = wake
+                && let Some(wake) = &wake
             {
                 wake();
             }
@@ -128,6 +145,27 @@ impl Client {
             let answer = self.answer();
             transport::send(self, request, move |reply| answer(Box::new(move |s, tx| then(s, reply, tx))));
         }
+    }
+
+    /// Opens a WebSocket, in place of the one that is open.
+    pub fn listen(&mut self, path: String, then: impl Fn(&mut State, Heard, &mut Tx) + Send + Sync + 'static) {
+        #[cfg(test)]
+        {
+            self.line = Some((path, Box::new(then)));
+        }
+        #[cfg(not(test))]
+        {
+            self.hang_up();
+            let (answer, then) = (self.answer(), std::sync::Arc::new(then));
+            self.line = transport::listen(self, &path, move |heard| {
+                let then = then.clone();
+                answer(Box::new(move |s, tx| then(s, heard, tx)));
+            });
+        }
+    }
+
+    pub fn hang_up(&mut self) {
+        self.line = None;
     }
 
     /// Opens a session. The browser keeps the cookie itself; the desktop keeps the token (`Session`).

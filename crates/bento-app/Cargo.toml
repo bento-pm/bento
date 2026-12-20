@@ -18,6 +18,9 @@ serde_json.workspace = true
 rune = { workspace = true, features = ["default", "woff2"] }
 # Rune has no HTTP client with TLS. rustls and the platform's certificates are already in its tree.
 ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false }
+rustls-platform-verifier = "0.7"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "__rustls-tls"] }
 
 # Rune's defaults without what a browser has no use for: windowing systems, developer tools,
 # codecs the browser already has, video, PDF and terminal. Keeps the download under 5 MB.
@@ -30,5 +33,6 @@ rune = { workspace = true, features = [
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = [
-    "Document", "Headers", "HtmlDocument", "Location", "RequestInit", "Response", "Window",
+    "Document", "Event", "Headers", "HtmlDocument", "Location", "MessageEvent", "RequestInit", "Response",
+    "WebSocket", "Window",
 ] }

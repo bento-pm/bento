@@ -11,6 +11,7 @@ mod icons;
 mod issue;
 mod issues;
 mod list;
+mod live;
 mod login;
 mod preference;
 mod route;

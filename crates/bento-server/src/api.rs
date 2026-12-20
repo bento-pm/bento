@@ -106,7 +106,9 @@ async fn account_body(user: &User, stores: &Stores) -> Answer<Account> {
                 name: w.name,
                 url_key: w.url_key,
                 color: w.color,
+                member: w.member.to_string(),
                 members: w.members,
+                last_change: w.last_change,
             })
             .collect(),
     }))
