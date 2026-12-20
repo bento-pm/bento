@@ -2,21 +2,24 @@
 
 use std::rc::Rc;
 
-use bento_api::{Account, Issue, Priority, StateCategory, Workspace};
+use bento_api::{Account, Issue, IssueChange, Priority, StateCategory, Workspace};
 use rune::{
-    Color, El, GrowthSpec, HasPopup, Icon, Key, KeyEvent, LiveRegion, Mods, ScrollSpec, Tx, col, el, icon, row, spacer,
+    Autofill, Color, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Mods, ScrollSpec, TextEdit, Tx, col, el, icon,
+    row, spacer, text_input,
 };
-use rune_kit::{Menu, MenuEntry, MenuItem};
+use rune_kit::{Checkbox, Menu, MenuEntry, MenuItem, Switch};
 
 use crate::icons;
-use crate::issues::{Content, GroupBy, Issues, SortBy, Trait, priority_name};
+use crate::issues::{Column, Content, GroupBy, Issues, SortBy, Trait, View, priority_name};
 use crate::route::Route;
 use crate::state::{Images, State};
-use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM};
-use crate::ui::{Tone, button, icon_button, label, link, notice, opens_on, small_button, small_photo};
+use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, Theme, UI, UI_MEDIUM};
+use crate::ui::{
+    Tone, empty_state, icon_button, icon_small_button, label, link, notice, opens_on, small_button, small_photo,
+};
 
-const ROW: f32 = 40.0;
-const GROUP: f32 = 32.0;
+const ROW: f32 = 36.0;
+const GROUP: f32 = 36.0;
 pub const LIST: &str = "issue-list";
 
 pub fn view(
@@ -38,15 +41,12 @@ pub fn view(
     header = match (&s.route, team) {
         (Route::TeamIssues { .. }, Some(team)) => {
             let settings = icon_button(t, &icons::SETTINGS, "Team settings").hover_fill(t.tertiary_hover);
-            header.child(link(settings.help("Team settings"), Route::Team(team.id.clone()))).child(spacer())
+            let settings = link(settings.help("Team settings"), Route::Team(team.id.clone()));
+            header.child(settings).child(views(s, t)).child(spacer())
         }
         (Route::TeamIssues { .. }, None) => header.child(spacer()),
         _ => header.child(tabs(s, t).grow(1.0)),
     };
-    if !narrow {
-        let new = button(t, "New issue", Tone::Primary, s.may_compose()).key("new-issue").has_popup(HasPopup::Dialog);
-        header = header.child(if s.may_compose() { new.on_press(State::open_compose) } else { new });
-    }
     let list = &s.issues;
     let error = list.error.as_ref().or(s.teams.error.as_ref());
     let body = if let Some(error) = error {
@@ -57,12 +57,17 @@ pub fn view(
     } else if s.teams.list.is_none() || list.waiting() {
         col().grow(1.0).center().child(label("Loading the issues…", UI, t.text_secondary).role("status"))
     } else if list.is_empty() {
-        nothing(t, &s.route, account)
+        nothing(s, t, account)
+    } else if list.rows.is_empty() && !list.filtered() {
+        let all = small_button(t, "Show all issues", Tone::Secondary).key("show-all");
+        let all = all.on_press(|s: &mut State| s.issues.show_view(View::All));
+        let words = "The issues of this view will show up here.";
+        empty_state(t, &icons::EMPTY, "No issues in this view", words, Some(all))
     } else if list.rows.is_empty() {
         let clear = small_button(t, "Clear filters", Tone::Secondary).key("clear-empty");
         let clear = clear.on_press(|s: &mut State| s.issues.clear_filters());
-        let words = label("No issue matches these filters", SECTION, t.title).role("heading").level(2);
-        col().grow(1.0).center().gap(12.0).child(words).child(clear)
+        let words = "Try other filters, or clear them.";
+        empty_state(t, &icons::FILTER, "No issue matches these filters", words, Some(clear))
     } else {
         rows(s, t, &title, narrow)
     };
@@ -73,32 +78,48 @@ pub fn view(
         None => page,
     };
     let page = if list.is_empty() { page } else { page.child(toolbar(s, t, layer)).child(line("toolbar-line")) };
-    page.key(format!("issues-{}", workspace.id)).child(body.key(LIST))
+    let page = page.key(format!("issues-{}", workspace.id)).child(body.key(LIST));
+    if list.checked.is_empty() { page } else { page.child(bulk_bar(s, t, layer)) }
+}
+
+/// A pill of the header.
+fn tab(t: &Theme, name: &'static str, active: bool) -> El {
+    let ink = if active { t.title } else { t.text_secondary };
+    let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name).child(label(name, MINI_MEDIUM, ink));
+    if active {
+        t.button_rim(tab.fill(t.tertiary_selected))
+    } else {
+        tab.border(HAIRLINE, t.border).hover_fill(t.tertiary_hover)
+    }
 }
 
 fn tabs(s: &State, t: &Theme) -> El {
-    let tab = |name: &'static str, active: bool| {
-        let ink = if active { t.title } else { t.text_secondary };
-        let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name);
-        let tab = tab.child(label(name, MINI_MEDIUM, ink));
-        if active {
-            t.button_rim(tab.fill(t.tertiary_selected)).current(rune::Current::Page)
-        } else {
-            tab.border(HAIRLINE, t.border)
-        }
+    let page = |name, active| {
+        let tab = tab(t, name, active);
+        if active { tab.current(rune::Current::Page) } else { tab }
     };
     let created = s.route == Route::CreatedIssues;
     row()
         .gap(4.0)
         .role("navigation")
         .label("My issues")
-        .child(link(tab("Assigned", !created), Route::Issues))
-        .child(link(tab("Created", created), Route::CreatedIssues))
-        .child(tab("Subscribed", false).role("link").aria_disabled(true))
+        .child(link(page("Assigned", !created), Route::Issues))
+        .child(link(page("Created", created), Route::CreatedIssues))
+        .child(tab(t, "Subscribed", false).role("link").aria_disabled(true))
 }
 
-fn nothing(t: &Theme, route: &Route, account: &Account) -> El {
-    let (title, words) = match route {
+/// All the issues of a team, those under way, or those not planned yet.
+fn views(s: &State, t: &Theme) -> El {
+    View::ALL.into_iter().fold(row().gap(4.0).role("group").label("Views"), |bar, (view, name)| {
+        let on = s.issues.view == view;
+        let key = format!("view-{}", name.to_lowercase().replace(' ', "-"));
+        let tab = tab(t, name, on).key(key).role("button").checked(on);
+        bar.child(tab.on_press(move |s: &mut State| s.issues.show_view(view)))
+    })
+}
+
+fn nothing(s: &State, t: &Theme, account: &Account) -> El {
+    let (title, words) = match &s.route {
         Route::Issues => (
             "No issues assigned to you",
             format!("Welcome, {}. Issues assigned to you will show up here.", account.name),
@@ -106,14 +127,11 @@ fn nothing(t: &Theme, route: &Route, account: &Account) -> El {
         Route::CreatedIssues => ("No issues created by you", "Issues you create will show up here.".to_owned()),
         _ => ("No issues in this team", "Its issues will show up here.".to_owned()),
     };
-    let empty = col()
-        .w_full()
-        .max_w(320.0)
-        .items_center()
-        .child(icon(&icons::EMPTY, 48.0).color(t.text_tertiary).mb(20.0))
-        .child(label(title, SECTION, t.title).role("heading").level(2).mb(4.0))
-        .child(label(words, UI, t.text_secondary).wrap().w_full().align(rune::Align::Center));
-    col().grow(1.0).center().child(empty).child(el().h_frac(0.1))
+    let create = s.may_compose().then(|| {
+        let create = small_button(t, "Create issue", Tone::Primary).key("empty-compose").help("Create issue  C");
+        create.on_press(State::open_compose)
+    });
+    empty_state(t, &icons::EMPTY, title, &words, create)
 }
 
 /// The filters, how many issues are left, and how they are shown.
@@ -122,9 +140,9 @@ fn toolbar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
     let count = list.order().count();
     let count = if count == 1 { "1 issue".to_owned() } else { format!("{count} issues") };
     let count = if list.loading { format!("{count}, loading more…") } else { count };
-    let filter = small_button(t, "Filter", Tone::Ghost);
+    let filter = icon_small_button(t, &icons::FILTER, "Filter", Tone::Ghost);
     let filter = if list.filtered() { t.button_rim(filter.fill(t.tertiary_selected)) } else { filter };
-    let display = small_button(t, "Display", Tone::Secondary);
+    let display = icon_small_button(t, &icons::DISPLAY, "Display", Tone::Secondary);
     let mut bar = row().key("issues-toolbar").h(40.0).px(12.0).gap(8.0).center_y();
     bar = bar.child(filter_menu(s, t).trigger(filter).build(&t.kit, layer));
     if list.filtered() {
@@ -139,52 +157,160 @@ fn toolbar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
             .key("issue-count"),
     )
     .child(spacer().key("toolbar-gap"))
-    .child(display_menu(list).trigger(display).build(&t.kit, layer))
+    .child(display_menu(s, t).trigger(display).build(&t.kit, layer))
 }
 
 fn filter_menu(s: &State, t: &Theme) -> Menu {
     let list = &s.issues;
-    let menu = opens_on(Menu::new("filter-menu"), "filter-status")
+    let mine = s.route == Route::Issues;
+    let kinds = [
+        (GroupBy::State, "Status", &icons::STATE_STARTED),
+        (GroupBy::Priority, "Priority", &icons::PRIORITY_HIGH),
+        (GroupBy::Assignee, "Assignee", &icons::PROFILE),
+    ];
+    let kinds = kinds.into_iter().filter(|(by, ..)| !(mine && *by == GroupBy::Assignee));
+    let value = |of: Trait| {
+        let key = format!("filter-{}", of.key());
+        let item = MenuItem::new(list.name_of(&of))
+            .key(key.clone())
+            .lead(mark(t, list, &s.images, &of))
+            .checked(list.wants(&of))
+            .close_on_select(false);
+        (key, item.on_select(move |s: &mut State| s.issues.toggle(&of)))
+    };
+    // Typed: the values that match, of every kind. Otherwise the kinds, each with its values.
+    let query = list.filter_query.text.trim().to_lowercase();
+    let items: Vec<(String, MenuItem)> = if query.is_empty() {
+        kinds
+            .map(|(by, name, glyph)| {
+                let entries = list.choices(by).into_iter().map(|of| MenuEntry::item(value(of).1)).collect();
+                let key = format!("filter-{}", name.to_lowercase());
+                let kind = MenuItem::new(name).key(key.clone()).icon(glyph);
+                (key, kind.submenu_entries(entries).submenu_gutter(5.0).submenu_min_width(200.0))
+            })
+            .collect()
+    } else {
+        kinds
+            .flat_map(|(by, ..)| list.choices(by))
+            .filter(|of| list.name_of(of).to_lowercase().contains(&query))
+            .map(value)
+            .collect()
+    };
+    let first = items.first().map(|(key, _)| key.clone());
+    let field = text_input(&list.filter_query, UI)
+        .single_line()
+        .key("filter-query")
+        .label("Filter")
+        .w_full()
+        .autofill(Autofill::Off)
+        .color(t.text)
+        .caret_color(t.accent)
+        .placeholder("Filter…", t.text_tertiary)
+        .on_edit(|s: &mut State| &mut s.issues.filter_query)
+        // Down goes to the first choice, as in Linear.
+        .on_input_key(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
+            let down = event.key == Key::Down;
+            if let Some(first) = first.as_deref().filter(|_| down) {
+                // The field lets go, or it would take the focus back.
+                s.issues.filter_query.focused = false;
+                tx.focus(first, true);
+            }
+            down
+        });
+    let menu = Menu::new("filter-menu")
         .label("Filter")
         .gutter(4.0)
-        .min_width(176.0)
-        .open_state(&list.filter_menu, |s: &mut State| &mut s.issues.filter_menu);
-    let mine = s.route == Route::Issues;
-    let kinds = [(GroupBy::State, "Status"), (GroupBy::Priority, "Priority"), (GroupBy::Assignee, "Assignee")];
-    kinds.into_iter().filter(|(by, _)| !(mine && *by == GroupBy::Assignee)).fold(menu, |menu, (by, name)| {
-        let entry = |of: Trait| {
-            let item = MenuItem::new(list.name_of(&of))
-                .key(format!("filter-{}", of.key()))
-                .lead(mark(t, list, &s.images, &of))
-                .checked(list.wants(&of))
-                .close_on_select(false);
-            MenuEntry::item(item.on_select(move |s: &mut State| s.issues.toggle(&of)))
-        };
-        let entries = list.choices(by).into_iter().map(entry).collect();
-        let kind = MenuItem::new(name).key(format!("filter-{}", name.to_lowercase()));
-        menu.item(kind.submenu_entries(entries).submenu_gutter(5.0).submenu_min_width(200.0))
-    })
+        .min_width(224.0)
+        .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
+            s.issues.filter_query = TextEdit::default();
+            let ring = tx.focus_visible();
+            tx.focus_when_shown("filter-query", ring);
+        })
+        .open_state(&list.filter_menu, |s: &mut State| &mut s.issues.filter_menu)
+        .custom(row().h(32.0).px(8.0).center_y().child(field))
+        .separator();
+    if items.is_empty() {
+        return menu.custom(row().h(32.0).px(8.0).center_y().child(label("No results", UI, t.text_secondary)));
+    }
+    items.into_iter().fold(menu, |menu, (_, item)| menu.item(item))
 }
 
-fn display_menu(list: &Issues) -> Menu {
-    let mut menu = opens_on(Menu::new("display-menu"), "group-by-status")
+/// How the list is grouped and ordered, and what its lines show.
+fn display_menu(s: &State, t: &Theme) -> Menu {
+    let list = &s.issues;
+    let grouping = GroupBy::ALL.into_iter().map(|(by, name)| {
+        let item = MenuItem::new(name).key(format!("group-by-{}", name.to_lowercase().replace(' ', "-")));
+        let item = item.checked(list.group == by).close_on_select(false);
+        MenuEntry::item(item.on_select(move |s: &mut State| s.issues.group_by(by)))
+    });
+    let ordering = SortBy::ALL.into_iter().map(|(by, name)| {
+        let item = MenuItem::new(name).key(format!("sort-by-{}", name.to_lowercase().replace(' ', "-")));
+        let item = item.checked(list.sort == by).close_on_select(false);
+        MenuEntry::item(item.on_select(move |s: &mut State| s.issues.sort_by(by)))
+    });
+    let group = GroupBy::ALL.iter().find(|(by, _)| *by == list.group).map_or("", |(_, name)| name);
+    let sort = SortBy::ALL.iter().find(|(by, _)| *by == list.sort).map_or("", |(_, name)| name);
+    let closed = Switch::new(!list.hide_closed)
+        .key("show-closed")
+        .label("Show closed issues")
+        .web()
+        .flat()
+        .track_on_color(t.accent)
+        .on_toggle(|s: &mut State| s.issues.toggle_closed())
+        .build(&t.kit);
+    let chip = |(column, name): (Column, &'static str)| {
+        let on = !list.hidden.contains(&column);
+        let chip = row().h(24.0).px(8.0).center_y().radius(6.0).role("button").checked(on).label(name);
+        let chip = chip.key(format!("column-{}", name.to_lowercase().replace(' ', "-")));
+        let chip = if on {
+            t.button_rim(chip.fill(t.tertiary_selected)).child(label(name, MINI_MEDIUM, t.title))
+        } else {
+            chip.border(HAIRLINE, t.border).hover_fill(t.tertiary_hover).child(label(
+                name,
+                MINI_MEDIUM,
+                t.text_secondary,
+            ))
+        };
+        chip.on_press(move |s: &mut State| s.issues.toggle_column(column))
+    };
+    let [a, b, c, d, e, f] = Column::ALL;
+    let chips = col()
+        .px(8.0)
+        .pt(2.0)
+        .pb(6.0)
+        .gap(6.0)
+        .role("group")
+        .label("Display properties")
+        .child(row().gap(6.0).children([a, b, c].map(chip)))
+        .child(row().gap(6.0).children([d, e, f].map(chip)));
+    opens_on(Menu::new("display-menu"), "grouping")
         .label("Display")
         .gutter(4.0)
-        .min_width(200.0)
+        .min_width(260.0)
         .open_state(&list.display_menu, |s: &mut State| &mut s.issues.display_menu)
-        .group_label("Group by");
-    for (by, name) in GroupBy::ALL {
-        let item = MenuItem::new(name).key(format!("group-by-{}", name.to_lowercase().replace(' ', "-")));
-        let item = item.radio(list.group == by).close_on_select(false);
-        menu = menu.item(item.on_select(move |s: &mut State| s.issues.group_by(by)));
-    }
-    menu = menu.separator().group_label("Order by");
-    for (by, name) in SortBy::ALL {
-        let item = MenuItem::new(name).key(format!("sort-by-{}", name.to_lowercase().replace(' ', "-")));
-        let item = item.radio(list.sort == by).close_on_select(false);
-        menu = menu.item(item.on_select(move |s: &mut State| s.issues.sort_by(by)));
-    }
-    menu
+        .item(
+            MenuItem::new("Grouping")
+                .key("grouping")
+                .icon(&icons::VIEWS)
+                .shortcut(group)
+                .submenu_entries(grouping.collect())
+                .submenu_gutter(5.0)
+                .submenu_min_width(176.0),
+        )
+        .item(
+            MenuItem::new("Ordering")
+                .key("ordering")
+                .icon(&icons::DISPLAY)
+                .shortcut(sort)
+                .submenu_entries(ordering.collect())
+                .submenu_gutter(5.0)
+                .submenu_min_width(176.0),
+        )
+        .separator()
+        .custom(row().h(32.0).px(8.0).center_y().child(closed))
+        .separator()
+        .group_label("Display properties")
+        .custom(chips)
 }
 
 fn rows(s: &State, t: &Rc<Theme>, title: &str, narrow: bool) -> El {
@@ -235,12 +361,20 @@ fn rows(s: &State, t: &Rc<Theme>, title: &str, narrow: bool) -> El {
         .label(format!("Issues of {title}"))
         .active_descendant(selected.unwrap_or_default())
         .on_focus_change(|s: &mut State, on, _: &mut Tx| {
+            if !on {
+                s.issues.keyboard = false;
+            }
             if on {
                 s.issues.focused();
             }
         })
         .on_key(|s: &mut State, event: &KeyEvent, tx: &mut Tx| {
-            let open = event.key == Key::Enter && event.mods == Mods::default();
+            let plain = event.mods == Mods::default();
+            if plain && matches!(&event.key, Key::Text(text) if text == "c") && s.may_compose() {
+                s.open_compose(tx);
+                return true;
+            }
+            let open = event.key == Key::Enter && plain;
             if open {
                 s.open_selected(tx);
             }
@@ -253,18 +387,29 @@ fn rows(s: &State, t: &Rc<Theme>, title: &str, narrow: bool) -> El {
 fn line(s: &State, t: &Theme, at: usize, narrow: bool) -> El {
     let list = &s.issues;
     match list.rows.get(at).map(|row| &row.content) {
-        Some(Content::Group { of, count }) => row()
-            .h(GROUP)
-            .w_full()
-            .px(16.0)
-            .gap(8.0)
-            .center_y()
-            .fill(t.sub)
-            // Each issue says its state, priority and assignee itself.
-            .a11y_hidden()
-            .child(mark(t, list, &s.images, of))
-            .child(label(list.name_of(of), UI_MEDIUM, t.text).truncate())
-            .child(label(count.to_string(), MINI, t.text_secondary)),
+        Some(Content::Group { of, count }) => {
+            let header = row()
+                .h(GROUP)
+                .w_full()
+                .pl(16.0)
+                .pr(8.0)
+                .gap(8.0)
+                .center_y()
+                .fill(t.sub)
+                // Each issue says its state, priority and assignee itself.
+                .a11y_hidden()
+                .child(mark(t, list, &s.images, of))
+                .child(label(list.name_of(of), UI_MEDIUM, t.text).truncate())
+                .child(label(count.to_string(), MINI, t.text_secondary))
+                .child(spacer());
+            if !s.may_compose() {
+                return header;
+            }
+            let of = of.clone();
+            let add = icon_button(t, &icons::PLUS, "New issue").key(format!("add-{}", of.key()));
+            let add = add.hover_fill(t.tertiary_hover).help("New issue");
+            header.child(add.on_press(move |s: &mut State, tx: &mut Tx| s.compose_in(&of, tx)))
+        }
         Some(Content::Issue(at)) => list.issue(*at).map_or_else(el, |issue| issue_row(s, t, issue, narrow)),
         None => el(),
     }
@@ -282,34 +427,133 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
     name.extend(due.iter().map(|due| format!("due {due}")));
 
     let is_selected = list.selected_row() == Some(crate::issues::row_key(&issue.id));
-    let mut line = row()
-        .h(ROW)
-        .w_full()
-        .px(16.0)
-        .gap(8.0)
-        .center_y()
-        .role("option")
-        .checked(is_selected)
-        .label(name.join(", "))
-        .child(priority_icon(t, issue.priority));
-    if !narrow {
+    let is_checked = list.checked.contains(&issue.id);
+    let id = issue.id.clone();
+    let check = Checkbox::new(is_checked)
+        .label(format!("Select {}", issue.identifier))
+        .hide_label()
+        .on_toggle(move |s: &mut State| s.issues.toggle_check(&id))
+        .build(&t.kit)
+        .key(format!("check-{}", issue.id));
+    // Shown on hover, and on every line once one is checked.
+    let check = if list.checked.is_empty() { check.group_opacity(0.0, 1.0) } else { check };
+    let line = row().h(ROW).grow(1.0).min_w(0.0).px(8.0).gap(8.0).center_y().radius(6.0).child(check);
+    let mut line = line;
+    let shows = |column| !list.hidden.contains(&column);
+    if shows(Column::Priority) {
+        line = line.child(priority_icon(t, issue.priority));
+    }
+    if !narrow && shows(Column::Id) {
         line = line.child(label(issue.identifier.clone(), UI, t.text_secondary).min_w(64.0));
     }
-    if let Some(state) = state {
+    if let Some(state) = state.filter(|_| shows(Column::Status)) {
         line = line.child(state_icon(state.category, &state.color));
     }
     line = line.child(label(issue.title.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0));
-    if let Some(due) = due.filter(|_| !narrow) {
+    if let Some(due) = due.filter(|_| !narrow && shows(Column::DueDate)) {
         line = line.child(label(due, MINI, t.text_secondary));
     }
-    let line = line.child(mark(t, list, &s.images, &assignee));
-    let line = if is_selected { line.fill(t.translucent_strong) } else { line.hover_fill(t.translucent) };
+    if issue.assignee.is_some() && shows(Column::Assignee) {
+        line = line.child(mark(t, list, &s.images, &assignee));
+    }
+    if let Some(created) = issue.created_at.get(..10).filter(|_| !narrow && shows(Column::Created)) {
+        line = line.child(label(day(created), MINI, t.text_secondary).w(84.0).align(rune::Align::End));
+    }
+    let line = if is_checked {
+        line.fill(t.tertiary_selected)
+    } else if is_selected && list.keyboard {
+        // The keyboard's line shows only once the keyboard moves in the list, not after a click.
+        line.fill(t.translucent_strong)
+    } else {
+        line.hover_fill(t.translucent)
+    };
     // Without `href`: in the browser it would be read as a link, and no more as a line of the list.
     let id = issue.id.clone();
-    line.focusable(false).on_press(move |s: &mut State, tx: &mut Tx| {
-        s.issues.select(&id);
-        s.open_selected(tx);
-    })
+    // The light is 8px in from each side, as in Linear.
+    row()
+        .h(ROW)
+        .w_full()
+        .px(8.0)
+        .hover_group()
+        .role("option")
+        .checked(is_selected)
+        .label(name.join(", "))
+        .child(line)
+        .focusable(false)
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.issues.select(&id);
+            s.open_selected(tx);
+        })
+}
+
+/// Under the list while issues are checked: changes them all at once.
+fn bulk_bar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
+    let list = &s.issues;
+    let set = |change: IssueChange| move |s: &mut State| s.change_checked(&change);
+    let clear = icon_button(t, &icons::CLOSE, "Uncheck all")
+        .help("Uncheck all  Esc")
+        .key("bulk-clear")
+        .hover_fill(t.tertiary_hover);
+    let mut bar = row()
+        .key("bulk-bar")
+        .h(40.0)
+        .pl(12.0)
+        .pr(6.0)
+        .gap(4.0)
+        .center_y()
+        .radius(8.0)
+        .fill(t.raised)
+        .border(HAIRLINE, t.border_solid)
+        .role("toolbar")
+        .label("Change the checked issues")
+        .child(label(format!("{} selected", list.checked.len()), MINI_MEDIUM, t.text).live_region(LiveRegion::Polite))
+        .child(clear.on_press(|s: &mut State| s.issues.checked.clear()))
+        .child(el().w(HAIRLINE).h(20.0).mx(4.0).fill(t.border_solid));
+    // States belong to a team: offered when the checked issues are all of one.
+    let mut teams = list.checked_issues().map(|issue| issue.team.as_str());
+    if let Some(team) = teams.next().filter(|team| teams.all(|other| other == *team)) {
+        let menu = Menu::new("bulk-state")
+            .label("Status")
+            .gutter(4.0)
+            .min_width(176.0)
+            .open_state(&list.bulk_state_menu, |s: &mut State| &mut s.issues.bulk_state_menu);
+        let menu = list.states_of(team).iter().fold(menu, |menu, state| {
+            let change = IssueChange { state: Some(state.id.clone()), ..IssueChange::default() };
+            let item = MenuItem::new(state.name.clone()).key(format!("bulk-state-{}", state.id));
+            menu.item(item.lead(state_icon(state.category, &state.color)).on_select(set(change)))
+        });
+        let trigger = icon_small_button(t, &icons::STATE_STARTED, "Status", Tone::Ghost);
+        bar = bar.child(menu.trigger(trigger).build(&t.kit, layer));
+    }
+    let menu = Menu::new("bulk-priority")
+        .label("Priority")
+        .gutter(4.0)
+        .min_width(176.0)
+        .open_state(&list.bulk_priority_menu, |s: &mut State| &mut s.issues.bulk_priority_menu);
+    let priorities = [Priority::None, Priority::Urgent, Priority::High, Priority::Medium, Priority::Low];
+    let menu = priorities.into_iter().fold(menu, |menu, priority| {
+        let change = IssueChange { priority: Some(priority), ..IssueChange::default() };
+        let name = priority_name(priority);
+        let item = MenuItem::new(name).key(format!("bulk-priority-{}", name.to_lowercase().replace(' ', "-")));
+        menu.item(item.lead(priority_icon(t, priority)).on_select(set(change)))
+    });
+    let trigger = icon_small_button(t, &icons::PRIORITY_HIGH, "Priority", Tone::Ghost);
+    bar = bar.child(menu.trigger(trigger).build(&t.kit, layer));
+    let menu = Menu::new("bulk-assignee")
+        .label("Assignee")
+        .gutter(4.0)
+        .min_width(200.0)
+        .open_state(&list.bulk_assignee_menu, |s: &mut State| &mut s.issues.bulk_assignee_menu);
+    let members = std::iter::once(None).chain(list.people().into_iter().map(|person| Some(person.id.clone())));
+    let menu = members.fold(menu, |menu, member| {
+        let of = Trait::Assignee(member.clone());
+        let item = MenuItem::new(list.name_of(&of)).key(format!("bulk-{}", of.key()));
+        let change = IssueChange { assignee: Some(member), ..IssueChange::default() };
+        menu.item(item.lead(mark(t, list, &s.images, &of)).on_select(set(change)))
+    });
+    let trigger = icon_small_button(t, &icons::PROFILE, "Assignee", Tone::Ghost);
+    bar = bar.child(menu.trigger(trigger).build(&t.kit, layer));
+    row().w_full().center().py(12.0).child(t.raise_high(bar))
 }
 
 /// `2026-12-31` → `Dec 31, 2026`.
@@ -336,7 +580,7 @@ fn mark(t: &Theme, list: &Issues, images: &Images, of: &Trait) -> El {
     }
 }
 
-fn state_icon(category: StateCategory, color: &str) -> El {
+pub fn state_icon(category: StateCategory, color: &str) -> El {
     let glyph: &'static Icon = match category {
         StateCategory::Backlog => &icons::STATE_BACKLOG,
         StateCategory::Unstarted => &icons::STATE_UNSTARTED,
@@ -348,7 +592,7 @@ fn state_icon(category: StateCategory, color: &str) -> El {
     icon(glyph, 16.0).color(Color::srgb(color.unwrap_or(0x95_a2b3))).a11y_hidden()
 }
 
-fn priority_icon(t: &Theme, priority: Priority) -> El {
+pub fn priority_icon(t: &Theme, priority: Priority) -> El {
     let (glyph, color): (&'static Icon, Color) = match priority {
         Priority::None => (&icons::PRIORITY_NONE, t.text_secondary),
         Priority::Urgent => (&icons::PRIORITY_URGENT, Color::srgb(0xfc7840)),

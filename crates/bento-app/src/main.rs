@@ -15,6 +15,7 @@ mod issues;
 mod list;
 mod live;
 mod login;
+mod palette;
 mod preference;
 mod presence;
 mod route;
@@ -29,7 +30,7 @@ mod ui;
 
 use std::rc::Rc;
 
-use rune::{App, AppSpec, Cx, El, el};
+use rune::{App, AppSpec, Cursor, Cx, El, el};
 
 use crate::state::{Session, State};
 use crate::theme::Theme;
@@ -39,6 +40,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let window = cx.window_size();
     cx.web_focus();
     cx.focus_ring(1.0, 2.0, t.accent);
+    // The hand over all that can be pressed, so it reads as a link; fields keep their caret.
+    cx.press_cursor(Cursor::Pointer);
     let mut layer = Vec::new();
     let page = match (&s.session, &s.route) {
         (Session::Unknown, _) => el(),
@@ -51,7 +54,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         (Session::In(account), _) => settings::Page { s, t, account, window, layer: &mut layer }.view().key("settings"),
     };
-    el().w_full().h_full().fill(t.chrome).child(page.grow(1.0)).children(layer)
+    // Hover lands at once and fades out in 150 ms, as in Linear.
+    let fade = rune::Anim::new(rune::Curve::tween(0.15, rune::Easing::EASE_OUT));
+    el().w_full()
+        .h_full()
+        .fill(t.chrome)
+        .hover_motion_within(rune::Anim::INSTANT, fade)
+        .child(page.grow(1.0))
+        .children(layer.into_iter().map(ui::pop_in))
 }
 
 /// The interface is set in Inter Variable; the desktop carries it, the browser fetches the same file.
@@ -65,6 +75,7 @@ fn main() {
             s.start();
         }),
         poll: Some(state::poll),
+        on_key: Some(shell::on_key),
         families: ("Inter Variable, Inter", "ui-monospace, IBM Plex Mono"),
         #[cfg(not(target_arch = "wasm32"))]
         fonts: FONTS,

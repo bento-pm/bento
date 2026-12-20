@@ -1,0 +1,206 @@
+//! The command palette, opened with ⌘K (Control and K elsewhere), as in Linear: what one types filters the
+//! commands, and the issues it names.
+
+use rune::{Autofill, El, Icon, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text_input};
+
+use crate::icons;
+use crate::list::state_icon;
+use crate::preference::ThemeChoice;
+use crate::route::Route;
+use crate::state::State;
+use crate::theme::{HAIRLINE, MINI, Theme, UI};
+use crate::ui::{label, team_mark};
+
+const QUERY: &str = "palette-query";
+/// Issues shown for what is typed, at most.
+const ISSUES: usize = 8;
+
+#[derive(Default)]
+pub struct Palette {
+    pub open: bool,
+    pub query: TextEdit,
+    /// Among the commands shown.
+    pub selected: usize,
+}
+
+#[derive(Clone)]
+enum Action {
+    Go(Route),
+    Compose,
+    Theme(ThemeChoice),
+}
+
+struct Command {
+    key: String,
+    name: String,
+    mark: El,
+    shortcut: &'static str,
+    action: Action,
+}
+
+impl State {
+    pub fn open_palette(&mut self, tx: &mut Tx) {
+        self.palette = Palette { open: true, ..Palette::default() };
+        tx.focus_when_shown(QUERY, false);
+    }
+
+    fn run(&mut self, action: Action, tx: &mut Tx) {
+        self.palette.open = false;
+        match action {
+            Action::Go(route) => self.go(route, tx),
+            Action::Compose => self.open_compose(tx),
+            Action::Theme(theme) => self.set_theme(theme, tx),
+        }
+    }
+}
+
+fn glyph(t: &Theme, glyph: &'static Icon) -> El {
+    icon(glyph, 16.0).color(t.text_secondary).a11y_hidden()
+}
+
+/// What matches what is typed: the commands, then the issues.
+fn commands(s: &State, t: &Theme) -> Vec<Command> {
+    let query = s.palette.query.text.trim().to_lowercase();
+    let mut all = Vec::new();
+    let command = |key: &str, name: &str, mark: El, shortcut: &'static str, action: Action| Command {
+        key: format!("palette-{key}"),
+        name: name.to_owned(),
+        mark,
+        shortcut,
+        action,
+    };
+    if s.may_compose() {
+        all.push(command("compose", "Create new issue", glyph(t, &icons::COMPOSE), "C", Action::Compose));
+    }
+    all.push(command("my-issues", "Go to My issues", glyph(t, &icons::ISSUES), "G then I", Action::Go(Route::Issues)));
+    let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone()).unwrap_or_default();
+    for team in s.teams.list.iter().flatten().filter(|team| team.joined) {
+        let to = Route::TeamIssues { workspace: workspace.clone(), key: team.key.clone() };
+        let mark = team_mark().size(14.0, 14.0).radius(4.0);
+        all.push(command(&format!("team-{}", team.id), &format!("Go to {}", team.name), mark, "", Action::Go(to)));
+    }
+    all.push(command(
+        "settings",
+        "Go to settings",
+        glyph(t, &icons::SETTINGS),
+        "G then S",
+        Action::Go(Route::Preferences),
+    ));
+    for (theme, name) in [(ThemeChoice::Dark, "dark"), (ThemeChoice::Light, "light"), (ThemeChoice::System, "system")] {
+        if theme != s.theme {
+            let words = format!("Switch to {name} theme");
+            all.push(command(&format!("theme-{name}"), &words, glyph(t, &icons::DISPLAY), "", Action::Theme(theme)));
+        }
+    }
+    all.retain(|command| command.name.to_lowercase().contains(&query));
+    if !query.is_empty() {
+        let issues = s.issues.known().filter(|issue| {
+            issue.identifier.to_lowercase().contains(&query) || issue.title.to_lowercase().contains(&query)
+        });
+        for issue in issues.take(ISSUES) {
+            let Some(to) = s.issue_route(issue) else { continue };
+            let mark = s
+                .issues
+                .state(issue)
+                .map_or_else(|| glyph(t, &icons::ISSUES), |state| state_icon(state.category, &state.color));
+            let name = format!("{} {}", issue.identifier, issue.title);
+            all.push(command(&format!("issue-{}", issue.id), &name, mark, "", Action::Go(to)));
+        }
+    }
+    all
+}
+
+pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
+    if !s.palette.open {
+        return;
+    }
+    let commands = commands(s, t);
+    let count = commands.len();
+    let selected = s.palette.selected.min(count.saturating_sub(1));
+    let actions: Vec<Action> = commands.iter().map(|command| command.action.clone()).collect();
+    let query = text_input(&s.palette.query, UI)
+        .single_line()
+        .key(QUERY)
+        .label("Type a command or search")
+        .w_full()
+        .autofill(Autofill::Off)
+        .color(t.text)
+        .caret_color(t.text)
+        .placeholder("Type a command or search…", t.text_tertiary)
+        .on_edit(|s: &mut State| &mut s.palette.query)
+        .on_input_change(|s: &mut State, _: &mut Tx| s.palette.selected = 0)
+        .on_input_key(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
+            let last = count.saturating_sub(1);
+            match event.key {
+                Key::Down => s.palette.selected = if selected >= last { 0 } else { selected.saturating_add(1) },
+                Key::Up => s.palette.selected = if selected == 0 { last } else { selected.saturating_sub(1) },
+                Key::Enter => {
+                    if let Some(action) = actions.get(selected) {
+                        s.run(action.clone(), tx);
+                    }
+                }
+                _ => return false,
+            }
+            true
+        });
+    let rows = commands.into_iter().enumerate().map(|(at, command)| {
+        let action = command.action;
+        let mut line = row()
+            .key(command.key)
+            .h(40.0)
+            .px(12.0)
+            .gap(12.0)
+            .center_y()
+            .radius(6.0)
+            .role("option")
+            .checked(at == selected)
+            .label(command.name.clone())
+            .hover_fill(t.tertiary_hover)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.run(action.clone(), tx))
+            .child(command.mark)
+            .child(label(command.name, UI, t.text).truncate().grow(1.0).min_w(0.0));
+        if !command.shortcut.is_empty() {
+            line = line.child(label(command.shortcut, MINI, t.text_tertiary).a11y_hidden());
+        }
+        if at == selected { line.fill(t.tertiary_hover) } else { line }
+    });
+    let list = col().key("palette-list").px(6.0).py(6.0).max_h(360.0).scroll(rune::ScrollSpec { stick_bottom: false });
+    let list = if count == 0 {
+        let words = label("No results", UI, t.text_secondary);
+        list.child(
+            row()
+                .key("palette-empty")
+                .px(12.0)
+                .py(10.0)
+                .gap(12.0)
+                .center_y()
+                .child(glyph(t, &icons::SEARCH))
+                .child(words),
+        )
+    } else {
+        list.role("listbox").label("Commands").children(rows)
+    };
+    let panel = col()
+        .key("palette")
+        .w(640.0_f32.min(window.0 - 32.0))
+        .radius(12.0)
+        .fill(t.raised)
+        .border(HAIRLINE, t.border_solid)
+        .role("dialog")
+        .label("Command palette")
+        .modal(true, |s: &mut State| s.palette.open = false)
+        .child(row().h(52.0).px(16.0).center_y().child(query))
+        .child(el().w_full().h(HAIRLINE).fill(t.border).a11y_hidden())
+        .child(list);
+    let top = (window.1 * 0.14).clamp(16.0, 140.0);
+    layer.push(
+        col()
+            .key("palette-dialog")
+            .absolute(0.0, 0.0)
+            .size(window.0, window.1)
+            .items_center()
+            .pt(top)
+            .fill(t.overlay)
+            .child(t.raise_high(panel)),
+    );
+}

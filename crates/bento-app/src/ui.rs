@@ -38,6 +38,19 @@ pub fn small_button(t: &Theme, name: &str, tone: Tone) -> El {
     button_box(t, tone, true).h(28.0).px(8.0).radius(6.0).child(label(name, MINI_MEDIUM, ink(t, tone))).label(name)
 }
 
+/// A small button with an icon before its name.
+pub fn icon_small_button(t: &Theme, glyph: &'static Icon, name: &str, tone: Tone) -> El {
+    button_box(t, tone, true)
+        .h(28.0)
+        .pl(6.0)
+        .pr(8.0)
+        .gap(6.0)
+        .radius(6.0)
+        .child(icon(glyph, 16.0).color(t.text_secondary))
+        .child(label(name, MINI_MEDIUM, ink(t, tone)))
+        .label(name)
+}
+
 fn ink(t: &Theme, tone: Tone) -> Color {
     match tone {
         Tone::Primary => t.accent_text,
@@ -73,6 +86,7 @@ pub fn icon_button(t: &Theme, glyph: &'static Icon, name: &str) -> El {
         .radius(6.0)
         .role("button")
         .label(name)
+        .help(name)
         .child(icon(glyph, 16.0).color(t.text_secondary))
 }
 
@@ -101,20 +115,22 @@ pub fn select_look(t: &Theme, select: El) -> El {
         .focus_ring(1.0, -1.0, t.accent)
 }
 
-/// A control under its name. The control says that name itself.
-pub fn named(t: &Theme, name: &str, control: El) -> El {
-    col().gap(4.0).child(label(name, MINI_MEDIUM, t.text_secondary).a11y_hidden()).child(control)
-}
-
 /// A one-line field, 32px high. The caller binds it with `on_edit`.
 pub fn field(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
     field_look(t, text_input(value, UI).single_line()).h(32.0).align_y(Align::Center).key(key.to_owned()).label(name)
 }
 
 /// A field of several lines, that grows with its text. Tab leaves it; Ctrl or ⌘ with Return submits.
-pub fn long_field(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
-    let input = text_input(value, UI).return_inserts_newline(true).indent_with_tab(false);
-    field_look(t, input).wrap_anywhere().min_h(112.0).py(8.0).key(key.to_owned()).label(name)
+/// A text of several lines without a frame of its own, for a box that gives it one.
+pub fn bare_field(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
+    text_input(value, UI)
+        .return_inserts_newline(true)
+        .indent_with_tab(false)
+        .wrap_anywhere()
+        .color(t.text)
+        .caret_color(t.text)
+        .key(key.to_owned())
+        .label(name)
 }
 
 pub fn secret_field(t: &Theme, key: &str, name: &str, value: &SecretInput) -> El {
@@ -167,10 +183,17 @@ pub fn photo(name: &str, image: Option<&rune::Image>) -> El {
 
 /// Opens the menu on the item keyed `first`. With `Cx::web_focus` a menu keeps the focus to itself, where the
 /// arrows do nothing.
-pub fn opens_on(menu: rune_kit::Menu, first: &'static str) -> rune_kit::Menu {
+/// Menus and dialogs come in as Linear's: a fade and a 4px rise in 80ms, out in 60ms.
+pub fn pop_in(overlay: El) -> El {
+    let springs = rune::SpringPair::new(rune::Spring::new(0.08, 0.0), rune::Spring::new(0.06, 0.0));
+    overlay.transition(rune::Transition::offset(0.0, 4.0).combined(rune::Transition::opacity()).springs(springs))
+}
+
+pub fn opens_on(menu: rune_kit::Menu, first: impl Into<String>) -> rune_kit::Menu {
+    let first = first.into();
     menu.on_toggle_tx(move |_: &mut State, tx: &mut Tx| {
         let ring = tx.focus_visible();
-        tx.focus_when_shown(first, ring);
+        tx.focus_when_shown(&first, ring);
     })
 }
 
@@ -309,4 +332,18 @@ pub fn team_mark() -> El {
 
 pub fn chevron(t: &Theme) -> El {
     icon(&icons::CHEVRON_RIGHT, 14.0).color(t.text_tertiary).a11y_hidden()
+}
+
+/// The same empty state everywhere, as in Linear: a large thin icon, a title, a line, and what to do next.
+pub fn empty_state(t: &Theme, glyph: &'static Icon, title: &str, words: &str, action: Option<El>) -> El {
+    let empty = col()
+        .key("empty-state")
+        .w_full()
+        .max_w(320.0)
+        .items_center()
+        .child(icon(glyph, 48.0).color(t.text_tertiary).mb(20.0).a11y_hidden())
+        .child(label(title, SECTION, t.title).role("heading").level(2).mb(4.0))
+        .child(label(words, UI, t.text_secondary).wrap().w_full().align(rune::Align::Center))
+        .children(action.map(|action| action.mt(16.0)));
+    col().grow(1.0).center().px(16.0).child(empty).child(el().h_frac(0.1))
 }

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use bento_api::{Account, Workspace};
-use rune::{El, HasPopup, Tx, col, el, icon, row};
+use rune::{El, HasPopup, Key, KeyEvent, Mods, Tx, col, el, icon, row};
 use rune_kit::{Menu, MenuEntry, MenuItem};
 
 use crate::compose;
@@ -34,7 +34,63 @@ pub fn view(
         list::view(s, t, account, workspace, narrow, layer)
     };
     compose::dialog(s, t, window, layer);
+    crate::palette::dialog(s, t, window, layer);
     frame(t, narrow, sidebar, main)
+}
+
+/// The keys no control took: G then S opens the settings, as in Linear.
+pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.account().is_none() {
+        return false;
+    }
+    // ⌘K on a Mac, Control and K elsewhere; it may come as a command rather than as text.
+    if event.edit_command() == Some('k') {
+        if s.palette.open {
+            s.palette.open = false;
+        } else {
+            s.open_palette(tx);
+        }
+        return true;
+    }
+    let Key::Text(text) = &event.key else { return false };
+    if event.mods != Mods::default() || s.palette.open || s.compose.open {
+        return false;
+    }
+    if std::mem::take(&mut s.go_to) {
+        match text.as_str() {
+            "s" => s.go(Route::Preferences, tx),
+            // No inbox yet: the issues that are theirs stand in for it.
+            "i" => s.go(Route::Issues, tx),
+            _ => {}
+        }
+        return true;
+    }
+    match text.as_str() {
+        "g" => s.go_to = true,
+        "c" if s.may_compose() => s.open_compose(tx),
+        "j" | "k" => return step(s, text == "j", event, tx),
+        _ => return false,
+    }
+    true
+}
+
+/// J and K: the next or the previous issue, in the list or from an issue's page.
+fn step(s: &mut State, down: bool, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Route::Issue { .. } = s.route {
+        let Some(issue) = s.detail.issue() else { return false };
+        let Some((_, _, before, after)) = s.issues.around(&issue.id) else { return false };
+        let to = if down { after } else { before };
+        if let Some(route) = to.and_then(|issue| s.issue_route(issue)) {
+            s.go(route, tx);
+        }
+        return true;
+    }
+    if !matches!(s.route, Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. }) {
+        return false;
+    }
+    s.issues.key(event);
+    tx.focus(list::LIST, true);
+    true
 }
 
 fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &mut Vec<El>) -> El {
@@ -84,6 +140,7 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
         .key("compose")
         .role("button")
         .label("New issue")
+        .help("New issue  C")
         .has_popup(HasPopup::Dialog)
         .disabled(!s.may_compose())
         .on_press(State::open_compose)
@@ -94,24 +151,27 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
         .gap(4.0)
         .center_y()
         .child(row().grow(1.0).min_w(0.0).child(trigger))
-        .child(icon_button(t, &icons::SEARCH, "Search").disabled(true))
+        .child(
+            icon_button(t, &icons::SEARCH, "Search")
+                .key("search")
+                .hover_fill(t.tertiary_hover)
+                .help("Search  ⌘K")
+                .has_popup(HasPopup::Dialog)
+                .on_press(State::open_palette),
+        )
         .child(t.button_rim(compose))
 }
 
 fn menu(s: &State, account: &Account, current: &Workspace) -> Menu {
     let to =
         |name: &str, route: Route| MenuItem::new(name).on_select_tx(move |s: &mut State, tx| s.go(route.clone(), tx));
-    let mut menu = opens_on(Menu::new("workspace-menu"), "workspace-menu-item0")
+    let menu = opens_on(Menu::new("workspace-menu"), "workspace-menu-item0")
         .label("Workspace")
         .gutter(4.0)
         .min_width(224.0)
         .open_state(&s.menu, |s: &mut State| &mut s.menu)
-        .item(to("Preferences", Route::Preferences))
-        .item(to("Profile", Route::Profile))
+        .item(to("Settings", Route::Preferences).shortcut("G then S"))
         .separator();
-    if current.is_admin() {
-        menu = menu.item(to("Workspace settings", Route::Workspace(current.id.clone()))).separator();
-    }
     let mut workspaces = vec![MenuEntry::Label(account.email.clone())];
     for workspace in &account.workspaces {
         let id = workspace.id.clone();

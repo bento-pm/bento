@@ -3,23 +3,23 @@
 use bento_api::{
     Action, Activity, ActivityPage, FieldChange, Issue, IssueChange, IssueField, Priority, TeamPerson, rules,
 };
-use rune::{Autofill, El, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
-use rune_kit::{SelectOption, SelectState};
+use rune::{Autofill, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text_input};
+use rune_kit::{Menu, MenuItem, MenuState};
 
 use crate::blocks::{self, Editing};
 use crate::client::{Body, Failure};
 use crate::comments::{self, Thread};
-use crate::compose::{NOBODY, PRIORITIES, estimate, select};
+use crate::compose::{NOBODY, PRIORITIES, estimate};
+use crate::icons;
 use crate::issues::{Issues, priority_name};
-use crate::list::day;
+use crate::list::{day, priority_icon, state_icon};
 use crate::preference;
 use crate::presence::{people, viewers};
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, SECTION, TITLE, Theme, UI, UI_MEDIUM};
+use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM};
 use crate::ui::{
-    Tone, field, label, link, locked_field, named, notice, select_look, sidebar_width, small_button, small_photo,
-    team_mark,
+    Tone, icon_button, label, link, notice, opens_on, sidebar_width, small_button, small_photo, team_mark,
 };
 
 pub const PAGE: &str = "issue-page";
@@ -27,7 +27,7 @@ const PADDING: f32 = 24.0;
 const GAP: f32 = 12.0;
 /// The properties go beside the text from this width of window on, and above it under it.
 const WIDE: f32 = 1040.0;
-const ASIDE: f32 = 240.0;
+const ASIDE: f32 = 280.0;
 const TEXT: f32 = 720.0;
 
 /// What is open. It is emptied each time an issue is opened.
@@ -48,10 +48,11 @@ pub struct Detail {
     sent: Option<IssueChange>,
     /// The block of the description that is open.
     pub editing: Option<Editing>,
-    team_select: SelectState,
-    state_select: SelectState,
-    priority_select: SelectState,
-    assignee_select: SelectState,
+    team_menu: MenuState,
+    state_menu: MenuState,
+    priority_menu: MenuState,
+    assignee_menu: MenuState,
+    more_menu: MenuState,
 }
 
 impl Detail {
@@ -250,6 +251,20 @@ impl State {
         self.detail = Detail { asked: self.detail.asked.wrapping_add(1), ..Detail::default() };
     }
 
+    /// Puts it in the trash, from its ··· menu. It can be taken out of it for 30 days.
+    fn trash_issue(&mut self) {
+        let (Some(workspace), Some(issue)) = (self.workspace_path(), self.detail.issue()) else { return };
+        let path = format!("{workspace}/issues/{}", issue.id);
+        self.change(request("DELETE", &path, Body::None), |s, trashed: Result<Issue, Failure>, tx| match trashed {
+            Ok(issue) => {
+                s.issues.merge(issue.clone());
+                s.refresh_issues();
+                s.show_issue(issue, tx);
+            }
+            Err(failure) => s.fail(failure.message),
+        });
+    }
+
     pub fn save(&mut self, change: &IssueChange) {
         let (Some(workspace), Some(issue)) = (self.workspace_path(), self.detail.issue()) else { return };
         if self.detail.sent.as_ref() == Some(change) {
@@ -291,19 +306,12 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         };
         return col().child(body.key(PAGE).grow(1.0).center().gap(GAP).px(PADDING));
     };
-    let room = window.0 - sidebar_width(narrow) - 8.0 - PADDING * 2.0;
     let wide = window.0 >= WIDE;
-    let text = if wide { TEXT.min(room - ASIDE - PADDING * 2.0) } else { TEXT.min(room) };
-    let columns = if narrow { 1 } else { 2 };
-    let column = match (wide, narrow) {
-        (true, _) => ASIDE,
-        (false, true) => text,
-        (false, false) => (text - GAP) / 2.0,
-    };
+    let room = window.0 - sidebar_width(narrow) - 8.0 - PADDING * 2.0 - if wide { ASIDE } else { 0.0 };
     let editable = s.may_edit(issue);
-    let properties = properties(s, t, issue, editable, column, layer);
+    let mut properties = Some(properties(s, t, issue, editable, layer));
 
-    let mut content = col().key("issue-text").w(text).gap(20.0);
+    let mut content = col().key("issue-text").w(TEXT.min(room)).gap(16.0);
     if let Some(message) = &s.notice {
         content = content.child(notice(t, message).mb(0.0));
     }
@@ -315,19 +323,46 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     }
     content = content.child(title(s, t, issue, editable));
     if !wide {
-        let mut properties = properties.into_iter();
-        let mut lines = col().key("properties").gap(GAP).role("group").label("Properties");
-        while properties.len() > 0 {
-            lines = lines.child(row().gap(GAP).children(properties.by_ref().take(columns)));
-        }
-        content = content.child(lines).child(blocks::view(s, t, issue, editable));
-        let content = content.child(comments::view(s, t, editable)).child(activity(s, t));
-        return page(s, t, issue, narrow, content);
+        // No room beside the text: the properties go above it.
+        let lines =
+            col().key("properties").role("group").label("Properties").children(properties.take().unwrap_or_default());
+        content = content.child(lines);
     }
-    let content = content.child(blocks::view(s, t, issue, editable));
-    let content = content.child(comments::view(s, t, editable)).child(activity(s, t));
-    let aside = col().key("properties").w(ASIDE).gap(GAP).role("group").label("Properties").children(properties);
-    page(s, t, issue, narrow, row().gap(PADDING * 2.0).items_start().child(content).child(aside))
+    let content = content.child(blocks::view(s, t, issue, editable)).child(activity(s, t, editable));
+    let text = col()
+        .key(PAGE)
+        .grow(1.0)
+        .min_h(0.0)
+        .min_w(0.0)
+        .h_full()
+        .scroll(ScrollSpec { stick_bottom: false })
+        // The arrows scroll it, and opening an issue brings the keyboard here.
+        .focusable(true)
+        .role("region")
+        .label(format!("{} {}", issue.identifier, issue.title))
+        .child(row().w_full().justify_center().px(PADDING).pt(PADDING).pb(64.0).child(content));
+    let mut body = row().key("issue-body").grow(1.0).min_h(0.0).w_full().child(text);
+    if wide {
+        // The properties take the whole height on the right, behind a hairline, as in Linear.
+        let aside = col()
+            .key("properties")
+            .w(ASIDE)
+            .h_full()
+            .scroll(ScrollSpec { stick_bottom: false })
+            .px(12.0)
+            .pt(14.0)
+            .gap(2.0)
+            .role("group")
+            .label("Properties")
+            .child(label("Properties", MINI_MEDIUM, t.text_secondary).px(8.0).pb(6.0).a11y_hidden())
+            .children(properties.unwrap_or_default());
+        body = body.child(el().w(HAIRLINE).h_full().fill(t.border)).child(aside);
+    }
+    col()
+        .h_full()
+        .child(header(s, t, issue, narrow, editable, layer))
+        .child(el().key("header-line").h(HAIRLINE).fill(t.border))
+        .child(body)
 }
 
 fn failed(t: &Theme, error: &str, retry: fn(&mut State, &mut Tx)) -> El {
@@ -335,7 +370,18 @@ fn failed(t: &Theme, error: &str, retry: fn(&mut State, &mut Tx)) -> El {
     col().child(words).child(small_button(t, "Try again", Tone::Secondary).key("retry").on_press(retry))
 }
 
-fn page(s: &State, t: &Theme, issue: &Issue, narrow: bool, content: El) -> El {
+/// The address of a page, as it is shared.
+#[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+fn address(s: &State, route: &Route) -> String {
+    #[cfg(target_arch = "wasm32")]
+    let origin = preference::origin();
+    #[cfg(not(target_arch = "wasm32"))]
+    let origin = crate::client::server_url(&s.client.session.server).unwrap_or_default();
+    format!("{origin}{}", route.url())
+}
+
+/// The team and the issue, who else is here, the arrows to the issues around it in the list, and its actions.
+fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, layer: &mut Vec<El>) -> El {
     let mut header = row().key("issue-header").h(44.0).px(16.0).gap(8.0).center_y();
     let team = s.teams.list.iter().flatten().find(|team| team.id == issue.team);
     if let (Some(team), Route::Issue { workspace, .. }) = (team, &s.route) {
@@ -347,19 +393,50 @@ fn page(s: &State, t: &Theme, issue: &Issue, narrow: bool, content: El) -> El {
     let name = label(issue.identifier.clone(), UI_MEDIUM, t.text).role("heading").level(1);
     let others = s.documents.get(&issue.id).map(viewers).unwrap_or_default();
     let others = people(s, t, "issue-viewers", &others, "here too", !narrow);
-    let body = col()
-        .key(PAGE)
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .scroll(ScrollSpec { stick_bottom: false })
-        // The arrows scroll it, and opening an issue brings the keyboard here.
-        .focusable(true)
-        .role("region")
-        .label(format!("{} {}", issue.identifier, issue.title))
-        .child(row().w_full().justify_center().px(PADDING).pt(PADDING).pb(64.0).child(content));
-    let header = header.child(name).child(el().grow(1.0)).children(others);
-    col().child(header).child(el().key("header-line").h(HAIRLINE).fill(t.border)).child(body)
+    header = header.child(name).child(el().grow(1.0)).children(others);
+    let button =
+        |glyph, name: &str, key: &str| icon_button(t, glyph, name).key(key.to_owned()).hover_fill(t.tertiary_hover);
+    if let Some((at, of, before, after)) = s.issues.around(&issue.id) {
+        let arrow = |glyph, name, key, to: Option<Route>| match to {
+            Some(to) => link(button(glyph, name, key), to),
+            None => button(glyph, name, key).disabled(true).layer_opacity(0.4),
+        };
+        let before = before.and_then(|issue| s.issue_route(issue));
+        let after = after.and_then(|issue| s.issue_route(issue));
+        header = header
+            .child(label(format!("{at} / {of}"), MINI, t.text_secondary).key("issue-place").mr(4.0))
+            .child(arrow(&icons::CHEVRON_UP, "Previous issue", "issue-previous", before).help("Previous issue  K"))
+            .child(arrow(&icons::CHEVRON_DOWN, "Next issue", "issue-next", after).help("Next issue  J"));
+    }
+    let here = s.issue_route(issue).map(|route| address(s, &route)).unwrap_or_default();
+    let copy = here.clone();
+    header = header.child(button(&icons::LINK, "Copy link", "issue-copy-link").on_press(
+        move |s: &mut State, tx: &mut Tx| {
+            tx.copy(copy.clone());
+            s.done("Link copied.");
+        },
+    ));
+    let identifier = issue.identifier.clone();
+    let mut more = Menu::new("issue-more")
+        .label("Issue actions")
+        .gutter(4.0)
+        .min_width(200.0)
+        .open_state(&s.detail.more_menu, |s: &mut State| &mut s.detail.more_menu)
+        .item(MenuItem::new("Copy ID").key("issue-copy-id").on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            tx.copy(identifier.clone());
+            s.done("ID copied.");
+        }))
+        .item(MenuItem::new("Copy link").key("issue-more-copy-link").on_select_tx(
+            move |s: &mut State, tx: &mut Tx| {
+                tx.copy(here.clone());
+                s.done("Link copied.");
+            },
+        ));
+    if editable {
+        let trash = MenuItem::new("Move to trash").key("issue-trash").icon(&icons::TRASH).danger(true);
+        more = more.separator().item(trash.on_select(|s: &mut State| s.trash_issue()));
+    }
+    header.child(more.trigger(button(&icons::MORE, "Issue actions", "issue-more-button")).build(&t.kit, layer))
 }
 
 fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
@@ -374,7 +451,6 @@ fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
         .color(t.title)
         .caret_color(t.title)
         .radius(4.0)
-        .focus_within_ring(1.0, 4.0, t.accent)
         .max_len(255)
         .autofill(Autofill::Off)
         .on_edit(|s: &mut State| &mut s.detail.title)
@@ -386,95 +462,153 @@ fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
         })
 }
 
-fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, width: f32, layer: &mut Vec<El>) -> Vec<El> {
+/// A property: its icon and its value, a ghost button as in Linear. `set` is false for an empty one.
+fn property(t: &Theme, mark: El, value: impl Into<String>, set: bool) -> El {
+    row()
+        .h(32.0)
+        .w_full()
+        .px(8.0)
+        .gap(10.0)
+        .center_y()
+        .radius(6.0)
+        .hover_fill(t.tertiary_hover)
+        .focus_ring(1.0, -1.0, t.accent)
+        .child(mark)
+        .child(label(value, UI, if set { t.text } else { t.text_secondary }).truncate().grow(1.0).min_w(0.0))
+}
+
+fn glyph(t: &Theme, glyph: &'static rune::Icon) -> El {
+    icon(glyph, 16.0).color(t.text_secondary).a11y_hidden()
+}
+
+fn menu(key: &str, name: &str, current: String, state: &MenuState, access: fn(&mut State) -> &mut MenuState) -> Menu {
+    opens_on(Menu::new(key.to_owned()), current).label(name).gutter(4.0).min_width(220.0).open_state(state, access)
+}
+
+fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut Vec<El>) -> Vec<El> {
     let page = &s.detail;
-    let state = s.issues.state(issue).map(|state| state.name.clone()).unwrap_or_default();
+    let state = s.issues.state(issue);
+    let state_mark =
+        state.map_or_else(|| glyph(t, &icons::STATE_BACKLOG), |state| state_icon(state.category, &state.color));
+    let state_name = state.map(|state| state.name.clone()).unwrap_or_default();
+    let person = issue.assignee.as_deref().and_then(|id| page.people.iter().find(|person| person.id == id));
+    let assignee_mark = match person {
+        Some(person) => small_photo(&person.name, person.avatar.as_deref().and_then(|path| s.images.get(path))),
+        None => glyph(t, &icons::NOBODY),
+    };
     let assignee = s.issues.person_name(issue.assignee.as_deref());
     let team = s.teams.list.iter().flatten().find(|team| team.id == issue.team);
+    let team_name = team.map(|team| team.name.clone()).unwrap_or_default();
+    let team_mark = || team_mark().size(14.0, 14.0).radius(4.0);
+    let priority = (priority_icon(t, issue.priority), priority_name(issue.priority), issue.priority != Priority::None);
     if !editable {
-        let due = issue.due_date.as_deref().map_or_else(|| "None".to_owned(), day);
-        let estimate = issue.estimate.map_or_else(|| "None".to_owned(), |estimate| estimate.to_string());
-        return [
-            ("Team", "issue-team-name", team.map(|team| team.name.clone()).unwrap_or_default()),
-            ("Status", "issue-state", state),
-            ("Priority", "issue-priority", priority_name(issue.priority).to_owned()),
-            ("Assignee", "issue-assignee", assignee),
-            ("Due date", "issue-due-date", due),
-            ("Estimate", "issue-estimate", estimate),
+        let due = issue.due_date.as_deref().map_or_else(|| "No due date".to_owned(), day);
+        let estimate = issue.estimate.map_or_else(|| "No estimate".to_owned(), |estimate| format!("{estimate} points"));
+        return vec![
+            property(t, state_mark, state_name, true).key("issue-state").hover_fill(rune::Color::TRANSPARENT),
+            property(t, priority.0, priority.1, priority.2).key("issue-priority"),
+            property(t, assignee_mark, assignee, issue.assignee.is_some()).key("issue-assignee"),
+            property(t, team_mark(), team_name, true).key("issue-team-name"),
+            property(t, glyph(t, &icons::CALENDAR), due, issue.due_date.is_some()).key("issue-due-date"),
+            property(t, glyph(t, &icons::ESTIMATE), estimate, issue.estimate.is_some()).key("issue-estimate"),
         ]
-        .map(|(name, key, value)| named(t, name, locked_field(t, key, name, &value)).w(width))
-        .into();
+        .into_iter()
+        .map(|line| line.hover_fill(rune::Color::TRANSPARENT))
+        .collect();
     }
+    let change = |change: IssueChange| move |s: &mut State| s.save(&change);
 
-    let teams = s.own_teams().map(|team| SelectOption::new(team.id.clone(), team.name.clone())).collect();
-    let team = select("issue-move", "Team", teams, &issue.team, width)
-        .open_state(&page.team_select, |s: &mut State| &mut s.detail.team_select)
-        .on_choose(|s: &mut State, team: &str, _: &mut Tx| {
-            s.save(&IssueChange { team: Some(team.to_owned()), ..IssueChange::default() });
-        });
+    let states = menu("issue-state", "Status", format!("issue-state-{}", issue.state), &page.state_menu, |s| {
+        &mut s.detail.state_menu
+    });
+    let states = s.issues.states_of(&issue.team).iter().fold(states, |menu, state| {
+        let item = MenuItem::new(state.name.clone()).key(format!("issue-state-{}", state.id));
+        let item = item.lead(state_icon(state.category, &state.color)).checked(state.id == issue.state);
+        menu.item(item.on_select(change(IssueChange { state: Some(state.id.clone()), ..IssueChange::default() })))
+    });
 
-    let states = s.issues.states_of(&issue.team).iter();
-    let states = states.map(|state| SelectOption::new(state.id.clone(), state.name.clone())).collect();
-    let state = select("issue-state", "Status", states, &issue.state, width)
-        .open_state(&page.state_select, |s: &mut State| &mut s.detail.state_select)
-        .on_choose(|s: &mut State, state: &str, _: &mut Tx| {
-            s.save(&IssueChange { state: Some(state.to_owned()), ..IssueChange::default() });
-        });
+    let key = |p: Priority| format!("issue-priority-{}", priority_name(p).to_lowercase().replace(' ', "-"));
+    let priorities =
+        menu("issue-priority", "Priority", key(issue.priority), &page.priority_menu, |s| &mut s.detail.priority_menu);
+    let priorities = PRIORITIES.into_iter().fold(priorities, |menu, p| {
+        let item = MenuItem::new(priority_name(p)).key(key(p)).lead(priority_icon(t, p)).checked(p == issue.priority);
+        menu.item(item.on_select(change(IssueChange { priority: Some(p), ..IssueChange::default() })))
+    });
 
-    let options = PRIORITIES.map(|priority| SelectOption::new(priority_name(priority), priority_name(priority)));
-    let priority = select("issue-priority", "Priority", options.into(), priority_name(issue.priority), width)
-        .open_state(&page.priority_select, |s: &mut State| &mut s.detail.priority_select)
-        .on_choose(|s: &mut State, name: &str, _: &mut Tx| {
-            let priority = PRIORITIES.into_iter().find(|priority| priority_name(*priority) == name);
-            s.save(&IssueChange { priority, ..IssueChange::default() });
-        });
-
-    let mut people = vec![SelectOption::new(NOBODY, "No assignee")];
-    people.extend(page.people.iter().map(|person| SelectOption::new(person.id.clone(), person.name.clone())));
-    // They may have left the team since.
-    if let Some(member) = issue.assignee.as_ref().filter(|id| page.people.iter().all(|person| person.id != **id)) {
-        people.push(SelectOption::new(member.clone(), assignee));
-    }
     let current = issue.assignee.as_deref().unwrap_or(NOBODY);
-    let assignee = select("issue-assignee", "Assignee", people, current, width)
-        .open_state(&page.assignee_select, |s: &mut State| &mut s.detail.assignee_select)
-        .on_choose(|s: &mut State, member: &str, _: &mut Tx| {
-            let assignee = Some(member.to_owned()).filter(|member| member != NOBODY);
-            s.save(&IssueChange { assignee: Some(assignee), ..IssueChange::default() });
-        });
+    let people = menu("issue-assignee", "Assignee", format!("issue-assignee-{current}"), &page.assignee_menu, |s| {
+        &mut s.detail.assignee_menu
+    });
+    let nobody = MenuItem::new("No assignee").key(format!("issue-assignee-{NOBODY}")).lead(glyph(t, &icons::NOBODY));
+    let nobody = nobody.checked(issue.assignee.is_none());
+    let people = people.item(nobody.on_select(change(IssueChange { assignee: Some(None), ..IssueChange::default() })));
+    let people = page.people.iter().fold(people, |menu, person| {
+        let photo = small_photo(&person.name, person.avatar.as_deref().and_then(|path| s.images.get(path)));
+        let item = MenuItem::new(person.name.clone()).key(format!("issue-assignee-{}", person.id)).lead(photo);
+        let item = item.checked(issue.assignee.as_deref() == Some(person.id.as_str()));
+        menu.item(
+            item.on_select(change(IssueChange { assignee: Some(Some(person.id.clone())), ..IssueChange::default() })),
+        )
+    });
 
-    let typed = |el: El, field: IssueField| {
-        el.w_full()
+    let teams =
+        menu("issue-move", "Team", format!("issue-move-{}", issue.team), &page.team_menu, |s| &mut s.detail.team_menu);
+    let teams = s.own_teams().fold(teams, |menu, team| {
+        let item = MenuItem::new(team.name.clone()).key(format!("issue-move-{}", team.id)).lead(team_mark());
+        let item = item.checked(team.id == issue.team);
+        menu.item(item.on_select(change(IssueChange { team: Some(team.id.clone()), ..IssueChange::default() })))
+    });
+
+    let typed = |glyph_of: &'static rune::Icon, key: &str, name: &str, value: &TextEdit, field: IssueField| {
+        let input = text_input(value, UI)
+            .single_line()
+            .key(key.to_owned())
+            .label(name)
+            .w_full()
             .autofill(Autofill::Off)
+            .color(t.text)
+            .caret_color(t.text)
+            .placeholder(name, t.text_secondary)
             .on_submit(move |s: &mut State, _: &mut Tx| s.save_field(field))
             .on_focus_change(move |s: &mut State, on, _: &mut Tx| {
                 if !on {
                     s.save_field(field);
                 }
-            })
+            });
+        (
+            input,
+            row()
+                .h(32.0)
+                .w_full()
+                .px(8.0)
+                .gap(10.0)
+                .center_y()
+                .radius(6.0)
+                .hover_fill(t.tertiary_hover)
+                .child(glyph(t, glyph_of)),
+        )
     };
-    let due_date = field(t, "issue-due-date", "Due date", &page.due_date)
+    let (due, due_row) = typed(&icons::CALENDAR, "issue-due-date", "Set due date", &page.due_date, IssueField::DueDate);
+    let due = due
         .max_len(10)
-        .placeholder("2026-12-31", t.text_tertiary)
         .description("Year, month and day, such as 2026-12-31.")
         .on_edit(|s: &mut State| &mut s.detail.due_date);
-    let estimate = field(t, "issue-estimate", "Estimate", &page.estimate)
-        .max_len(3)
-        .on_edit(|s: &mut State| &mut s.detail.estimate);
-    [
-        ("Team", select_look(t, team.build(&t.kit, layer))),
-        ("Status", select_look(t, state.build(&t.kit, layer))),
-        ("Priority", select_look(t, priority.build(&t.kit, layer))),
-        ("Assignee", select_look(t, assignee.build(&t.kit, layer))),
-        ("Due date", typed(due_date, IssueField::DueDate)),
-        ("Estimate", typed(estimate, IssueField::Estimate)),
+    let (estimate, estimate_row) =
+        typed(&icons::ESTIMATE, "issue-estimate", "Set estimate", &page.estimate, IssueField::Estimate);
+    let estimate = estimate.max_len(3).on_edit(|s: &mut State| &mut s.detail.estimate);
+    vec![
+        states.trigger(property(t, state_mark, state_name, true)).build(&t.kit, layer),
+        priorities.trigger(property(t, priority.0, priority.1, priority.2)).build(&t.kit, layer),
+        people.trigger(property(t, assignee_mark, assignee, issue.assignee.is_some())).build(&t.kit, layer),
+        teams.trigger(property(t, team_mark(), team_name, true)).build(&t.kit, layer),
+        due_row.focus_within_ring(1.0, -1.0, t.accent).child(due),
+        estimate_row.focus_within_ring(1.0, -1.0, t.accent).child(estimate),
     ]
-    .map(|(name, control)| named(t, name, control).w(width))
-    .into()
 }
 
-fn activity(s: &State, t: &Theme) -> El {
-    let mut lines = col().key("activity-lines").gap(GAP).role("list").label("Activity");
+/// What happened to it and what people said, in the order it came, then the box to comment.
+fn activity(s: &State, t: &Theme, member: bool) -> El {
+    let mut entries: Vec<(&str, El)> = Vec::new();
     for activity in &s.detail.activity {
         let person = activity.actor.as_deref().and_then(|member| s.issues.person(member));
         let who = match &activity.actor {
@@ -483,18 +617,38 @@ fn activity(s: &State, t: &Theme) -> El {
         };
         let photo = person.and_then(|person| s.images.get(person.avatar.as_deref()?));
         for (at, words) in sentences(&s.issues, activity).into_iter().enumerate() {
-            let words = format!("{who} {words} · {}", moment(&activity.at));
-            let line = row().key(format!("activity-{}-{at}", activity.id)).gap(8.0).items_start().role("listitem");
-            lines = lines.child(
-                line.child(small_photo(&who, photo))
-                    .child(label(words, UI, t.text_secondary).wrap().grow(1.0).min_w(0.0)),
-            );
+            let line = row()
+                .key(format!("activity-{}-{at}", activity.id))
+                .gap(8.0)
+                .px(12.0)
+                .items_start()
+                .role("listitem")
+                .child(small_photo(&who, photo))
+                .child(label(who.clone(), MINI_MEDIUM, t.text))
+                .child(
+                    label(format!("{words} · {}", moment(&activity.at)), MINI, t.text_secondary)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                );
+            entries.push((&activity.at, line));
         }
     }
+    let thread = &s.detail.thread;
+    for top in thread.list.iter().filter(|comment| comment.parent.is_none()) {
+        entries.push((&top.created_at, comments::card(s, t, top, member)));
+    }
+    // The same moment written twice: the activity first, as it was before.
+    entries.sort_by(|a, b| a.0.cmp(b.0));
     let heading = label("Activity", SECTION, t.title).role("heading").level(2);
-    let section = col().key("activity").mt(12.0).gap(GAP);
-    let section = section.child(el().h(HAIRLINE).fill(t.border)).child(heading).child(lines);
-    match &s.detail.activity_error {
+    let lines = col()
+        .key("comments")
+        .gap(16.0)
+        .role("list")
+        .label("Activity")
+        .children(entries.into_iter().map(|(_, line)| line));
+    let section = col().key("activity").mt(24.0).gap(16.0).child(heading).child(lines);
+    let section = match &s.detail.activity_error {
         Some(error) => {
             let retry = |s: &mut State, _: &mut Tx| {
                 let last = s.detail.activity.last().map(|known| known.id.clone());
@@ -503,7 +657,8 @@ fn activity(s: &State, t: &Theme) -> El {
             section.child(failed(t, error, retry).key("activity-error").items_start().gap(8.0))
         }
         None => section,
-    }
+    };
+    section.child(comments::composer(s, t, member))
 }
 
 /// `2026-12-31T08:05:00.000Z` → `Dec 31, 2026, 08:05 UTC`.

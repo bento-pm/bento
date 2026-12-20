@@ -8,7 +8,7 @@ use crate::ui::{Tone, button_box, label};
 
 pub fn view(s: &State, t: &Theme) -> El {
     let logo = el().size(48.0, 48.0).radius(10.0).role("img").label("Bento").self_center();
-    let logo = match &s.images.symbol {
+    let logo = match if t.dark { &s.images.symbol } else { &s.images.symbol_dark } {
         Some(symbol) => logo.pixels(symbol.pixels()),
         None => logo,
     };

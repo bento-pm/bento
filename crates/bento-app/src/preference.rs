@@ -75,6 +75,11 @@ mod platform {
         document().and_then(|d| d.set_cookie(&cookie).ok());
     }
 
+    /// Where the app is served from, such as `https://bento.example`.
+    pub fn origin() -> String {
+        window().and_then(|w| w.location().origin().ok()).unwrap_or_default()
+    }
+
     pub fn current_route() -> Route {
         let url = window().and_then(|w| w.location().href().ok()).unwrap_or_default();
         Route::parse(&url)
@@ -106,4 +111,6 @@ mod platform {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub use platform::origin;
 pub use platform::{current_route, set_theme, theme};

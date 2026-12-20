@@ -16,6 +16,7 @@ pub const UI_MEDIUM: TextStyle = style(13.0, 500.0, 19.5, -0.01);
 pub const UI_SEMIBOLD: TextStyle = style(13.0, 600.0, 19.5, -0.01);
 pub const MINI: TextStyle = style(12.0, 450.0, 18.0, -0.01);
 pub const MINI_MEDIUM: TextStyle = style(12.0, 500.0, 18.0, -0.01);
+pub const BODY: TextStyle = style(14.0, 450.0, 22.0, -0.01);
 pub const SECTION: TextStyle = style(15.0, 500.0, 22.5, -0.011);
 pub const LARGE: TextStyle = style(18.0, 500.0, 27.0, -0.012);
 pub const TITLE: TextStyle = style(24.0, 500.0, 28.8, -0.012);
@@ -26,6 +27,7 @@ pub const NARROW: f32 = 760.0;
 pub const HAIRLINE: f32 = 0.5;
 
 pub struct Theme {
+    pub dark: bool,
     pub chrome: Color,
     pub base: Color,
     pub shade_hover: Color,
@@ -70,6 +72,7 @@ impl Theme {
         let rgba = Color::srgba;
         let mut theme = if dark {
             Self {
+                dark,
                 chrome: rgb(0x09090a),
                 base: rgb(0x111212),
                 shade_hover: rgb(0x171719),
@@ -112,8 +115,9 @@ impl Theme {
             }
         } else {
             Self {
-                chrome: rgb(0xeeeeef),
-                base: rgb(0xf8f8f9),
+                dark,
+                chrome: rgb(0xf3f3f4),
+                base: rgb(0xfdfdfd),
                 shade_hover: rgb(0xe4e4e5),
                 sub: rgb(0xeeeeef),
                 raised: rgb(0xfefeff),

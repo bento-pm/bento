@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use bento_api::{Account, CurrentWorkspace};
-use bento_api::{Issue, IssuePage, Priority, StateCategory, Team, TeamPerson, WorkflowState};
-use rune::{Key, KeyEvent, Tx};
+use bento_api::{Issue, IssueChange, IssuePage, Priority, StateCategory, Team, TeamPerson, WorkflowState};
+use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::MenuState;
 
 use crate::client::{Body, Failure};
@@ -56,6 +56,51 @@ impl SortBy {
         (Self::Created, "Last created"),
         (Self::Updated, "Last updated"),
         (Self::DueDate, "Due date"),
+    ];
+}
+
+/// The tabs of a team's list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    All,
+    /// Started or not yet.
+    Active,
+    Backlog,
+}
+
+impl View {
+    pub const ALL: [(Self, &'static str); 3] =
+        [(Self::All, "All issues"), (Self::Active, "Active"), (Self::Backlog, "Backlog")];
+
+    fn shows(self, category: StateCategory) -> bool {
+        match self {
+            Self::All => true,
+            Self::Active => matches!(category, StateCategory::Started | StateCategory::Unstarted),
+            Self::Backlog => category == StateCategory::Backlog,
+        }
+    }
+}
+
+/// What the lines of the list show, besides the title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Column {
+    Id,
+    Status,
+    Priority,
+    Assignee,
+    DueDate,
+    Created,
+}
+
+impl Column {
+    pub const ALL: [(Self, &'static str); 6] = [
+        (Self::Id, "ID"),
+        (Self::Status, "Status"),
+        (Self::Priority, "Priority"),
+        (Self::Assignee, "Assignee"),
+        (Self::DueDate, "Due date"),
+        (Self::Created, "Created"),
     ];
 }
 
@@ -156,6 +201,18 @@ pub struct Issues {
     people: HashMap<String, TeamPerson>,
     pub group: GroupBy,
     pub sort: SortBy,
+    pub view: View,
+    /// What the lines leave out.
+    pub hidden: BTreeSet<Column>,
+    /// Done and canceled issues are left out.
+    pub hide_closed: bool,
+    /// What is typed at the top of the filter menu.
+    pub filter_query: TextEdit,
+    /// Ids of the issues checked, to change them together.
+    pub checked: BTreeSet<String>,
+    pub bulk_state_menu: MenuState,
+    pub bulk_priority_menu: MenuState,
+    pub bulk_assignee_menu: MenuState,
     /// The keys of the traits to keep, by kind. An issue must have one of each kind named.
     wanted: BTreeMap<&'static str, BTreeSet<String>>,
     pub rows: Vec<Row>,
@@ -163,6 +220,8 @@ pub struct Issues {
     pub revision: u64,
     /// Id of the issue the keyboard is on.
     selected: Option<String>,
+    /// The keyboard moved in the list since it took the focus: its line shows.
+    pub keyboard: bool,
     pub filter_menu: MenuState,
     pub display_menu: MenuState,
 }
@@ -256,6 +315,13 @@ impl Issues {
         self.person(member).map_or_else(|| "Someone who left".to_owned(), |person| person.name.clone())
     }
 
+    /// Everyone of the workspace, by name.
+    pub fn people(&self) -> Vec<&TeamPerson> {
+        let mut all: Vec<_> = self.people.values().collect();
+        all.sort_by_key(|person| person.name.to_lowercase());
+        all
+    }
+
     pub fn name_of(&self, of: &Trait) -> String {
         match of {
             Trait::State { name, .. } => name.clone(),
@@ -332,6 +398,12 @@ impl Issues {
     }
 
     fn keeps(&self, issue: &Issue) -> bool {
+        let closed = |category| matches!(category, StateCategory::Completed | StateCategory::Canceled);
+        let shown =
+            |state: &WorkflowState| self.view.shows(state.category) && !(self.hide_closed && closed(state.category));
+        if !self.state(issue).is_none_or(shown) {
+            return false;
+        }
         [GroupBy::State, GroupBy::Priority, GroupBy::Assignee].into_iter().all(|by| {
             let Some(of) = self.trait_of(issue, by) else { return true };
             self.wanted.get(kind(&of)).is_none_or(|keys| keys.contains(&of.key()))
@@ -350,6 +422,33 @@ impl Issues {
     pub fn clear_filters(&mut self) {
         self.wanted.clear();
         self.arrange();
+    }
+
+    pub fn show_view(&mut self, view: View) {
+        self.view = view;
+        self.arrange();
+    }
+
+    pub fn toggle_column(&mut self, column: Column) {
+        if !self.hidden.remove(&column) {
+            self.hidden.insert(column);
+        }
+    }
+
+    pub fn toggle_closed(&mut self) {
+        self.hide_closed = !self.hide_closed;
+        self.arrange();
+    }
+
+    pub fn toggle_check(&mut self, id: &str) {
+        if !self.checked.remove(id) {
+            self.checked.insert(id.to_owned());
+        }
+    }
+
+    /// The checked issues, in the order of the list.
+    pub fn checked_issues(&self) -> impl Iterator<Item = &Issue> {
+        self.all.iter().map(Rc::as_ref).filter(|issue| self.checked.contains(&issue.id))
     }
 
     pub fn group_by(&mut self, by: GroupBy) {
@@ -398,6 +497,9 @@ impl Issues {
             }));
         }
         self.rows = rows;
+        // What left the list can no longer be changed from it.
+        let shown: HashSet<String> = self.order().map(str::to_owned).collect();
+        self.checked.retain(|id| shown.contains(id));
         self.revision = self.revision.wrapping_add(1);
         if self.place().is_none() {
             self.selected = None;
@@ -410,6 +512,18 @@ impl Issues {
             Content::Issue(at) => self.issue(at).map(|issue| issue.id.as_str()),
             Content::Group { .. } => None,
         })
+    }
+
+    /// Where an issue is in the list, how many there are, and the ones before and after it: for its page's arrows.
+    pub fn around(&self, id: &str) -> Option<(usize, usize, Option<&Issue>, Option<&Issue>)> {
+        let order: Vec<&str> = self.order().collect();
+        let at = order.iter().position(|known| *known == id)?;
+        let find = |at: Option<usize>| {
+            let id = at.and_then(|at| order.get(at))?;
+            self.all.iter().find(|issue| issue.id == *id).map(Rc::as_ref)
+        };
+        let next = at.saturating_add(1);
+        Some((next, order.len(), find(at.checked_sub(1)), find(Some(next))))
     }
 
     fn place(&self) -> Option<usize> {
@@ -434,6 +548,13 @@ impl Issues {
     }
 
     /// Keeps the issue the keyboard was on, or starts with the first.
+    /// Every issue read in this workspace, the last created first.
+    pub fn known(&self) -> impl Iterator<Item = &Issue> {
+        let mut all: Vec<&Issue> = self.known.values().map(Rc::as_ref).collect();
+        all.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        all.into_iter()
+    }
+
     pub fn focused(&mut self) {
         if self.selected.is_none() {
             let first = self.order().next().map(str::to_owned);
@@ -445,6 +566,16 @@ impl Issues {
     pub fn key(&mut self, event: &KeyEvent) -> bool {
         if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo {
             return false;
+        }
+        if event.key == Key::Escape && !self.checked.is_empty() {
+            self.checked.clear();
+            return true;
+        }
+        if matches!(&event.key, Key::Text(text) if text == "x") {
+            if let Some(id) = self.selected.clone() {
+                self.toggle_check(&id);
+            }
+            return true;
         }
         let last = self.order().count().saturating_sub(1);
         let place = self.place();
@@ -461,6 +592,7 @@ impl Issues {
         };
         let next = self.order().nth(to.min(last)).map(str::to_owned);
         self.selected = next;
+        self.keyboard = true;
         true
     }
 }
@@ -522,6 +654,8 @@ impl State {
         if list.scope.as_ref() != Some(&scope) {
             list.scope = Some(scope.clone());
             list.wanted.clear();
+            list.view = View::All;
+            list.checked.clear();
             list.selected = None;
         }
         list.loading = !(self.live.on && list.whole.contains(&scope));
@@ -596,6 +730,24 @@ impl State {
                 }
             }
         });
+    }
+
+    /// Changes every checked issue the same way. They stay checked, for the next change.
+    pub fn change_checked(&mut self, change: &IssueChange) {
+        let Some(workspace) = self.workspace_path() else { return };
+        for id in self.issues.checked.clone() {
+            let path = format!("{workspace}/issues/{id}");
+            self.change(
+                request("PATCH", &path, Body::json(change)),
+                |s, saved: Result<Issue, Failure>, _| match saved {
+                    Ok(issue) => {
+                        s.issues.merge(issue);
+                        s.refresh_issues();
+                    }
+                    Err(failure) => s.fail(failure.message),
+                },
+            );
+        }
     }
 
     /// Puts an issue that was just created in the list, if it belongs there.

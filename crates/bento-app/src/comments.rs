@@ -5,9 +5,10 @@ use rune::{El, TextEdit, Tx, col, el, row};
 
 use crate::blocks::markdown;
 use crate::client::{Body, Failure};
+use crate::icons;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI, SECTION, Theme, UI_MEDIUM};
-use crate::ui::{Tone, label, long_field, small_button, small_photo};
+use crate::theme::{HAIRLINE, MINI, Theme, UI_MEDIUM};
+use crate::ui::{Tone, bare_field, icon_button, label, small_button, small_photo};
 
 /// Where a comment is being written: a new one, an answer to one, or a change of one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,36 +151,42 @@ fn key(draft: &Draft) -> String {
     }
 }
 
-/// A field and its button. Control (or ⌘) and Return sends it too; Escape drops an answer or a change.
+/// A box to write in, with its button at the bottom right, as Linear's. Control (or ⌘) and Return sends it too;
+/// Escape drops an answer or a change.
 fn writer(s: &State, t: &Theme, draft: Draft) -> El {
     let Some(text) = s.detail.thread.draft(&draft) else { return el() };
-    let (name, button) = match &draft {
-        Draft::New => ("Comment, in Markdown", "Comment"),
-        Draft::Reply(_) => ("Reply, in Markdown", "Reply"),
-        Draft::Change(_) => ("Comment, in Markdown", "Save"),
+    let (name, placeholder, button) = match &draft {
+        Draft::New => ("Comment, in Markdown", "Leave a comment…", "Comment"),
+        Draft::Reply(_) => ("Reply, in Markdown", "Leave a reply…", "Reply"),
+        Draft::Change(_) => ("Comment, in Markdown", "Comment", "Save"),
     };
     let (edit, submit) = (draft.clone(), draft.clone());
-    let field = long_field(t, &key(&draft), name, text)
+    let field = bare_field(t, &key(&draft), name, text)
         .w_full()
-        .min_h(64.0)
+        .min_h(if draft == Draft::New { 44.0 } else { 24.0 })
         .max_len(40_000)
+        .placeholder(placeholder, t.text_tertiary)
         .on_edit_opt(move |s: &mut State| draft_mut(s, &edit))
         .on_submit(move |s: &mut State, _: &mut Tx| s.send_comment(submit.clone()));
     let send = draft.clone();
-    let mut buttons = row().gap(8.0).justify_end().child(
-        small_button(t, button, Tone::Primary)
-            .key(format!("{}-send", key(&draft)))
-            .on_press(move |s: &mut State, _: &mut Tx| s.send_comment(send.clone())),
-    );
+    let mut buttons = row().gap(6.0).justify_end();
     if draft != Draft::New {
         let cancel = small_button(t, "Cancel", Tone::Ghost).key(format!("{}-cancel", key(&draft)));
         buttons = buttons.child(cancel.on_press(|s: &mut State, _: &mut Tx| s.detail.thread.open = None));
     }
-    let hint = label("Markdown · Control and Return sends it", MINI, t.text_secondary).a11y_hidden();
+    let buttons = buttons.child(
+        small_button(t, button, Tone::Secondary)
+            .key(format!("{}-send", key(&draft)))
+            .on_press(move |s: &mut State, _: &mut Tx| s.send_comment(send.clone())),
+    );
     let close = draft != Draft::New;
-    col()
-        .w_full()
-        .gap(6.0)
+    let frame = col().w_full().gap(4.0).px(12.0).pt(10.0).pb(8.0);
+    let frame = if draft == Draft::New {
+        frame.radius(8.0).fill(t.sub).border(HAIRLINE, t.border_solid).focus_within_ring(1.0, -1.0, t.accent)
+    } else {
+        frame
+    };
+    frame
         .on_key_preview(move |s: &mut State, key: &rune::KeyEvent, _: &mut Tx| {
             let escape = close && key.key == rune::Key::Escape;
             if escape {
@@ -188,9 +195,10 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
             escape
         })
         .child(field)
-        .child(row().gap(8.0).center_y().child(hint.grow(1.0)).child(buttons))
+        .child(buttons)
 }
 
+/// Who said it and when, then what. Its actions show on hover, as in Linear.
 fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) -> El {
     let id = comment.id.clone();
     let person = s.issues.person(&comment.author);
@@ -198,79 +206,93 @@ fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) ->
     let photo = person.and_then(|person| s.images.get(person.avatar.as_deref()?));
     let mut when = crate::issue::moment(&comment.created_at);
     if comment.edited_at.is_some() {
-        when.push_str(" · edited");
+        when.push_str(" (edited)");
     }
-    let mut head =
-        row().gap(8.0).center_y().child(small_photo(&who, photo)).child(label(who.clone(), UI_MEDIUM, t.text));
-    head = head.child(label(when, MINI, t.text_secondary).grow(1.0).min_w(0.0).truncate());
+    let mut head = row()
+        .h(24.0)
+        .gap(8.0)
+        .center_y()
+        .child(small_photo(&who, photo))
+        .child(label(who.clone(), UI_MEDIUM, t.text))
+        .child(label(when, MINI, t.text_secondary).grow(1.0).min_w(0.0).truncate());
     let changing = s.detail.thread.open.as_ref().is_some_and(|(open, _)| *open == Draft::Change(id.clone()));
-    let mut item =
-        col().key(format!("comment-{id}")).gap(6.0).role("listitem").label(format!("{who}, {}", comment.created_at));
+    let item = col()
+        .key(format!("comment-{id}"))
+        .gap(6.0)
+        .px(12.0)
+        .py(10.0)
+        .hover_group()
+        .role("listitem")
+        .label(format!("{who}, {}", comment.created_at));
     if comment.deleted_at.is_some() {
         return item
             .child(head)
             .child(label("This comment was deleted.", MINI, t.text_secondary).key(format!("comment-gone-{id}")));
     }
+    let action = |glyph, name: &str, key: String| {
+        icon_button(t, glyph, name).size(24.0, 24.0).key(key).hover_fill(t.tertiary_hover).group_opacity(0.0, 1.0)
+    };
+    if member && comment.parent.is_none() && !changing {
+        let parent = id.clone();
+        head = head.child(
+            action(&icons::REPLY, "Reply", format!("comment-answer-{id}"))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.open_draft(Draft::Reply(parent.clone()), "", tx)),
+        );
+    }
     if mine && !changing {
         let (edit, text, delete) = (id.clone(), comment.body.clone(), id.clone());
         head = head
             .child(
-                small_button(t, "Edit", Tone::Ghost)
-                    .key(format!("comment-edit-{id}"))
+                action(&icons::EDIT, "Edit", format!("comment-edit-{id}"))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.open_draft(Draft::Change(edit.clone()), &text, tx)),
             )
             .child(
-                small_button(t, "Delete", Tone::Ghost)
-                    .key(format!("comment-delete-{id}"))
+                action(&icons::TRASH, "Delete", format!("comment-delete-{id}"))
                     .on_press(move |s: &mut State, _: &mut Tx| s.delete_comment(delete.clone())),
             );
     }
-    if member && comment.parent.is_none() && !changing {
-        let parent = id.clone();
-        head = head.child(
-            small_button(t, "Reply", Tone::Ghost)
-                .key(format!("comment-answer-{id}"))
-                .on_press(move |s: &mut State, tx: &mut Tx| s.open_draft(Draft::Reply(parent.clone()), "", tx)),
-        );
-    }
-    item = item.child(head);
+    let item = item.child(head);
     if changing {
-        return item.child(col().pl(28.0).child(writer(s, t, Draft::Change(id))));
+        return item.child(col().pl(18.0).child(writer(s, t, Draft::Change(id))));
     }
-    item.child(col().pl(28.0).min_w(0.0).child(markdown(t, &format!("comment-{id}"), &comment.body)))
+    item.child(col().pl(26.0).min_w(0.0).child(markdown(t, &format!("comment-{id}"), &comment.body)))
 }
 
-/// The thread under the description. `member`: of the issue's team, and the issue is out of the trash.
-pub fn view(s: &State, t: &Theme, member: bool) -> El {
+/// A comment and its replies, in one card. `member`: of the issue's team, and the issue is out of the trash.
+pub fn card(s: &State, t: &Theme, top: &Comment, member: bool) -> El {
     let thread = &s.detail.thread;
     let me = s.account().and_then(|account| account.current()).map(|workspace| workspace.member.clone());
     let mine = |c: &Comment| member && me.as_ref() == Some(&c.author);
-    let mut lines = col().key("comment-lines").gap(16.0).role("list").label("Comments");
-    for top in thread.list.iter().filter(|c| c.parent.is_none()) {
-        let mut item = col().gap(12.0).child(comment(s, t, top, member, mine(top)));
-        let replies = thread.list.iter().filter(|c| c.parent.as_ref() == Some(&top.id));
-        let mut answers = col().key(format!("replies-{}", top.id)).gap(12.0).pl(28.0).role("list").label("Replies");
+    let line = || el().h(HAIRLINE).fill(t.border);
+    let mut card = col()
+        .key(format!("thread-{}", top.id))
+        .w_full()
+        .radius(8.0)
+        .fill(t.sub)
+        .border(HAIRLINE, t.border_solid)
+        .role("listitem")
+        .child(comment(s, t, top, member, mine(top)));
+    let replies: Vec<&Comment> = thread.list.iter().filter(|c| c.parent.as_ref() == Some(&top.id)).collect();
+    if !replies.is_empty() {
+        let mut answers = col().key(format!("replies-{}", top.id)).role("list").label("Replies");
         for reply in replies {
-            answers = answers.child(comment(s, t, reply, member, mine(reply)));
+            answers = answers.child(line()).child(comment(s, t, reply, member, mine(reply)));
         }
-        let answering = thread.open.as_ref().is_some_and(|(open, _)| *open == Draft::Reply(top.id.clone()));
-        if answering {
-            answers = answers.child(writer(s, t, Draft::Reply(top.id.clone())));
-        }
-        item = item.child(answers);
-        lines = lines.child(item);
+        card = card.child(answers);
     }
-    let heading = label("Comments", SECTION, t.title).role("heading").level(2);
-    let mut section = col().key("comments").mt(12.0).gap(12.0).child(el().h(HAIRLINE).fill(t.border)).child(heading);
-    if thread.list.is_empty() {
-        section = section.child(label("No comments yet.", MINI, t.text_secondary).key("no-comments"));
-    } else {
-        section = section.child(lines);
+    if thread.open.as_ref().is_some_and(|(open, _)| *open == Draft::Reply(top.id.clone())) {
+        card = card.child(line()).child(writer(s, t, Draft::Reply(top.id.clone())));
     }
-    if let Some(error) = &thread.error {
+    card
+}
+
+/// The box to comment under the activity, and what went wrong reading the thread.
+pub fn composer(s: &State, t: &Theme, member: bool) -> El {
+    let mut box_ = col().key("comment-composer").w_full().gap(8.0);
+    if let Some(error) = &s.detail.thread.error {
         let words = label(error.clone(), MINI, t.danger_text).wrap().role("alert");
         let retry = small_button(t, "Try again", Tone::Secondary).key("comments-retry");
-        section = section.child(
+        box_ = box_.child(
             col()
                 .key("comments-error")
                 .gap(8.0)
@@ -279,7 +301,7 @@ pub fn view(s: &State, t: &Theme, member: bool) -> El {
                 .child(retry.on_press(|s: &mut State, _: &mut Tx| s.load_comments())),
         );
     }
-    if member { section.child(writer(s, t, Draft::New)) } else { section }
+    if member { box_.child(writer(s, t, Draft::New)) } else { box_ }
 }
 
 #[cfg(test)]

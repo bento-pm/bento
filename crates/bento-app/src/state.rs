@@ -43,6 +43,9 @@ pub struct State {
     /// A change is on its way to the server: its button waits.
     pub busy: bool,
     pub menu: MenuState,
+    /// G was pressed: the next key says where to go, as in Linear.
+    pub go_to: bool,
+    pub palette: crate::palette::Palette,
     pub select: SelectState,
     pub login: LoginForm,
     pub profile: ProfileForm,
@@ -69,6 +72,8 @@ impl Default for State {
             notice: None,
             busy: false,
             menu: MenuState::default(),
+            go_to: false,
+            palette: crate::palette::Palette::default(),
             select: SelectState::default(),
             login: LoginForm::default(),
             profile: ProfileForm::default(),
@@ -89,8 +94,9 @@ impl Default for State {
 #[derive(Default)]
 pub struct Images {
     pub cache: Option<ImageCache>,
-    /// The Bento logo.
+    /// The Bento symbol: light tile for dark themes, dark tile for light ones.
     pub symbol: Option<Image>,
+    pub symbol_dark: Option<Image>,
     loaded: HashMap<String, Option<Image>>,
 }
 
@@ -104,6 +110,7 @@ impl State {
     pub fn setup(&mut self, wake: Waker) {
         let cache = ImageCache::new(wake.clone());
         self.images.symbol = Some(cache.load(&include_bytes!("../../../assets/img/bento-symbol-inverted-256.png")[..]));
+        self.images.symbol_dark = Some(cache.load(&include_bytes!("../../../assets/img/bento-symbol-256.png")[..]));
         self.images.cache = Some(cache);
         self.client.set_waker(wake);
     }
