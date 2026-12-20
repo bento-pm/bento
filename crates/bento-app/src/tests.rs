@@ -416,12 +416,25 @@ fn the_list_is_filtered_and_regrouped_from_its_menus() {
     ]);
     assert!(app.0.find("group-state-0-Doing").is_some());
     app.click("display-menu-trigger");
+    app.click("grouping");
     app.click("group-by-priority");
     assert!(app.0.find("group-state-0-Doing").is_none() && app.0.find("group-priority-3").is_some());
+    app.click("show-closed");
+    assert!(app.0.find("issue-1").is_none(), "done is closed");
+    app.click("show-closed");
+    app.click("column-id");
+    assert!(app.0.state.issues.hidden.contains(&crate::issues::Column::Id));
+    app.press(Key::Escape);
     app.press(Key::Escape);
 
     app.click("filter-menu-trigger");
     assert!(app.0.find("filter-assignee").is_none(), "they are all mine");
+    // Typed: the values themselves, of every kind.
+    app.press(Key::Text("hig".into()));
+    assert!(app.0.find("filter-priority-1").is_some() && app.0.find("filter-priority").is_none());
+    app.press(Key::Escape);
+    app.click("filter-menu-trigger");
+    assert_eq!(app.0.state.issues.filter_query.text, "", "a new menu starts empty");
     app.click("filter-priority");
     app.click("filter-priority-1");
     assert!(app.0.find("issue-3").is_some() && app.0.find("issue-2").is_none());
@@ -475,14 +488,16 @@ fn the_menus_work_from_the_keyboard() {
         panic!("{trigger} is out of reach");
     };
     open(&mut app, "display-menu-trigger");
-    app.press(Key::Down);
-    app.press(Key::Enter);
+    for key in [Key::Right, Key::Down, Key::Enter] {
+        app.press(key);
+    }
     assert!(app.0.find("group-priority-1").is_some());
+    app.press(Key::Escape);
     app.press(Key::Escape);
     assert!(app.focused().contains("display-menu-trigger"), "{}", app.focused());
 
     open(&mut app, "filter-menu-trigger");
-    for key in [Key::Down, Key::Right, Key::Enter, Key::Escape, Key::Escape] {
+    for key in [Key::Down, Key::Down, Key::Right, Key::Enter, Key::Escape, Key::Escape] {
         app.press(key);
     }
     assert_eq!(app.0.state.issues.order().collect::<Vec<_>>(), ["2"]);
@@ -1282,4 +1297,16 @@ fn the_plus_of_a_group_starts_an_issue_in_it() {
     let sent: bento_api::NewIssue =
         serde_json::from_str(&app.answer(CREATE, Ok(&json(&issue("2", "eng-doing", Priority::None))))).unwrap();
     assert_eq!(sent.state.as_deref(), Some("eng-doing"));
+}
+
+#[test]
+fn g_then_s_opens_the_settings() {
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    let key = |text: &str| KeyEvent { key: Key::Text(text.into()), mods: Mods::default() };
+    app.0.update(|s, tx| {
+        crate::shell::on_key(s, &key("g"), tx);
+        crate::shell::on_key(s, &key("s"), tx);
+    });
+    app.frame();
+    assert_eq!(app.route(), &Route::Preferences);
 }

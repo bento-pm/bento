@@ -43,6 +43,8 @@ pub struct State {
     /// A change is on its way to the server: its button waits.
     pub busy: bool,
     pub menu: MenuState,
+    /// G was pressed: the next key says where to go, as in Linear.
+    pub go_to: bool,
     pub select: SelectState,
     pub login: LoginForm,
     pub profile: ProfileForm,
@@ -69,6 +71,7 @@ impl Default for State {
             notice: None,
             busy: false,
             menu: MenuState::default(),
+            go_to: false,
             select: SelectState::default(),
             login: LoginForm::default(),
             profile: ProfileForm::default(),

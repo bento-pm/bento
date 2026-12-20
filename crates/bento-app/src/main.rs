@@ -53,7 +53,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         (Session::In(account), _) => settings::Page { s, t, account, window, layer: &mut layer }.view().key("settings"),
     };
-    el().w_full().h_full().fill(t.chrome).child(page.grow(1.0)).children(layer)
+    el().w_full().h_full().fill(t.chrome).child(page.grow(1.0)).children(layer.into_iter().map(ui::pop_in))
 }
 
 /// The interface is set in Inter Variable; the desktop carries it, the browser fetches the same file.
@@ -67,6 +67,7 @@ fn main() {
             s.start();
         }),
         poll: Some(state::poll),
+        on_key: Some(shell::on_key),
         families: ("Inter Variable, Inter", "ui-monospace, IBM Plex Mono"),
         #[cfg(not(target_arch = "wasm32"))]
         fonts: FONTS,

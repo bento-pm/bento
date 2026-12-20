@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use bento_api::{Account, Workspace};
-use rune::{El, HasPopup, Tx, col, el, icon, row};
+use rune::{El, HasPopup, Key, KeyEvent, Mods, Tx, col, el, icon, row};
 use rune_kit::{Menu, MenuEntry, MenuItem};
 
 use crate::compose;
@@ -35,6 +35,22 @@ pub fn view(
     };
     compose::dialog(s, t, window, layer);
     frame(t, narrow, sidebar, main)
+}
+
+/// The keys no control took: G then S opens the settings, as in Linear.
+pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let Key::Text(text) = &event.key else { return false };
+    if event.mods != Mods::default() || s.account().is_none() {
+        return false;
+    }
+    if std::mem::take(&mut s.go_to) {
+        if text == "s" {
+            s.go(Route::Preferences, tx);
+        }
+        return true;
+    }
+    s.go_to = text == "g";
+    s.go_to
 }
 
 fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &mut Vec<El>) -> El {
@@ -101,17 +117,13 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
 fn menu(s: &State, account: &Account, current: &Workspace) -> Menu {
     let to =
         |name: &str, route: Route| MenuItem::new(name).on_select_tx(move |s: &mut State, tx| s.go(route.clone(), tx));
-    let mut menu = opens_on(Menu::new("workspace-menu"), "workspace-menu-item0")
+    let menu = opens_on(Menu::new("workspace-menu"), "workspace-menu-item0")
         .label("Workspace")
         .gutter(4.0)
         .min_width(224.0)
         .open_state(&s.menu, |s: &mut State| &mut s.menu)
-        .item(to("Preferences", Route::Preferences))
-        .item(to("Profile", Route::Profile))
+        .item(to("Settings", Route::Preferences).shortcut("G then S"))
         .separator();
-    if current.is_admin() {
-        menu = menu.item(to("Workspace settings", Route::Workspace(current.id.clone()))).separator();
-    }
     let mut workspaces = vec![MenuEntry::Label(account.email.clone())];
     for workspace in &account.workspaces {
         let id = workspace.id.clone();

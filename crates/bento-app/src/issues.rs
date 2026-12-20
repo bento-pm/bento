@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use bento_api::{Account, CurrentWorkspace};
 use bento_api::{Issue, IssueChange, IssuePage, Priority, StateCategory, Team, TeamPerson, WorkflowState};
-use rune::{Key, KeyEvent, Tx};
+use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::MenuState;
 
 use crate::client::{Body, Failure};
@@ -80,6 +80,28 @@ impl View {
             Self::Backlog => category == StateCategory::Backlog,
         }
     }
+}
+
+/// What the lines of the list show, besides the title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Column {
+    Id,
+    Status,
+    Priority,
+    Assignee,
+    DueDate,
+    Created,
+}
+
+impl Column {
+    pub const ALL: [(Self, &'static str); 6] = [
+        (Self::Id, "ID"),
+        (Self::Status, "Status"),
+        (Self::Priority, "Priority"),
+        (Self::Assignee, "Assignee"),
+        (Self::DueDate, "Due date"),
+        (Self::Created, "Created"),
+    ];
 }
 
 /// What an issue has that groups and filters tell apart.
@@ -180,6 +202,12 @@ pub struct Issues {
     pub group: GroupBy,
     pub sort: SortBy,
     pub view: View,
+    /// What the lines leave out.
+    pub hidden: BTreeSet<Column>,
+    /// Done and canceled issues are left out.
+    pub hide_closed: bool,
+    /// What is typed at the top of the filter menu.
+    pub filter_query: TextEdit,
     /// Ids of the issues checked, to change them together.
     pub checked: BTreeSet<String>,
     pub bulk_state_menu: MenuState,
@@ -192,6 +220,8 @@ pub struct Issues {
     pub revision: u64,
     /// Id of the issue the keyboard is on.
     selected: Option<String>,
+    /// The keyboard moved in the list since it took the focus: its line shows.
+    pub keyboard: bool,
     pub filter_menu: MenuState,
     pub display_menu: MenuState,
 }
@@ -368,7 +398,10 @@ impl Issues {
     }
 
     fn keeps(&self, issue: &Issue) -> bool {
-        if !self.state(issue).is_none_or(|state| self.view.shows(state.category)) {
+        let closed = |category| matches!(category, StateCategory::Completed | StateCategory::Canceled);
+        let shown =
+            |state: &WorkflowState| self.view.shows(state.category) && !(self.hide_closed && closed(state.category));
+        if !self.state(issue).is_none_or(shown) {
             return false;
         }
         [GroupBy::State, GroupBy::Priority, GroupBy::Assignee].into_iter().all(|by| {
@@ -393,6 +426,17 @@ impl Issues {
 
     pub fn show_view(&mut self, view: View) {
         self.view = view;
+        self.arrange();
+    }
+
+    pub fn toggle_column(&mut self, column: Column) {
+        if !self.hidden.remove(&column) {
+            self.hidden.insert(column);
+        }
+    }
+
+    pub fn toggle_closed(&mut self) {
+        self.hide_closed = !self.hide_closed;
         self.arrange();
     }
 
@@ -529,6 +573,7 @@ impl Issues {
         };
         let next = self.order().nth(to.min(last)).map(str::to_owned);
         self.selected = next;
+        self.keyboard = true;
         true
     }
 }

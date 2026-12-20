@@ -401,7 +401,7 @@ fn team_menu(s: &State) -> Menu {
             let item = MenuItem::new(team.name.clone())
                 .key(format!("compose-team-{id}"))
                 .lead(team_mark().size(14.0, 14.0).radius(4.0))
-                .radio(team.id == form.team);
+                .checked(team.id == form.team);
             menu.item(item.on_select(move |s: &mut State| s.set_compose_team(id.clone())))
         })
         .min_width(220.0)
@@ -433,7 +433,7 @@ fn state_menu(s: &State) -> Menu {
         let item = MenuItem::new(state.name.clone())
             .key(format!("compose-state-{id}"))
             .lead(state_icon(state.category, &state.color))
-            .radio(state.id == chosen);
+            .checked(state.id == chosen);
         menu.item(item.on_select(move |s: &mut State| s.compose.state = Some(id.clone())))
     })
 }
@@ -453,7 +453,7 @@ fn priority_menu(s: &State, t: &Theme) -> Menu {
         let item = MenuItem::new(priority_name(priority))
             .key(key(priority))
             .lead(priority_icon(t, priority))
-            .radio(priority == form.priority);
+            .checked(priority == form.priority);
         menu.item(item.on_select(move |s: &mut State| s.compose.priority = priority))
     })
 }
@@ -479,14 +479,14 @@ fn assignee_menu(s: &State, t: &Theme) -> Menu {
     let nobody = MenuItem::new("No assignee")
         .key(format!("compose-assignee-{NOBODY}"))
         .lead(icon(&icons::NOBODY, 16.0).color(t.text_secondary).a11y_hidden())
-        .radio(form.assignee.is_none());
+        .checked(form.assignee.is_none());
     let menu = menu.item(nobody.on_select(|s: &mut State| s.compose.assignee = None));
     form.people.iter().fold(menu, |menu, person| {
         let id = person.id.clone();
         let item = MenuItem::new(person.name.clone())
             .key(format!("compose-assignee-{id}"))
             .lead(person_photo(s, person))
-            .radio(form.assignee.as_deref() == Some(id.as_str()));
+            .checked(form.assignee.as_deref() == Some(id.as_str()));
         menu.item(item.on_select(move |s: &mut State| s.compose.assignee = Some(id.clone())))
     })
 }
