@@ -29,7 +29,7 @@ mod ui;
 
 use std::rc::Rc;
 
-use rune::{App, AppSpec, Cx, El, el};
+use rune::{App, AppSpec, Cursor, Cx, El, el};
 
 use crate::state::{Session, State};
 use crate::theme::Theme;
@@ -39,6 +39,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let window = cx.window_size();
     cx.web_focus();
     cx.focus_ring(1.0, 2.0, t.accent);
+    // The hand over all that can be pressed, so it reads as a link; fields keep their caret.
+    cx.press_cursor(Cursor::Pointer);
     let mut layer = Vec::new();
     let page = match (&s.session, &s.route) {
         (Session::Unknown, _) => el(),
