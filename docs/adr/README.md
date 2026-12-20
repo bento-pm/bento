@@ -1,0 +1,10 @@
+# Decisions in force
+
+| ADR | Decision | Date |
+|---|---|---|
+| [0001](0001-one-rune-client-for-desktop-and-browser.md) | One Rune client serves the desktop and the browser | 2026-12-20 |
+| [0002](0002-hexagonal-workspace.md) | The domain owns the ports, adapters are separate crates | 2026-12-20 |
+| [0003](0003-tenant-is-a-workspace.md) | A tenant is a workspace, isolated by composite foreign keys | 2026-12-20 |
+| [0004](0004-one-operation-one-transaction-two-logs.md) | One port method is one transaction, and writes two logs | 2026-12-20 |
+| [0005](0005-collaborative-markdown-with-yrs.md) | Descriptions are Markdown text in a yrs document | 2026-12-20 |
+| [0006](0006-rest-api-described-by-the-code.md) | The API is REST, and its OpenAPI document comes from the code | 2026-12-20 |
