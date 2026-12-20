@@ -1,0 +1,646 @@
+//! The issues of a team or of the signed-in person: loading, grouping, sorting and filtering them.
+//! `list.rs` draws them.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use bento_api::{Account, CurrentWorkspace};
+use bento_api::{Issue, IssuePage, Priority, StateCategory, Team, TeamPerson, WorkflowState};
+use rune::{Key, KeyEvent, Tx};
+use rune_kit::MenuState;
+
+use crate::client::{Body, Failure};
+use crate::route::Route;
+use crate::state::{State, request};
+
+/// How far Page Up and Page Down go.
+const PAGE: usize = 10;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Scope {
+    Team(String),
+    Assigned,
+    Created,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GroupBy {
+    #[default]
+    State,
+    Priority,
+    Assignee,
+    Nothing,
+}
+
+impl GroupBy {
+    pub const ALL: [(Self, &'static str); 4] = [
+        (Self::State, "Status"),
+        (Self::Priority, "Priority"),
+        (Self::Assignee, "Assignee"),
+        (Self::Nothing, "No grouping"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortBy {
+    #[default]
+    Priority,
+    Created,
+    Updated,
+    DueDate,
+}
+
+impl SortBy {
+    pub const ALL: [(Self, &'static str); 4] = [
+        (Self::Priority, "Priority"),
+        (Self::Created, "Last created"),
+        (Self::Updated, "Last updated"),
+        (Self::DueDate, "Due date"),
+    ];
+}
+
+/// What an issue has that groups and filters tell apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trait {
+    State {
+        category: StateCategory,
+        name: String,
+        color: String,
+    },
+    Priority(Priority),
+    /// Id of a membership.
+    Assignee(Option<String>),
+}
+
+impl Trait {
+    /// Two teams may have the same state: it is one group.
+    pub fn key(&self) -> String {
+        match self {
+            Self::State { category, name, .. } => format!("state-{}-{name}", category_rank(*category)),
+            Self::Priority(priority) => format!("priority-{}", priority_rank(*priority)),
+            Self::Assignee(member) => format!("assignee-{}", member.as_deref().unwrap_or("none")),
+        }
+    }
+}
+
+/// What is under way first, what is over last.
+fn category_rank(category: StateCategory) -> usize {
+    match category {
+        StateCategory::Started => 0,
+        StateCategory::Unstarted => 1,
+        StateCategory::Backlog => 2,
+        StateCategory::Completed => 3,
+        StateCategory::Canceled => 4,
+    }
+}
+
+fn priority_rank(priority: Priority) -> usize {
+    match priority {
+        Priority::Urgent => 0,
+        Priority::High => 1,
+        Priority::Medium => 2,
+        Priority::Low => 3,
+        Priority::None => 4,
+    }
+}
+
+pub fn priority_name(priority: Priority) -> &'static str {
+    match priority {
+        Priority::Urgent => "Urgent",
+        Priority::High => "High",
+        Priority::Medium => "Medium",
+        Priority::Low => "Low",
+        Priority::None => "No priority",
+    }
+}
+
+/// A line of the list.
+pub struct Row {
+    pub key: String,
+    pub content: Content,
+}
+
+pub enum Content {
+    Group {
+        of: Trait,
+        count: usize,
+    },
+    /// Where the issue is in `Issues::all`.
+    Issue(usize),
+}
+
+#[derive(Default)]
+pub struct Issues {
+    scope: Option<Scope>,
+    /// Goes up each time a list is asked for: the pages of an older one are ignored.
+    asked: u64,
+    all: Vec<Issue>,
+    /// More pages are on their way.
+    pub loading: bool,
+    pub error: Option<String>,
+    /// By team.
+    states: HashMap<String, Vec<WorkflowState>>,
+    states_asked: HashSet<String>,
+    /// The people of the workspace, by membership.
+    people: HashMap<String, TeamPerson>,
+    pub group: GroupBy,
+    pub sort: SortBy,
+    /// The keys of the traits to keep, by kind. An issue must have one of each kind named.
+    wanted: BTreeMap<&'static str, BTreeSet<String>>,
+    pub rows: Vec<Row>,
+    /// Goes up when `rows` change.
+    pub revision: u64,
+    /// Id of the issue the keyboard is on.
+    selected: Option<String>,
+    pub filter_menu: MenuState,
+    pub display_menu: MenuState,
+}
+
+impl Issues {
+    pub fn issue(&self, at: usize) -> Option<&Issue> {
+        self.all.get(at)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    /// Nothing to draw yet: no page came, or not the states that go with it.
+    pub fn waiting(&self) -> bool {
+        (self.loading && self.all.is_empty()) || self.all.iter().any(|issue| !self.states.contains_key(&issue.team))
+    }
+
+    pub fn person(&self, member: &str) -> Option<&TeamPerson> {
+        self.people.get(member)
+    }
+
+    pub fn person_name(&self, member: Option<&str>) -> String {
+        let Some(member) = member else { return "No assignee".to_owned() };
+        self.person(member).map_or_else(|| "Someone who left".to_owned(), |person| person.name.clone())
+    }
+
+    pub fn name_of(&self, of: &Trait) -> String {
+        match of {
+            Trait::State { name, .. } => name.clone(),
+            Trait::Priority(priority) => priority_name(*priority).to_owned(),
+            Trait::Assignee(member) => self.person_name(member.as_deref()),
+        }
+    }
+
+    pub fn state(&self, issue: &Issue) -> Option<&WorkflowState> {
+        self.states.get(&issue.team)?.iter().find(|state| state.id == issue.state)
+    }
+
+    fn trait_of(&self, issue: &Issue, by: GroupBy) -> Option<Trait> {
+        match by {
+            GroupBy::State => self.state(issue).map(|state| Trait::State {
+                category: state.category,
+                name: state.name.clone(),
+                color: state.color.clone(),
+            }),
+            GroupBy::Priority => Some(Trait::Priority(issue.priority)),
+            GroupBy::Assignee => Some(Trait::Assignee(issue.assignee.clone())),
+            GroupBy::Nothing => None,
+        }
+    }
+
+    /// Where a trait goes among those of its kind.
+    fn rank(&self, issue: &Issue, of: &Trait) -> (usize, usize, String) {
+        match of {
+            Trait::State { category, name, .. } => {
+                let states = self.states.get(&issue.team);
+                let place = states.and_then(|states| states.iter().position(|state| state.id == issue.state));
+                (category_rank(*category), place.unwrap_or_default(), name.clone())
+            }
+            Trait::Priority(priority) => (priority_rank(*priority), 0, String::new()),
+            Trait::Assignee(member) => {
+                (usize::from(member.is_none()), 0, self.person_name(member.as_deref()).to_lowercase())
+            }
+        }
+    }
+
+    /// Gathers the issues by a trait, in order.
+    fn gather(&self, issues: &[usize], by: GroupBy) -> Vec<(Option<Trait>, Vec<usize>)> {
+        let mut groups = BTreeMap::new();
+        for &at in issues {
+            let Some(issue) = self.issue(at) else { continue };
+            let of = self.trait_of(issue, by);
+            let rank = of.as_ref().map(|of| self.rank(issue, of)).unwrap_or_default();
+            let key = of.as_ref().map(Trait::key);
+            let (best, _, members) = groups.entry(key).or_insert_with(|| (rank.clone(), of, Vec::new()));
+            *best = rank.min(best.clone());
+            members.push(at);
+        }
+        let mut groups: Vec<_> = groups.into_iter().collect();
+        groups.sort_by(|(a_key, (a, ..)), (b_key, (b, ..))| (a, a_key).cmp(&(b, b_key)));
+        groups.into_iter().map(|(_, (_, of, members))| (of, members)).collect()
+    }
+
+    /// What the filter menu offers: what the issues have.
+    pub fn choices(&self, by: GroupBy) -> Vec<Trait> {
+        let all: Vec<usize> = (0..self.all.len()).collect();
+        self.gather(&all, by).into_iter().filter_map(|(of, _)| of).collect()
+    }
+
+    pub fn wants(&self, of: &Trait) -> bool {
+        self.wanted.get(kind(of)).is_some_and(|keys| keys.contains(&of.key()))
+    }
+
+    pub fn filtered(&self) -> bool {
+        !self.wanted.is_empty()
+    }
+
+    fn keeps(&self, issue: &Issue) -> bool {
+        [GroupBy::State, GroupBy::Priority, GroupBy::Assignee].into_iter().all(|by| {
+            let Some(of) = self.trait_of(issue, by) else { return true };
+            self.wanted.get(kind(&of)).is_none_or(|keys| keys.contains(&of.key()))
+        })
+    }
+
+    pub fn toggle(&mut self, of: &Trait) {
+        let keys = self.wanted.entry(kind(of)).or_default();
+        if !keys.remove(&of.key()) {
+            keys.insert(of.key());
+        }
+        self.wanted.retain(|_, keys| !keys.is_empty());
+        self.arrange();
+    }
+
+    pub fn clear_filters(&mut self) {
+        self.wanted.clear();
+        self.arrange();
+    }
+
+    pub fn group_by(&mut self, by: GroupBy) {
+        self.group = by;
+        self.arrange();
+    }
+
+    pub fn sort_by(&mut self, by: SortBy) {
+        self.sort = by;
+        self.arrange();
+    }
+
+    /// Makes the rows again, after anything they depend on changed.
+    fn arrange(&mut self) {
+        let mut kept: Vec<usize> =
+            self.all.iter().enumerate().filter(|(_, issue)| self.keeps(issue)).map(|(at, _)| at).collect();
+        // The server sends the last created first, and the sort keeps that order among equals.
+        // Dates are all in the same format: their text sorts as they do.
+        match self.sort {
+            SortBy::Created => {}
+            SortBy::Priority => kept.sort_by_key(|&at| self.issue(at).map(|issue| priority_rank(issue.priority))),
+            SortBy::Updated => {
+                kept.sort_by(|&a, &b| self.issue(b).map(|i| &i.updated_at).cmp(&self.issue(a).map(|i| &i.updated_at)));
+            }
+            SortBy::DueDate => kept.sort_by_key(|&at| {
+                let due = self.issue(at).and_then(|issue| issue.due_date.clone());
+                (due.is_none(), due)
+            }),
+        }
+        let mut rows = Vec::with_capacity(kept.len());
+        for (of, members) in self.gather(&kept, self.group) {
+            if let Some(of) = of {
+                rows.push(Row {
+                    key: format!("group-{}", of.key()),
+                    content: Content::Group { of, count: members.len() },
+                });
+            }
+            rows.extend(members.into_iter().filter_map(|at| {
+                let key = row_key(&self.issue(at)?.id);
+                Some(Row { key, content: Content::Issue(at) })
+            }));
+        }
+        self.rows = rows;
+        self.revision = self.revision.wrapping_add(1);
+        if self.place().is_none() {
+            self.selected = None;
+        }
+    }
+
+    /// Ids of the issues on screen, from top to bottom.
+    pub fn order(&self) -> impl Iterator<Item = &str> {
+        self.rows.iter().filter_map(|row| match row.content {
+            Content::Issue(at) => self.issue(at).map(|issue| issue.id.as_str()),
+            Content::Group { .. } => None,
+        })
+    }
+
+    fn place(&self) -> Option<usize> {
+        let selected = self.selected.as_deref()?;
+        self.order().position(|id| id == selected)
+    }
+
+    pub fn selected_row(&self) -> Option<String> {
+        self.selected.as_deref().map(row_key)
+    }
+
+    pub fn select(&mut self, id: &str) {
+        self.selected = Some(id.to_owned());
+    }
+
+    /// Keeps the issue the keyboard was on, or starts with the first.
+    pub fn focused(&mut self) {
+        if self.selected.is_none() {
+            let first = self.order().next().map(str::to_owned);
+            self.selected = first;
+        }
+    }
+
+    /// Moves in the list, from the keyboard. Other keys are left to the rest of the window.
+    pub fn key(&mut self, event: &KeyEvent) -> bool {
+        if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo {
+            return false;
+        }
+        let last = self.order().count().saturating_sub(1);
+        let place = self.place();
+        let to = match &event.key {
+            Key::Home => 0,
+            Key::End => last,
+            Key::Down => place.map_or(0, |at| at.saturating_add(1)),
+            Key::Up => place.map_or(0, |at| at.saturating_sub(1)),
+            Key::PageDown => place.map_or(0, |at| at.saturating_add(PAGE)),
+            Key::PageUp => place.map_or(0, |at| at.saturating_sub(PAGE)),
+            Key::Text(text) if text == "j" => place.map_or(0, |at| at.saturating_add(1)),
+            Key::Text(text) if text == "k" => place.map_or(0, |at| at.saturating_sub(1)),
+            _ => return false,
+        };
+        let next = self.order().nth(to.min(last)).map(str::to_owned);
+        self.selected = next;
+        true
+    }
+}
+
+fn kind(of: &Trait) -> &'static str {
+    match of {
+        Trait::State { .. } => "state",
+        Trait::Priority(_) => "priority",
+        Trait::Assignee(_) => "assignee",
+    }
+}
+
+pub fn row_key(issue: &str) -> String {
+    format!("issue-{issue}")
+}
+
+impl State {
+    /// The team whose issues are open.
+    pub fn listed_team(&self) -> Option<&Team> {
+        let Route::TeamIssues { key, .. } = &self.route else { return None };
+        self.teams.list.as_ref()?.iter().find(|team| team.key == *key)
+    }
+
+    /// Loads the list the URL names. Without the teams yet, `follow_workspace` calls it again.
+    pub fn open_issues(&mut self, tx: &mut Tx) {
+        self.issues.filter_menu.close();
+        self.issues.display_menu.close();
+        if self.visit_workspace() || self.teams.list.is_none() {
+            return;
+        }
+        let scope = match &self.route {
+            Route::Issues => Scope::Assigned,
+            Route::CreatedIssues => Scope::Created,
+            Route::TeamIssues { .. } => match self.listed_team() {
+                Some(team) => Scope::Team(team.id.clone()),
+                None => return self.show(Route::NotFound, tx),
+            },
+            _ => return,
+        };
+        let Some(workspace) = self.workspace_path() else { return };
+        let list = &mut self.issues;
+        if list.scope.as_ref() != Some(&scope) {
+            list.all.clear();
+            list.wanted.clear();
+            list.selected = None;
+            list.arrange();
+        }
+        list.asked = list.asked.wrapping_add(1);
+        list.loading = true;
+        list.error = None;
+        let path = match &scope {
+            Scope::Team(team) => format!("{workspace}/teams/{team}/issues?"),
+            Scope::Assigned => format!("{workspace}/my-issues?role=assignee&"),
+            Scope::Created => format!("{workspace}/my-issues?role=creator&"),
+        };
+        list.scope = Some(scope);
+        self.load_page(path, None);
+        self.load_people(&workspace);
+    }
+
+    /// After a failure: the teams first when they are what failed.
+    pub fn retry_issues(&mut self, tx: &mut Tx) {
+        self.issues.error = None;
+        if self.teams.error.is_some() { self.load_teams() } else { self.open_issues(tx) }
+    }
+
+    /// A link to another workspace of theirs opens it first. Says whether it does.
+    fn visit_workspace(&mut self) -> bool {
+        let (Some(account), Route::TeamIssues { workspace, .. }) = (self.account(), &self.route) else { return false };
+        let to = account.workspaces.iter().find(|w| w.url_key == *workspace).map(|w| w.id.clone());
+        let Some(id) = to.filter(|id| account.current_workspace.as_ref() != Some(id)) else { return false };
+        let body = Body::json(&CurrentWorkspace { id });
+        self.change(request("PUT", "/api/v1/me/current-workspace", body), |s, saved: Result<Account, Failure>, _| {
+            match saved {
+                Ok(account) => s.set_account(account),
+                Err(failure) => s.issues.error = Some(failure.message),
+            }
+        });
+        true
+    }
+
+    /// Asks for a page, then for the next one until the last.
+    // shortcut: every issue of the list is loaded, 100 at a time. Past some thousands, filter and sort on the server.
+    fn load_page(&mut self, path: String, before: Option<String>) {
+        let asked = self.issues.asked;
+        let first = before.is_none();
+        let url = match before {
+            Some(before) => format!("{path}before={before}"),
+            None => path.trim_end_matches(['?', '&']).to_owned(),
+        };
+        self.get(&url, move |s, page: Result<IssuePage, Failure>, tx| {
+            if s.issues.asked != asked {
+                return;
+            }
+            let list = &mut s.issues;
+            match page {
+                Ok(page) => {
+                    if first {
+                        list.all.clear();
+                    }
+                    list.all.extend(page.issues);
+                    list.loading = page.next.is_some();
+                    list.arrange();
+                    s.load_states();
+                    if let Some(next) = page.next {
+                        s.load_page(path, Some(next));
+                    }
+                }
+                Err(failure) if failure.status == 401 => s.sign_out(tx),
+                Err(failure) => {
+                    list.loading = false;
+                    list.error = Some(failure.message);
+                }
+            }
+        });
+    }
+
+    /// Asks once for the states of each team that has an issue here.
+    fn load_states(&mut self) {
+        let Some(workspace) = self.workspace_path() else { return };
+        let teams: BTreeSet<String> = self.issues.all.iter().map(|issue| issue.team.clone()).collect();
+        for team in teams {
+            if !self.issues.states_asked.insert(team.clone()) {
+                continue;
+            }
+            let from = workspace.clone();
+            let path = format!("{workspace}/teams/{team}/states");
+            self.get(&path, move |s, states: Result<Vec<WorkflowState>, Failure>, _| {
+                if s.workspace_path() != Some(from) {
+                    return;
+                }
+                match states {
+                    Ok(states) => {
+                        s.issues.states.insert(team, states);
+                        s.issues.arrange();
+                    }
+                    Err(failure) => {
+                        s.issues.states_asked.remove(&team);
+                        s.issues.error = Some(failure.message);
+                    }
+                }
+            });
+        }
+    }
+
+    /// Any team gives everyone of the workspace.
+    fn load_people(&mut self, workspace: &str) {
+        let Some(team) = self.teams.list.iter().flatten().next() else { return };
+        let path = format!("{workspace}/teams/{}/members", team.id);
+        let from = workspace.to_owned();
+        self.get(&path, move |s, people: Result<Vec<TeamPerson>, Failure>, _| {
+            if s.workspace_path() != Some(from) {
+                return;
+            }
+            match people {
+                Ok(people) => {
+                    s.load_images(people.iter().filter_map(|person| person.avatar.clone()).collect());
+                    s.issues.people = people.into_iter().map(|person| (person.id.clone(), person)).collect();
+                    s.issues.arrange();
+                }
+                Err(failure) => s.issues.error = Some(failure.message),
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn issue(id: &str, state: &str, priority: Priority) -> Issue {
+        Issue {
+            id: id.into(),
+            identifier: format!("ENG-{id}"),
+            team: "eng".into(),
+            title: format!("Issue {id}"),
+            description: None,
+            state: state.into(),
+            priority,
+            estimate: None,
+            due_date: None,
+            creator: "m1".into(),
+            assignee: None,
+            created_at: String::new(),
+            updated_at: format!("2026-12-{id:0>2}"),
+            started_at: None,
+            completed_at: None,
+            canceled_at: None,
+            trashed_at: None,
+        }
+    }
+
+    pub fn states(team: &str) -> Vec<WorkflowState> {
+        let all =
+            [("Todo", StateCategory::Unstarted), ("Doing", StateCategory::Started), ("Done", StateCategory::Completed)];
+        let state = |(name, category): (&str, _)| WorkflowState {
+            id: format!("{team}-{}", name.to_lowercase()),
+            name: name.into(),
+            category,
+            color: "#f2c94c".into(),
+        };
+        all.into_iter().map(state).collect()
+    }
+
+    fn list(all: Vec<Issue>) -> Issues {
+        let states = ["eng", "ops"].map(|team| (team.to_owned(), states(team))).into();
+        let person = |id: &str, name: &str| TeamPerson {
+            id: id.into(),
+            user: None,
+            name: name.into(),
+            avatar: None,
+            joined: true,
+        };
+        let people = [person("m1", "Zoe"), person("m2", "adam")].map(|person| (person.id.clone(), person)).into();
+        let mut list = Issues { all, states, people, ..Issues::default() };
+        list.arrange();
+        list
+    }
+
+    /// `*Group 2` then the ids of its issues.
+    fn shown(list: &Issues) -> String {
+        let row = |row: &Row| match &row.content {
+            Content::Group { of, count } => format!("*{} {count}", list.name_of(of)),
+            Content::Issue(at) => list.all[*at].id.clone(),
+        };
+        list.rows.iter().map(row).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn issues_are_grouped_and_sorted() {
+        let mut all = vec![
+            issue("5", "eng-done", Priority::None),
+            issue("4", "eng-todo", Priority::Low),
+            issue("3", "ops-doing", Priority::None),
+            issue("2", "eng-doing", Priority::Urgent),
+            issue("1", "eng-todo", Priority::Low),
+        ];
+        all[2].team = "ops".into();
+        (all[1].due_date, all[4].due_date) = (Some("2027-01-02".into()), Some("2026-12-31".into()));
+        (all[0].assignee, all[3].assignee) = (Some("m1".into()), Some("m2".into()));
+        let mut list = list(all);
+        assert_eq!(shown(&list), "*Doing 2 2 3 *Todo 2 4 1 *Done 1 5", "one group for the state of two teams");
+        list.sort_by(SortBy::DueDate);
+        assert_eq!(shown(&list), "*Doing 2 3 2 *Todo 2 1 4 *Done 1 5");
+        list.group_by(GroupBy::Nothing);
+        assert_eq!(shown(&list), "1 4 5 3 2");
+        list.sort_by(SortBy::Updated);
+        assert_eq!(shown(&list), "5 4 3 2 1");
+        list.sort_by(SortBy::Created);
+        list.group_by(GroupBy::Priority);
+        assert_eq!(shown(&list), "*Urgent 1 2 *Low 2 4 1 *No priority 2 5 3");
+        list.group_by(GroupBy::Assignee);
+        assert_eq!(shown(&list), "*adam 1 2 *Zoe 1 5 *No assignee 3 4 3 1");
+    }
+
+    #[test]
+    fn filters_of_one_kind_add_up_and_two_kinds_cross() {
+        let mut list = list(vec![
+            issue("3", "eng-todo", Priority::High),
+            issue("2", "eng-doing", Priority::High),
+            issue("1", "eng-todo", Priority::Low),
+        ]);
+        list.group_by(GroupBy::Nothing);
+        let states = list.choices(GroupBy::State);
+        assert_eq!(states.iter().map(|of| list.name_of(of)).collect::<Vec<_>>(), ["Doing", "Todo"]);
+        list.select("1");
+        list.toggle(&states[1]);
+        assert_eq!((shown(&list).as_str(), list.selected.as_deref()), ("3 1", Some("1")));
+        list.toggle(&Trait::Priority(Priority::High));
+        assert_eq!((shown(&list).as_str(), list.selected.as_deref()), ("3", None));
+        list.toggle(&states[0]);
+        assert_eq!(shown(&list), "3 2");
+        for of in [&states[0], &states[1], &Trait::Priority(Priority::High)] {
+            list.toggle(of);
+        }
+        assert!(!list.filtered() && list.rows.len() == 3);
+    }
+}

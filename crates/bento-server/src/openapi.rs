@@ -66,6 +66,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(teams::remove_from_team)
         .service(teams::read_states)
         .service(issues::read_issues)
+        .service(issues::read_my_issues)
         .service(issues::create_issue)
         .service(issues::read_issue)
         .service(issues::change_issue)
@@ -109,6 +110,6 @@ mod tests {
                 }
             }
         }
-        assert!(operations >= 28, "only {operations} operations: route collection is broken");
+        assert!(operations >= 29, "only {operations} operations: route collection is broken");
     }
 }

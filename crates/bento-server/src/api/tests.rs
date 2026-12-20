@@ -11,9 +11,9 @@ use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{AccountStore, InstanceStore, IssueStore, Result, TeamStore, WorkspaceStore};
 use bento_domain::{
-    Credentials, Issue, IssueChange, IssueId, IssueRef, MemberId, NewIssue, PurgedIssues, Role, StateCategory,
-    StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace,
-    WorkspaceDetails, WorkspaceId,
+    Credentials, Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId, NewIssue, PurgedIssues, Role,
+    StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId,
+    Workspace, WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -280,18 +280,15 @@ impl IssueStore for Memory {
         let found = data.issues.iter().find(|(ws, i, _)| *ws == workspace && named(i));
         found.map(|(_, i, text)| (i.clone(), text.clone())).ok_or(StoreError::NotFound)
     }
-    async fn list(
-        &self,
-        _: WorkspaceId,
-        team: TeamId,
-        trashed: bool,
-        before: Option<i64>,
-        n: u16,
-    ) -> Result<Vec<Issue>> {
+    async fn list(&self, _: WorkspaceId, f: &IssueFilter, before: Option<IssueId>, n: u16) -> Result<Vec<Issue>> {
         let data = self.data();
         let issues = data.issues.iter().rev().map(|(_, i, _)| i);
         let wanted = issues.filter(|i| {
-            i.team == team && i.trashed_at.is_some() == trashed && before.is_none_or(|before| i.number < before)
+            f.teams.contains(&i.team)
+                && i.trashed_at.is_some() == f.trashed
+                && (f.assignee.is_none() || i.assignee == f.assignee)
+                && f.creator.is_none_or(|member| i.creator == member)
+                && before.is_none_or(|before| i.id.0 < before.0)
         });
         Ok(wanted.take(n.into()).cloned().collect())
     }
@@ -726,8 +723,23 @@ async fn issues_are_changed_by_the_members_of_their_team() {
         ann.json(Method::POST, &of(0), json!({ "title": "More" })).await;
     }
     let (_, one) = ann.send(TestRequest::with_uri(&of(0))).await;
-    let (_, two) = ann.send(TestRequest::with_uri(&format!("{}?before={}", of(0), one["next"]))).await;
+    let (_, two) =
+        ann.send(TestRequest::with_uri(&format!("{}?before={}", of(0), one["next"].as_str().unwrap()))).await;
     assert_eq!((one["issues"].as_array().unwrap().len(), &one["issues"][0]["description"]), (100, &Value::Null));
     assert_eq!((two["issues"].as_array().unwrap().len(), &two["next"]), (1, &Value::Null));
     assert_eq!(two["issues"][0]["identifier"], "COR-1");
+
+    // Mine, in the teams I see.
+    let mine = async |who: &Client<_>, role: &str| {
+        let (status, page) = who.send(TestRequest::with_uri(&format!("{ws}/my-issues?role={role}"))).await;
+        let names =
+            page["issues"].as_array().into_iter().flatten().map(|i| i["identifier"].clone()).collect::<Vec<_>>();
+        (status, names)
+    };
+    assert_eq!(mine(&bob, "assignee").await, (200, vec![json!("COR-1")]));
+    assert_eq!(mine(&bob, "creator").await, (200, vec![]));
+    assert_eq!(mine(&ann, "creator").await.1.len(), 100);
+    assert_eq!(mine(&ann, "boss").await.0, 400);
+    memory.data().issues[1].1.assignee = Some(MemberId(bob_id.0));
+    assert_eq!(mine(&bob, "assignee").await.1, [json!("COR-1")], "not the one of a team they cannot see");
 }

@@ -123,6 +123,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             // The screens of the client have their own URLs, and no file there.
             .route("/", get().to(client_page))
             .route("/login", get().to(client_page))
+            .route("/my-issues/created", get().to(client_page))
+            .route("/{workspace}/team/{key}", get().to(client_page))
             .route("/settings{path:(/.*)?}", get().to(client_page))
     })
     .bind(("0.0.0.0", config.server.port))?

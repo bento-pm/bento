@@ -1,10 +1,11 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
-use bento_api::{Account, Role, Storage, StorageSetting, Team, TeamPerson, Workspace};
+use bento_api::{Account, Issue, IssuePage, Priority, Role, Storage, StorageSetting, Team, TeamPerson, Workspace};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::client::{Body, Failure};
 use crate::forms::StorageForm;
+use crate::issues::tests::{issue, states};
 use crate::route::Route;
 use crate::state::{Notice, State};
 use crate::view;
@@ -269,6 +270,7 @@ fn the_keyboard_alone_opens_the_workspace_menu() {
 fn the_sidebar_shows_the_teams_one_is_in_and_follows_the_workspace() {
     let mut app = App::signed_in(Route::Issues, account(false));
     assert!(app.0.find("team-eng").is_some() && app.0.find("team-ops").is_none());
+    app.0.state.client.sent.clear();
     app.0.update(|s, _| s.set_account(Account { current_workspace: Some("b".into()), ..account(false) }));
     app.frame();
     assert!(app.0.find("team-eng").is_none(), "the teams of the other workspace are gone at once");
@@ -319,4 +321,161 @@ fn only_its_people_and_the_admins_change_a_team() {
     app.answer("GET /api/v1/workspaces/a/teams/ops/members", Ok(&people));
     assert!(app.0.find("save").is_some(), "an admin of the workspace");
     assert_eq!(App::signed_in(Route::Team("gone".into()), account(false)).route(), &Route::Teams);
+}
+
+const MINE: &str = "GET /api/v1/workspaces/a/my-issues?role=assignee";
+const PEOPLE: &str = "GET /api/v1/workspaces/a/teams/eng/members";
+const STATES: &str = "GET /api/v1/workspaces/a/teams/eng/states";
+
+fn page(issues: Vec<Issue>, next: Option<&str>) -> String {
+    json(&IssuePage { issues, next: next.map(Into::into) })
+}
+
+fn team_issues(workspace: &str, key: &str) -> Route {
+    Route::TeamIssues { workspace: workspace.into(), key: key.into() }
+}
+
+impl App {
+    fn press(&mut self, key: Key) {
+        self.0.key(KeyEvent { key, mods: Mods::default() });
+        self.frame();
+        self.frame();
+    }
+
+    /// Where the focus is in the tree: the keys down to it.
+    fn focused(&self) -> String {
+        self.0.elements().into_iter().find(|e| e.focused).map(|e| e.path.to_string()).unwrap_or_default()
+    }
+
+    /// My issues, with these ones.
+    fn with_issues(issues: Vec<Issue>) -> Self {
+        let mut app = Self::signed_in(Route::Issues, account(false));
+        app.answer(MINE, Ok(&page(issues, None)));
+        app.answer(PEOPLE, Ok("[]"));
+        app.answer(STATES, Ok(&json(&states("eng"))));
+        app
+    }
+}
+
+#[test]
+fn a_long_list_comes_page_by_page_and_only_the_rows_in_sight_are_built() {
+    let many = |from: u32| (0..100).map(|n| issue(&(from - n).to_string(), "eng-todo", Priority::None)).collect();
+    let mut app = App::signed_in(Route::Issues, account(false));
+    app.answer(MINE, Ok(&page(many(200), Some("101"))));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    assert!(app.0.find("issue-200").is_some(), "the first page is shown before the second comes");
+    app.answer(&format!("{MINE}&before=101"), Ok(&page(many(100), None)));
+    assert!(app.0.state.client.sent.is_empty() && !app.0.state.issues.loading);
+    assert_eq!(app.0.state.issues.order().count(), 200);
+    assert!(app.0.find("issue-1").is_none(), "far below, so not built");
+
+    // Tab reaches the list, End its last row.
+    for _ in 0..20 {
+        app.press(Key::Tab);
+        if app.0.state.issues.selected_row().is_some() {
+            break;
+        }
+    }
+    assert_eq!(app.0.state.issues.selected_row().as_deref(), Some("issue-200"));
+    app.press(Key::End);
+    for _ in 0..120 {
+        app.frame();
+    }
+    assert!(app.0.find("issue-1").is_some() && app.0.find("issue-200").is_none());
+    for (key, row) in [
+        (Key::Up, "issue-2"),
+        (Key::PageUp, "issue-12"),
+        (Key::Text("j".into()), "issue-11"),
+        (Key::Home, "issue-200"),
+        (Key::Up, "issue-200"),
+    ] {
+        app.press(key);
+        assert_eq!(app.0.state.issues.selected_row().as_deref(), Some(row));
+    }
+}
+
+#[test]
+fn the_list_is_filtered_and_regrouped_from_its_menus() {
+    let mut app = App::with_issues(vec![
+        issue("3", "eng-todo", Priority::High),
+        issue("2", "eng-doing", Priority::Low),
+        issue("1", "eng-done", Priority::Low),
+    ]);
+    assert!(app.0.find("group-state-0-Doing").is_some());
+    app.click("display-menu-trigger");
+    app.click("group-by-priority");
+    assert!(app.0.find("group-state-0-Doing").is_none() && app.0.find("group-priority-3").is_some());
+    app.press(Key::Escape);
+
+    app.click("filter-menu-trigger");
+    assert!(app.0.find("filter-assignee").is_none(), "they are all mine");
+    app.click("filter-priority");
+    app.click("filter-priority-1");
+    assert!(app.0.find("issue-3").is_some() && app.0.find("issue-2").is_none());
+    app.press(Key::Escape);
+    app.press(Key::Escape);
+    app.click("clear-filters");
+    assert!(app.0.find("issue-2").is_some());
+}
+
+#[test]
+fn pages_of_a_list_left_behind_are_ignored() {
+    let mut app = App::signed_in(Route::Issues, account(false));
+    app.0.update(|s, tx| s.go(team_issues("team-a", "ENG"), tx));
+    app.frame();
+    app.answer(MINE, Ok(&page(vec![issue("1", "eng-todo", Priority::None)], Some("1"))));
+    app.answer(PEOPLE, Ok("[]"));
+    assert!(app.0.state.issues.is_empty());
+    app.answer("GET /api/v1/workspaces/a/teams/eng/issues", Err(500));
+    assert!(app.0.find("retry").is_some());
+    app.0.state.client.sent.clear();
+    app.click("retry");
+    app.answer("GET /api/v1/workspaces/a/teams/eng/issues", Ok(&page(vec![], None)));
+    assert!(app.0.find("retry").is_none() && app.0.find("filter-menu-trigger").is_none());
+}
+
+#[test]
+fn a_link_opens_the_workspace_it_names() {
+    let mut app = App::signed_in(team_issues("team-b", "SRE"), account(false));
+    let there = Account { current_workspace: Some("b".into()), ..account(false) };
+    // Asked when signing in, then again with the teams of the workspace left.
+    app.answer("PUT /api/v1/me/current-workspace", Ok(&json(&there)));
+    app.0.state.client.sent.retain(|(request, _)| request.method == "GET");
+    app.answer("GET /api/v1/workspaces/b/teams", Ok(&json(&vec![team("sre", false, true)])));
+    app.answer("GET /api/v1/workspaces/b/teams/sre/issues", Ok(&page(vec![], None)));
+    assert_eq!(app.route(), &team_issues("team-b", "SRE"));
+
+    assert_eq!(App::signed_in(team_issues("team-a", "NOPE"), account(false)).route(), &Route::NotFound);
+    assert_eq!(App::signed_in(team_issues("stranger", "ENG"), account(false)).route(), &Route::NotFound);
+}
+
+#[test]
+fn the_menus_work_from_the_keyboard() {
+    let mut app = App::with_issues(vec![issue("2", "eng-todo", Priority::High), issue("1", "eng-todo", Priority::Low)]);
+    let open = |app: &mut App, trigger: &str| {
+        for _ in 0..20 {
+            if app.focused().contains(trigger) {
+                return app.press(Key::Enter);
+            }
+            app.press(Key::Tab);
+        }
+        panic!("{trigger} is out of reach");
+    };
+    open(&mut app, "display-menu-trigger");
+    app.press(Key::Down);
+    app.press(Key::Enter);
+    assert!(app.0.find("group-priority-1").is_some());
+    app.press(Key::Escape);
+    assert!(app.focused().contains("display-menu-trigger"), "{}", app.focused());
+
+    open(&mut app, "filter-menu-trigger");
+    for key in [Key::Down, Key::Right, Key::Enter, Key::Escape, Key::Escape] {
+        app.press(key);
+    }
+    assert_eq!(app.0.state.issues.order().collect::<Vec<_>>(), ["2"]);
+
+    open(&mut app, "workspace-menu-trigger");
+    app.press(Key::Enter);
+    assert_eq!(app.route(), &Route::Preferences);
 }

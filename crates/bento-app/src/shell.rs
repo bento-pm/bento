@@ -1,33 +1,45 @@
-//! The issues screen: the sidebar with its workspace menu, and the list that is still empty.
+//! The window around the issues: the sidebar, with its workspace menu.
+
+use std::rc::Rc;
 
 use bento_api::{Account, Workspace};
 use rune::{El, Tx, col, el, icon, row};
 use rune_kit::{Menu, MenuEntry, MenuItem};
 
 use crate::icons;
+use crate::list;
 use crate::route::Route;
 use crate::state::State;
-use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM, UI_SEMIBOLD};
+use crate::theme::{HAIRLINE, MINI, Theme, UI_MEDIUM, UI_SEMIBOLD};
 use crate::ui::{
-    LogoSize, Tone, avatar, button, frame, icon_button, label, link, nav_icon, nav_item, nav_section, team_mark,
+    LogoSize, avatar, frame, icon_button, label, link, nav_icon, nav_item, nav_section, opens_on, team_mark,
     workspace_logo,
 };
 
-pub fn view(s: &State, t: &Theme, account: &Account, workspace: &Workspace, narrow: bool, layer: &mut Vec<El>) -> El {
-    frame(t, narrow, sidebar(s, t, account, workspace, layer), issues(t, account))
+pub fn view(
+    s: &State,
+    t: &Rc<Theme>,
+    account: &Account,
+    workspace: &Workspace,
+    narrow: bool,
+    layer: &mut Vec<El>,
+) -> El {
+    let sidebar = sidebar(s, t, account, workspace, layer);
+    frame(t, narrow, sidebar, list::view(s, t, account, workspace, narrow, layer))
 }
 
 fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &mut Vec<El>) -> El {
     let nothing_yet = |glyph, name| nav_item(t, nav_icon(glyph), name, false).role("link").aria_disabled(true);
+    let mine = matches!(s.route, Route::Issues | Route::CreatedIssues);
     let teams = s.teams.list.iter().flatten().filter(|team| team.joined);
     let teams = teams.map(|team| {
-        let item = nav_item(t, team_mark(), &team.name, false).key(format!("team-{}", team.id));
-        link(item, Route::Team(team.id.clone()))
+        let to = Route::TeamIssues { workspace: workspace.url_key.clone(), key: team.key.clone() };
+        link(nav_item(t, team_mark(), &team.name, s.route == to).key(format!("team-{}", team.id)), to)
     });
     col()
         .child(top(s, t, account, workspace, layer))
         .child(nothing_yet(&icons::INBOX, "Inbox"))
-        .child(link(nav_item(t, nav_icon(&icons::ISSUES), "My issues", true), Route::Issues))
+        .child(link(nav_item(t, nav_icon(&icons::ISSUES), "My issues", mine), Route::Issues))
         .child(nav_section(t, "Workspace"))
         .child(nothing_yet(&icons::PROJECTS, "Projects"))
         .child(nothing_yet(&icons::VIEWS, "Views"))
@@ -76,7 +88,7 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
 fn menu(s: &State, account: &Account, current: &Workspace) -> Menu {
     let to =
         |name: &str, route: Route| MenuItem::new(name).on_select_tx(move |s: &mut State, tx| s.go(route.clone(), tx));
-    let mut menu = Menu::new("workspace-menu")
+    let mut menu = opens_on(Menu::new("workspace-menu"), "workspace-menu-item0")
         .label("Workspace")
         .gutter(4.0)
         .min_width(224.0)
@@ -131,35 +143,4 @@ fn signed_in(s: &State, t: &Theme, account: &Account, workspace: &Workspace) -> 
     let block = row().pt(12.0).px(8.0).gap(8.0).center_y();
     let block = block.child(avatar(&s.images, account)).child(words).child(link(settings, Route::Profile));
     col().child(line).child(block)
-}
-
-fn issues(t: &Theme, account: &Account) -> El {
-    let tab = |name: &'static str, active: bool| {
-        let ink = if active { t.title } else { t.text_secondary };
-        let tab = row().h(28.0).px(10.0).center_y().radius(14.0).role("tab").checked(active);
-        let tab = tab.child(label(name, MINI_MEDIUM, ink));
-        if active { t.button_rim(tab.fill(t.tertiary_selected)) } else { tab.border(HAIRLINE, t.border) }
-    };
-    let tabs = row().grow(1.0).gap(4.0).role("tablist").label("Issues");
-    let tabs = tabs.child(tab("Assigned", true)).child(tab("Created", false)).child(tab("Subscribed", false));
-    let header = row()
-        .h(44.0)
-        .px(16.0)
-        .gap(12.0)
-        .center_y()
-        .child(label("My issues", UI_MEDIUM, t.text).role("heading").level(1))
-        .child(tabs)
-        .child(button(t, "New issue", Tone::Primary, false));
-    let welcome = format!("Welcome, {}. Issues assigned to you will show up here.", account.name);
-    let empty = col()
-        .w_full()
-        .max_w(320.0)
-        .items_center()
-        .child(icon(&icons::EMPTY, 48.0).color(t.text_tertiary).mb(20.0))
-        .child(label("No issues assigned to you", SECTION, t.title).role("heading").level(2).mb(4.0))
-        .child(label(welcome, UI, t.text_secondary).wrap().w_full().align(rune::Align::Center));
-    col()
-        .child(header)
-        .child(el().h(HAIRLINE).fill(t.border))
-        .child(col().grow(1.0).center().child(empty).child(el().h_frac(0.1)))
 }

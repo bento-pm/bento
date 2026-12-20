@@ -6,6 +6,8 @@
 mod client;
 mod forms;
 mod icons;
+mod issues;
+mod list;
 mod login;
 mod preference;
 mod route;
@@ -18,14 +20,15 @@ mod tests;
 mod theme;
 mod ui;
 
+use std::rc::Rc;
+
 use rune::{App, AppSpec, Cx, El, el};
 
-use crate::route::Route;
 use crate::state::{Session, State};
 use crate::theme::{NARROW, Theme};
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = &Theme::new(s.theme.dark(cx.system_dark()));
+    let t = &Rc::new(Theme::new(s.theme.dark(cx.system_dark())));
     let window = cx.window_size();
     cx.web_focus();
     cx.focus_ring(1.0, 2.0, t.accent);
@@ -33,7 +36,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let page = match (&s.session, &s.route) {
         (Session::Unknown, _) => el(),
         (Session::Out, _) => login::view(s, t).key("login"),
-        (Session::In(account), Route::Issues) if let Some(workspace) = account.current() => {
+        (Session::In(account), route)
+            if route.is_list()
+                && let Some(workspace) = account.current() =>
+        {
             shell::view(s, t, account, workspace, window.0 <= NARROW, &mut layer).key("shell")
         }
         (Session::In(account), _) => settings::Page { s, t, account, window, layer: &mut layer }.view().key("settings"),

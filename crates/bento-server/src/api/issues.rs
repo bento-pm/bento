@@ -5,7 +5,7 @@ use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, delete, get, patch, post, put};
 use bento_api::{Issue, IssueChange, IssuePage, NewIssue, Priority, Problem, rules};
 use bento_domain::ports::StoreError;
-use bento_domain::{IssueRef, MemberId, TeamId, WorkflowStateId, Workspace, WorkspaceId};
+use bento_domain::{IssueFilter, IssueId, IssueRef, MemberId, TeamId, WorkflowStateId, Workspace, WorkspaceId};
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -52,7 +52,7 @@ async fn own(stores: &Stores, workspace: &Workspace, name: &str) -> Result<bento
 }
 
 /// Reads the issue again, so the answer shows what was really saved.
-async fn answer(stores: &Stores, workspace: &Workspace, id: bento_domain::IssueId) -> Answer<Issue> {
+async fn answer(stores: &Stores, workspace: &Workspace, id: IssueId) -> Answer<Issue> {
     let (issue, description) = stores.issues.read(workspace.id, &IssueRef::Id(id)).await.map_err(|e| refusal(&e))?;
     Ok(Json(Issue { description: Some(description), ..body(issue) }))
 }
@@ -115,11 +115,22 @@ fn member(id: &str) -> Result<MemberId, Refusal> {
     Uuid::try_parse(id).map(MemberId).map_err(|_| Refusal::invalid(ASSIGNEE_INVALID))
 }
 
+async fn page(
+    stores: &Stores,
+    workspace: &Workspace,
+    filter: &IssueFilter,
+    before: Option<IssueId>,
+) -> Answer<IssuePage> {
+    let issues = stores.issues.list(workspace.id, filter, before, PAGE).await.map_err(|e| refusal(&e))?;
+    let next = if issues.len() == usize::from(PAGE) { issues.last().map(|issue| issue.id.to_string()) } else { None };
+    Ok(Json(IssuePage { issues: issues.into_iter().map(body).collect(), next }))
+}
+
 #[derive(Deserialize)]
 pub struct ListQuery {
     #[serde(default)]
     trashed: bool,
-    before: Option<i64>,
+    before: Option<IssueId>,
 }
 
 /// List the issues of a team, or its trash
@@ -127,9 +138,9 @@ pub struct ListQuery {
     ("id" = String, Path, description = "Id of the workspace"),
     ("team" = String, Path, description = "Id of the team"),
     ("trashed" = Option<bool>, Query, description = "The trash instead of the issues"),
-    ("before" = Option<i64>, Query, description = "The `next` of the page before"),
+    ("before" = Option<String>, Query, description = "The `next` of the page before"),
 ), responses(
-    (status = 200, description = "One page, newest first", body = IssuePage),
+    (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "No such team", body = Problem),
 ), security(("session" = [])))]
 #[get("/api/v1/workspaces/{id}/teams/{team}/issues")]
@@ -140,10 +151,52 @@ pub async fn read_issues(
     query: Query<ListQuery>,
 ) -> Answer<IssuePage> {
     let (id, team) = path.into_inner();
-    seen(&stores, &own_workspace(&req, &stores, id).await?, team).await?;
-    let issues = stores.issues.list(id, team, query.trashed, query.before, PAGE).await.map_err(|e| refusal(&e))?;
-    let next = if issues.len() == usize::from(PAGE) { issues.last().map(|issue| issue.number) } else { None };
-    Ok(Json(IssuePage { issues: issues.into_iter().map(body).collect(), next }))
+    let workspace = own_workspace(&req, &stores, id).await?;
+    seen(&stores, &workspace, team).await?;
+    let filter = IssueFilter { teams: vec![team], trashed: query.trashed, ..IssueFilter::default() };
+    page(&stores, &workspace, &filter, query.before).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MyRole {
+    Assignee,
+    Creator,
+}
+
+#[derive(Deserialize)]
+pub struct MineQuery {
+    role: MyRole,
+    before: Option<IssueId>,
+}
+
+/// List the signed-in person's issues
+///
+/// Across the teams they see in this workspace, without the trash.
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("role" = String, Query, description = "`assignee`: assigned to them. `creator`: created by them"),
+    ("before" = Option<String>, Query, description = "The `next` of the page before"),
+), responses(
+    (status = 200, description = "One page, the last created first", body = IssuePage),
+    (status = 404, description = "Not a member of this workspace", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/my-issues")]
+pub async fn read_my_issues(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    id: Path<WorkspaceId>,
+    query: Query<MineQuery>,
+) -> Answer<IssuePage> {
+    let workspace = own_workspace(&req, &stores, *id).await?;
+    let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
+    let me = Some(workspace.member);
+    let (assignee, creator) = match query.role {
+        MyRole::Assignee => (me, None),
+        MyRole::Creator => (None, me),
+    };
+    let filter = IssueFilter { teams: teams.iter().map(|team| team.id).collect(), assignee, creator, trashed: false };
+    page(&stores, &workspace, &filter, query.before).await
 }
 
 /// Create an issue

@@ -29,6 +29,17 @@ icons! {
     WORKSPACES = r#"<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/>"#;
     WORKSPACE = r#"<rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3"/>"#;
     TEAMS = r#"<circle cx="6" cy="5.5" r="2.25"/><path d="M1.75 13c.4-2.3 2.1-3.5 4.25-3.5S9.85 10.700 10.250 13M10.500 3.500a2.100 2.100 0 0 1 0 4M12 9.800c1.200.5 2 1.600 2.250 3.200"/>"#;
+    NOBODY = r#"<circle cx="8" cy="8" r="6" stroke-dasharray="2 1.8"/><circle cx="8" cy="6.500" r="1.700"/><path d="M5 11.200c.6-1.300 1.700-1.900 3-1.900s2.400.6 3 1.900"/>"#;
+    STATE_BACKLOG = r#"<circle cx="8" cy="8" r="5.500" stroke-dasharray="1.600 1.860"/>"#;
+    STATE_UNSTARTED = r#"<circle cx="8" cy="8" r="5.500"/>"#;
+    STATE_STARTED = r#"<circle cx="8" cy="8" r="5.500"/><path d="M8 5a3 3 0 0 1 0 6z" fill="currentColor" stroke="none"/>"#;
+    STATE_COMPLETED = r#"<circle cx="8" cy="8" r="5.500"/><path d="m5.600 8.200 1.700 1.700 3.200-3.500"/>"#;
+    STATE_CANCELED = r#"<circle cx="8" cy="8" r="5.500"/><path d="m6.200 6.200 3.600 3.600M9.800 6.200 6.200 9.800"/>"#;
+    PRIORITY_NONE = r#"<path d="M3 8h1.500M7.250 8h1.500M11.500 8h1.500"/>"#;
+    PRIORITY_URGENT = r#"<rect x="2.500" y="2.500" width="11" height="11" rx="2.500"/><path d="M8 5.200v3.300M8 10.800v.01"/>"#;
+    PRIORITY_HIGH = r#"<path d="M4 10.500v2M8 7v5.500M12 3.500v9" stroke-width="2.200"/>"#;
+    PRIORITY_MEDIUM = r#"<path d="M4 10.500v2M8 7v5.500" stroke-width="2.200"/><path d="M12 3.500v9" stroke-width="2.200" opacity=".3"/>"#;
+    PRIORITY_LOW = r#"<path d="M4 10.500v2" stroke-width="2.200"/><path d="M8 7v5.500M12 3.500v9" stroke-width="2.200" opacity=".3"/>"#;
     STORAGE = r#"<ellipse cx="8" cy="4" rx="5.5" ry="2"/><path d="M2.5 4v8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V4M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/>"#;
     // "No issues": the same target as `ISSUES`, with the thinner stroke of its 48px drawing.
     EMPTY = r#"<g stroke-width=".5"><circle cx="8" cy="8" r="5.67"/><circle cx="8" cy="8" r="2"/></g>"#;

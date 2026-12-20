@@ -9,8 +9,8 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 
 use crate::{
-    Changes, Credentials, DocumentId, Event, EventId, Issue, IssueChange, IssueId, IssueRef, MemberId, NewIssue,
-    PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace,
+    Changes, Credentials, DocumentId, Event, EventId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId,
+    NewIssue, PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace,
     WorkspaceDetails, WorkspaceId,
 };
 
@@ -111,13 +111,12 @@ pub trait IssueStore: Send + Sync {
     async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, issue: &NewIssue) -> Result<IssueId>;
     /// The issue and its description, in the trash or not.
     async fn read(&self, workspace: WorkspaceId, issue: &IssueRef) -> Result<(Issue, String)>;
-    /// The issues of a team, or those in its trash, newest first, numbered under `before`.
+    /// The last created first, from the one after `before`.
     async fn list(
         &self,
         workspace: WorkspaceId,
-        team: TeamId,
-        trashed: bool,
-        before: Option<i64>,
+        filter: &IssueFilter,
+        before: Option<IssueId>,
         limit: u16,
     ) -> Result<Vec<Issue>>;
     /// Moving to another team gives a new number, and keeps the old identifier as an alias. Without a `state`,
