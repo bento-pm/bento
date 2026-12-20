@@ -527,7 +527,7 @@ fn an_issue_is_created_from_the_keyboard_and_shows_up_in_the_list() {
     for key in [Key::Enter, Key::Down, Key::Enter] {
         app.press(key);
     }
-    app.0.key(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    app.0.key(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Mods::default() } });
     app.frame();
 
     // A failure keeps what was typed.
@@ -609,7 +609,7 @@ impl App {
 
     fn type_in(&mut self, key: &str, text: &str) {
         self.click(key);
-        self.0.key(KeyEvent { key: Key::Text("a".into()), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+        self.0.key(KeyEvent { key: Key::Text("a".into()), mods: Mods { cmd: true, ..Mods::default() } });
         self.press(Key::Text(text.into()));
     }
 }
@@ -727,11 +727,11 @@ fn a_block_of_the_description_is_edited_on_its_own() {
     // Return goes to the next line, with Ctrl it saves. A refusal keeps the text.
     app.click("edit-1");
     app.frame();
-    app.0.key(KeyEvent { key: Key::Text("a".into()), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    app.0.key(KeyEvent { key: Key::Text("a".into()), mods: Mods { cmd: true, ..Mods::default() } });
     for key in [Key::Text("Why".into()), Key::Enter, Key::Text("not.".into())] {
         app.press(key);
     }
-    let send = KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ctrl: true, ..Mods::default() } };
+    let send = KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Mods::default() } };
     app.0.key(send.clone());
     app.frame();
     app.answer(&patch, Err(500));
