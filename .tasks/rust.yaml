@@ -1,0 +1,40 @@
+version: "3"
+
+tasks:
+  db:
+    desc: Start the development Postgres
+    cmds:
+      - "{{.COMPOSE}} up -d --wait db"
+    vars:
+      COMPOSE:
+        sh: command -v docker >/dev/null && echo docker compose || echo podman compose
+
+  dev:
+    desc: Run the server (needs `task db`; build the client first with `task app:web`)
+    cmds:
+      - cargo run -p bento-server
+
+  test:
+    desc: Run the tests (needs `task db`; each one gets its own database)
+    cmds:
+      - cargo test --workspace
+
+  openapi:
+    desc: Write openapi.json from the code
+    # Through a file: a failed build must not leave an empty openapi.json.
+    cmds:
+      - mkdir -p .task
+      - cargo run -q -p bento-server -- dump-spec > .task/openapi.json
+      - cmp -s .task/openapi.json openapi.json || cp .task/openapi.json openapi.json
+
+  rust:lint:
+    desc: Run clippy and the format check, and check that shared crates build for the browser
+    cmds:
+      - cargo fmt --all --check
+      - cargo clippy --workspace --all-targets -- -D warnings
+      - cargo check -p bento-api -p bento-collab --target wasm32-unknown-unknown
+
+  fmt:
+    desc: Format the Rust code
+    cmds:
+      - cargo fmt --all

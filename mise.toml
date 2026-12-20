@@ -1,0 +1,9 @@
+# Every tool the project, its tasks and its hooks call. Rust itself: rust-toolchain.toml.
+[tools]
+task = "latest"
+cocogitto = "latest"
+gitleaks = "8.30.1"
+python = "3.14"   # scripts/app-web, and Rune's build script
+"aqua:WebAssembly/binaryen" = "latest"   # wasm-opt
+# The exact version in Cargo.lock: wasm-bindgen refuses a module made for another one.
+"cargo:wasm-bindgen-cli" = "0.2.130"
