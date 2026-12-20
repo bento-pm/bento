@@ -41,7 +41,7 @@ pub async fn insert(
     sqlx::query(
         "INSERT INTO team_members (workspace_id, team_id, member_id)
          SELECT workspace_id, $2, id FROM workspace_members
-         WHERE workspace_id = $1 AND deactivated_at IS NULL AND (id = $4 OR (kind = 'user' AND NOT $3))",
+         WHERE workspace_id = $1 AND deactivated_at IS NULL AND (id = $4 OR (kind = 'user' AND role <> 'guest' AND NOT $3))",
     )
     .bind(workspace.0)
     .bind(team.0)
@@ -94,7 +94,8 @@ impl TeamStore for Postgres {
              JOIN workspace_members v ON v.workspace_id = t.workspace_id AND v.id = $2 AND v.deactivated_at IS NULL
              LEFT JOIN team_members m ON m.team_id = t.id AND m.member_id = v.id
              WHERE t.workspace_id = $1 AND t.deleted_at IS NULL
-               AND (NOT t.private OR m.team_id IS NOT NULL OR v.role = 'admin')
+               -- A guest sees only the teams they are in; admins and owners see the private ones too.
+               AND (m.team_id IS NOT NULL OR v.role IN ('admin', 'owner') OR (NOT t.private AND v.role <> 'guest'))
              ORDER BY lower(t.name), t.key",
         )
         .bind(workspace.0)
@@ -270,7 +271,7 @@ pub mod tests {
     }
 
     pub async fn admin(pg: &Postgres, ws: WorkspaceId) -> MemberId {
-        sqlx::query_scalar("SELECT id FROM workspace_members WHERE workspace_id = $1 AND role = 'admin'")
+        sqlx::query_scalar("SELECT id FROM workspace_members WHERE workspace_id = $1 AND role = 'owner'")
             .bind(ws.0)
             .fetch_one(&pg.0)
             .await

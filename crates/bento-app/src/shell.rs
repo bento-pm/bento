@@ -201,7 +201,7 @@ fn menu(s: &State, account: &Account, current: &Workspace) -> Menu {
 
 /// Who is signed in, at the bottom of the sidebar.
 fn signed_in(s: &State, t: &Theme, account: &Account, workspace: &Workspace) -> El {
-    let role = if workspace.is_admin() { "Admin" } else { "Member" };
+    let role = workspace.role.name();
     let words = col()
         .grow(1.0)
         .min_w(0.0)

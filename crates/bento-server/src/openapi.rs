@@ -8,7 +8,7 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
-use crate::api::{self, Refusal, comments, issues, labels, live, teams};
+use crate::api::{self, Refusal, comments, issues, labels, live, members, teams};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -17,6 +17,7 @@ use crate::api::{self, Refusal, comments, issues, labels, live, teams};
         (name = "instance", description = "This server"),
         (name = "account", description = "The signed-in person"),
         (name = "workspaces", description = "Workspaces and their settings"),
+        (name = "members", description = "Who is in a workspace, their roles, and invitations to join"),
         (name = "teams", description = "Teams of a workspace, and who is in them"),
         (name = "issues", description = "Issues of a team, and its trash"),
         (name = "comments", description = "What people say about an issue"),
@@ -61,6 +62,16 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(api::delete_workspace)
         .service(api::put_icon)
         .service(api::delete_icon)
+        .service(members::read_members)
+        .service(members::change_role)
+        .service(members::remove_member)
+        .service(members::leave_workspace)
+        .service(members::read_invitations)
+        .service(members::invite)
+        .service(members::revoke_invitation)
+        .service(members::read_invitation)
+        .service(members::accept_invitation)
+        .service(members::sign_up)
         .service(live::follow)
         .service(teams::read_teams)
         .service(teams::create_team)

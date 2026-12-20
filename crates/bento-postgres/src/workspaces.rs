@@ -13,9 +13,11 @@ impl WorkspaceStore for Postgres {
         let rows: Vec<WorkspaceRow> = sqlx::query_as(
             "SELECT w.id, w.name, w.url_key, w.color, w.icon_key IS NOT NULL,
                     extract(epoch FROM w.updated_at)::bigint, m.id, m.role,
-                    (SELECT count(*) FROM workspace_members x WHERE x.workspace_id = w.id AND x.kind = 'user'),
+                    (SELECT count(*) FROM workspace_members x
+                     WHERE x.workspace_id = w.id AND x.kind = 'user' AND x.deactivated_at IS NULL),
                     w.change_seq
-             FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $1
+             FROM workspaces w
+             JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $1 AND m.deactivated_at IS NULL
              ORDER BY lower(w.name)",
         )
         .bind(user.0)
@@ -24,11 +26,7 @@ impl WorkspaceStore for Postgres {
         .map_err(error)?;
         rows.into_iter()
             .map(|(id, name, url_key, color, has_icon, version, member, role, members, last_change)| {
-                let role = match role.as_str() {
-                    "admin" => Role::Admin,
-                    "member" => Role::Member,
-                    other => return Err(StoreError::backend(format!("unknown role {other}"))),
-                };
+                let role = Role::parse(&role).ok_or_else(|| StoreError::backend(format!("unknown role {role}")))?;
                 let (id, member) = (WorkspaceId(id), MemberId(member));
                 Ok(Workspace { id, name, url_key, color, has_icon, version, member, role, members, last_change })
             })
@@ -41,7 +39,7 @@ impl WorkspaceStore for Postgres {
         let member = sqlx::query_scalar(
             "WITH w AS (INSERT INTO workspaces (id, name, url_key, color) VALUES ($1, $2, $3, $4) RETURNING id),
                   u AS (UPDATE users SET current_workspace_id = (SELECT id FROM w) WHERE id = $5)
-             INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $5, 'admin' FROM w RETURNING id",
+             INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $5, 'owner' FROM w RETURNING id",
         )
         .bind(id.0)
         .bind(&details.name)
@@ -79,7 +77,9 @@ impl WorkspaceStore for Postgres {
     async fn switch(&self, user: UserId, to: WorkspaceId) -> Result<()> {
         sqlx::query(
             "UPDATE users SET current_workspace_id = $1
-             WHERE id = $2 AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2)",
+             WHERE id = $2 AND EXISTS (
+                 SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND deactivated_at IS NULL
+             )",
         )
         .bind(to.0)
         .bind(user.0)
@@ -106,7 +106,7 @@ impl WorkspaceStore for Postgres {
     async fn icon(&self, id: WorkspaceId, viewer: UserId) -> Result<Option<StoredImage>> {
         let row: Option<(String, String)> = sqlx::query_as(
             "SELECT w.icon_key, w.icon_type FROM workspaces w
-             JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2
+             JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2 AND m.deactivated_at IS NULL
              WHERE w.id = $1 AND w.icon_key IS NOT NULL",
         )
         .bind(id.0)

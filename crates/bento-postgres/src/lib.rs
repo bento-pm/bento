@@ -7,6 +7,7 @@ mod instance;
 mod issues;
 mod labels;
 mod log;
+mod members;
 mod teams;
 mod workspaces;
 

@@ -90,6 +90,7 @@ pub async fn read_teams(req: HttpRequest, stores: Data<Stores>, id: Path<Workspa
 /// Everyone in the workspace joins it, or only its creator when it is private.
 #[utoipa::path(tag = "teams", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "Created: the teams of the workspace", body = Vec<Team>),
+    (status = 403, description = "A guest", body = Problem),
     (status = 404, description = "Not a member of this workspace", body = Problem),
     (status = 409, description = "The key is taken", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
@@ -102,6 +103,9 @@ pub async fn create_team(
     body: Json<TeamDetails>,
 ) -> Answer<Vec<Team>> {
     let workspace = own_workspace(&req, &stores, *id).await?;
+    if workspace.is_guest() {
+        return Err(Refusal::new(StatusCode::FORBIDDEN, "Guests cannot create teams."));
+    }
     let details = details(&body.key, &body.name, body.private)?;
     stores.teams.create(workspace.id, workspace.member, &details).await.map_err(|e| refusal(&e))?;
     list(&stores, &workspace).await
@@ -172,7 +176,7 @@ pub async fn read_states(
     ("id" = String, Path, description = "Id of the workspace"),
     ("team" = String, Path, description = "Id of the team"),
 ), responses(
-    (status = 200, description = "Everyone in the workspace, by name", body = Vec<TeamPerson>),
+    (status = 200, description = "Everyone in the workspace, by name; only the team's for a guest", body = Vec<TeamPerson>),
     (status = 404, description = "No such team", body = Problem),
 ), security(("session" = [])))]
 #[get("/api/v1/workspaces/{id}/teams/{team}/members")]
@@ -182,9 +186,11 @@ pub async fn read_people(
     path: Path<(WorkspaceId, TeamId)>,
 ) -> Answer<Vec<TeamPerson>> {
     let (id, team) = path.into_inner();
-    seen(&stores, &own_workspace(&req, &stores, id).await?, team).await?;
+    let workspace = own_workspace(&req, &stores, id).await?;
+    seen(&stores, &workspace, team).await?;
     let people = stores.teams.people(id, team).await.map_err(|e| refusal(&e))?;
-    let people = people.into_iter().map(|p| TeamPerson {
+    // A guest only meets the people of their teams.
+    let people = people.into_iter().filter(|p| p.joined || !workspace.is_guest()).map(|p| TeamPerson {
         id: p.id.to_string(),
         user: p.user.map(|user| user.to_string()),
         name: p.name,

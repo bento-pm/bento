@@ -18,6 +18,23 @@ pub const COLOR_INVALID: &str = "A color must look like #5e6ad2.";
 pub const COMMENT_INVALID: &str = "A comment must be between 1 and 10,000 characters.";
 pub const IMAGE_TOO_BIG: &str = "The image must be 512 KB or smaller.";
 pub const IMAGE_UNKNOWN: &str = "The image must be a PNG, JPEG, WebP or GIF file.";
+pub const EMAIL_INVALID: &str = "Enter an email address, such as ann@example.com.";
+pub const PASSWORD_INVALID: &str = "The password must be between 8 and 256 characters.";
+
+/// `email` is already trimmed and in lower case. Only its shape: whether it reaches someone is theirs to know.
+pub fn valid_email(email: &str) -> bool {
+    let Some((name, domain)) = email.split_once('@') else { return false };
+    let clean = |part: &str| !part.is_empty() && !part.chars().any(|c| c.is_whitespace() || c.is_control() || c == '@');
+    email.len() <= 254
+        && clean(name)
+        && clean(domain)
+        && domain.split('.').count() >= 2
+        && !domain.split('.').any(str::is_empty)
+}
+
+pub fn valid_password(password: &str) -> bool {
+    (8..=256).contains(&password.chars().count())
+}
 
 /// `name` is already trimmed.
 pub fn valid_name(name: &str) -> bool {
@@ -119,6 +136,18 @@ pub fn check_image(data: &[u8]) -> Result<&'static str, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emails_and_passwords() {
+        for good in ["ann@example.com", "a.b+c@mail.example.org"] {
+            assert!(valid_email(good), "{good}");
+        }
+        for bad in ["", "ann", "ann@", "@example.com", "ann@example", "ann@@example.com", "a n@example.com", "ann@.com"]
+        {
+            assert!(!valid_email(bad), "{bad}");
+        }
+        assert!(valid_password("12345678") && !valid_password("1234567") && !valid_password(&"x".repeat(257)));
+    }
 
     #[test]
     fn slugs_and_keys() {

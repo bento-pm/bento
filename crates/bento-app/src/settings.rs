@@ -49,6 +49,7 @@ impl Page<'_> {
             Route::Teams => self.teams(),
             Route::NewTeam | Route::Team(_) => self.team_form(),
             Route::Labels => self.labels_page(),
+            Route::Members => self.members(),
             Route::Storage => self.storage(),
             Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
             _ => self.preferences(),
@@ -61,6 +62,9 @@ impl Page<'_> {
             Route::Teams => Some(("Create team", Route::NewTeam)),
             _ => None,
         };
+        if *route == Route::Members && self.account.current().is_some_and(Workspace::is_admin) {
+            head = head.child(self.invite_button());
+        }
         if let Some((name, to)) = create {
             let create = button_box(t, Tone::Primary, true)
                 .h(28.0)
@@ -142,6 +146,10 @@ impl Page<'_> {
                 .child(nav_section(t, "Workspace"))
                 .child(item(&icons::TEAMS, "Teams", Route::Teams, active))
                 .child(labels);
+        }
+        if self.account.current().is_some_and(|w| !w.is_guest()) {
+            let active = *route == Route::Members;
+            sidebar = sidebar.child(item(&icons::PROFILE, "Members", Route::Members, active));
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;
@@ -262,7 +270,7 @@ impl Page<'_> {
             1 => "1 member".to_owned(),
             n => format!("{n} members"),
         };
-        let role = if workspace.is_admin() { "Admin" } else { "Member" };
+        let role = workspace.role.name();
         let mut line = row()
             .key(format!("workspace-{}", workspace.id))
             .w_full()
@@ -346,7 +354,8 @@ impl Page<'_> {
             .child(section(t, "General", true))
             .child(card(t, rows))
             .child(actions().child(cancel).child(self.submit(save, State::save_workspace)));
-        let Some(workspace) = editing else { return page };
+        // Only an owner deletes it.
+        let Some(workspace) = editing.filter(|w| w.is_owner()) else { return page };
         let mut words = name_and_help(
             t,
             "Delete workspace",

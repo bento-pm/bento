@@ -9,10 +9,11 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 
 use crate::{
-    Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, Issue, IssueChange, IssueFilter,
-    IssueId, IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, NewIssue, Notice, Presence,
-    PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace,
-    WorkspaceDetails, WorkspaceId,
+    Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, Invitation, InvitationId,
+    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup,
+    LabelGroupId, LabelId, Member, MemberId, NewInvitation, NewIssue, Notice, Presence, PurgedIssues, Role,
+    StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace, WorkspaceDetails,
+    WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +68,32 @@ pub trait WorkspaceStore: Send + Sync {
     async fn set_icon(&self, id: WorkspaceId, image: Option<&StoredImage>) -> Result<Option<String>>;
     /// `None` too when `viewer` is not a member.
     async fn icon(&self, id: WorkspaceId, viewer: UserId) -> Result<Option<StoredImage>>;
+}
+
+/// Who is in a workspace, and who is asked to join. Each change writes `events` and `change_log` (ADR-0004).
+/// The caller checks first that `by` may do it; the store keeps the rules that hold whoever asks.
+#[async_trait]
+pub trait MemberStore: Send + Sync {
+    /// The people of the workspace still in it, by name.
+    async fn members(&self, workspace: WorkspaceId) -> Result<Vec<Member>>;
+    /// `Invalid`: the workspace would be left without an owner.
+    async fn set_role(&self, workspace: WorkspaceId, by: MemberId, member: MemberId, role: Role) -> Result<()>;
+    /// Takes them out of the workspace and its teams; what they wrote stays theirs. `Invalid`: the last owner.
+    async fn remove(&self, workspace: WorkspaceId, by: MemberId, member: MemberId) -> Result<()>;
+    /// Those not accepted yet and not expired, the last first.
+    async fn invitations(&self, workspace: WorkspaceId) -> Result<Vec<Invitation>>;
+    /// Replaces an earlier invitation of the same email. `Conflict`: they are already in it. `Invalid`: a team is
+    /// not one of the workspace.
+    async fn invite(&self, workspace: WorkspaceId, by: MemberId, invitation: &NewInvitation) -> Result<InvitationId>;
+    async fn revoke(&self, workspace: WorkspaceId, by: MemberId, invitation: InvitationId) -> Result<()>;
+    /// `None` when there is no such invitation, or it expired.
+    async fn invitation(&self, token_hash: &str) -> Result<Option<InvitationPreview>>;
+    /// Adds the account to the workspace and its teams, and makes it their current one. `NotFound`: no such
+    /// invitation, or it expired. `Invalid`: it is for another email.
+    async fn accept(&self, token_hash: &str, user: UserId) -> Result<WorkspaceId>;
+    /// Creates the account with the email of the invitation, then accepts it, all or nothing. `Conflict`: an account
+    /// has this email.
+    async fn sign_up(&self, token_hash: &str, name: &str, password_hash: &str) -> Result<UserId>;
 }
 
 #[async_trait]

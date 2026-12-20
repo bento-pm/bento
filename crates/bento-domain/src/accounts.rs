@@ -17,10 +17,33 @@ pub struct Credentials {
     pub password_hash: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// From the least to the most a person may do, so roles compare.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Role {
-    Admin,
+    /// Only sees the teams they were added to.
+    Guest,
     Member,
+    /// The settings of the workspace, its invitations, and the roles of all but the owners.
+    Admin,
+    /// Also deletes the workspace and names other owners. A workspace always has one.
+    Owner,
+}
+
+impl Role {
+    pub const ALL: [Self; 4] = [Self::Owner, Self::Admin, Self::Member, Self::Guest];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Admin => "admin",
+            Self::Member => "member",
+            Self::Guest => "guest",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|role| role.as_str() == text)
+    }
 }
 
 /// A workspace as one of its members sees it.
@@ -42,8 +65,17 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// Admins and owners.
     pub fn is_admin(&self) -> bool {
-        self.role == Role::Admin
+        self.role >= Role::Admin
+    }
+
+    pub fn is_owner(&self) -> bool {
+        self.role == Role::Owner
+    }
+
+    pub fn is_guest(&self) -> bool {
+        self.role == Role::Guest
     }
 }
 

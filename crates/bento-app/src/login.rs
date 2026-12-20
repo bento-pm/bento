@@ -1,6 +1,6 @@
 //! The login screen. On the web its fields are real fields of one form, so password managers fill them.
 
-use rune::{Align, Autofill, El, EnterKeyHint, InputMode, LiveRegion, Tx, col, el, secret_input, text_input};
+use rune::{Align, Autofill, El, EnterKeyHint, InputMode, LiveRegion, col, el, secret_input, text_input};
 
 use crate::state::State;
 use crate::theme::{HAIRLINE, LARGE, Theme, UI, UI_MEDIUM};
@@ -21,6 +21,7 @@ pub fn view(s: &State, t: &Theme) -> El {
         let server = text_input(&s.login.server, UI).on_edit(|s: &mut State| &mut s.login.server);
         form = form.child(
             pill_field(t, server, "server", "Server", "Server address")
+                .on_submit(State::submit_login)
                 .input_mode(InputMode::Url)
                 .autofill(Autofill::Url),
         );
@@ -38,10 +39,15 @@ pub fn view(s: &State, t: &Theme) -> El {
     form = form
         .child(
             pill_field(t, email, "email", "Email", "Enter your email address…")
+                .on_submit(State::submit_login)
                 .input_mode(InputMode::Email)
                 .autofill(Autofill::Email),
         )
-        .child(pill_field(t, password, "password", "Password", "Password").autofill(Autofill::CurrentPassword))
+        .child(
+            pill_field(t, password, "password", "Password", "Password")
+                .autofill(Autofill::CurrentPassword)
+                .on_submit(State::submit_login),
+        )
         .child(submit);
     let foot = label("Accounts are created by your workspace admin.", UI, t.text_secondary)
         .wrap()
@@ -57,7 +63,7 @@ pub fn view(s: &State, t: &Theme) -> El {
     col().w_full().h_full().items_center().pt(48.0).pb(88.0).fill(t.base).role("main").child(card)
 }
 
-fn pill_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str) -> El {
+pub fn pill_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str) -> El {
     field
         .single_line()
         .key(key.to_owned())
@@ -76,5 +82,4 @@ fn pill_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str) ->
         .focus_within_ring(1.0, -1.0, t.accent)
         .placeholder(placeholder, t.text_tertiary)
         .enter_key_hint(EnterKeyHint::Go)
-        .on_submit(|s: &mut State, tx: &mut Tx| s.submit_login(tx))
 }

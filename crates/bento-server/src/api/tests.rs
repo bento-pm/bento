@@ -10,14 +10,15 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InstanceStore, IssueStore, LabelStore, Result,
-    TeamStore, WorkspaceStore,
+    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InstanceStore, IssueStore, LabelStore,
+    MemberStore, Result, TeamStore, WorkspaceStore,
 };
 use bento_domain::{
     Change, ChangeOp, Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, EventSubject,
-    Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId,
-    MemberId, NewIssue, Notice, Presence, PurgedIssues, Role, Sign, StateCategory, StoredImage, Team, TeamDetails,
-    TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
+    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, NewIssue, Notice, Presence, PurgedIssues, Role, Sign,
+    StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId,
+    Workspace, WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -50,6 +51,7 @@ struct Rows {
     groups: Vec<LabelGroup>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
+    invitations: Vec<(WorkspaceId, Invitation, String)>,
 }
 
 #[derive(Default)]
@@ -150,11 +152,11 @@ impl WorkspaceStore for Memory {
             has_icon: false,
             version: 1,
             member: MemberId(admin.0),
-            role: Role::Admin,
+            role: Role::Owner,
             members: 1,
             last_change: 0,
         };
-        data.workspaces.push((workspace, vec![(admin, Role::Admin)], None));
+        data.workspaces.push((workspace, vec![(admin, Role::Owner)], None));
         data.teams.push((id, TeamId::new(), team.clone(), vec![MemberId(admin.0)]));
         data.users.iter_mut().filter(|(u, _)| u.id == admin).for_each(|(u, _)| u.current_workspace_id = Some(id));
         Ok(id)
@@ -194,12 +196,15 @@ impl WorkspaceStore for Memory {
 #[async_trait]
 impl TeamStore for Memory {
     async fn list(&self, workspace: WorkspaceId, viewer: MemberId) -> Result<Vec<Team>> {
-        let admin = self.of(UserId(viewer.0)).await?.iter().any(|w| w.id == workspace && w.is_admin());
+        let theirs = self.of(UserId(viewer.0)).await?.into_iter().find(|w| w.id == workspace);
+        let (admin, guest) = theirs.map_or((false, false), |w| (w.is_admin(), w.is_guest()));
         Ok(self
             .data()
             .teams
             .iter()
-            .filter(|(ws, _, d, members)| *ws == workspace && (!d.private || admin || members.contains(&viewer)))
+            .filter(|(ws, _, d, members)| {
+                *ws == workspace && (members.contains(&viewer) || admin || !d.private && !guest)
+            })
             .map(|(_, id, details, members)| Team {
                 id: *id,
                 details: details.clone(),
@@ -246,6 +251,136 @@ impl TeamStore for Memory {
     async fn leave(&self, _: WorkspaceId, _: MemberId, team: TeamId, member: MemberId) -> Result<()> {
         self.data().teams.iter_mut().filter(|t| t.1 == team).for_each(|t| t.3.retain(|m| *m != member));
         Ok(())
+    }
+}
+
+/// The rules that hold whoever asks are tested with the database; here, enough for the routes.
+#[async_trait]
+impl MemberStore for Memory {
+    async fn members(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Member>> {
+        let data = self.data();
+        let (_, people, _) = data.workspaces.iter().find(|w| w.0.id == workspace).ok_or(StoreError::NotFound)?;
+        Ok(people
+            .iter()
+            .filter_map(|(id, role)| {
+                let (user, _) = data.users.iter().find(|(u, _)| u.id == *id)?;
+                Some(bento_domain::Member {
+                    id: MemberId(id.0),
+                    user: *id,
+                    name: user.name.clone(),
+                    email: user.email.clone(),
+                    avatar_key: None,
+                    role: *role,
+                    joined_at: DateTime::UNIX_EPOCH,
+                })
+            })
+            .collect())
+    }
+    async fn set_role(&self, workspace: WorkspaceId, _: MemberId, member: MemberId, role: Role) -> Result<()> {
+        let mut data = self.data();
+        let people = &mut data.workspaces.iter_mut().find(|w| w.0.id == workspace).ok_or(StoreError::NotFound)?.1;
+        let owners = people.iter().filter(|(id, r)| *r == Role::Owner && id.0 != member.0).count();
+        let found = people.iter_mut().find(|(id, _)| id.0 == member.0).ok_or(StoreError::NotFound)?;
+        if found.1 == Role::Owner && owners == 0 {
+            return Err(StoreError::Invalid("last_owner".into()));
+        }
+        found.1 = role;
+        Ok(())
+    }
+    async fn remove(&self, workspace: WorkspaceId, _: MemberId, member: MemberId) -> Result<()> {
+        let mut data = self.data();
+        let people = &mut data.workspaces.iter_mut().find(|w| w.0.id == workspace).ok_or(StoreError::NotFound)?.1;
+        let owners = people.iter().filter(|(id, r)| *r == Role::Owner && id.0 != member.0).count();
+        if people.iter().any(|(id, r)| id.0 == member.0 && *r == Role::Owner) && owners == 0 {
+            return Err(StoreError::Invalid("last_owner".into()));
+        }
+        people.retain(|(id, _)| id.0 != member.0);
+        data.teams.iter_mut().filter(|t| t.0 == workspace).for_each(|t| t.3.retain(|m| *m != member));
+        Ok(())
+    }
+    async fn invitations(&self, workspace: WorkspaceId) -> Result<Vec<Invitation>> {
+        let data = self.data();
+        Ok(data.invitations.iter().rev().filter(|i| i.0 == workspace).map(|i| i.1.clone()).collect())
+    }
+    async fn invite(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        new: &bento_domain::NewInvitation,
+    ) -> Result<InvitationId> {
+        if self.members(workspace).await?.iter().any(|m| m.email == new.email) {
+            return Err(StoreError::Conflict("member".into()));
+        }
+        let mut data = self.data();
+        data.invitations.retain(|i| !(i.0 == workspace && i.1.email == new.email));
+        let id = InvitationId::new();
+        let invitation = Invitation {
+            id,
+            email: new.email.clone(),
+            role: new.role,
+            teams: new.teams.clone(),
+            invited_by: Some("Ann".into()),
+            created_at: Utc::now(),
+            expires_at: new.expires_at,
+        };
+        data.invitations.push((workspace, invitation, new.token_hash.clone()));
+        Ok(id)
+    }
+    async fn revoke(&self, workspace: WorkspaceId, _: MemberId, invitation: InvitationId) -> Result<()> {
+        let mut data = self.data();
+        let before = data.invitations.len();
+        data.invitations.retain(|i| !(i.0 == workspace && i.1.id == invitation));
+        if data.invitations.len() == before { Err(StoreError::NotFound) } else { Ok(()) }
+    }
+    async fn invitation(&self, token_hash: &str) -> Result<Option<InvitationPreview>> {
+        let data = self.data();
+        Ok(data.invitations.iter().find(|i| i.2 == token_hash).map(|(workspace, i, _)| InvitationPreview {
+            workspace: *workspace,
+            workspace_name: data
+                .workspaces
+                .iter()
+                .find(|w| w.0.id == *workspace)
+                .map(|w| w.0.name.clone())
+                .unwrap_or_default(),
+            email: i.email.clone(),
+            role: i.role,
+            invited_by: i.invited_by.clone(),
+            has_account: data.users.iter().any(|(u, _)| u.email == i.email),
+        }))
+    }
+    async fn accept(&self, token_hash: &str, user: UserId) -> Result<WorkspaceId> {
+        let mut data = self.data();
+        let at = data.invitations.iter().position(|i| i.2 == token_hash).ok_or(StoreError::NotFound)?;
+        let email = &data.users.iter().find(|(u, _)| u.id == user).ok_or(StoreError::NotFound)?.0.email;
+        if *email != data.invitations[at].1.email {
+            return Err(StoreError::Invalid("email".into()));
+        }
+        let (workspace, invitation, _) = data.invitations.remove(at);
+        let row = data.workspaces.iter_mut().find(|w| w.0.id == workspace).ok_or(StoreError::NotFound)?;
+        if !row.1.iter().any(|(id, _)| *id == user) {
+            row.1.push((user, invitation.role));
+            for team in data.teams.iter_mut().filter(|t| t.0 == workspace) {
+                if invitation.teams.contains(&team.1) || !team.2.private && invitation.role != Role::Guest {
+                    team.3.push(MemberId(user.0));
+                }
+            }
+        }
+        data.users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.current_workspace_id = Some(workspace));
+        Ok(workspace)
+    }
+    async fn sign_up(&self, token_hash: &str, name: &str, password_hash: &str) -> Result<UserId> {
+        let email = {
+            let data = self.data();
+            data.invitations.iter().find(|i| i.2 == token_hash).ok_or(StoreError::NotFound)?.1.email.clone()
+        };
+        if self.credentials(&email).await?.is_some() {
+            return Err(StoreError::Conflict("email".into()));
+        }
+        let id = UserId::new();
+        let user = User { id, email, name: name.into(), current_workspace_id: None, is_admin: false, avatar_key: None };
+        self.data().users.push((user, password_hash.into()));
+        self.accept(token_hash, id).await?;
+        Ok(id)
     }
 }
 
@@ -538,6 +673,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
     let stores = Data::new(Stores {
         accounts: memory.clone(),
         workspaces: memory.clone(),
+        members: memory.clone(),
         teams: memory.clone(),
         issues: memory.clone(),
         comments: memory.clone(),
@@ -697,7 +833,7 @@ async fn workspaces_belong_to_their_admins() {
     let (status, me) = ann.json(Method::POST, "/api/v1/workspaces", details("My Team!", "")).await;
     assert_eq!(status, 200);
     let one = me["workspaces"][0].clone();
-    assert_eq!((&one["url_key"], &one["color"], &one["role"]), (&json!("my-team"), &json!("indigo"), &json!("admin")));
+    assert_eq!((&one["url_key"], &one["color"], &one["role"]), (&json!("my-team"), &json!("indigo"), &json!("owner")));
     assert_eq!(me["current_workspace"], one["id"]);
     let path = format!("/api/v1/workspaces/{}", one["id"].as_str().unwrap());
 
@@ -1420,4 +1556,125 @@ async fn each_one_is_told_what_they_may_see() {
             Some((last, bento_api::LiveMessage::Reload { last }))
         );
     }
+}
+
+#[actix_web::test]
+async fn admins_invite_and_owners_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let nobody = Client { app: &app, cookie: Cookie::new("none", "") };
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let details = json!({ "name": "Mine", "url_key": "mine", "color": "red" });
+    let me = ann.json(Method::POST, "/api/v1/workspaces", details).await.1;
+    let id = me["workspaces"][0]["id"].as_str().unwrap().to_owned();
+    let (members, invitations) =
+        (format!("/api/v1/workspaces/{id}/members"), format!("/api/v1/workspaces/{id}/invitations"));
+    let team = memory.data().teams[0].1.to_string();
+
+    // Bob, a stranger, sees nothing.
+    assert_eq!(bob.send(TestRequest::with_uri(&members)).await.0, 404);
+    let invite = |email: &str, role: &str, teams: &[&str]| json!({ "email": email, "role": role, "teams": teams });
+    for (body, message) in [
+        (invite("nope", "member", &[]), rules::EMAIL_INVALID),
+        (invite("x@b.c", "owner", &[]), "Invite them as an admin, then make them an owner."),
+        (invite("x@b.c", "guest", &[]), "A guest needs a team to work in."),
+    ] {
+        let (status, problem) = ann.json(Method::POST, &invitations, body).await;
+        assert_eq!((status, problem["message"].as_str().unwrap()), (422, message));
+    }
+    assert_eq!(ann.json(Method::POST, &invitations, invite(" ANN@b.c ", "member", &[])).await.0, 409);
+
+    // Bob is asked to join, and accepts while signed in.
+    let (status, made) = ann.json(Method::POST, &invitations, invite("Bob@b.c", "member", &[])).await;
+    assert_eq!((status, &made["invitation"]["email"]), (200, &json!("bob@b.c")));
+    let link = made["link"].as_str().unwrap();
+    let token = link.rsplit('/').next().unwrap();
+    assert!(link.contains("/invite/"));
+    assert!(!ann.send(TestRequest::with_uri(&invitations)).await.1.to_string().contains(token), "shown only once");
+    let preview = nobody.send(TestRequest::with_uri(&format!("/api/v1/invitations/{token}"))).await.1;
+    assert_eq!((&preview["workspace_name"], &preview["has_account"]), (&json!("Mine"), &json!(true)));
+    let acceptance = format!("/api/v1/invitations/{token}/acceptance");
+    assert_eq!(nobody.json(Method::PUT, &acceptance, json!({})).await.0, 401);
+    let (status, me) = bob.json(Method::PUT, &acceptance, json!({})).await;
+    assert_eq!((status, &me["current_workspace"], &me["workspaces"][0]["role"]), (200, &json!(id), &json!("member")));
+    assert_eq!(bob.json(Method::PUT, &acceptance, json!({})).await.0, 404, "used up");
+
+    // A member reads the list but changes nothing.
+    let list = bob.send(TestRequest::with_uri(&members)).await.1;
+    let ann_id =
+        list.as_array().unwrap().iter().find(|m| m["email"] == "ann@b.c").unwrap()["id"].as_str().unwrap().to_owned();
+    let bob_id =
+        list.as_array().unwrap().iter().find(|m| m["email"] == "bob@b.c").unwrap()["id"].as_str().unwrap().to_owned();
+    assert_eq!(bob.send(TestRequest::with_uri(&invitations)).await.0, 403);
+    assert_eq!(bob.json(Method::PATCH, &format!("{members}/{ann_id}"), json!({ "role": "member" })).await.0, 403);
+
+    // An admin names no owner; the last owner stays.
+    ann.json(Method::PATCH, &format!("{members}/{bob_id}"), json!({ "role": "admin" })).await;
+    assert_eq!(bob.json(Method::PATCH, &format!("{members}/{bob_id}"), json!({ "role": "owner" })).await.0, 403);
+    assert_eq!(bob.json(Method::DELETE, &format!("{members}/{ann_id}"), json!({})).await.0, 403);
+    assert_eq!(
+        bob.json(Method::DELETE, &format!("/api/v1/workspaces/{id}"), json!({ "confirm": "Mine" })).await.0,
+        403
+    );
+    let (status, problem) = ann.json(Method::DELETE, &format!("/api/v1/workspaces/{id}/membership"), json!({})).await;
+    assert_eq!(
+        (status, problem["message"].as_str().unwrap()),
+        (422, "A workspace needs an owner: name another one first.")
+    );
+
+    // A guest signs up, sees their team only, and not who is in the workspace.
+    let made = ann.json(Method::POST, &invitations, invite("gus@b.c", "guest", &[&team])).await.1;
+    let token = made["link"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+    let other = ann
+        .json(
+            Method::POST,
+            &format!("/api/v1/workspaces/{id}/teams"),
+            json!({ "key": "OTH", "name": "Other", "private": false }),
+        )
+        .await
+        .0;
+    assert_eq!(other, 200);
+    let sign_up = format!("/api/v1/invitations/{token}/account");
+    let (status, problem) = nobody.json(Method::POST, &sign_up, json!({ "name": "Gus", "password": "short" })).await;
+    assert_eq!((status, problem["message"].as_str().unwrap()), (422, rules::PASSWORD_INVALID));
+    let response = app
+        .call(
+            TestRequest::post()
+                .uri(&sign_up)
+                .set_json(json!({ "name": "Gus", "password": "long enough" }))
+                .to_request(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let gus = Client { app: &app, cookie: response.response().cookies().next().unwrap().into_owned() };
+    let teams = gus.send(TestRequest::with_uri(&format!("/api/v1/workspaces/{id}/teams"))).await.1;
+    assert_eq!(teams.as_array().unwrap().len(), 1);
+    assert_eq!(teams[0]["id"], json!(team));
+    assert_eq!(gus.send(TestRequest::with_uri(&members)).await.0, 404);
+    let create = json!({ "key": "GUS", "name": "Gus", "private": false });
+    assert_eq!(gus.json(Method::POST, &format!("/api/v1/workspaces/{id}/teams"), create).await.0, 403);
+
+    // Out, and the invitations can be revoked.
+    let gus_id = ann
+        .send(TestRequest::with_uri(&members))
+        .await
+        .1
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "Gus")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        ann.json(Method::DELETE, &format!("{members}/{gus_id}"), json!({})).await.1.as_array().unwrap().len(),
+        2
+    );
+    let made = ann.json(Method::POST, &invitations, invite("zoe@b.c", "member", &[])).await.1;
+    let path = format!("{invitations}/{}", made["invitation"]["id"].as_str().unwrap());
+    assert_eq!(ann.json(Method::DELETE, &path, json!({})).await.1, json!([]));
+    assert_eq!(ann.json(Method::DELETE, &path, json!({})).await.0, 404);
 }

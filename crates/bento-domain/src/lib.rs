@@ -6,6 +6,7 @@ mod ids;
 mod issues;
 mod labels;
 mod log;
+mod members;
 mod names;
 pub mod ports;
 mod teams;
@@ -14,12 +15,13 @@ mod workflow;
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
 pub use comments::Comment;
 pub use ids::{
-    CommentId, DocumentId, EventId, IssueId, LabelGroupId, LabelId, MemberId, TeamId, UserId, WorkflowStateId,
-    WorkspaceId,
+    CommentId, DocumentId, EventId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, TeamId, UserId,
+    WorkflowStateId, WorkspaceId,
 };
 pub use issues::{Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues};
 pub use labels::{Label, LabelDetails, LabelGroup};
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
+pub use members::{Invitation, InvitationPreview, Member, NewInvitation};
 pub use names::{InvalidTeamKey, TeamKey};
 pub use teams::{Team, TeamDetails, TeamPerson};
 pub use workflow::{DEFAULT_STATES, DefaultState, StateCategory, WorkflowState};
