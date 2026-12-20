@@ -130,6 +130,7 @@ impl State {
 
     fn take(&mut self, changes: Vec<Change>, tx: &mut Tx) {
         let (mut open_changed, mut open_gone, mut teams) = (false, false, Vec::new());
+        let mut links_changed = false;
         for change in changes {
             match change {
                 Change::Issue(issue) => {
@@ -137,6 +138,12 @@ impl State {
                         let open = bento_api::Issue { description: None, description_version: None, ..open.clone() };
                         // Not what this page has just saved itself.
                         open.id == issue.id && open != *issue
+                    });
+                    // A sub-issue, or one of those shown, changed.
+                    links_changed |= self.detail.issue().is_some_and(|open| {
+                        // The open issue reads its links again with itself.
+                        open.id != issue.id
+                            && (issue.parent.as_ref() == Some(&open.id) || self.detail.links.shows(&issue.id))
                     });
                     self.issues.put(*issue);
                 }
@@ -158,6 +165,9 @@ impl State {
             self.show(Route::NotFound, tx);
         } else if open_changed {
             self.refresh_issue();
+        }
+        if links_changed && !open_gone {
+            self.load_links();
         }
         if !teams.is_empty() {
             self.refresh_people(&teams);

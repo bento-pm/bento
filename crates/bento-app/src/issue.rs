@@ -1,7 +1,8 @@
 //! The page of an issue: its title, description and properties, and what happened to it.
 
 use bento_api::{
-    Action, Activity, ActivityPage, FieldChange, Issue, IssueChange, IssueField, Priority, TeamPerson, rules,
+    Action, Activity, ActivityPage, FieldChange, Issue, IssueChange, IssueField, Priority, RelationKind, TeamPerson,
+    rules,
 };
 use rune::{Autofill, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text_input};
 use rune_kit::{Menu, MenuItem, MenuState};
@@ -57,6 +58,7 @@ pub struct Detail {
     label_menu: MenuState,
     /// Whether they hear of what happens to it; `None` until the server answers.
     pub subscribed: Option<bool>,
+    pub links: crate::links::Links,
 }
 
 impl Detail {
@@ -96,6 +98,7 @@ impl State {
                     s.load_activity(None);
                     s.load_comments();
                     s.load_subscription();
+                    s.load_links();
                 }
                 Err(failure) if failure.status == 401 => s.sign_out(tx),
                 Err(failure) if failure.status == 404 => s.show(Route::NotFound, tx),
@@ -121,6 +124,7 @@ impl State {
                     s.show_issue(issue, tx);
                     let last = s.detail.activity.last().map(|known| known.id.clone());
                     s.load_activity(last);
+                    s.load_links();
                 }
                 Err(failure) if failure.status == 401 => s.sign_out(tx),
                 Err(failure) if failure.status == 404 => s.show(Route::NotFound, tx),
@@ -295,6 +299,7 @@ impl State {
                         }
                         let last = s.detail.activity.last().map(|known| known.id.clone());
                         s.load_activity(last);
+                        s.load_links();
                     }
                 }
                 Err(failure) => s.fail(failure.message),
@@ -326,14 +331,17 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     if issue.trashed_at.is_some() {
         content = content.child(label("This issue is in the trash.", UI, t.text_secondary).key("trashed"));
     }
-    content = content.child(title(s, t, issue, editable));
+    content = content.children(crate::links::parent(s, t, editable)).child(title(s, t, issue, editable));
     if !wide {
         // No room beside the text: the properties go above it.
         let lines =
             col().key("properties").role("group").label("Properties").children(properties.take().unwrap_or_default());
         content = content.child(lines);
     }
-    let content = content.child(blocks::view(s, t, issue, editable)).child(activity(s, t, editable));
+    let content = content
+        .child(blocks::view(s, t, issue, editable))
+        .child(crate::links::view(s, t, issue, editable, layer))
+        .child(activity(s, t, editable));
     let text = col()
         .key(PAGE)
         .grow(1.0)
@@ -759,6 +767,12 @@ fn sentence(list: &Issues, change: &FieldChange) -> Option<String> {
         }
         IssueField::Description => return Some("changed the description".to_owned()),
         IssueField::Labels => return None,
+        IssueField::Parent => "parent",
+        IssueField::Blocks
+        | IssueField::BlockedBy
+        | IssueField::Relates
+        | IssueField::Duplicates
+        | IssueField::DuplicatedBy => return related(change),
         IssueField::Title => "title",
         IssueField::State => "status",
         IssueField::Priority => "priority",
@@ -787,6 +801,23 @@ fn sentence(list: &Issues, change: &FieldChange) -> Option<String> {
         (Some(before), Some(after)) => Some(format!("changed the {name} from {before} to {after}")),
         (None, Some(after)) => Some(format!("set the {name} to {after}")),
         (_, None) => Some(format!("removed the {name}")),
+    }
+}
+
+/// A relation added or taken off: one of the two values is the identifier of the other issue.
+fn related(change: &FieldChange) -> Option<String> {
+    let kind = match change.field {
+        IssueField::Blocks => RelationKind::Blocks,
+        IssueField::BlockedBy => RelationKind::BlockedBy,
+        IssueField::Relates => RelationKind::Relates,
+        IssueField::Duplicates => RelationKind::Duplicates,
+        _ => RelationKind::DuplicatedBy,
+    };
+    let kind = crate::links::phrase(kind);
+    match (&change.before, &change.after) {
+        (_, Some(other)) => Some(format!("marked it as {kind} {other}")),
+        (Some(other), None) => Some(format!("unmarked it as {kind} {other}")),
+        (None, None) => None,
     }
 }
 
@@ -825,6 +856,9 @@ mod tests {
         assert_eq!(said(IssueField::DueDate, "2026-12-31", ""), "removed the due date");
         assert_eq!(said(IssueField::Identifier, "ENG-1", "OPS-2"), "moved the issue from ENG-1 to OPS-2");
         assert_eq!(said(IssueField::Team, "eng", "ops"), "");
+        assert_eq!(said(IssueField::Parent, "", "ENG-1"), "set the parent to ENG-1");
+        assert_eq!(said(IssueField::BlockedBy, "", "ENG-2"), "marked it as blocked by ENG-2");
+        assert_eq!(said(IssueField::Duplicates, "ENG-3", ""), "unmarked it as a duplicate of ENG-3");
         assert_eq!(moment("2026-12-31T08:05:00.000Z"), "Dec 31, 2026, 08:05 UTC");
     }
 }

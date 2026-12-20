@@ -864,6 +864,7 @@ pub mod tests {
             canceled_at: None,
             trashed_at: None,
             labels: Vec::new(),
+            parent: None,
         }
     }
 

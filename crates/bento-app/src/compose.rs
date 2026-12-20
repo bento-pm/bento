@@ -39,6 +39,8 @@ pub struct Compose {
     assignee_menu: MenuState,
     /// Stays open after creating, for the next issue.
     more: bool,
+    /// Id and identifier of the issue it will be a sub-issue of.
+    parent: Option<(String, String)>,
     sending: bool,
     pub error: Option<String>,
 }
@@ -64,6 +66,7 @@ impl Compose {
             due_date: filled(&self.due_date),
             assignee: self.assignee.clone(),
             labels: Vec::new(),
+            parent: self.parent.as_ref().map(|parent| parent.0.clone()),
         })
     }
 }
@@ -98,7 +101,17 @@ impl State {
         }
         self.notice = None;
         self.compose.error = None;
+        self.compose.parent = None;
         self.compose.open = true;
+    }
+
+    /// From the + of the sub-issues: in the team of the parent, when they are in it.
+    pub fn compose_sub_issue(&mut self, (id, team, identifier): (String, String, String), tx: &mut Tx) {
+        self.open_compose(tx);
+        if self.own_teams().any(|own| own.id == team) {
+            self.set_compose_team(team);
+        }
+        self.compose.parent = Some((id, identifier));
     }
 
     /// From the + of a group: the new issue starts with what the group has.
@@ -193,6 +206,8 @@ impl State {
 }
 
 pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
+    let heading =
+        s.compose.parent.as_ref().map_or_else(|| "New issue".to_owned(), |p| format!("New sub-issue of {}", p.1));
     let form = &s.compose;
     if !form.open {
         return;
@@ -210,7 +225,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .center_y()
         .child(team_menu(s).trigger(team_chip(s, t)).build(&t.kit, &mut menus))
         .child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.text_tertiary).a11y_hidden())
-        .child(label("New issue", MINI, t.text_secondary).role("heading").level(2))
+        .child(label(heading, MINI, t.text_secondary).role("heading").level(2))
         .child(spacer())
         .child(
             icon_button(t, &icons::CLOSE, "Close")

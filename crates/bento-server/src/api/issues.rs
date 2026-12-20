@@ -4,13 +4,13 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, delete, get, patch, post, put};
 use bento_api::{
-    Action, Activity, ActivityPage, FieldChange, Issue, IssueChange, IssueField, IssuePage, NewIssue, Priority,
-    Problem, rules,
+    Action, Activity, ActivityPage, FieldChange, Issue, IssueChange, IssueField, IssueLinks, IssuePage, NewIssue,
+    NewRelation, Priority, Problem, RelatedIssue, RelationKind, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    Description, Event, EventId, IssueFilter, IssueId, IssueRef, LabelId, MemberId, TeamId, WorkflowStateId, Workspace,
-    WorkspaceId,
+    Description, Event, EventId, IssueFilter, IssueId, IssueRef, LabelId, MemberId, Relation, TeamId, WorkflowStateId,
+    Workspace, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
@@ -26,6 +26,9 @@ const STATE_INVALID: &str = "This state is not one of the team's.";
 const VERSION_OLD: &str = "The description changed too much since this version: read the issue again.";
 const ASSIGNEE_INVALID: &str = "The assignee is not a member of this team.";
 const LABELS_INVALID: &str = "A label is not shared nor one of this team's, or two are of the same group.";
+const PARENT_INVALID: &str =
+    "The parent is not an issue out of the trash, or it is this issue or one of its sub-issues.";
+const RELATED_INVALID: &str = "The other issue is not one out of the trash, or it is this one.";
 
 fn refusal(e: &StoreError) -> Refusal {
     match e {
@@ -33,6 +36,7 @@ fn refusal(e: &StoreError) -> Refusal {
         StoreError::Invalid(what) if what == "state" => Refusal::invalid(STATE_INVALID),
         StoreError::Invalid(what) if what == "assignee" => Refusal::invalid(ASSIGNEE_INVALID),
         StoreError::Invalid(what) if what == "labels" => Refusal::invalid(LABELS_INVALID),
+        StoreError::Invalid(what) if what == "parent" => Refusal::invalid(PARENT_INVALID),
         StoreError::Invalid(what) if what == "version" => Refusal::new(StatusCode::CONFLICT, VERSION_OLD),
         e => Refusal::failed(e),
     }
@@ -108,6 +112,7 @@ fn body(issue: bento_domain::Issue) -> Issue {
         canceled_at: issue.canceled_at.map(date),
         trashed_at: issue.trashed_at.map(date),
         labels: issue.labels.iter().map(ToString::to_string).collect(),
+        parent: issue.parent.map(|parent| parent.to_string()),
     }
 }
 
@@ -160,6 +165,12 @@ fn state(id: &str) -> Result<WorkflowStateId, Refusal> {
 fn labels(ids: &[String]) -> Result<Vec<LabelId>, Refusal> {
     let label = |id: &String| Uuid::try_parse(id).map(LabelId).map_err(|_| Refusal::invalid(LABELS_INVALID));
     ids.iter().map(label).collect()
+}
+
+/// An issue of a team they see, as parent: an unknown one says no more than one they may not see.
+async fn parent(stores: &Stores, workspace: &Workspace, id: &str) -> Result<IssueId, Refusal> {
+    let (issue, ..) = find(stores, workspace, id).await.map_err(|_| Refusal::invalid(PARENT_INVALID))?;
+    Ok(issue.id)
 }
 
 fn member(id: &str) -> Result<MemberId, Refusal> {
@@ -284,6 +295,10 @@ pub async fn create_issue(
         due_date: body.due_date.as_deref().map(day).transpose()?,
         assignee: body.assignee.as_deref().map(member).transpose()?,
         labels: labels(&body.labels)?,
+        parent: match body.parent.as_deref() {
+            Some(id) => Some(parent(&stores, &workspace, id).await?),
+            None => None,
+        },
     };
     let issue = stores.issues.create(id, workspace.member, team, &new).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue).await
@@ -353,6 +368,11 @@ pub async fn change_issue(
         due_date: body.due_date.as_ref().map(|new| new.as_deref().map(day).transpose()).transpose()?,
         assignee: body.assignee.as_ref().map(|new| new.as_deref().map(member).transpose()).transpose()?,
         labels: body.labels.as_deref().map(labels).transpose()?,
+        parent: match body.parent.as_ref() {
+            Some(Some(id)) => Some(Some(parent(&stores, &workspace, id).await?)),
+            Some(None) => Some(None),
+            None => None,
+        },
     };
     stores.issues.change(id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue.id).await
@@ -462,4 +482,133 @@ pub async fn read_activity(
     let events = stores.events.about(id, issue.id.0, query.after, PAGE).await.map_err(|e| refusal(&e))?;
     let next = if events.len() == usize::from(PAGE) { events.last().map(|event| event.id.to_string()) } else { None };
     Ok(Json(ActivityPage { activity: events.into_iter().filter_map(activity).collect(), next }))
+}
+
+/// What the issue links to, in the teams they see and out of the trash.
+async fn links(stores: &Stores, workspace: &Workspace, issue: &bento_domain::Issue) -> Answer<IssueLinks> {
+    let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
+    let teams: Vec<TeamId> = teams.iter().map(|team| team.id).collect();
+    // shortcut: one read per linked issue, fine for the few an issue has; a join when it shows in the times.
+    let shown = async |id: IssueId| -> Result<Option<Issue>, Refusal> {
+        let (other, _) = match stores.issues.read(workspace.id, &IssueRef::Id(id)).await {
+            Err(StoreError::NotFound) => return Ok(None),
+            read => read.map_err(|e| refusal(&e))?,
+        };
+        Ok((teams.contains(&other.team) && other.trashed_at.is_none()).then(|| body(other)))
+    };
+    let parent = match issue.parent {
+        Some(id) => shown(id).await?,
+        None => None,
+    };
+    let filter = IssueFilter { teams: teams.clone(), parent: Some(issue.id), ..IssueFilter::default() };
+    let mut children = stores.issues.list(workspace.id, &filter, None, PAGE).await.map_err(|e| refusal(&e))?;
+    children.reverse();
+    let mut relations = Vec::new();
+    for relation in stores.issues.relations(workspace.id, issue.id).await.map_err(|e| refusal(&e))? {
+        let mine = relation.issue == issue.id;
+        let kind = match (relation.kind, mine) {
+            (bento_domain::RelationKind::Blocks, true) => RelationKind::Blocks,
+            (bento_domain::RelationKind::Blocks, false) => RelationKind::BlockedBy,
+            (bento_domain::RelationKind::Relates, _) => RelationKind::Relates,
+            (bento_domain::RelationKind::Duplicates, true) => RelationKind::Duplicates,
+            (bento_domain::RelationKind::Duplicates, false) => RelationKind::DuplicatedBy,
+        };
+        let other = if mine { relation.related } else { relation.issue };
+        if let Some(other) = shown(other).await? {
+            relations.push(RelatedIssue { kind, issue: other });
+        }
+    }
+    Ok(Json(IssueLinks { parent, children: children.into_iter().map(body).collect(), relations }))
+}
+
+/// The relation as it is kept: `blocked_by` is the other one that `blocks`.
+fn relation(this: IssueId, kind: RelationKind, other: IssueId) -> Relation {
+    use bento_domain::RelationKind as Kept;
+    let (kind, reverse) = match kind {
+        RelationKind::Blocks => (Kept::Blocks, false),
+        RelationKind::BlockedBy => (Kept::Blocks, true),
+        RelationKind::Relates => (Kept::Relates, false),
+        RelationKind::Duplicates => (Kept::Duplicates, false),
+        RelationKind::DuplicatedBy => (Kept::Duplicates, true),
+    };
+    if reverse {
+        Relation { issue: other, related: this, kind }
+    } else {
+        Relation { issue: this, related: other, kind }
+    }
+}
+
+/// Read the parent, sub-issues and relations of an issue
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "Those in teams they see, out of the trash", body = IssueLinks),
+    (status = 404, description = "No such issue", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/issues/{issue}/links")]
+pub async fn read_links(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+) -> Answer<IssueLinks> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let (issue, ..) = find(&stores, &workspace, &name).await?;
+    links(&stores, &workspace, &issue).await
+}
+
+/// Relate an issue to another
+///
+/// The other issue may be in any team they see. Nothing changes when the relation is there already.
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "What the issue links to now", body = IssueLinks),
+    (status = 403, description = "Not a member of its team", body = Problem),
+    (status = 404, description = "No such issue, or it is in the trash", body = Problem),
+    (status = 422, description = "The other issue is not valid", body = Problem),
+), security(("session" = [])))]
+#[post("/api/v1/workspaces/{id}/issues/{issue}/relations")]
+pub async fn relate(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+    body: Json<NewRelation>,
+) -> Answer<IssueLinks> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    let (other, ..) = find(&stores, &workspace, &body.issue).await.map_err(|_| Refusal::invalid(RELATED_INVALID))?;
+    if other.id == issue.id || other.trashed_at.is_some() {
+        return Err(Refusal::invalid(RELATED_INVALID));
+    }
+    let relation = relation(issue.id, body.kind, other.id);
+    stores.issues.relate(id, workspace.member, relation).await.map_err(|e| refusal(&e))?;
+    links(&stores, &workspace, &issue).await
+}
+
+/// Take a relation off
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+    ("kind" = RelationKind, Path, description = "As the issue says it, such as `blocked_by`"),
+    ("other" = String, Path, description = "Id of the other issue"),
+), responses(
+    (status = 200, description = "What the issue links to now", body = IssueLinks),
+    (status = 403, description = "Not a member of its team", body = Problem),
+    (status = 404, description = "No such issue", body = Problem),
+), security(("session" = [])))]
+#[delete("/api/v1/workspaces/{id}/issues/{issue}/relations/{kind}/{other}")]
+pub async fn unrelate(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String, RelationKind, IssueId)>,
+) -> Answer<IssueLinks> {
+    let (id, name, kind, other) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    stores.issues.unrelate(id, workspace.member, relation(issue.id, kind, other)).await.map_err(|e| refusal(&e))?;
+    links(&stores, &workspace, &issue).await
 }

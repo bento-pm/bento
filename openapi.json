@@ -1710,6 +1710,233 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/links": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Read the parent, sub-issues and relations of an issue",
+        "operationId": "read_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Those in teams they see, out of the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueLinks"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/relations": {
+      "post": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Relate an issue to another",
+        "description": "The other issue may be in any team they see. Nothing changes when the relation is there already.",
+        "operationId": "relate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRelation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the issue links to now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueLinks"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue, or it is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The other issue is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/relations/{kind}/{other}": {
+      "delete": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Take a relation off",
+        "operationId": "unrelate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "As the issue says it, such as `blocked_by`",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RelationKind"
+            }
+          },
+          {
+            "name": "other",
+            "in": "path",
+            "description": "Id of the other issue",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the issue links to now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueLinks"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/restore": {
       "put": {
         "tags": [
@@ -4267,6 +4494,13 @@
             },
             "description": "Ids of its labels."
           },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the issue it is a sub-issue of."
+          },
           "priority": {
             "$ref": "#/components/schemas/Priority"
           },
@@ -4356,6 +4590,14 @@
             "description": "All its labels: those left out are taken off.",
             "default": null
           },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the issue it becomes a sub-issue of, never one of its own. `null`: none.",
+            "default": null
+          },
           "priority": {
             "oneOf": [
               {
@@ -4406,8 +4648,47 @@
           "due_date",
           "assignee",
           "description",
-          "labels"
+          "labels",
+          "parent",
+          "blocks",
+          "blocked_by",
+          "relates",
+          "duplicates",
+          "duplicated_by"
         ]
+      },
+      "IssueLinks": {
+        "type": "object",
+        "description": "The issues an issue is linked to, in teams they see and out of the trash, without their descriptions.",
+        "required": [
+          "children",
+          "relations"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "description": "The first created first."
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Issue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedIssue"
+            }
+          }
+        }
       },
       "IssuePage": {
         "type": "object",
@@ -4948,6 +5229,13 @@
             },
             "description": "Ids of labels shared by the workspace or of the team, one of each group at most."
           },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the issue it is a sub-issue of, in any team they see."
+          },
           "priority": {
             "$ref": "#/components/schemas/Priority"
           },
@@ -5013,6 +5301,23 @@
               "null"
             ],
             "description": "Id of its team. None: shared by the workspace, which only its admins do."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewRelation": {
+        "type": "object",
+        "required": [
+          "kind",
+          "issue"
+        ],
+        "properties": {
+          "issue": {
+            "type": "string",
+            "description": "Id or identifier of the other issue, in a team they see."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RelationKind"
           }
         },
         "additionalProperties": false
@@ -5196,6 +5501,33 @@
             "type": "boolean"
           }
         }
+      },
+      "RelatedIssue": {
+        "type": "object",
+        "required": [
+          "kind",
+          "issue"
+        ],
+        "properties": {
+          "issue": {
+            "$ref": "#/components/schemas/Issue",
+            "description": "Without its description."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RelationKind"
+          }
+        }
+      },
+      "RelationKind": {
+        "type": "string",
+        "description": "How an issue stands to another, said from the first one.",
+        "enum": [
+          "blocks",
+          "blocked_by",
+          "relates",
+          "duplicates",
+          "duplicated_by"
+        ]
       },
       "Role": {
         "type": "string",

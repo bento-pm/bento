@@ -2,7 +2,8 @@ use async_trait::async_trait;
 use bento_domain::ports::{IssueStore, Result, StoreError};
 use bento_domain::{
     ChangeOp, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Kind, LabelId, MemberId,
-    NewIssue, NewNotification, Priority, PurgedIssues, TeamId, TeamKey, WorkflowStateId, WorkspaceId,
+    NewIssue, NewNotification, Priority, PurgedIssues, Relation, RelationKind, TeamId, TeamKey, WorkflowStateId,
+    WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
@@ -27,6 +28,7 @@ struct Row {
     creator_id: Uuid,
     assignee_id: Option<Uuid>,
     labels: Vec<Uuid>,
+    parent_id: Option<Uuid>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     started_at: Option<DateTime<Utc>>,
@@ -41,7 +43,7 @@ macro_rules! select {
         concat!(
             "SELECT i.id, i.team_id, t.key, i.number, i.title, i.state_id, i.priority, i.estimate, i.due_date,
                     i.creator_id, i.assignee_id, i.created_at, i.updated_at, i.started_at, i.completed_at,
-                    i.canceled_at, i.deleted_at,
+                    i.canceled_at, i.deleted_at, i.parent_id,
                     ARRAY(SELECT x.label_id FROM issue_labels x WHERE x.issue_id = i.id ORDER BY x.label_id) AS labels
              FROM issues i JOIN teams t ON t.id = i.team_id ",
             $rest
@@ -73,6 +75,7 @@ impl TryFrom<Row> for Issue {
             creator: MemberId(row.creator_id),
             assignee: row.assignee_id.map(MemberId),
             labels: row.labels.into_iter().map(LabelId).collect(),
+            parent: row.parent_id.map(IssueId),
             created_at: row.created_at,
             updated_at: row.updated_at,
             started_at: row.started_at,
@@ -105,7 +108,110 @@ fn fields(issue: &Issue) -> Map<String, Value> {
         ("due_date".into(), json!(issue.due_date)),
         ("assignee".into(), json!(issue.assignee)),
         ("labels".into(), json!(issue.labels)),
+        ("parent".into(), json!(issue.parent)),
     ])
+}
+
+/// Such as `ENG-12`, for the activity: an id would say nothing once the issue is gone.
+async fn identifier(tx: &mut PgConnection, id: IssueId) -> Result<String> {
+    sqlx::query_scalar("SELECT t.key || '-' || i.number FROM issues i JOIN teams t ON t.id = i.team_id WHERE i.id = $1")
+        .bind(id.0)
+        .fetch_one(tx)
+        .await
+        .map_err(error)
+}
+
+/// `Invalid("parent")`: in the trash, or `issue` itself or one of its sub-issues. Call it under `parents_lock`.
+async fn check_parent(tx: &mut PgConnection, workspace: WorkspaceId, issue: IssueId, parent: IssueId) -> Result<()> {
+    let fits: bool = sqlx::query_scalar(
+        "WITH RECURSIVE up(id, parent_id) AS (
+             SELECT id, parent_id FROM issues WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
+             UNION SELECT i.id, i.parent_id FROM issues i JOIN up ON i.id = up.parent_id)
+         SELECT EXISTS (SELECT 1 FROM up) AND NOT EXISTS (SELECT 1 FROM up WHERE id = $3)",
+    )
+    .bind(workspace.0)
+    .bind(parent.0)
+    .bind(issue.0)
+    .fetch_one(tx)
+    .await
+    .map_err(error)?;
+    if fits { Ok(()) } else { Err(StoreError::Invalid("parent".into())) }
+}
+
+/// One change of parent at a time in a workspace: two at once could each make half of a loop.
+async fn parents_lock(tx: &mut PgConnection, workspace: WorkspaceId) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('issue parents ' || $1::text, 0))")
+        .bind(workspace.0)
+        .execute(tx)
+        .await
+        .map_err(error)?;
+    Ok(())
+}
+
+/// Tells the activity of `issue` that `kind` was added or taken off, to `other`.
+async fn relation_event(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    (issue, kind, other): (IssueId, &str, IssueId),
+    added: bool,
+) -> Result<()> {
+    let other = identifier(tx, other).await?;
+    let (before, after) = if added { (Value::Null, json!(other)) } else { (json!(other), Value::Null) };
+    let event = json!({ "before": { kind: before }, "after": { kind: after } });
+    log::event(tx, workspace, by, "issue.updated", ("issue", issue.0), &event).await
+}
+
+/// Writes or deletes a relation, and tells both issues.
+async fn set_relation(
+    pg: &Postgres,
+    workspace: WorkspaceId,
+    by: MemberId,
+    relation: Relation,
+    add: bool,
+) -> Result<()> {
+    let Relation { mut issue, mut related, kind } = relation;
+    if kind == RelationKind::Relates && related.0 < issue.0 {
+        (issue, related) = (related, issue);
+    }
+    let mut tx = pg.0.begin().await.map_err(error)?;
+    // Always in the same order: no deadlock.
+    let (first, second) = if issue.0 < related.0 { (issue, related) } else { (related, issue) };
+    let (first, second) = (lock(&mut tx, workspace, first).await?, lock(&mut tx, workspace, second).await?);
+    if add && (first.trashed_at.is_some() || second.trashed_at.is_some()) {
+        return Err(StoreError::NotFound);
+    }
+    let query = if add {
+        "INSERT INTO issue_relations (workspace_id, issue_id, related_id, kind) VALUES ($1, $2, $3, $4)
+         ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM issue_relations WHERE workspace_id = $1 AND issue_id = $2 AND related_id = $3 AND kind = $4"
+    };
+    let done = sqlx::query(query)
+        .bind(workspace.0)
+        .bind(issue.0)
+        .bind(related.0)
+        .bind(kind.name())
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    if done.rows_affected() == 0 {
+        return Ok(());
+    }
+    relation_event(&mut tx, workspace, by, (issue, kind.name(), related), add).await?;
+    relation_event(&mut tx, workspace, by, (related, kind.reverse_name(), issue), add).await?;
+    // Both changed: the clients read them again, with their links.
+    sqlx::query("UPDATE issues SET updated_at = clock_timestamp() WHERE id = $1 OR id = $2")
+        .bind(first.id.0)
+        .bind(second.id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    for one in [first.id, second.id] {
+        let one = lock(&mut tx, workspace, one).await?;
+        log_change(&mut tx, workspace, &one, None).await?;
+    }
+    tx.commit().await.map_err(error)
 }
 
 /// Tells the clients what the issue has become, and the team it was in if it moved.
@@ -302,12 +408,17 @@ impl IssueStore for Postgres {
         let mut tx = self.0.begin().await.map_err(error)?;
         let number = next_number(&mut tx, workspace, team).await?;
         check_assignee(&mut tx, team, new.assignee).await?;
+        if let Some(parent) = new.parent {
+            // A new issue has no sub-issue yet: no loop to fear, nor a lock to take.
+            check_parent(&mut tx, workspace, IssueId::new(), parent).await?;
+        }
         let description = documents::insert(&mut tx, workspace, &new.description).await?;
         let id = IssueId::new();
         let added = sqlx::query(
             "INSERT INTO issues (id, workspace_id, team_id, number, title, description_id, state_id, priority,
-                                 estimate, due_date, creator_id, assignee_id, started_at, completed_at, canceled_at)
-             SELECT $1, $2, $3, $4, $5, $6, s.id, $8, $9, $10, $11, $12,
+                                 estimate, due_date, creator_id, assignee_id, parent_id, started_at, completed_at,
+                                 canceled_at)
+             SELECT $1, $2, $3, $4, $5, $6, s.id, $8, $9, $10, $11, $12, $13,
                     CASE WHEN s.category IN ('started', 'completed') THEN now() END,
                     CASE WHEN s.category = 'completed' THEN now() END,
                     CASE WHEN s.category = 'canceled' THEN now() END
@@ -325,6 +436,7 @@ impl IssueStore for Postgres {
         .bind(new.due_date)
         .bind(by.0)
         .bind(new.assignee.map(|member| member.0))
+        .bind(new.parent.map(|parent| parent.0))
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -394,6 +506,7 @@ impl IssueStore for Postgres {
                AND ($4 IS NULL OR i.assignee_id = $4) AND ($5 IS NULL OR i.creator_id = $5)
                AND ($6 IS NULL OR i.id < $6)
                AND ($8 IS NULL OR EXISTS (SELECT 1 FROM issue_labels x WHERE x.issue_id = i.id AND x.label_id = $8))
+               AND ($9 IS NULL OR i.parent_id = $9)
              ORDER BY i.id DESC LIMIT $7"
         ))
         .bind(workspace.0)
@@ -404,6 +517,7 @@ impl IssueStore for Postgres {
         .bind(before.map(|issue| issue.0))
         .bind(i64::from(limit))
         .bind(filter.label.map(|label| label.0))
+        .bind(filter.parent.map(|parent| parent.0))
         .fetch_all(&self.0)
         .await
         .map_err(error)?
@@ -427,6 +541,9 @@ impl IssueStore for Postgres {
             .await
             .map_err(error)?;
         }
+        if matches!(change.parent, Some(Some(_))) {
+            parents_lock(&mut tx, workspace).await?;
+        }
         let old = lock(&mut tx, workspace, id).await?;
         if old.trashed_at.is_some() {
             return Err(StoreError::NotFound);
@@ -440,6 +557,7 @@ impl IssueStore for Postgres {
             due_date: change.due_date.unwrap_or(old.due_date),
             assignee: change.assignee.unwrap_or(old.assignee),
             labels: change.labels.as_deref().map_or_else(|| old.labels.clone(), sorted),
+            parent: change.parent.unwrap_or(old.parent),
             ..old.clone()
         };
         let rewritten = match &change.description {
@@ -486,6 +604,9 @@ impl IssueStore for Postgres {
             .await
             .map_err(error)?;
         }
+        if let Some(parent) = new.parent.filter(|_| new.parent != old.parent) {
+            check_parent(&mut tx, workspace, id, parent).await?;
+        }
         if (new.team, new.assignee) != (old.team, old.assignee) {
             check_assignee(&mut tx, new.team, new.assignee).await?;
         }
@@ -497,7 +618,7 @@ impl IssueStore for Postgres {
         // once, the last one must have the last date.
         let saved = sqlx::query(
             "UPDATE issues i SET team_id = $2, number = $3, title = $4, state_id = s.id, priority = $6, estimate = $7,
-                 due_date = $8, assignee_id = $9, updated_at = clock_timestamp(),
+                 due_date = $8, assignee_id = $9, parent_id = $10, updated_at = clock_timestamp(),
                  cycle_id = CASE WHEN i.team_id = $2 THEN i.cycle_id END,
                  started_at = CASE WHEN s.category IN ('started', 'completed') THEN coalesce(i.started_at, now())
                                    WHEN s.category = 'canceled' THEN i.started_at END,
@@ -514,6 +635,7 @@ impl IssueStore for Postgres {
         .bind(new.estimate.map(i16::from))
         .bind(new.due_date)
         .bind(new.assignee.map(|member| member.0))
+        .bind(new.parent.map(|parent| parent.0))
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -524,6 +646,11 @@ impl IssueStore for Postgres {
         let (mut before, mut after) = (fields(&old), fields(&new));
         before.retain(|name, value| after.get(name) != Some(value));
         after.retain(|name, _| before.contains_key(name));
+        for (old_parent, values) in [(old.parent, &mut before), (new.parent, &mut after)] {
+            if let (Some(parent), Some(value)) = (old_parent, values.get_mut("parent")) {
+                *value = json!(identifier(&mut tx, parent).await?);
+            }
+        }
         if rewritten {
             // The texts are too long to keep twice here.
             before.insert("description".into(), Value::Null);
@@ -616,6 +743,35 @@ impl IssueStore for Postgres {
         tx.commit().await.map_err(error)?;
         Ok(PurgedIssues { issues: gone.len(), files })
     }
+
+    async fn relations(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Relation>> {
+        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT issue_id, related_id, kind FROM issue_relations
+             WHERE workspace_id = $1 AND (issue_id = $2 OR related_id = $2) ORDER BY created_at, kind",
+        )
+        .bind(workspace.0)
+        .bind(issue.0)
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?;
+        rows.into_iter()
+            .map(|(issue, related, kind)| {
+                let kind = RelationKind::ALL
+                    .into_iter()
+                    .find(|known| known.name() == kind)
+                    .ok_or_else(|| StoreError::backend(format!("unknown relation {kind}")))?;
+                Ok(Relation { issue: IssueId(issue), related: IssueId(related), kind })
+            })
+            .collect()
+    }
+
+    async fn relate(&self, workspace: WorkspaceId, by: MemberId, relation: Relation) -> Result<()> {
+        set_relation(self, workspace, by, relation, true).await
+    }
+
+    async fn unrelate(&self, workspace: WorkspaceId, by: MemberId, relation: Relation) -> Result<()> {
+        set_relation(self, workspace, by, relation, false).await
+    }
 }
 
 #[cfg(test)]
@@ -664,6 +820,10 @@ mod tests {
         async fn change(&self, id: IssueId, change: IssueChange) -> Result<Issue> {
             IssueStore::change(&self.pg, self.ws, self.root, id, &change).await?;
             self.get(&id.to_string()).await
+        }
+
+        async fn named(&self, id: IssueId) -> String {
+            self.pg.read(self.ws, &IssueRef::Id(id)).await.unwrap().0.identifier()
         }
 
         async fn get(&self, name: &str) -> Result<Issue> {
@@ -784,6 +944,53 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn a_parent_is_never_one_of_its_own_sub_issues(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let (top, middle, low) = (f.add("Top").await, f.add("Middle").await, f.add("Low").await);
+        let under = |parent: IssueId| IssueChange { parent: Some(Some(parent)), ..IssueChange::default() };
+        f.change(middle, under(top)).await.unwrap();
+        let low_issue = f.change(low, under(middle)).await.unwrap();
+        assert_eq!(low_issue.parent, Some(middle));
+        for (issue, parent) in [(top, low), (top, middle), (middle, middle)] {
+            let refused = f.change(issue, under(parent)).await;
+            assert!(matches!(&refused, Err(StoreError::Invalid(w)) if w == "parent"), "{refused:?}");
+        }
+        let filter = IssueFilter { teams: vec![f.team], parent: Some(middle), ..IssueFilter::default() };
+        let children = IssueStore::list(&f.pg, f.ws, &filter, None, 10).await.unwrap();
+        assert_eq!(children.iter().map(|issue| issue.id).collect::<Vec<_>>(), [low]);
+        // The activity names the parent; the trash takes none.
+        let said = f.events(low).await.pop().unwrap().payload;
+        assert_eq!(said["after"]["parent"], json!(f.named(middle).await));
+        f.pg.trash(f.ws, f.root, top).await.unwrap();
+        let refused = f.change(low, under(top)).await;
+        assert!(matches!(&refused, Err(StoreError::Invalid(w)) if w == "parent"), "{refused:?}");
+        f.change(low, IssueChange { parent: Some(None), ..IssueChange::default() }).await.unwrap();
+    }
+
+    #[sqlx::test]
+    async fn a_relation_is_kept_once_and_told_to_both_issues(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let (a, b) = (f.add("A").await, f.add("B").await);
+        let blocks = Relation { issue: a, related: b, kind: RelationKind::Blocks };
+        f.pg.relate(f.ws, f.root, blocks).await.unwrap();
+        f.pg.relate(f.ws, f.root, blocks).await.unwrap();
+        let relates = Relation { issue: b, related: a, kind: RelationKind::Relates };
+        f.pg.relate(f.ws, f.root, relates).await.unwrap();
+        let held = f.pg.relations(f.ws, b).await.unwrap();
+        assert_eq!(held.len(), 2, "{held:?}");
+        assert!(held.contains(&blocks));
+        let said = f.events(b).await;
+        assert_eq!(said.len(), 3, "created, blocked by, relates");
+        assert_eq!(said[1].payload["after"]["blocked_by"], json!(f.named(a).await));
+        // Taken off from the other side, as it was put.
+        f.pg.unrelate(f.ws, f.root, Relation { issue: a, related: b, kind: RelationKind::Relates }).await.unwrap();
+        assert_eq!(f.pg.relations(f.ws, a).await.unwrap(), [blocks]);
+        f.pg.trash(f.ws, f.root, b).await.unwrap();
+        let refused = f.pg.relate(f.ws, f.root, Relation { kind: RelationKind::Duplicates, ..blocks }).await;
+        assert!(matches!(refused, Err(StoreError::NotFound)), "{refused:?}");
+    }
+
+    #[sqlx::test]
     async fn an_issue_is_created_and_read_by_its_identifier(pool: PgPool) {
         let f = Fixture::new(pool).await;
         let states = f.states(f.team).await;
@@ -796,6 +1003,7 @@ mod tests {
             due_date: NaiveDate::from_ymd_opt(2027, 1, 31),
             assignee: Some(f.root),
             labels: Vec::new(),
+            parent: None,
         };
         let id = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
         let (issue, description) = f.pg.read(f.ws, &IssueRef::parse("BEN-1").unwrap()).await.unwrap();
