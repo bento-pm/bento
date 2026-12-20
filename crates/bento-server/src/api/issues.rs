@@ -3,11 +3,17 @@
 use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, delete, get, patch, post, put};
-use bento_api::{Issue, IssueChange, IssuePage, NewIssue, Priority, Problem, rules};
+use bento_api::{
+    Action, Activity, ActivityPage, FieldChange, Issue, IssueChange, IssueField, IssuePage, NewIssue, Priority,
+    Problem, rules,
+};
 use bento_domain::ports::StoreError;
-use bento_domain::{IssueFilter, IssueId, IssueRef, MemberId, TeamId, WorkflowStateId, Workspace, WorkspaceId};
+use bento_domain::{
+    Event, EventId, IssueFilter, IssueId, IssueRef, MemberId, TeamId, WorkflowStateId, Workspace, WorkspaceId,
+};
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::teams::{not_found, own_workspace, seen};
@@ -57,8 +63,11 @@ async fn answer(stores: &Stores, workspace: &Workspace, id: IssueId) -> Answer<I
     Ok(Json(Issue { description: Some(description), ..body(issue) }))
 }
 
+fn date(date: DateTime<Utc>) -> String {
+    date.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
 fn body(issue: bento_domain::Issue) -> Issue {
-    let date = |date: DateTime<Utc>| date.to_rfc3339_opts(SecondsFormat::Millis, true);
     Issue {
         id: issue.id.to_string(),
         identifier: issue.identifier(),
@@ -330,4 +339,72 @@ pub async fn restore_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(W
     let issue = own(&stores, &workspace, &name).await?;
     stores.issues.restore(id, workspace.member, issue.id).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue.id).await
+}
+
+/// None: an event that is not about what people see of an issue.
+fn activity(event: Event) -> Option<Activity> {
+    let action = match event.name.as_str() {
+        "issue.created" => Action::Created,
+        "issue.updated" => Action::Updated,
+        "issue.trashed" => Action::Trashed,
+        "issue.restored" => Action::Restored,
+        _ => return None,
+    };
+    let after = event.payload.get("after").and_then(Value::as_object);
+    let changes = after.into_iter().flatten().filter_map(|(name, after)| {
+        let field = serde_json::from_value(Value::from(name.as_str())).ok()?;
+        let before = event.payload.get("before").and_then(|before| before.get(name));
+        Some(FieldChange { field, before: value(field, before?), after: value(field, after) })
+    });
+    Some(Activity {
+        id: event.id.to_string(),
+        at: date(event.occurred_at),
+        actor: event.actor.map(|member| member.to_string()),
+        action,
+        changes: changes.collect(),
+    })
+}
+
+/// A value of an event, as `Issue` writes it.
+fn value(field: IssueField, value: &Value) -> Option<String> {
+    // Events hold the number the database has.
+    let number = if field == IssueField::Priority { value.as_u64() } else { None };
+    match (number, value) {
+        (Some(1), _) => Some("urgent".into()),
+        (Some(2), _) => Some("high".into()),
+        (Some(3), _) => Some("medium".into()),
+        (Some(4), _) => Some("low".into()),
+        (Some(_), _) => Some("none".into()),
+        (None, Value::Null) => None,
+        (None, Value::String(text)) => Some(text.clone()),
+        (None, other) => Some(other.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ActivityQuery {
+    after: Option<EventId>,
+}
+
+/// Read what happened to an issue
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+    ("after" = Option<String>, Query, description = "The `next` of the page before, or the id of the last one known"),
+), responses(
+    (status = 200, description = "One page, the oldest first", body = ActivityPage),
+    (status = 404, description = "No such issue", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/issues/{issue}/activity")]
+pub async fn read_activity(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+    query: Query<ActivityQuery>,
+) -> Answer<ActivityPage> {
+    let (id, name) = path.into_inner();
+    let (issue, _) = find(&stores, &own_workspace(&req, &stores, id).await?, &name).await?;
+    let events = stores.events.about(id, issue.id.0, query.after, PAGE).await.map_err(|e| refusal(&e))?;
+    let next = if events.len() == usize::from(PAGE) { events.last().map(|event| event.id.to_string()) } else { None };
+    Ok(Json(ActivityPage { activity: events.into_iter().filter_map(activity).collect(), next }))
 }

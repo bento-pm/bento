@@ -71,7 +71,8 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(issues::read_issue)
         .service(issues::change_issue)
         .service(issues::trash_issue)
-        .service(issues::restore_issue);
+        .service(issues::restore_issue)
+        .service(issues::read_activity);
 }
 
 pub fn document() -> utoipa::openapi::OpenApi {
@@ -110,6 +111,6 @@ mod tests {
                 }
             }
         }
-        assert!(operations >= 29, "only {operations} operations: route collection is broken");
+        assert!(operations >= 30, "only {operations} operations: route collection is broken");
     }
 }

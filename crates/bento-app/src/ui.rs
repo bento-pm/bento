@@ -101,6 +101,11 @@ pub fn select_look(t: &Theme, select: El) -> El {
         .focus_ring(1.0, -1.0, t.accent)
 }
 
+/// A control under its name. The control says that name itself.
+pub fn named(t: &Theme, name: &str, control: El) -> El {
+    col().gap(4.0).child(label(name, MINI_MEDIUM, t.text_secondary).a11y_hidden()).child(control)
+}
+
 /// A one-line field, 32px high. The caller binds it with `on_edit`.
 pub fn field(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
     field_look(t, text_input(value, UI).single_line()).h(32.0).align_y(Align::Center).key(key.to_owned()).label(name)

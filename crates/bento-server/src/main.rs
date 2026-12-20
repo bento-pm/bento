@@ -20,7 +20,7 @@ use actix_web::http::header::{CACHE_CONTROL, HeaderValue};
 use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
-use bento_domain::ports::{AccountStore, InstanceStore, IssueStore, TeamStore, WorkspaceStore};
+use bento_domain::ports::{AccountStore, EventStore, InstanceStore, IssueStore, TeamStore, WorkspaceStore};
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
 
@@ -32,6 +32,7 @@ pub struct Stores {
     pub workspaces: Arc<dyn WorkspaceStore>,
     pub teams: Arc<dyn TeamStore>,
     pub issues: Arc<dyn IssueStore>,
+    pub events: Arc<dyn EventStore>,
     pub instance: Arc<dyn InstanceStore>,
 }
 
@@ -92,6 +93,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         workspaces: postgres.clone(),
         teams: postgres.clone(),
         issues: postgres.clone(),
+        events: postgres.clone(),
         instance: postgres.clone(),
     });
     auth::ensure_admin(&stores).await?;
@@ -125,6 +127,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/login", get().to(client_page))
             .route("/my-issues/created", get().to(client_page))
             .route("/{workspace}/team/{key}", get().to(client_page))
+            .route("/{workspace}/issue/{identifier}", get().to(client_page))
             .route("/settings{path:(/.*)?}", get().to(client_page))
     })
     .bind(("0.0.0.0", config.server.port))?

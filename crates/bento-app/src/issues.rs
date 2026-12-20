@@ -194,6 +194,10 @@ impl Issues {
         self.states.get(&issue.team)?.iter().find(|state| state.id == issue.state)
     }
 
+    pub fn state_name(&self, id: &str) -> Option<&str> {
+        self.states.values().flatten().find(|state| state.id == id).map(|state| state.name.as_str())
+    }
+
     fn trait_of(&self, issue: &Issue, by: GroupBy) -> Option<Trait> {
         match by {
             GroupBy::State => self.state(issue).map(|state| Trait::State {
@@ -338,6 +342,14 @@ impl Issues {
         self.selected.as_deref().map(row_key)
     }
 
+    /// Takes the new version of an issue, if it is in the list.
+    pub fn replace(&mut self, new: &Issue) {
+        if let Some(old) = self.all.iter_mut().find(|issue| issue.id == new.id) {
+            *old = new.clone();
+            self.arrange();
+        }
+    }
+
     pub fn select(&mut self, id: &str) {
         self.selected = Some(id.to_owned());
     }
@@ -387,13 +399,25 @@ pub fn row_key(issue: &str) -> String {
 }
 
 impl State {
-    /// The team whose issues are open.
+    /// The team whose issues are open, or the one of the open issue.
     pub fn listed_team(&self) -> Option<&Team> {
-        let Route::TeamIssues { key, .. } = &self.route else { return None };
-        self.teams.list.as_ref()?.iter().find(|team| team.key == *key)
+        let mut teams = self.teams.list.as_ref()?.iter();
+        match &self.route {
+            Route::TeamIssues { key, .. } => teams.find(|team| team.key == *key),
+            Route::Issue { .. } => teams.find(|team| self.detail.issue().is_some_and(|issue| issue.team == team.id)),
+            _ => None,
+        }
     }
 
-    /// Loads the list the URL names. Without the teams yet, `follow_workspace` calls it again.
+    /// Opens the issue the keyboard is on.
+    pub fn open_selected(&mut self, tx: &mut Tx) {
+        let selected = self.issues.all.iter().find(|issue| Some(&issue.id) == self.issues.selected.as_ref());
+        if let Some(route) = selected.and_then(|issue| self.issue_route(issue)) {
+            self.go(route, tx);
+        }
+    }
+
+    /// Loads the list or the issue the URL names. Without the teams yet, `follow_workspace` calls it again.
     pub fn open_issues(&mut self, tx: &mut Tx) {
         self.issues.filter_menu.close();
         self.issues.display_menu.close();
@@ -407,6 +431,7 @@ impl State {
                 Some(team) => Scope::Team(team.id.clone()),
                 None => return self.show(Route::NotFound, tx),
             },
+            Route::Issue { identifier, .. } => return self.open_issue(&identifier.clone(), tx),
             _ => return,
         };
         let Some(workspace) = self.workspace_path() else { return };
@@ -438,7 +463,7 @@ impl State {
 
     /// A link to another workspace of theirs opens it first. Says whether it does.
     fn visit_workspace(&mut self) -> bool {
-        let (Some(account), Route::TeamIssues { workspace, .. }) = (self.account(), &self.route) else { return false };
+        let (Some(account), Some(workspace)) = (self.account(), self.route.workspace()) else { return false };
         let to = account.workspaces.iter().find(|w| w.url_key == *workspace).map(|w| w.id.clone());
         let Some(id) = to.filter(|id| account.current_workspace.as_ref() != Some(id)) else { return false };
         let body = Body::json(&CurrentWorkspace { id });
@@ -490,6 +515,9 @@ impl State {
 
     /// Puts an issue that was just created in the list, if it belongs there.
     pub fn add_issue(&mut self, issue: Issue, tx: &mut Tx) {
+        if self.route.is_issue() {
+            return; // The list is read again when they go back to it.
+        }
         if self.issues.loading || self.issues.error.is_some() {
             // The pages on their way may have been read before it existed.
             return self.open_issues(tx);
@@ -547,14 +575,17 @@ impl State {
                 return;
             }
             match people {
-                Ok(people) => {
-                    s.load_images(people.iter().filter_map(|person| person.avatar.clone()).collect());
-                    s.issues.people = people.into_iter().map(|person| (person.id.clone(), person)).collect();
-                    s.issues.arrange();
-                }
+                Ok(people) => s.know_people(people),
                 Err(failure) => s.issues.error = Some(failure.message),
             }
         });
+    }
+
+    /// Takes everyone of the workspace, as any team gives them.
+    pub fn know_people(&mut self, people: Vec<TeamPerson>) {
+        self.load_images(people.iter().filter_map(|person| person.avatar.clone()).collect());
+        self.issues.people = people.into_iter().map(|person| (person.id.clone(), person)).collect();
+        self.issues.arrange();
     }
 }
 
@@ -596,7 +627,7 @@ pub mod tests {
         all.into_iter().map(state).collect()
     }
 
-    fn list(all: Vec<Issue>) -> Issues {
+    pub fn list(all: Vec<Issue>) -> Issues {
         let states = ["eng", "ops"].map(|team| (team.to_owned(), states(team))).into();
         let person = |id: &str, name: &str| TeamPerson {
             id: id.into(),

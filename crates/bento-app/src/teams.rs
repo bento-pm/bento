@@ -107,7 +107,7 @@ impl State {
                     s.teams.list = Some(teams);
                     if matches!(s.route, Route::Team(_)) {
                         s.open_team(tx);
-                    } else if s.route.is_list() {
+                    } else if s.route.in_shell() {
                         s.open_issues(tx);
                     }
                 }

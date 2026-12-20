@@ -3,7 +3,9 @@
 use std::rc::Rc;
 
 use bento_api::{Account, Issue, Priority, StateCategory, Workspace};
-use rune::{Color, El, GrowthSpec, HasPopup, Icon, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el, icon, row, spacer};
+use rune::{
+    Color, El, GrowthSpec, HasPopup, Icon, Key, KeyEvent, LiveRegion, Mods, ScrollSpec, Tx, col, el, icon, row, spacer,
+};
 use rune_kit::{Menu, MenuEntry, MenuItem};
 
 use crate::icons;
@@ -237,7 +239,13 @@ fn rows(s: &State, t: &Rc<Theme>, title: &str, narrow: bool) -> El {
                 s.issues.focused();
             }
         })
-        .on_key(|s: &mut State, event: &KeyEvent, _: &mut Tx| s.issues.key(event))
+        .on_key(|s: &mut State, event: &KeyEvent, tx: &mut Tx| {
+            let open = event.key == Key::Enter && event.mods == Mods::default();
+            if open {
+                s.open_selected(tx);
+            }
+            open || s.issues.key(event)
+        })
         .focus_ring(1.0, -1.0, t.accent)
         .child(rows)
 }
@@ -296,15 +304,16 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
     }
     let line = line.child(mark(t, list, &s.images, &assignee));
     let line = if is_selected { line.fill(t.translucent_strong) } else { line.hover_fill(t.translucent) };
+    // Without `href`: in the browser it would be read as a link, and no more as a line of the list.
     let id = issue.id.clone();
     line.focusable(false).on_press(move |s: &mut State, tx: &mut Tx| {
         s.issues.select(&id);
-        tx.focus(LIST, false);
+        s.open_selected(tx);
     })
 }
 
 /// `2026-12-31` → `Dec 31, 2026`.
-fn day(date: &str) -> String {
+pub fn day(date: &str) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let mut parts = date.split('-').map(str::parse::<usize>);
     let (Some(Ok(year)), Some(Ok(month)), Some(Ok(day))) = (parts.next(), parts.next(), parts.next()) else {
