@@ -14,6 +14,7 @@ pub struct User {
     pub id: Uuid,
     pub email: String,
     pub name: String,
+    pub current_workspace_id: Option<Uuid>,
 }
 
 /// 244 bits of OS randomness, hex. Two v4 UUIDs avoid pulling `rand` in.
@@ -51,22 +52,28 @@ pub async fn ensure_admin(pool: &PgPool) {
             p
         }
     };
-    sqlx::query("INSERT INTO users (email, name, password_hash, is_admin) VALUES ($1, 'Admin', $2, TRUE)")
-        .bind(email.to_lowercase())
-        .bind(hash_password(&password))
-        .execute(pool).await.expect("create admin");
+    // Admin plus a first workspace, so a fresh install lands on a usable app.
+    sqlx::query(
+        "WITH w AS (INSERT INTO workspaces (name, url_key) VALUES ('Bento', 'bento') RETURNING id),
+              u AS (INSERT INTO users (email, name, password_hash, is_admin, current_workspace_id)
+                    SELECT $1, 'Admin', $2, TRUE, w.id FROM w RETURNING id)
+         INSERT INTO workspace_members (workspace_id, user_id, role) SELECT w.id, u.id, 'admin' FROM w, u",
+    )
+    .bind(email.to_lowercase())
+    .bind(hash_password(&password))
+    .execute(pool).await.expect("create admin");
     tracing::info!("admin account {email} created");
 }
 
 pub async fn current_user(req: &HttpRequest, pool: &PgPool) -> Option<User> {
     let token = req.cookie(COOKIE)?;
-    let row: (Uuid, String, String) = sqlx::query_as(
-        "SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+    let row: (Uuid, String, String, Option<Uuid>) = sqlx::query_as(
+        "SELECT u.id, u.email, u.name, u.current_workspace_id FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = $1 AND s.expires_at > now()",
     )
     .bind(sha256(token.value()))
     .fetch_optional(pool).await.ok()??;
-    Some(User { id: row.0, email: row.1, name: row.2 })
+    Some(User { id: row.0, email: row.1, name: row.2, current_workspace_id: row.3 })
 }
 
 fn redirect(to: &str) -> HttpResponse {

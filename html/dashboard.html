@@ -10,26 +10,33 @@
 </head>
 <body class="app">
 <aside class="sidebar">
-  <button class="sb-workspace" type="button" popovertarget="user-menu" aria-haspopup="menu">
-    <img src="/assets/img/bento-symbol-inverted-256.png" alt="" width="20" height="20">
-    <span class="sb-ws-name">Bento</span>
-    <svg class="sb-chevron" viewBox="0 0 16 16"><path d="m5 6.5 3 3 3-3"/></svg>
-    <span class="avatar" aria-hidden="true">{{initial}}</span>
-  </button>
-  <div class="menu" id="user-menu" popover role="menu" aria-label="Account">
-    <div class="menu-header">
-      <span class="avatar avatar-lg" aria-hidden="true">{{initial}}</span>
-      <span><span class="menu-name">{{name}}</span><span class="menu-sub">{{email}}</span></span>
+  <div class="sb-top">
+    <button class="ws-trigger" type="button" popovertarget="ws-menu" aria-haspopup="menu" aria-label="Workspace menu: {{ws_name}}">
+      {{ws_icon_html}}
+      <span class="ws-name">{{ws_name}}</span>
+      <svg class="ws-chevron" viewBox="0 0 16 16"><path d="m5 6.5 3 3 3-3"/></svg>
+    </button>
+    <button class="icon-btn" type="button" aria-label="Search" disabled><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>
+    <button class="icon-btn icon-btn-filled" type="button" aria-label="New issue" disabled><svg viewBox="0 0 16 16"><path d="M10 2.5H4.5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V6M12 1.5l2.5 2.5L9 9.5H6.5V7z"/></svg></button>
+  </div>
+  <div class="menu" id="ws-menu" popover role="menu" aria-label="Workspace">
+    <a class="menu-item" role="menuitem" href="/settings/preferences"><span class="menu-label">Preferences</span></a>
+    <a class="menu-item" role="menuitem" href="/settings/profile"><span class="menu-label">Profile</span></a>
+    <div class="menu-sep" role="separator"></div>
+    {{ws_admin_html}}
+    <div class="menu-item has-sub" role="menuitem" tabindex="0" aria-haspopup="menu">
+      <span class="menu-label">Switch workspace</span><span class="menu-caret"></span>
+      <div class="menu submenu" role="menu" aria-label="Switch workspace">
+        <div class="menu-header">{{email}}</div>
+        {{ws_switch_html}}
+        <div class="menu-sep" role="separator"></div>
+        <a class="menu-item" role="menuitem" href="/settings/workspaces/new"><span class="menu-label">Create a workspace…</span></a>
+      </div>
     </div>
-    <div class="menu-sep"></div>
-    <a class="menu-item" role="menuitem" href="/settings/profile"><svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.6-2.4 2.6-3.5 5-3.5s4.4 1.1 5 3.5"/></svg>Profile</a>
-    <a class="menu-item" role="menuitem" href="/settings/preferences"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>Settings</a>
-    <div class="menu-sep"></div>
     <form method="post" action="/api/v1/auth/logout">
-      <button class="menu-item" role="menuitem" type="submit"><svg viewBox="0 0 16 16"><path d="M6.5 13.5h-3v-11h3M10 5l3 3-3 3M13 8H6.5"/></svg>Log out</button>
+      <button class="menu-item" role="menuitem" type="submit"><span class="menu-label">Log out</span></button>
     </form>
   </div>
-  <a class="sb-item" href="#"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>Search<kbd>⌘K</kbd></a>
   <nav class="sb-nav">
     <a class="sb-item" href="#"><svg viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/></svg>Inbox</a>
     <a class="sb-item active" href="/"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/></svg>My issues</a>

@@ -221,7 +221,7 @@ Depuis le redesign 2024–2025, le contenu est **un panneau inset** : coins de 1
 
 - **Tailles :** 24 / **28 (défaut)** / 32px, padding horizontal 8 / 12 / 14px, texte 12–13px/500, radius 6px.
 - **Bouton icône :** carré 28px.
-- **Grands boutons du login :** pilule de 44px, voir § 7.
+- **Grands boutons du login :** pilule de 44px, voir § 6.
 - **Raccourci clavier dans un bouton :** `<kbd>` de 11px en tertiaire, fond `--bg-translucent`, radius 4px.
 
 ### Inputs
@@ -244,20 +244,28 @@ Depuis le redesign 2024–2025, le contenu est **un panneau inset** : coins de 1
 
 ### Menus contextuels et popovers
 
+Corrigé le 2026-12-20 d'après une capture officielle (voir § 7) :
+
 - Fond `--bg-raised`, bordure `.5px --border-solid`, radius 8px, ombre `--shadow-high`, padding 4px.
-- **Items :** hauteur ~32px, padding `0 8px`, radius 6px (inset dans le padding), icône 16px en secondaire, texte 13px.
-- **Item survolé ou au clavier :** fond `--bg-raised-hover`.
-- **Raccourci à droite :** en tertiaire, 12px.
-- **Séparateur :** 1px `--border`, marge de 4px.
-- **Sous-menu :** chevron à droite.
-- **Largeur :** min 200px, max 320px ~.
+- **Items :** hauteur 32px (mesuré), padding `0 8px` dans un surlignage en retrait de 4px, radius 6px, icône 16px en secondaire, texte 13px/450 en primaire.
+- **Item survolé ou au clavier :** fond `--bg-raised-hover`, texte et icône passent en `--text-title`.
+- **Raccourci à droite :** en **secondaire** (et non en tertiaire comme écrit avant), 12–13px. Les touches sont en primaire et le mot « then » en secondaire (« G then S »).
+- **Séparateur :** 0,5px `--border-solid`, **sur toute la largeur du menu** (pas en retrait), marge verticale de 4px.
+- **Sous-menu :** triangle plein ▸ à droite, collé au bord du menu parent (1px d'écart), aligné sur l'item qui l'ouvre.
+- **Largeur :** environ 224px pour le menu workspace (mesuré) ; min 175px, max 320px ~ ailleurs.
+- **Animation** (relevée sur le composant menu du site, qui reprend celui de l'app) : à l'ouverture, opacité 0→1 et translation de 4px vers sa position finale, **80ms** `ease-out-quad` ; fermeture en **60ms**. Il n'y a pas de `scale`, contrairement à ce que j'avais estimé.
 
-### Command menu (Cmd+K) ~
+### Command menu (Cmd+K)
 
-- Modale centrée horizontalement, **à 13 % du haut** (`13vh`, mesuré), largeur 640px.
-- Fond `--bg-raised`, radius 12px, ombre `--shadow-high`, voile `--bg-overlay`.
-- **En haut :** chip de contexte (« BEN-12 · Titre… ») en 12px tertiaire, puis le champ de 15px sans bordure (~56px de haut), puis une bordure basse de 0,5px.
-- **Résultats :** groupes titrés en 12px secondaire ; items de 40px ~ avec icône, libellé et raccourci aligné à droite ; item actif en `--bg-raised-hover`, radius 6px, inset 8px.
+Corrigé d'après le composant de recherche du site (`wOrUyW_dialog`, même gabarit que dans l'app) :
+
+- Modale centrée horizontalement, **à 13 % du haut** (`13vh`, mesuré), **largeur max 720px** (et non 640px), hauteur max `min(73vh, 500px)`.
+- Fond `--bg-raised`, bordure `.5px --border-translucent`, radius 12px, ombre `--shadow-high`, voile `--bg-overlay`.
+- Animation : `scaleIn` en 175ms `ease-out-quad` ; le voile apparaît en fondu sur la même durée.
+- **En haut :** chip de contexte (« BEN-12 · Titre… ») en 12px tertiaire, puis le champ de 15px sans bordure, **haut de 46px** (et non 56px), padding `0 18px`, curseur de la couleur d'accent, puis une bordure basse de 0,5px.
+- **Résultats :** liste avec padding 6px ; titres de groupe de 30px en 11px/500 tertiaire ; **items de 46px** (et non 40px) avec padding `8px 12px`, gap 12px, icône 16px tertiaire, libellé 12–13px secondaire.
+- **Item actif :** texte primaire, fond `--bg-sub` en retrait de 2px vertical, radius 8px.
+- **Raccourcis :** touches de 20×20px, 11px/500, bordure de 0,5px, radius 3px.
 
 ### Modales
 
@@ -315,7 +323,127 @@ Le conteneur a `padding: 48px 0 88px` (le bloc est donc un peu au-dessus du cent
 
 Pour Bento, il suffit de remplacer « Google / SAML / passkey » par « Continue with email » en primaire (ou par les fournisseurs qu'on supporte vraiment) et de garder exactement ce gabarit.
 
-## 7. Mapping avec le CSS actuel de Bento
+## 7. Menu workspace et Settings (sources : démos)
+
+Maquette de référence : [`menu-and-settings.html`](menu-and-settings.html).
+
+### Sources
+
+| # | Source | Ce qu'elle montre |
+|---|---|---|
+| S1 | [Doc « Workspaces »](https://linear.app/docs/workspaces), capture [switcher](https://webassets.linear.app/images/ornj730p/production/978e5db54e597de0441d6a8cf8e6dd650a237aed-1264x673.png) (@2x) | menu workspace ouvert avec le sous-menu « Switch workspace » |
+| S2 | [Doc « Preferences »](https://linear.app/docs/account-preferences), capture [preferences](https://webassets.linear.app/images/ornj730p/production/4f79d61790a704d7e47e00611e8615a30f932979-2084x1633.png) (@2x) | page de settings : groupes en carte, lignes, selects, toggles |
+| S3 | [Changelog du 18/12/2024 « Personalized sidebar and new settings pages »](https://linear.app/changelog/2024-12-18-personalized-sidebar), capture [team settings](https://webassets.linear.app/images/ornj730p/production/b6f9c5397967c57a1833eb0e78f9ca056dd2fa55-3312x1732.png) | sidebar des settings, en-tête « Icon & Name », lignes avec icône et chevron |
+| S4 | CSS du site (`linear.app`) : composants menu `_0AH76q_*` et recherche `wOrUyW_*` | durées d'animation, hauteurs d'items, séparateurs |
+| S5 | CSS de l'app (`linear.app/login`) : variables `--settings-list-view-*` | radius, paddings et hauteurs des lignes de settings |
+
+Les mesures des captures ont été faites au pixel, sur l'image décodée dans un canvas, puis ramenées en px CSS (÷2 pour S1 et S2, ÷1,85 environ pour S3). Les couleurs des captures datent d'un thème un peu plus bleuté que le thème actuel. **Dans la maquette, on garde donc les tokens de `tokens.css`** (relevés sur l'app actuelle) et on ne reprend des captures que la géométrie.
+
+### Menu workspace (S1, S4)
+
+**Déclencheur :**
+
+- bouton en haut à gauche de la sidebar : avatar carré du workspace de 20px (radius 4px, initiales 10px/600 sur une couleur), nom en 13px/600 en `--text-title`, chevron ▾ de 12px en secondaire ;
+- hauteur 28px, padding `0 6px`, radius 6px, fond `--bg-translucent` au hover et quand le menu est ouvert ;
+- à droite dans la même rangée : bouton recherche (icône seule) et bouton « nouvelle issue », un carré de 28px avec fond `--control-secondary`, radius 8px.
+
+**Panneau :**
+
+- s'ouvre **4px sous le bouton**, aligné à gauche ;
+- **largeur ≈ 224px**, padding 4px 0, radius 8px, bordure `.5px`, fond `--bg-raised`, ombre `--shadow-high` ;
+- pas de titre ni d'en-tête : le premier item commence directement.
+
+**Contenu, dans l'ordre exact de S1 :**
+
+```
+Preferences                       G then S
+─────────────────────────────────────────────  séparateur pleine largeur
+Workspace settings
+Invite and manage members
+─────────────────────────────────────────────
+Switch workspace           O then W      ▸
+Log out                              ⌥ ⇧ Q
+```
+
+- Items de 32px, texte 13px/450 en primaire, padding `0 12px` (surlignage en retrait de 4px, radius 6px) ;
+- **pas d'icônes** dans ce menu ;
+- raccourcis alignés à droite : touches en primaire, « then » en secondaire, symboles ⌥ ⇧ en secondaire ;
+- item survolé : fond `--bg-raised-hover`.
+
+**Sous-menu « Switch workspace » :**
+
+- s'ouvre au survol, collé à droite du menu (1px d'écart) ; son premier item est aligné sur « Switch workspace » ;
+- largeur ≈ 228px, même habillage que le menu parent ;
+- en-tête non cliquable : l'**email du compte** en 13px secondaire, hauteur 32px ;
+- une ligne par workspace : avatar carré de 18px (radius 4px, initiales blanches 9px/600 sur couleur), nom en 13px primaire, **coche ✓ en secondaire à droite** pour le workspace courant ;
+- dans Linear viennent ensuite un séparateur et « Create or join a workspace… » (S1, texte de la doc).
+
+**Raccourci global :** `O` puis `W` ouvre directement le choix du workspace (S1).
+
+### Pages Settings (S2, S3, S5)
+
+**Shell :**
+
+- L'app est remplacée par un **shell de settings** : même fond chrome, sidebar à gauche, contenu dans le même panneau inset.
+- La sidebar des settings fait la même largeur que celle de l'app (~220–244px) :
+  - en haut, **« ‹ Back to app »** en 13px secondaire ;
+  - puis des sections titrées en 12px/500 secondaire (**Account**, **Features**, **Administration** (admins seulement), **Your teams**) ;
+  - items de 28px avec icône 16px, identiques à ceux de l'app.
+
+**Contenu :**
+
+- Colonne centrée, **largeur max 640px** (mesuré sur S2), marge haute ~64px.
+- Fil d'Ariane optionnel en haut à gauche (« ‹ Teams », 13px secondaire).
+- Titre de page en 24px/500 `--text-title` (S2 : « Preferences »), puis ~32px d'espace.
+- Titre de groupe en 15px/500 primaire, 12px au-dessus de sa carte, et ~48px entre deux groupes.
+
+**Carte de groupe** (S2, S5) :
+
+- fond `--bg-shade-hover` (`#171719`, mesuré `#17181a` sur S2 et S3), bordure `.5px --border-solid`, **radius 10px** (`--settings-list-view-item-radius: 10px`) ;
+- les cartes d'un même groupe sont espacées de 12px (`--settings-list-view-box-spacing`).
+
+**Ligne de réglage :**
+
+- **hauteur min 60px** (`--settings-list-view-item-min-height: 60px`, confirmé sur S2), padding `12px 16px`, gap 12px ;
+- à gauche, le libellé en 13px/500 primaire et la description en 13px/450 secondaire dessous ;
+- à droite, le contrôle ;
+- séparateurs de 0,5px `--border` **en retrait de 16px** (ils ne touchent pas les bords de la carte).
+
+**Ligne de navigation** (S3) :
+
+- tuile d'icône de 28px (radius 6px, fond `--control-secondary`, icône 16px secondaire) ;
+- titre et description ;
+- à droite, un résumé en 12px secondaire (« 3 members », « Off ») et un chevron ›.
+
+**Contrôles :**
+
+- select de 32px, radius 8px, fond `--control-secondary`, bordure `.5px --border-solid`, texte 13px et chevron ▾ ;
+- toggle de 30×18px ~, fond `--accent` quand il est activé, pastille blanche ;
+- input texte de 28–32px dans les cartes, fond `--bg-base` (plus sombre que la carte).
+
+**En-tête « Icon & Name »** (S3, page d'équipe), même gabarit pour le workspace :
+
+- une carte sur une rangée : libellé « Icon & Name » en 12px/500 primaire, puis la tuile d'icône de 28px suivie de l'input du nom ;
+- à côté, « Identifier » avec une note secondaire « · Used in issue IDs » et son input court.
+
+**Page Workspace** (S1 doc, texte) :
+
+- logo, nom et URL (`linear.app/<slug>`) modifiables par les admins ;
+- « Time & region » ;
+- en bas, la suppression : seuls les owners (et parfois les admins) peuvent la lancer, un code de confirmation est envoyé par email et la suppression a lieu 48h plus tard, annulable pendant ce délai ;
+- Linear ne montre pas de « danger zone » rouge criarde : c'est une carte comme les autres, avec un bouton **danger** à droite.
+
+**Liste des workspaces :**
+
+- Linear n'a pas de page dédiée : on change de workspace depuis le menu.
+- Pour Bento, la maquette propose une page « Workspaces » sur le même gabarit : une carte avec une ligne par workspace (avatar 28px, nom, URL en secondaire, rôle à droite, chevron) et un bouton primaire « Create workspace » à droite du titre de page. C'est une **extrapolation** dans le style Linear, pas une copie d'écran.
+
+### Corrections apportées au reste de la spec
+
+- **Menus :** séparateurs en pleine largeur et en 0,5px, raccourcis en secondaire (et non tertiaire), animation de 80ms par translation de 4px (et non `scale`).
+- **Cmd+K :** largeur 720px (et non 640px), champ de 46px (et non 56px), items de 46px (et non 40px).
+
+## 8. Mapping avec le CSS actuel de Bento
 
 `assets/css/app.css` a déjà un premier jet par tokens. Correspondances :
 

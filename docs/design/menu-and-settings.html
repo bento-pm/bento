@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Bento · Référence : menu workspace et settings</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://rsms.me/inter/inter.css">
+<link rel="stylesheet" href="../../assets/css/tokens.css">
+<!--
+  Maquette statique de référence (docs/design/linear-style.md § 7).
+  Trois écrans : 1) menu workspace ouvert + sous-menu, 2) Settings › Workspaces, 3) Settings › Workspace (édition).
+  Seules les règles de cette page sont ici ; toutes les couleurs viennent de tokens.css.
+  Le sous-menu s'ouvre au survol / focus de « Switch workspace » (CSS pur) ; il est forcé ouvert sur l'écran 1.
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--bg-chrome); color: var(--text-primary);
+    font: var(--font-weight-normal) var(--font-size-small)/var(--line-height-ui) var(--font-regular);
+    font-feature-settings: var(--font-features); -webkit-font-smoothing: antialiased;
+    padding: 32px; display: grid; gap: 48px; justify-items: center;
+  }
+  button, input { font: inherit; color: inherit; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+
+  /* ── Légende de la planche ── */
+  .board-title { width: 1200px; display: flex; justify-content: space-between; align-items: baseline; color: var(--text-secondary); font-size: var(--font-size-mini); }
+  .board-title strong { color: var(--text-title); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
+  .theme-toggle { border: .5px solid var(--border-solid); background: var(--control-secondary); border-radius: var(--radius-6); height: 24px; padding: 0 8px; cursor: pointer; }
+
+  /* ── Fenêtre (shell de l'app) ── */
+  .window {
+    width: 1200px; height: 680px; display: grid; grid-template-columns: var(--sidebar-width) 1fr;
+    background: var(--bg-chrome); border: .5px solid var(--border-solid); border-radius: var(--radius-12);
+    overflow: hidden; position: relative;
+  }
+  .sidebar { padding: 8px 8px 12px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .panel {
+    margin: 8px 8px 8px 0; background: var(--content-bg); border: .5px solid var(--content-border);
+    border-radius: var(--radius-12); overflow: auto; position: relative;
+  }
+
+  /* Rangée du haut : déclencheur du menu + actions */
+  .ws-row { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 0 4px; position: relative; }
+  .ws-trigger {
+    display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px; margin-right: auto;
+    border: 0; background: transparent; border-radius: var(--radius-6); cursor: default; min-width: 0;
+    transition: background-color var(--speed-highlight, .15s);
+  }
+  .ws-trigger:hover, .ws-trigger[aria-expanded="true"] { background: var(--bg-translucent); transition-duration: 0s; }
+  .ws-name { color: var(--text-title); font-weight: var(--font-weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ws-trigger .chev { width: 12px; height: 12px; color: var(--text-secondary); }
+  .icon-btn {
+    width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: var(--radius-6);
+    background: transparent; color: var(--text-secondary); cursor: default;
+  }
+  .icon-btn:hover { background: var(--control-tertiary-hover); color: var(--text-primary); }
+  .icon-btn.filled { background: var(--control-secondary); border-radius: var(--radius-8); color: var(--text-primary); box-shadow: var(--shadow-button-overlay); }
+
+  /* Avatar de workspace : carré, initiales */
+  .ws-avatar {
+    width: 20px; height: 20px; border-radius: var(--radius-4); display: grid; place-items: center; flex-shrink: 0;
+    color: #fff; font-size: 10px; font-weight: var(--font-weight-semibold); letter-spacing: 0;
+  }
+  .ws-avatar.sm { width: 18px; height: 18px; font-size: 9px; }
+  .ws-avatar.lg { width: 28px; height: 28px; font-size: 12px; border-radius: var(--radius-6); }
+  .ws-avatar.xl { width: 48px; height: 48px; font-size: 18px; border-radius: var(--radius-8); }
+
+  /* Items de sidebar */
+  .nav-item {
+    display: flex; align-items: center; gap: 8px; height: var(--sidebar-item-height); padding: 0 8px;
+    border-radius: var(--radius-6); color: var(--sidebar-item-color); font-weight: var(--font-weight-medium); text-decoration: none;
+  }
+  .nav-item:hover { background: var(--sidebar-item-hover-bg); color: var(--text-primary); }
+  .nav-item[aria-current="page"] { background: var(--sidebar-item-active-bg); color: var(--sidebar-item-active-color); }
+  .nav-section { margin-top: 16px; height: 28px; display: flex; align-items: center; gap: 4px; padding: 0 8px; color: var(--sidebar-section-color); font-size: var(--font-size-mini); font-weight: var(--font-weight-medium); }
+
+  /* ── Menu (popover) ── */
+  .menu {
+    position: absolute; z-index: var(--layer-popover); width: max-content; min-width: 224px; padding: 4px 0;
+    background: var(--popover-bg); border: .5px solid var(--popover-border); border-radius: var(--radius-8);
+    box-shadow: var(--popover-shadow); animation: menu-in 80ms var(--ease-out-quad) both;
+  }
+  @keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
+  @media (prefers-reduced-motion: reduce) { .menu { animation: none; } }
+  .menu-item {
+    position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin: 0 4px;
+    border-radius: var(--radius-6); color: var(--text-primary); white-space: nowrap; cursor: default;
+  }
+  .menu-item:hover, .menu-item:focus-visible, .menu-item.is-highlighted { background: var(--menu-item-hover-bg); color: var(--text-title); outline: none; }
+  .menu-item .label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .menu-sep { height: .5px; background: var(--border-solid); margin: 4px 0; }
+  .menu-header { height: 32px; display: flex; align-items: center; padding: 0 16px; color: var(--text-secondary); }
+  .kbd { display: flex; gap: 3px; margin-left: 16px; color: var(--text-secondary); font-size: var(--font-size-mini); }
+  .kbd b { color: var(--text-primary); font-weight: var(--font-weight-medium); }
+  .caret { width: 0; height: 0; border-left: 5px solid var(--text-secondary); border-block: 4px solid transparent; margin-left: 4px; }
+  .check { color: var(--text-secondary); }
+  /* Sous-menu : collé au menu parent, 1px d'écart ; premier item aligné sur l'item ouvrant */
+  .submenu { left: calc(100% + 1px + 4px); top: -4.5px; display: none; animation-name: submenu-in; }
+  @keyframes submenu-in { from { opacity: 0; transform: translateX(-4px); } }
+  .has-sub:hover > .submenu, .has-sub:focus-within > .submenu, .has-sub.is-open > .submenu { display: block; }
+
+  /* ── Contenu de l'écran 1 (placeholder) ── */
+  .view-header { height: var(--header-height); display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: .5px solid var(--border); color: var(--text-title); font-weight: var(--font-weight-medium); }
+  .placeholder-row { height: 36px; margin: 0 8px; padding: 0 12px; display: flex; align-items: center; gap: 12px; border-radius: var(--radius-6); color: var(--text-primary); }
+  .placeholder-row .id { color: var(--text-secondary); width: 56px; font-variant-numeric: tabular-nums; }
+  .placeholder-row:hover { background: var(--row-hover-bg); }
+
+  /* ── Settings ── */
+  .back { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; color: var(--text-secondary); text-decoration: none; border-radius: var(--radius-6); margin-bottom: 8px; }
+  .back:hover { color: var(--text-primary); background: var(--sidebar-item-hover-bg); }
+  .settings-page { max-width: 640px; margin: 0 auto; padding: 64px 0 96px; }
+  .crumb { position: absolute; top: 12px; left: 16px; display: flex; align-items: center; gap: 4px; color: var(--text-secondary); text-decoration: none; height: 24px; }
+  .crumb svg { width: 12px; height: 12px; }
+  .page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 32px; }
+  .page-title { font-size: var(--font-size-title2); font-weight: var(--font-weight-medium); color: var(--text-title); letter-spacing: var(--letter-spacing-title); line-height: var(--line-height-tight); }
+  .group-title { font-size: var(--font-size-regular); font-weight: var(--font-weight-medium); color: var(--text-primary); margin: 48px 0 12px; letter-spacing: var(--letter-spacing-text); }
+  .group-title:first-of-type { margin-top: 0; }
+  .card { background: var(--bg-shade-hover); border: .5px solid var(--border-solid); border-radius: 10px; }
+  .card + .card { margin-top: 12px; }
+  .row {
+    min-height: 60px; padding: 12px 16px; display: flex; align-items: center; gap: 12px; position: relative; color: inherit; text-decoration: none;
+  }
+  .row + .row::before, .identity + .row::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: .5px; background: var(--border); }
+  a.row:hover { background: color-mix(in srgb, var(--bg-sub) 60%, transparent); }
+  .card > .row:first-child { border-radius: 10px 10px 0 0; }
+  .card > .row:last-child { border-radius: 0 0 10px 10px; }
+  .row-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .row-label { font-weight: var(--font-weight-medium); color: var(--text-primary); }
+  .row-desc { color: var(--text-secondary); }
+  .row-meta { color: var(--text-secondary); font-size: var(--font-size-mini); white-space: nowrap; }
+  .row .chevron { color: var(--text-tertiary); width: 14px; height: 14px; }
+  .tile { width: 28px; height: 28px; border-radius: var(--radius-6); background: var(--control-secondary); display: grid; place-items: center; color: var(--text-secondary); flex-shrink: 0; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--control-height); padding: 0 12px;
+    border: 0; border-radius: var(--radius-6); font-weight: var(--font-weight-medium); cursor: default; white-space: nowrap;
+    transition: background-color .15s, color .15s;
+  }
+  .btn:hover { transition-duration: 0s; }
+  .btn-primary { background: var(--button-primary-bg); color: var(--button-primary-color); box-shadow: var(--shadow-low); }
+  .btn-primary:hover { background: var(--button-primary-bg-hover); }
+  .btn-secondary { background: var(--button-secondary-bg); color: var(--button-secondary-color); box-shadow: var(--shadow-button-overlay); }
+  .btn-secondary:hover { background: var(--button-secondary-bg-hover); }
+  .btn-danger { background: var(--danger); color: #fff; }
+  .btn-danger:hover { background: var(--danger-hover); }
+  .btn:focus-visible, .input:focus-visible, .menu-item:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+
+  .field-label { font-size: var(--font-size-mini); font-weight: var(--font-weight-medium); color: var(--text-primary); display: flex; gap: 4px; margin-bottom: 6px; }
+  .field-label span { color: var(--text-secondary); font-weight: var(--font-weight-normal); }
+  .input {
+    height: 32px; width: 100%; padding: 0 10px; background: var(--input-bg); border: .5px solid var(--input-border);
+    border-radius: var(--radius-6); color: var(--text-primary);
+  }
+  .input:hover { border-color: var(--input-border-hover); }
+  .input:focus { border-color: var(--input-border-focus); outline: none; }
+  .input::placeholder { color: var(--input-placeholder); }
+  .url-field { display: flex; align-items: center; height: 32px; background: var(--input-bg); border: .5px solid var(--input-border); border-radius: var(--radius-6); overflow: hidden; }
+  .url-field:focus-within { border-color: var(--input-border-focus); }
+  .url-field .prefix { padding: 0 2px 0 10px; color: var(--text-tertiary); white-space: nowrap; }
+  .url-field input { flex: 1; height: 100%; border: 0; background: transparent; padding: 0 10px 0 0; outline: none; }
+  .identity { padding: 16px; display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: end; }
+  .identity .logo-pick { display: grid; gap: 6px; justify-items: center; }
+  .logo-pick button { border: 0; background: transparent; padding: 0; border-radius: var(--radius-8); cursor: default; position: relative; }
+  .logo-pick button:hover::after { content: "Change"; position: absolute; inset: 0; display: grid; place-items: center; border-radius: var(--radius-8); background: #00000080; color: #fff; font-size: var(--font-size-micro); font-weight: var(--font-weight-medium); }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .role { font-size: var(--font-size-mini); color: var(--text-secondary); border: .5px solid var(--border-solid); border-radius: var(--radius-rounded); padding: 0 8px; height: 20px; display: inline-flex; align-items: center; }
+  .current-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); display: inline-block; margin-right: 6px; vertical-align: middle; }
+
+  /* Pastilles de couleur des workspaces (couleurs de labels) */
+  .c1 { background: var(--label-indigo); } .c2 { background: var(--label-cyan); } .c3 { background: #b45fc4; } .c4 { background: var(--label-orange); }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════ Écran 1 : menu workspace ouvert ═══════════════ -->
+<div class="board-title">
+  <span><strong>1 · Menu workspace</strong> — 224px, items 32px, séparateurs pleine largeur, sous-menu « Switch workspace » ouvert (survol)</span>
+  <button class="theme-toggle" type="button" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'">Basculer dark / light</button>
+</div>
+<div class="window">
+  <aside class="sidebar">
+    <div class="ws-row">
+      <button class="ws-trigger" type="button" aria-haspopup="menu" aria-expanded="true">
+        <span class="ws-avatar c3">AC</span>
+        <span class="ws-name">Acme</span>
+        <svg class="chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
+      </button>
+      <button class="icon-btn" type="button" aria-label="Search"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>
+      <button class="icon-btn filled" type="button" aria-label="New issue"><svg viewBox="0 0 16 16"><path d="M8 3H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V8"/><path d="m7 9 6-6"/></svg></button>
+
+      <div class="menu" role="menu" style="top: 32px; left: 0;">
+        <div class="menu-item" role="menuitem" tabindex="0"><span class="label">Preferences</span><span class="kbd"><b>G</b>then<b>S</b></span></div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-item" role="menuitem" tabindex="0"><span class="label">Workspace settings</span></div>
+        <div class="menu-item" role="menuitem" tabindex="0"><span class="label">Invite and manage members</span></div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-item has-sub is-highlighted is-open" role="menuitem" tabindex="0" aria-haspopup="menu" aria-expanded="true">
+          <span class="label">Switch workspace</span><span class="kbd"><b>O</b>then<b>W</b></span><span class="caret"></span>
+          <div class="menu submenu" role="menu">
+            <div class="menu-header">alice@bento.dev</div>
+            <div class="menu-item" role="menuitemradio" aria-checked="false" tabindex="0"><span class="ws-avatar sm c2">AB</span><span class="label">Abracadabra</span></div>
+            <div class="menu-item" role="menuitemradio" aria-checked="true" tabindex="0"><span class="ws-avatar sm c3">AC</span><span class="label">Acme</span><svg class="check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg></div>
+            <div class="menu-item" role="menuitemradio" aria-checked="false" tabindex="0"><span class="ws-avatar sm c4">GC</span><span class="label">getcaffeine</span></div>
+            <div class="menu-sep" role="separator"></div>
+            <div class="menu-item" role="menuitem" tabindex="0"><span class="label">Create or join a workspace…</span></div>
+          </div>
+        </div>
+        <div class="menu-item" role="menuitem" tabindex="0"><span class="label">Log out</span><span class="kbd">⌥ ⇧ <b>Q</b></span></div>
+      </div>
+    </div>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><path d="M2.5 9.5h3l1 2h3l1-2h3"/><rect x="2.5" y="3" width="11" height="10" rx="2"/></svg>Inbox</a>
+    <a class="nav-item" href="#" aria-current="page"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/></svg>My issues</a>
+    <div class="nav-section">Workspace <svg viewBox="0 0 12 12" style="width:10px;height:10px"><path d="M3 4.5 6 7.5 9 4.5"/></svg></div>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><path d="M3 5h10M3 8h10M3 11h6"/></svg>Projects</a>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 6.5h11"/></svg>Views</a>
+  </aside>
+  <main class="panel">
+    <div class="view-header">My issues</div>
+    <div style="padding-top: 8px">
+      <div class="placeholder-row"><span class="id">BEN-12</span>Workspace switcher in the sidebar</div>
+      <div class="placeholder-row"><span class="id">BEN-11</span>Settings: workspace general page</div>
+      <div class="placeholder-row"><span class="id">BEN-9</span>Login page in Linear style</div>
+    </div>
+  </main>
+</div>
+
+<!-- ═══════════════ Écran 2 : Settings › Workspaces ═══════════════ -->
+<div class="board-title"><span><strong>2 · Settings › Workspaces</strong> — extrapolation Bento : Linear n'a pas cette page, même gabarit que ses settings (cartes radius 10px, lignes 60px)</span></div>
+<div class="window">
+  <aside class="sidebar">
+    <a class="back" href="#"><svg viewBox="0 0 16 16" style="width:14px;height:14px"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>Back to app</a>
+    <div class="nav-section" style="margin-top:0">Account</div>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><circle cx="8" cy="6" r="2.5"/><path d="M3.5 13a4.5 4.5 0 0 1 9 0"/></svg>Profile</a>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><path d="M3 5h6M11 5h2M3 11h2M7 11h6"/><circle cx="10" cy="5" r="1.5"/><circle cx="6" cy="11" r="1.5"/></svg>Preferences</a>
+    <a class="nav-item" href="#" aria-current="page"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>Workspaces</a>
+    <div class="nav-section">Administration</div>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><path d="M3 13.5V3.5h7v10M10 6.5h3v7M5 6h2M5 9h2"/></svg>Workspace</a>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><circle cx="6" cy="6" r="2"/><circle cx="11" cy="7" r="1.5"/><path d="M2.5 12.5a3.5 3.5 0 0 1 7 0M9.5 12.5a2.5 2.5 0 0 1 4 0"/></svg>Members</a>
+  </aside>
+  <main class="panel">
+    <div class="settings-page">
+      <div class="page-head">
+        <h1 class="page-title">Workspaces</h1>
+        <button class="btn btn-primary" type="button"><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>Create workspace</button>
+      </div>
+      <div class="card">
+        <a class="row" href="#">
+          <span class="ws-avatar lg c3">AC</span>
+          <span class="row-text"><span class="row-label"><span class="current-dot" title="Current workspace"></span>Acme</span><span class="row-desc">bento.local/acme</span></span>
+          <span class="role">Owner</span>
+          <svg class="chevron" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>
+        </a>
+        <a class="row" href="#">
+          <span class="ws-avatar lg c2">AB</span>
+          <span class="row-text"><span class="row-label">Abracadabra</span><span class="row-desc">bento.local/abracadabra</span></span>
+          <span class="role">Member</span>
+          <svg class="chevron" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>
+        </a>
+        <a class="row" href="#">
+          <span class="ws-avatar lg c4">GC</span>
+          <span class="row-text"><span class="row-label">getcaffeine</span><span class="row-desc">bento.local/getcaffeine</span></span>
+          <span class="role">Admin</span>
+          <svg class="chevron" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>
+        </a>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ═══════════════ Écran 3 : Settings › Workspace (édition) ═══════════════ -->
+<div class="board-title"><span><strong>3 · Settings › Workspace</strong> — icône + nom + URL, puis suppression dans une carte simple (pas de « danger zone » rouge)</span></div>
+<div class="window" style="height: 760px">
+  <aside class="sidebar">
+    <a class="back" href="#"><svg viewBox="0 0 16 16" style="width:14px;height:14px"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>Back to app</a>
+    <div class="nav-section" style="margin-top:0">Account</div>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><circle cx="8" cy="6" r="2.5"/><path d="M3.5 13a4.5 4.5 0 0 1 9 0"/></svg>Profile</a>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><path d="M3 5h6M11 5h2M3 11h2M7 11h6"/><circle cx="10" cy="5" r="1.5"/><circle cx="6" cy="11" r="1.5"/></svg>Preferences</a>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>Workspaces</a>
+    <div class="nav-section">Administration</div>
+    <a class="nav-item" href="#" aria-current="page"><svg viewBox="0 0 16 16"><path d="M3 13.5V3.5h7v10M10 6.5h3v7M5 6h2M5 9h2"/></svg>Workspace</a>
+    <a class="nav-item" href="#"><svg viewBox="0 0 16 16"><circle cx="6" cy="6" r="2"/><circle cx="11" cy="7" r="1.5"/><path d="M2.5 12.5a3.5 3.5 0 0 1 7 0M9.5 12.5a2.5 2.5 0 0 1 4 0"/></svg>Members</a>
+  </aside>
+  <main class="panel">
+    <a class="crumb" href="#"><svg viewBox="0 0 12 12"><path d="M7.5 2.5 4 6l3.5 3.5"/></svg>Workspaces</a>
+    <form class="settings-page" onsubmit="return false">
+      <div class="page-head"><h1 class="page-title">Workspace</h1></div>
+
+      <h2 class="group-title">General</h2>
+      <div class="card">
+        <div class="identity">
+          <div class="logo-pick">
+            <span class="field-label" style="margin:0">Logo</span>
+            <button type="button" aria-label="Change workspace logo"><span class="ws-avatar xl c3">AC</span></button>
+          </div>
+          <div class="fields">
+            <label><span class="field-label">Name</span><input class="input" value="Acme" autocomplete="organization"></label>
+            <label><span class="field-label">URL <span>· used in links</span></span>
+              <span class="url-field"><span class="prefix">bento.local/</span><input value="acme" spellcheck="false" aria-label="Workspace URL"></span></label>
+          </div>
+        </div>
+        <div class="row">
+          <span class="row-text"><span class="row-label">Identifier</span><span class="row-desc">Prefix of issue IDs, e.g. ACM-123</span></span>
+          <input class="input" value="ACM" style="width: 96px; text-transform: uppercase" aria-label="Identifier">
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; margin-top:12px"><button class="btn btn-primary" type="submit">Save changes</button></div>
+
+      <h2 class="group-title">Delete workspace</h2>
+      <div class="card">
+        <div class="row">
+          <span class="row-text"><span class="row-label">Delete this workspace</span><span class="row-desc">All issues, projects and members are removed. A confirmation code is emailed to you; deletion runs 48 hours later and can be cancelled until then.</span></span>
+          <button class="btn btn-danger" type="button">Delete workspace…</button>
+        </div>
+      </div>
+    </form>
+  </main>
+</div>
+
+</body>
+</html>

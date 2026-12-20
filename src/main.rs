@@ -1,5 +1,6 @@
 mod auth;
 mod web;
+mod workspace;
 
 use actix_web::{App, HttpServer, middleware, web::Data};
 use sqlx::postgres::PgPoolOptions;
@@ -28,7 +29,7 @@ async fn main() -> std::io::Result<()> {
             .add(("X-Content-Type-Options", "nosniff"))
             .add(("Referrer-Policy", "strict-origin-when-cross-origin"))
             .add(("Content-Security-Policy",
-                "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
                  object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"));
         App::new()
             .app_data(pool.clone())
@@ -41,6 +42,15 @@ async fn main() -> std::io::Result<()> {
             .service(auth::update_profile)
             .service(web::dashboard)
             .service(web::settings_home)
+            // Before web::settings, whose /settings/{page} would shadow them; "new" before "{id}".
+            .service(workspace::list_page)
+            .service(workspace::new_page)
+            .service(workspace::edit_page)
+            .service(workspace::create)
+            .service(workspace::switch)
+            .service(workspace::delete)
+            .service(workspace::update)
+            .service(workspace::icon_file)
             .service(web::settings)
     })
     .bind(("0.0.0.0", port))?

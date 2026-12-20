@@ -1,7 +1,9 @@
+use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse, get, web};
 use sqlx::PgPool;
 
-use crate::auth::current_user;
+use crate::auth::{User, current_user};
+use crate::workspace::{self, Workspace};
 
 // Templates are baked into the binary; `{{key}}` placeholders, mlab-style.
 const LOGIN: &str = include_str!("../html/login.html");
@@ -10,13 +12,15 @@ const SETTINGS_LAYOUT: &str = include_str!("../html/settings/layout.html");
 const SETTINGS_PROFILE: &str = include_str!("../html/settings/profile.html");
 const SETTINGS_PREFERENCES: &str = include_str!("../html/settings/preferences.html");
 
-fn escape(s: &str) -> String {
+pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
         .replace('"', "&quot;").replace('\'', "&#39;")
 }
 
 /// Single pass over the template, so a value containing `{{key}}` is never expanded.
-fn render(tpl: &str, vars: &[(&str, &str)]) -> HttpResponse {
+/// Values are HTML-escaped, except keys ending in `_html`: those are markup built
+/// by our own code, which escapes every user value it puts in.
+fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
     let mut out = String::with_capacity(tpl.len());
     let mut rest = tpl;
     while let Some(start) = rest.find("{{") {
@@ -24,7 +28,7 @@ fn render(tpl: &str, vars: &[(&str, &str)]) -> HttpResponse {
         let after = &rest[start + 2..];
         match after.find("}}").map(|end| (&after[..end], end)) {
             Some((key, end)) if let Some((_, v)) = vars.iter().find(|(k, _)| *k == key) => {
-                out.push_str(&escape(v));
+                if key.ends_with("_html") { out.push_str(v) } else { out.push_str(&escape(v)) }
                 rest = &after[end + 2..];
             }
             _ => {
@@ -34,11 +38,19 @@ fn render(tpl: &str, vars: &[(&str, &str)]) -> HttpResponse {
         }
     }
     out.push_str(rest);
-    HttpResponse::Ok().content_type("text/html; charset=utf-8").body(out)
+    out
 }
 
-/// Theme chosen with the sidebar toggle (assets/js/theme.js); "system" follows the OS.
-fn theme(req: &HttpRequest) -> &'static str {
+pub fn render(tpl: &str, vars: &[(&str, &str)]) -> HttpResponse {
+    render_status(StatusCode::OK, tpl, vars)
+}
+
+pub fn render_status(status: StatusCode, tpl: &str, vars: &[(&str, &str)]) -> HttpResponse {
+    HttpResponse::build(status).content_type("text/html; charset=utf-8").body(fill(tpl, vars))
+}
+
+/// Theme picked in Settings → Preferences (assets/js/theme.js); "system" follows the OS.
+pub fn theme(req: &HttpRequest) -> &'static str {
     match req.cookie("bento_theme").as_ref().map(|c| c.value()) {
         Some("light") => "light",
         Some("dark") => "dark",
@@ -46,8 +58,50 @@ fn theme(req: &HttpRequest) -> &'static str {
     }
 }
 
-fn redirect(to: &str) -> HttpResponse {
+pub fn redirect(to: &str) -> HttpResponse {
     HttpResponse::SeeOther().insert_header(("Location", to)).finish()
+}
+
+pub fn initials(name: &str) -> String {
+    name.split_whitespace().take(2).filter_map(|w| w.chars().next())
+        .flat_map(char::to_uppercase).collect()
+}
+
+/// Settings pages share one layout: the sidebar marks `active` and shows the
+/// Workspace section only when the user administers their current workspace.
+#[allow(clippy::too_many_arguments)]
+pub fn settings_page(
+    req: &HttpRequest, user: &User, current: Option<&Workspace>, status: StatusCode,
+    active: &str, title: &str, body: &str, extra: &[(&str, &str)],
+) -> HttpResponse {
+    let nav = |key: &str| if key == active { "active" } else { "" };
+    let workspace_nav = match current {
+        Some(ws) if ws.is_admin() => format!(
+            r#"<div class="sb-section">Administration</div>
+  <nav class="sb-nav">
+    <a class="sb-item {}" href="/settings/workspaces/{}">{}Workspace</a>
+  </nav>"#,
+            nav("workspace"), ws.id, workspace::ICON_GENERAL,
+        ),
+        _ => String::new(),
+    };
+    let user_initials = initials(&user.name);
+    let mut vars: Vec<(&str, &str)> = extra.to_vec();
+    vars.extend([
+        ("theme", theme(req)),
+        ("title", title),
+        ("header_actions_html", ""),
+        ("crumb_html", ""),
+        ("workspace_nav_html", workspace_nav.as_str()),
+        ("nav_preferences", nav("preferences")),
+        ("nav_profile", nav("profile")),
+        ("nav_workspaces", nav("workspaces")),
+        ("name", &user.name),
+        ("email", &user.email),
+        ("initial", &user_initials),
+    ]);
+    // Page body goes into the layout first, so its own {{keys}} are filled by the same pass.
+    render_status(status, &SETTINGS_LAYOUT.replace("{{content}}", body), &vars)
 }
 
 #[get("/login")]
@@ -68,10 +122,25 @@ async fn dashboard(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
     let Some(user) = current_user(&req, &pool).await else {
         return redirect("/login");
     };
-    let initial = user.name.chars().next().unwrap_or('?').to_uppercase().to_string();
-    let theme = theme(&req);
-    let theme_label = match theme { "light" => "Light", "dark" => "Dark", _ => "System" };
-    render(DASHBOARD, &[("theme", theme), ("theme_label", theme_label), ("name", &user.name), ("email", &user.email), ("initial", &initial)])
+    let list = workspace::list_for(&pool, user.id).await;
+    let Some(current) = workspace::current(&list, &user) else {
+        return redirect("/settings/workspaces");
+    };
+    render(DASHBOARD, &[
+        ("theme", theme(&req)),
+        ("name", &user.name),
+        ("email", &user.email),
+        ("initial", &initials(&user.name)),
+        ("ws_name", &current.name),
+        ("ws_icon_html", &current.icon_html("sm")),
+        ("ws_switch_html", &workspace::switch_menu_html(&list, current)),
+        ("ws_admin_html", &if current.is_admin() {
+            format!(r#"<a class="menu-item" role="menuitem" href="/settings/workspaces/{}"><span class="menu-label">Workspace settings</span></a>
+    <div class="menu-sep" role="separator"></div>"#, current.id)
+        } else {
+            String::new()
+        }),
+    ])
 }
 
 #[get("/settings")]
@@ -84,24 +153,15 @@ async fn settings(req: HttpRequest, pool: web::Data<PgPool>, page: web::Path<Str
     let Some(user) = current_user(&req, &pool).await else {
         return redirect("/login");
     };
-    let theme = theme(&req);
-    let selected = |t: &str| if theme == t { "selected" } else { "" };
-    let initial = user.name.chars().next().unwrap_or('?').to_uppercase().to_string();
     let (title, body) = match page.as_str() {
         "profile" => ("Profile", SETTINGS_PROFILE),
         "preferences" => ("Preferences", SETTINGS_PREFERENCES),
         _ => return HttpResponse::NotFound().finish(),
     };
-    // Page body goes into the layout first, so its own {{keys}} are filled by the same render.
-    let tpl = SETTINGS_LAYOUT.replace("{{content}}", body);
-    render(&tpl, &[
-        ("theme", theme),
-        ("title", title),
-        ("nav_profile", if title == "Profile" { "active" } else { "" }),
-        ("nav_preferences", if title == "Preferences" { "active" } else { "" }),
-        ("name", &user.name),
-        ("email", &user.email),
-        ("initial", &initial),
+    let list = workspace::list_for(&pool, user.id).await;
+    let theme = theme(&req);
+    let selected = |t: &str| if theme == t { "selected" } else { "" };
+    settings_page(&req, &user, workspace::current(&list, &user), StatusCode::OK, &page, title, body, &[
         ("saved_hidden", if req.query_string().contains("saved=1") { "" } else { "hidden" }),
         ("theme_system", selected("system")),
         ("theme_light", selected("light")),

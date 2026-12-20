@@ -13,13 +13,16 @@
   <a class="sb-item sb-back" href="/"><svg viewBox="0 0 16 16"><path d="M9.5 4 5.5 8l4 4"/></svg>Back to app</a>
   <div class="sb-section">Account</div>
   <nav class="sb-nav">
-    <a class="sb-item {{nav_preferences}}" href="/settings/preferences"><svg viewBox="0 0 16 16"><path d="M2.5 4.5h7M12.5 4.5h1M2.5 11.5h1M6.5 11.5h7"/><circle cx="11" cy="4.5" r="1.5"/><circle cx="5" cy="11.5" r="1.5"/></svg>Preferences</a>
     <a class="sb-item {{nav_profile}}" href="/settings/profile"><svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.6-2.4 2.6-3.5 5-3.5s4.4 1.1 5 3.5"/></svg>Profile</a>
+    <a class="sb-item {{nav_preferences}}" href="/settings/preferences"><svg viewBox="0 0 16 16"><path d="M2.5 4.5h7M12.5 4.5h1M2.5 11.5h1M6.5 11.5h7"/><circle cx="11" cy="4.5" r="1.5"/><circle cx="5" cy="11.5" r="1.5"/></svg>Preferences</a>
+    <a class="sb-item {{nav_workspaces}}" href="/settings/workspaces"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/></svg>Workspaces</a>
   </nav>
+  {{workspace_nav_html}}
 </aside>
 <main class="main">
+  {{crumb_html}}
   <div class="settings">
-    <h1>{{title}}</h1>
+    <div class="settings-head"><h1>{{title}}</h1>{{header_actions_html}}</div>
 {{content}}
   </div>
 </main>
