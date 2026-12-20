@@ -3,14 +3,15 @@
 use std::rc::Rc;
 
 use bento_api::{Account, Workspace};
-use rune::{El, Tx, col, el, icon, row};
+use rune::{El, HasPopup, Tx, col, el, icon, row};
 use rune_kit::{Menu, MenuEntry, MenuItem};
 
+use crate::compose;
 use crate::icons;
 use crate::list;
 use crate::route::Route;
 use crate::state::State;
-use crate::theme::{HAIRLINE, MINI, Theme, UI_MEDIUM, UI_SEMIBOLD};
+use crate::theme::{HAIRLINE, MINI, NARROW, Theme, UI_MEDIUM, UI_SEMIBOLD};
 use crate::ui::{
     LogoSize, avatar, frame, icon_button, label, link, nav_icon, nav_item, nav_section, opens_on, team_mark,
     workspace_logo,
@@ -21,11 +22,14 @@ pub fn view(
     t: &Rc<Theme>,
     account: &Account,
     workspace: &Workspace,
-    narrow: bool,
+    window: (f32, f32),
     layer: &mut Vec<El>,
 ) -> El {
+    let narrow = window.0 <= NARROW;
     let sidebar = sidebar(s, t, account, workspace, layer);
-    frame(t, narrow, sidebar, list::view(s, t, account, workspace, narrow, layer))
+    let list = list::view(s, t, account, workspace, narrow, layer);
+    compose::dialog(s, t, window, layer);
+    frame(t, narrow, sidebar, list)
 }
 
 fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &mut Vec<El>) -> El {
@@ -71,9 +75,13 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
         .center()
         .radius(8.0)
         .fill(t.control)
+        .hover_fill(t.control_hover)
+        .key("compose")
         .role("button")
         .label("New issue")
-        .disabled(true)
+        .has_popup(HasPopup::Dialog)
+        .disabled(!s.may_compose())
+        .on_press(State::open_compose)
         .child(icon(&icons::COMPOSE, 16.0).color(t.text));
     row()
         .h(36.0)

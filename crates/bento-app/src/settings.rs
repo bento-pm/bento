@@ -169,6 +169,8 @@ impl Page<'_> {
             .current(Some(current))
             .appearance(SelectAppearance::Field)
             .control_size(ControlSize::Large)
+            // With `Cx::web_focus` the list would keep the focus to itself, where the arrows do nothing.
+            .popup_autofocus(true)
             .width(self.control_width())
             .open_state(&self.s.select, |s: &mut State| &mut s.select)
             .disabled(locked)

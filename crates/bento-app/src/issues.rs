@@ -169,6 +169,10 @@ impl Issues {
         (self.loading && self.all.is_empty()) || self.all.iter().any(|issue| !self.states.contains_key(&issue.team))
     }
 
+    pub fn states_of(&self, team: &str) -> &[WorkflowState] {
+        self.states.get(team).map(Vec::as_slice).unwrap_or_default()
+    }
+
     pub fn person(&self, member: &str) -> Option<&TeamPerson> {
         self.people.get(member)
     }
@@ -469,7 +473,8 @@ impl State {
                     list.all.extend(page.issues);
                     list.loading = page.next.is_some();
                     list.arrange();
-                    s.load_states();
+                    let teams: BTreeSet<String> = s.issues.all.iter().map(|issue| issue.team.clone()).collect();
+                    s.load_states(teams);
                     if let Some(next) = page.next {
                         s.load_page(path, Some(next));
                     }
@@ -483,10 +488,31 @@ impl State {
         });
     }
 
-    /// Asks once for the states of each team that has an issue here.
-    fn load_states(&mut self) {
+    /// Puts an issue that was just created in the list, if it belongs there.
+    pub fn add_issue(&mut self, issue: Issue, tx: &mut Tx) {
+        if self.issues.loading || self.issues.error.is_some() {
+            // The pages on their way may have been read before it existed.
+            return self.open_issues(tx);
+        }
+        let me = self.account().map(|account| account.id.as_str());
+        let mine = issue.assignee.as_deref().and_then(|member| self.issues.person(member));
+        let belongs = match &self.issues.scope {
+            Some(Scope::Team(team)) => *team == issue.team,
+            Some(Scope::Created) => true,
+            Some(Scope::Assigned) => mine.is_some_and(|person| person.user.as_deref() == me),
+            None => false,
+        };
+        if belongs {
+            self.load_states([issue.team.clone()]);
+            self.issues.select(&issue.id);
+            self.issues.all.insert(0, issue);
+            self.issues.arrange();
+        }
+    }
+
+    /// Asks once for the states of each of these teams.
+    pub fn load_states(&mut self, teams: impl IntoIterator<Item = String>) {
         let Some(workspace) = self.workspace_path() else { return };
-        let teams: BTreeSet<String> = self.issues.all.iter().map(|issue| issue.team.clone()).collect();
         for team in teams {
             if !self.issues.states_asked.insert(team.clone()) {
                 continue;

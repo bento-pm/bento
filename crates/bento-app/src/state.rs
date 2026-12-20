@@ -8,6 +8,7 @@ use rune_kit::{MenuState, SelectState};
 use serde::de::DeserializeOwned;
 
 use crate::client::{Body, Client, Failure, Request};
+use crate::compose::Compose;
 use crate::forms::{LoginForm, ProfileForm, StorageForm, WorkspaceForm};
 use crate::issues::Issues;
 use crate::preference::{self, ThemeChoice};
@@ -44,6 +45,7 @@ pub struct State {
     pub workspace: WorkspaceForm,
     pub teams: Teams,
     pub issues: Issues,
+    pub compose: Compose,
     pub storage: StorageForm,
     pub images: Images,
 }
@@ -65,6 +67,7 @@ impl Default for State {
             workspace: WorkspaceForm::default(),
             teams: Teams::default(),
             issues: Issues::default(),
+            compose: Compose::default(),
             storage: StorageForm::default(),
             images: Images::default(),
         }
@@ -180,6 +183,7 @@ impl State {
         self.notice = None;
         self.busy = false;
         self.select = SelectState::default();
+        self.compose.open = false;
         tx.set_title(self.route.window_title());
         match &self.route {
             Route::Login => {
@@ -229,6 +233,7 @@ impl State {
         self.images.loaded.clear();
         self.teams = Teams::default();
         self.issues = Issues::default();
+        self.compose = Compose::default();
         self.show(Route::Login, tx);
     }
 
