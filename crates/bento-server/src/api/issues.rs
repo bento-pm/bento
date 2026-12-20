@@ -49,7 +49,7 @@ pub(super) async fn find(
 }
 
 /// The admins of the workspace too must join a team to work in it.
-fn members_only(team: &bento_domain::Team) -> Result<(), Refusal> {
+pub(super) fn members_only(team: &bento_domain::Team) -> Result<(), Refusal> {
     if team.joined {
         Ok(())
     } else {
@@ -75,7 +75,7 @@ fn full(issue: bento_domain::Issue, description: Description) -> Issue {
     Issue { description: Some(text), description_version: Some(version), ..body(issue) }
 }
 
-fn date(date: DateTime<Utc>) -> String {
+pub(super) fn date(date: DateTime<Utc>) -> String {
     date.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 

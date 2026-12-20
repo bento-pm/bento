@@ -123,7 +123,7 @@ impl State {
     }
 }
 
-fn markdown(t: &Theme, key: &str, text: &str) -> El {
+pub fn markdown(t: &Theme, key: &str, text: &str) -> El {
     Markdown::new(text)
         .key(format!("{key}-markdown"))
         .html_as_text(true)

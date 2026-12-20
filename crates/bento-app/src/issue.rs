@@ -8,6 +8,7 @@ use rune_kit::{SelectOption, SelectState};
 
 use crate::blocks::{self, Editing};
 use crate::client::{Body, Failure};
+use crate::comments::{self, Thread};
 use crate::compose::{NOBODY, PRIORITIES, estimate, select};
 use crate::issues::{Issues, priority_name};
 use crate::list::day;
@@ -41,6 +42,7 @@ pub struct Detail {
     /// The members of its team.
     people: Vec<TeamPerson>,
     activity: Vec<Activity>,
+    pub thread: Thread,
     activity_error: Option<String>,
     /// The change on its way: Return then leaving the field sends it once.
     sent: Option<IssueChange>,
@@ -87,6 +89,7 @@ impl State {
                 Ok(issue) => {
                     s.show_issue(issue, tx);
                     s.load_activity(None);
+                    s.load_comments();
                 }
                 Err(failure) if failure.status == 401 => s.sign_out(tx),
                 Err(failure) if failure.status == 404 => s.show(Route::NotFound, tx),
@@ -317,10 +320,12 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         while properties.len() > 0 {
             lines = lines.child(row().gap(GAP).children(properties.by_ref().take(columns)));
         }
-        content = content.child(lines).child(blocks::view(s, t, issue, editable)).child(activity(s, t));
+        content = content.child(lines).child(blocks::view(s, t, issue, editable));
+        let content = content.child(comments::view(s, t, editable)).child(activity(s, t));
         return page(s, t, issue, narrow, content);
     }
-    let content = content.child(blocks::view(s, t, issue, editable)).child(activity(s, t));
+    let content = content.child(blocks::view(s, t, issue, editable));
+    let content = content.child(comments::view(s, t, editable)).child(activity(s, t));
     let aside = col().key("properties").w(ASIDE).gap(GAP).role("group").label("Properties").children(properties);
     page(s, t, issue, narrow, row().gap(PADDING * 2.0).items_start().child(content).child(aside))
 }
@@ -502,7 +507,7 @@ fn activity(s: &State, t: &Theme) -> El {
 }
 
 /// `2026-12-31T08:05:00.000Z` → `Dec 31, 2026, 08:05 UTC`.
-fn moment(at: &str) -> String {
+pub fn moment(at: &str) -> String {
     match (at.get(..10), at.get(11..16)) {
         (Some(date), Some(time)) => format!("{}, {time} UTC", day(date)),
         _ => at.to_owned(),

@@ -344,6 +344,40 @@ pub enum IssueField {
     Description,
 }
 
+/// What someone said about an issue, in Markdown. A reply answers a comment that is not itself a reply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Comment {
+    pub id: String,
+    /// Id of the issue.
+    pub issue: String,
+    pub parent: Option<String>,
+    /// Id of a membership in the workspace.
+    pub author: String,
+    /// Empty once deleted.
+    pub body: String,
+    /// RFC 3339, in UTC, as the other dates.
+    pub created_at: String,
+    pub edited_at: Option<String>,
+    /// A deleted comment is still shown when someone answered it.
+    pub deleted_at: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewComment {
+    pub body: String,
+    /// The comment it answers.
+    #[serde(default)]
+    pub parent: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CommentChange {
+    pub body: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ActivityPage {
@@ -455,6 +489,8 @@ pub enum Change {
     IssueGone { id: String },
     /// What a team has become, or who is in it.
     Team(Team),
+    /// A comment was written, edited or deleted.
+    Comment(Box<Comment>),
 }
 
 /// Where uploaded files are kept.

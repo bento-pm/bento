@@ -21,7 +21,7 @@ use tokio::time::{Instant, interval, sleep, timeout};
 use uuid::Uuid;
 
 use super::teams::{self, own_workspace};
-use super::{Refusal, issues};
+use super::{Refusal, comments, issues};
 use crate::Stores;
 use crate::auth::current_user;
 use crate::config::PUBLIC_URL;
@@ -487,7 +487,7 @@ impl Connection {
             LiveMessage::Changes { changes, .. } => changes.iter().any(|change| match change {
                 Change::Issue(changed) => changed.id == issue.to_string(),
                 Change::IssueGone { id } => *id == issue.to_string(),
-                Change::Team(_) => false,
+                Change::Team(_) | Change::Comment(_) => false,
             }),
             _ => true,
         };
@@ -553,6 +553,14 @@ pub(super) async fn next(
                     changes.push(Change::IssueGone { id: change.entity_id.to_string() });
                 }
             }
+            ("comment", _) if seen(named("team")).is_some() => {
+                let Some(comment) = comments::logged(change.entity_id, payload) else {
+                    tracing::error!("the change {} of {} is not a comment", change.seq, workspace.id);
+                    return reload().await;
+                };
+                changes.push(Change::Comment(Box::new(comment)));
+            }
+            ("comment", _) => {}
             ("team", _) => {
                 let was = |name: &str| payload.get("before").is_some_and(|old| old.get(name) != payload.get(name));
                 let team = seen(Some(TeamId(change.entity_id)));

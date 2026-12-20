@@ -19,6 +19,7 @@ use crate::auth::{self, SignInError};
 use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
 use crate::workspace;
 
+pub mod comments;
 pub mod issues;
 pub mod live;
 pub mod teams;

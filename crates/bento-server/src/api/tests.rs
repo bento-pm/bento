@@ -10,13 +10,14 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, ChangeLog, DocumentStore, EventStore, InstanceStore, IssueStore, Result, TeamStore, WorkspaceStore,
+    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InstanceStore, IssueStore, Result, TeamStore,
+    WorkspaceStore,
 };
 use bento_domain::{
-    Change, ChangeOp, Changes, Credentials, Description, DocumentId, Event, EventId, EventSubject, Issue, IssueChange,
-    IssueFilter, IssueId, IssueRef, MemberId, NewIssue, Notice, Presence, PurgedIssues, Role, Sign, StateCategory,
-    StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace,
-    WorkspaceDetails, WorkspaceId,
+    Change, ChangeOp, Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, EventSubject,
+    Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId, NewIssue, Notice, Presence, PurgedIssues, Role, Sign,
+    StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId,
+    Workspace, WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -44,6 +45,7 @@ struct Rows {
     updates: Vec<(IssueId, Vec<u8>)>,
     /// Who said where they are.
     told: Vec<Presence>,
+    comments: Vec<Comment>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
 }
@@ -400,6 +402,55 @@ impl ChangeLog for Memory {
 }
 
 #[async_trait]
+impl CommentStore for Memory {
+    async fn list(&self, _: WorkspaceId, issue: IssueId) -> Result<Vec<Comment>> {
+        Ok(self.data().comments.iter().filter(|c| c.issue == issue).cloned().collect())
+    }
+    async fn read(&self, _: WorkspaceId, id: CommentId) -> Result<Comment> {
+        self.data().comments.iter().find(|c| c.id == id).cloned().ok_or(StoreError::NotFound)
+    }
+    async fn create(
+        &self,
+        _: WorkspaceId,
+        by: MemberId,
+        issue: IssueId,
+        parent: Option<CommentId>,
+        body: &str,
+    ) -> Result<CommentId> {
+        let mut data = self.data();
+        let answerable =
+            |id| data.comments.iter().any(|c: &Comment| c.id == id && c.issue == issue && c.parent.is_none());
+        if parent.is_some_and(|id| !answerable(id)) {
+            return Err(StoreError::Invalid("parent".into()));
+        }
+        let comment = Comment {
+            id: CommentId::new(),
+            issue,
+            parent,
+            author: by,
+            body: body.into(),
+            created_at: Utc::now(),
+            edited_at: None,
+            deleted_at: None,
+        };
+        data.comments.push(comment.clone());
+        Ok(comment.id)
+    }
+    async fn edit(&self, _: WorkspaceId, _: MemberId, id: CommentId, body: &str) -> Result<()> {
+        let mut data = self.data();
+        let comment = data.comments.iter_mut().find(|c| c.id == id).ok_or(StoreError::NotFound)?;
+        (comment.body, comment.edited_at) = (body.into(), Some(Utc::now()));
+        Ok(())
+    }
+    async fn delete(&self, _: WorkspaceId, _: MemberId, id: CommentId) -> Result<()> {
+        let mut data = self.data();
+        let comment = data.comments.iter_mut().find(|c| c.id == id).ok_or(StoreError::NotFound)?;
+        (comment.body, comment.deleted_at) = (String::new(), Some(Utc::now()));
+        Ok(())
+    }
+}
+
+#[async_trait]
 impl InstanceStore for Memory {
     async fn settings(&self) -> Result<HashMap<String, String>> {
         Ok(self.data().settings.clone())
@@ -424,6 +475,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         workspaces: memory.clone(),
         teams: memory.clone(),
         issues: memory.clone(),
+        comments: memory.clone(),
         events: memory.clone(),
         changes: memory.clone(),
         documents: memory.clone(),
@@ -701,6 +753,71 @@ async fn teams_are_changed_by_their_people_and_the_admins() {
     assert_eq!(bob.bytes(Method::PUT, &format!("{secret}/members/{bob_id}"), b"").await.0, 404);
     let (status, list) = bob.bytes(Method::DELETE, &format!("{}/members/{bob_id}", one(&list, "QUI")), b"").await;
     assert_eq!((status, list.as_array().unwrap().len()), (200, 1), "left a private team: out of sight");
+}
+
+#[actix_web::test]
+async fn comments_are_written_by_the_team_and_changed_by_their_author() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let (_, teams) = ann.send(TestRequest::with_uri(&format!("{ws}/teams"))).await;
+    let team = teams[0]["id"].as_str().unwrap().to_owned();
+    let (_, issue) = ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": "Ship" })).await;
+    let comments = format!("{ws}/issues/COR-1/comments");
+
+    let (status, first) = ann.json(Method::POST, &comments, json!({ "body": "  **Ready?**\n " })).await;
+    assert_eq!((status, &first["body"], &first["issue"]), (200, &json!("**Ready?**"), &issue["id"]));
+    let first_id = first["id"].as_str().unwrap();
+    let mine = format!("{comments}/{first_id}");
+    for wrong in [json!({ "body": " " }), json!({ "body": "x".repeat(10_001) }), json!({ "body": "x", "parent": "no" })]
+    {
+        assert_eq!(ann.json(Method::POST, &comments, wrong).await.0, 422);
+    }
+    assert_eq!(ann.json(Method::POST, &comments, json!({ "body": "x".repeat(10_000) })).await.0, 200, "the limit");
+
+    // A stranger sees nothing; a member of the workspace reads, but writes only once in the team.
+    let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
+    assert_eq!(bob.send(TestRequest::with_uri(&comments)).await.0, 404);
+    memory.data().workspaces[0].1.push((bob_id, Role::Member));
+    let (status, list) = bob.send(TestRequest::with_uri(&comments)).await;
+    assert_eq!((status, list.as_array().unwrap().len()), (200, 2));
+    assert_eq!(bob.json(Method::POST, &comments, json!({ "body": "Me too" })).await.0, 403);
+    assert_eq!(bob.bytes(Method::PUT, &format!("{ws}/teams/{team}/members/{bob_id}"), b"").await.0, 200);
+    let (status, reply) = bob.json(Method::POST, &comments, json!({ "body": "Yes", "parent": first_id })).await;
+    assert_eq!((status, &reply["parent"]), (200, &json!(first_id)));
+    let reply_id = reply["id"].as_str().unwrap();
+    let deeper = json!({ "body": "No", "parent": reply_id });
+    assert_eq!(ann.json(Method::POST, &comments, deeper).await.0, 422, "a reply is not answered");
+
+    // Only the author changes a comment, even an admin may not.
+    let theirs = format!("{comments}/{reply_id}");
+    assert_eq!(ann.json(Method::PATCH, &theirs, json!({ "body": "No" })).await.0, 403);
+    assert_eq!(ann.bytes(Method::DELETE, &theirs, b"").await.0, 403);
+    assert_eq!(bob.json(Method::PATCH, &mine, json!({ "body": "No" })).await.0, 403);
+    let (status, edited) = ann.json(Method::PATCH, &mine, json!({ "body": "Ready." })).await;
+    assert_eq!((status, &edited["body"]), (200, &json!("Ready.")));
+    assert!(edited["edited_at"].is_string());
+    let elsewhere = format!("{ws}/issues/{}/comments/{first_id}", issue["id"].as_str().unwrap());
+    assert_eq!(ann.json(Method::PATCH, &elsewhere, json!({ "body": "Same issue" })).await.0, 200);
+    let (_, other) = ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": "Other" })).await;
+    let wrong_issue = format!("{ws}/issues/{}/comments/{first_id}", other["identifier"].as_str().unwrap());
+    assert_eq!(ann.json(Method::PATCH, &wrong_issue, json!({ "body": "No" })).await.0, 404);
+
+    let (status, deleted) = ann.bytes(Method::DELETE, &mine, b"").await;
+    assert_eq!((status, &deleted["body"]), (200, &json!("")));
+    assert!(deleted["deleted_at"].is_string());
+    assert_eq!(ann.bytes(Method::DELETE, &mine, b"").await.0, 404, "once");
+    assert_eq!(ann.json(Method::PATCH, &mine, json!({ "body": "Back" })).await.0, 404);
+
+    // The trash keeps what was said, and nobody adds to it.
+    assert_eq!(ann.bytes(Method::DELETE, &format!("{ws}/issues/COR-1"), b"").await.0, 200);
+    assert_eq!(bob.send(TestRequest::with_uri(&comments)).await.0, 200);
+    assert_eq!(bob.json(Method::POST, &comments, json!({ "body": "Late" })).await.0, 403);
+    assert_eq!(bob.json(Method::PATCH, &theirs, json!({ "body": "Late" })).await.0, 403);
 }
 
 #[test]
@@ -1113,6 +1230,16 @@ async fn each_one_is_told_what_they_may_see() {
     let (a, b) = told("issue", issue, Upsert, payload(hidden, None)).await;
     assert_eq!((a[0]["issue"].is_object(), b), (true, json!([])));
     assert_eq!(told("issue", issue, Delete, json!({ "team": hidden })).await, (gone.clone(), json!([])));
+    let comment = |team: TeamId| {
+        json!({ "team": team, "issue": issue, "parent": null, "author": ann.0, "body": "Ready?",
+            "created_at": "2026-12-20T10:00:00Z", "edited_at": null, "deleted_at": null })
+    };
+    let said = uuid::Uuid::now_v7();
+    let (a, b) = told("comment", said, Upsert, comment(open)).await;
+    assert_eq!(a, b);
+    assert_eq!((&a[0]["comment"]["id"], &a[0]["comment"]["body"]), (&json!(said), &json!("Ready?")));
+    let (a, b) = told("comment", said, Upsert, comment(hidden)).await;
+    assert_eq!((a[0]["comment"].is_object(), b), (true, json!([])));
     assert_eq!(told("issue", issue, Delete, json!({ "team": open })).await, (gone.clone(), gone));
     let (a, b) = told("issue", issue, Upsert, payload(open, Some(hidden))).await;
     assert_eq!((a[0]["issue"].is_object(), b[0]["issue"].is_object()), (true, true));
