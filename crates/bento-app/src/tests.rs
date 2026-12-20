@@ -1475,6 +1475,7 @@ fn an_admin_invites_from_the_members_page_and_gets_the_link_once() {
         vec![member("m1", "Ada", Role::Admin), member("m2", "Owen", Role::Owner), member("m3", "Bob", Role::Member)];
     app.answer("GET /api/v1/workspaces/a/members", Ok(&json(&people)));
     app.answer("GET /api/v1/workspaces/a/invitations", Ok("[]"));
+    app.skip_labels();
     // An admin changes the role of a member, not of an owner; and leaves rather than removes themself.
     assert!(app.0.find("role-m3-trigger").is_some() && app.0.find("remove-m3").is_some());
     assert!(app.0.find("role-m2-trigger").is_none() && app.0.find("remove-m2").is_none());
