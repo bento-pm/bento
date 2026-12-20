@@ -92,7 +92,8 @@ impl Document {
     }
 }
 
-/// Cuts Markdown where blank lines separate it; fenced code stays in one piece. Each block keeps the
+/// Cuts Markdown where blank lines separate it. Fenced code stays in one piece, and what is indented stays
+/// with the line it belongs to, such as the second paragraph of an item. Each block keeps the
 /// blank lines after it: end to end, they are the text.
 pub fn blocks(markdown: &str) -> Vec<&str> {
     let mut blocks = Vec::new();
@@ -101,7 +102,7 @@ pub fn blocks(markdown: &str) -> Vec<&str> {
     let mut after_blank = false;
     for line in markdown.split_inclusive('\n') {
         let text = line.trim();
-        if after_blank && !text.is_empty() {
+        if after_blank && !text.is_empty() && !line.starts_with([' ', '\t']) {
             blocks.extend(markdown.get(start..at));
             start = at;
         }
@@ -296,6 +297,7 @@ mod tests {
         assert_eq!(cut[1..4], ["# Plan\nintro\n\n\n", "- a\n- b\n\n", "```rust\nfn a() {}\n\n~~~\n```\nafter\n\n"]);
         assert_eq!(cut.len(), 5);
         assert_eq!(blocks("```a``` b\n\nc"), ["```a``` b\n\n", "c"]);
+        assert_eq!(blocks("- a\n\n  more\n\n- b"), ["- a\n\n  more\n\n", "- b"]);
         assert!(blocks("").is_empty());
     }
 

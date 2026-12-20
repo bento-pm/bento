@@ -13,8 +13,9 @@ diagrams and math, and can show remote cursors, but has no engine to merge concu
 ## Decision
 
 Issue and project descriptions are yrs documents holding Markdown source as plain text. `bento-collab` wraps yrs and
-runs on both sides. It cuts the text in blocks (what blank lines separate, fenced code in one piece) to compare two
-versions: a text written through the API only touches the blocks it changes. Comments have one author and stay plain text. Other fields: the last write wins.
+runs on both sides. It cuts the text in blocks (what blank lines separate, fenced code in one piece, indented lines with
+what they follow) to compare two versions: a text written through the API only touches the blocks it changes. The
+issue page edits one block at a time. Comments have one author and stay plain text. Other fields: the last write wins.
 
 ## Alternatives considered
 

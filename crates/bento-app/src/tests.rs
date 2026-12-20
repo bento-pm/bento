@@ -695,3 +695,65 @@ fn others_and_the_trash_are_read_only() {
         assert!(app.0.state.client.sent.is_empty());
     }
 }
+
+#[test]
+fn a_block_of_the_description_is_edited_on_its_own() {
+    let with = |text: &str, version| Issue {
+        description: Some(text.into()),
+        description_version: Some(version),
+        ..issue("1", "eng-todo", Priority::None)
+    };
+    let mut app = App::with_issue("ENG-1", &with("# Plan\n\nWhy.\n\nThe end.", 3));
+    let patch = format!("PATCH {ISSUE}");
+    let editor = |app: &App| app.focused().contains("block-editor");
+
+    // Opened and left as it was: nothing is sent, and the focus is back on its button.
+    app.click("edit-1");
+    app.frame();
+    assert!(editor(&app), "{}", app.focused());
+    app.press(Key::Text("!".into()));
+    app.press(Key::Escape);
+    assert_eq!(app.0.state.client.sent.len(), 0, "Escape sends nothing");
+    assert!(app.focused().contains("edit-1"), "focus: {}", app.focused());
+
+    // Return goes to the next line, with Ctrl it saves. A refusal keeps the text.
+    app.click("edit-1");
+    app.frame();
+    app.0.key(KeyEvent { key: Key::Text("a".into()), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    for key in [Key::Text("Why".into()), Key::Enter, Key::Text("not.".into())] {
+        app.press(key);
+    }
+    let send = KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ctrl: true, ..Mods::default() } };
+    app.0.key(send.clone());
+    app.frame();
+    app.answer(&patch, Err(500));
+    assert!(app.0.find("block-error").is_some() && app.0.find("block-editor").is_some());
+    app.click("block-editor");
+    app.0.key(send);
+    app.frame();
+    assert!(app.0.find("block-editor").is_none());
+
+    // They go to the last block before the answer, which brings a block of someone else.
+    app.click("edit-2");
+    let merged = "# Plan\n\nBy Bob.\n\nWhy\nnot.\n\nThe end.";
+    let sent = app.answer(&patch, Ok(&json(&with(merged, 5))));
+    assert_eq!(sent, r##"{"description":"# Plan\n\nWhy\nnot.\n\nThe end.","description_version":3}"##);
+    app.frame();
+    assert!(editor(&app), "{}", app.focused());
+    app.press(Key::Text(" Really.".into()));
+    app.answer(&format!("GET {ISSUE}/activity?after=e1"), Ok(&happened("e2", Action::Restored)));
+
+    // Leaving the page saves it.
+    app.0.update(|s, tx| s.go(Route::Preferences, tx));
+    let sent = app.answer(&patch, Ok(&json(&with(merged, 6))));
+    assert!(sent.contains("By Bob.") && sent.contains("The end. Really."), "{sent}");
+    assert!(sent.contains(r#""description_version":5"#) && app.0.state.client.sent.is_empty());
+
+    // A new one, in an empty description.
+    let mut app = App::with_issue("ENG-1", &with("", 0));
+    app.click("edit-new");
+    app.frame();
+    app.press(Key::Text("First.".into()));
+    app.click("edit-new");
+    assert_eq!(app.answer(&patch, Err(500)), r#"{"description":"First.","description_version":0}"#);
+}

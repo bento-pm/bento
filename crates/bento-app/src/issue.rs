@@ -4,8 +4,9 @@ use bento_api::{
     Action, Activity, ActivityPage, FieldChange, Issue, IssueChange, IssueField, Priority, TeamPerson, rules,
 };
 use rune::{Autofill, El, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
-use rune_kit::{Markdown, SelectOption, SelectState};
+use rune_kit::{SelectOption, SelectState};
 
+use crate::blocks::{self, Editing};
 use crate::client::{Body, Failure};
 use crate::compose::{NOBODY, PRIORITIES, estimate, select};
 use crate::issues::{Issues, priority_name};
@@ -42,6 +43,8 @@ pub struct Detail {
     activity_error: Option<String>,
     /// The change on its way: Return then leaving the field sends it once.
     sent: Option<IssueChange>,
+    /// The block of the description that is open.
+    pub editing: Option<Editing>,
     team_select: SelectState,
     state_select: SelectState,
     priority_select: SelectState,
@@ -202,16 +205,17 @@ impl State {
     }
 
     /// Closes the page. What was typed is not lost.
-    pub fn leave_issue(&mut self) {
+    pub fn leave_issue(&mut self, tx: &mut Tx) {
         if self.account().is_some() {
             for field in [IssueField::Title, IssueField::Estimate, IssueField::DueDate] {
                 self.save_field(field);
             }
+            self.save_block(false, tx);
         }
         self.detail = Detail { asked: self.detail.asked.wrapping_add(1), ..Detail::default() };
     }
 
-    fn save(&mut self, change: &IssueChange) {
+    pub fn save(&mut self, change: &IssueChange) {
         let (Some(workspace), Some(issue)) = (self.workspace_path(), self.detail.issue()) else { return };
         if self.detail.sent.as_ref() == Some(change) {
             return;
@@ -219,6 +223,7 @@ impl State {
         let path = format!("{workspace}/issues/{}", issue.id);
         let asked = self.detail.asked;
         self.detail.sent = Some(change.clone());
+        let block = change.description.is_some();
         self.change(request("PATCH", &path, Body::json(change)), move |s, saved: Result<Issue, Failure>, tx| {
             let here = s.detail.asked == asked;
             if here {
@@ -230,10 +235,14 @@ impl State {
                     if here {
                         s.notice = None;
                         s.show_issue(issue, tx);
+                        if block {
+                            s.close_block(tx);
+                        }
                         let last = s.detail.activity.last().map(|known| known.id.clone());
                         s.load_activity(last);
                     }
                 }
+                Err(failure) if here && block => s.reopen_block(failure.message),
                 Err(failure) => s.fail(failure.message),
             }
         });
@@ -277,10 +286,10 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         while properties.len() > 0 {
             lines = lines.child(row().gap(GAP).children(properties.by_ref().take(columns)));
         }
-        content = content.child(lines).child(description(t, issue)).child(activity(s, t));
+        content = content.child(lines).child(blocks::view(s, t, issue, editable)).child(activity(s, t));
         return page(s, t, issue, content);
     }
-    let content = content.child(description(t, issue)).child(activity(s, t));
+    let content = content.child(blocks::view(s, t, issue, editable)).child(activity(s, t));
     let aside = col().key("properties").w(ASIDE).gap(GAP).role("group").label("Properties").children(properties);
     page(s, t, issue, row().gap(PADDING * 2.0).items_start().child(content).child(aside))
 }
@@ -336,24 +345,6 @@ fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
                 s.save_field(IssueField::Title);
             }
         })
-}
-
-/// Read only, until several people can write it at once (#11).
-fn description(t: &Theme, issue: &Issue) -> El {
-    let text = issue.description.as_deref().unwrap_or_default();
-    if text.trim().is_empty() {
-        return label("No description.", UI, t.text_secondary).key("issue-description");
-    }
-    Markdown::new(text)
-        .key("markdown")
-        .html_as_text(true)
-        .on_link_tx(|s: &mut State, url, tx| {
-            if tx.open_url(url).is_err() {
-                s.fail(format!("This link cannot be opened: {url}"));
-            }
-        })
-        .build(&t.kit)
-        .key("issue-description")
 }
 
 fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, width: f32, layer: &mut Vec<El>) -> Vec<El> {

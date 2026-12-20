@@ -184,7 +184,7 @@ impl State {
     fn enter(&mut self, route: Route, tx: &mut Tx) {
         let from_issue = self.route.is_issue();
         if from_issue {
-            self.leave_issue();
+            self.leave_issue(tx);
         }
         self.route = route;
         self.notice = None;
