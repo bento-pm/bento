@@ -12,5 +12,6 @@ workspace = true
 openapi = ["dep:utoipa"]
 
 [dependencies]
+base64.workspace = true
 serde.workspace = true
 utoipa = { workspace = true, optional = true }

@@ -20,7 +20,9 @@ use actix_web::http::header::{CACHE_CONTROL, HeaderValue};
 use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
-use bento_domain::ports::{AccountStore, ChangeLog, EventStore, InstanceStore, IssueStore, TeamStore, WorkspaceStore};
+use bento_domain::ports::{
+    AccountStore, ChangeLog, DocumentStore, EventStore, InstanceStore, IssueStore, TeamStore, WorkspaceStore,
+};
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
 
@@ -35,6 +37,7 @@ pub struct Stores {
     pub issues: Arc<dyn IssueStore>,
     pub events: Arc<dyn EventStore>,
     pub changes: Arc<dyn ChangeLog>,
+    pub documents: Arc<dyn DocumentStore>,
     pub instance: Arc<dyn InstanceStore>,
 }
 
@@ -97,6 +100,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         issues: postgres.clone(),
         events: postgres.clone(),
         changes: postgres.clone(),
+        documents: postgres.clone(),
         instance: postgres.clone(),
     });
     auth::ensure_admin(&stores).await?;

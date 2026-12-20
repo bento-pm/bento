@@ -15,6 +15,8 @@ pub enum CollabError {
     Decode(#[from] yrs::encoding::read::Error),
     #[error("the update cannot be applied")]
     Apply(#[from] yrs::error::UpdateError),
+    #[error("the update follows another one that is not there")]
+    Missing,
 }
 
 pub struct Document {
@@ -44,6 +46,18 @@ impl Document {
     pub fn apply(&self, update: &[u8]) -> Result<(), CollabError> {
         let update = Update::decode_v1(update)?;
         Ok(self.doc.transact_mut().apply_update(update)?)
+    }
+
+    /// Like `apply`, but refuses what cannot be merged yet. Says whether it brought anything.
+    pub fn take(&self, update: &[u8]) -> Result<bool, CollabError> {
+        let update = Update::decode_v1(update)?;
+        let mut txn = self.doc.transact_mut();
+        let before = txn.snapshot();
+        txn.apply_update(update)?;
+        if txn.has_missing_updates() {
+            return Err(CollabError::Missing);
+        }
+        Ok(txn.snapshot() != before)
     }
 
     pub fn markdown(&self) -> String {
@@ -337,5 +351,19 @@ mod tests {
     #[test]
     fn garbage_is_an_error() {
         assert!(Document::default().apply(b"not an update").is_err());
+    }
+
+    #[test]
+    fn an_update_is_taken_once_and_not_before_the_one_it_follows() {
+        let doc = Document::default();
+        let (first, second) = (doc.set_markdown("One"), doc.set_markdown("One two"));
+        let removal = doc.set_markdown("two");
+        let copy = Document::default();
+        assert!(copy.take(&first).unwrap());
+        assert!(!copy.take(&first).unwrap());
+        assert!(copy.take(&second).unwrap() && copy.take(&removal).unwrap() && !copy.take(&removal).unwrap());
+        assert_eq!(copy.markdown(), "two");
+        assert!(matches!(Document::default().take(&second), Err(CollabError::Missing)));
+        assert!(Document::default().take(b"not an update").is_err());
     }
 }

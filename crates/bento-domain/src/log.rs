@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{EventId, MemberId};
+use crate::{DocumentId, EventId, MemberId, WorkspaceId};
 
 /// Something that happened: activity, audit, agent steps. Append-only (ADR-0004).
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +36,16 @@ pub struct Change {
     pub entity_id: Uuid,
     pub op: ChangeOp,
     pub payload: Value,
+}
+
+/// What a server hears about, whichever server did it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Workspace(WorkspaceId),
+    /// Someone wrote in it.
+    Document(DocumentId),
+    /// Some may have been missed, about anything.
+    Missed,
 }
 
 #[derive(Clone, Debug, PartialEq)]

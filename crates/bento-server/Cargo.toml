@@ -19,6 +19,7 @@ actix-ws = "0.5"
 argon2 = "0.6.0"
 bento-api = { workspace = true, features = ["openapi"] }
 bento-blob.workspace = true
+bento-collab.workspace = true
 bento-domain.workspace = true
 bento-postgres.workspace = true
 chrono.workspace = true

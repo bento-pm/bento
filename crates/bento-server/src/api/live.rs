@@ -1,5 +1,6 @@
 //! Tells the people connected what changes in their workspace, over a WebSocket.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,11 +9,11 @@ use actix_web::http::header::ORIGIN;
 use actix_web::web::{Data, Path, Payload, Query};
 use actix_web::{HttpRequest, HttpResponse, get};
 use actix_ws::{AggregatedMessage, AggregatedMessageStream, CloseCode, CloseReason, Closed, Session};
-use bento_api::{Change, LiveMessage, Problem};
-use bento_domain::ports::{ChangeLog, Result};
-use bento_domain::{ChangeOp, Changes, TeamId, Workspace, WorkspaceId};
+use bento_api::{Bytes, Change, LiveMessage, LiveRequest, Problem};
+use bento_collab::Document;
+use bento_domain::ports::{ChangeLog, Result, StoreError};
+use bento_domain::{ChangeOp, Changes, DocumentId, IssueId, Notice, TeamId, Workspace, WorkspaceId};
 use serde::Deserialize;
-
 use tokio::sync::broadcast::{Receiver, Sender, channel, error::RecvError};
 use tokio::time::{interval, sleep, timeout};
 
@@ -26,25 +27,27 @@ const BATCH: u16 = 200;
 /// The largest message a client may send, in bytes.
 const MESSAGE_MAX: usize = 64 * 1024;
 /// How many messages a client may send between two beats.
-const MESSAGES_MAX: u32 = 300;
+const MESSAGES_MAX: u32 = 1000;
+/// How many documents one connection may open at once.
+const ROOMS_MAX: usize = 20;
 const BEAT: Duration = Duration::from_secs(30);
 /// How long a client may take to make room for a message.
 const SLOW: Duration = Duration::from_secs(10);
 
-/// Wakes the connections of a workspace when it changes, or all of them for `None`.
-pub struct Live(Sender<Option<WorkspaceId>>);
+/// Passes what the store tells on to every connection.
+pub struct Live(Sender<Notice>);
 
 impl Live {
     pub fn new() -> Self {
-        Self(channel(256).0)
+        Self(channel(1024).0)
     }
 
-    /// Passes on what the store tells, for as long as the server runs.
+    /// For as long as the server runs.
     pub async fn follow(&self, changes: Arc<dyn ChangeLog>) {
         loop {
-            let heard = |workspace| {
+            let heard = |notice| {
                 // An error only means that nobody is connected.
-                drop(self.0.send(workspace));
+                drop(self.0.send(notice));
             };
             if let Err(e) = changes.watch(&heard).await {
                 tracing::error!(error = ?e, "cannot follow the changes, next try in 5 seconds");
@@ -71,6 +74,10 @@ pub struct LiveQuery {
 /// A WebSocket. The server sends `LiveMessage`s, as JSON texts. The first connection is answered by a `reload`,
 /// which gives the number to start from; load the workspace after it. When the connection is lost, open another
 /// one with the `last` number received. Changes of a private team only reach those who see it.
+///
+/// To write the description of an issue with others, send `LiveRequest`s, as JSON texts too. Whoever sees the issue
+/// may follow it; only the members of its team write, and not in the trash. An edit is saved before anyone gets it.
+/// After a lost connection, open the document again with the state vector of one's copy, and send what `has` lacks.
 ///
 /// A connection closed with the code 1008 must not be opened again before signing in.
 #[utoipa::path(tag = "workspaces", params(
@@ -101,7 +108,7 @@ pub async fn follow(
     let changed = live.0.subscribe();
     let (response, session, messages) = actix_ws::handle(&req, body)?;
     let messages = messages.max_frame_size(MESSAGE_MAX).aggregate_continuations().max_continuation_size(MESSAGE_MAX);
-    let connection = Connection { req, stores, id: *id, after: query.after, session };
+    let connection = Connection { req, stores, id: *id, after: query.after, session, rooms: HashMap::new() };
     actix_web::rt::spawn(connection.run(messages, changed));
     Ok(response)
 }
@@ -112,11 +119,39 @@ struct Connection {
     id: WorkspaceId,
     after: Option<i64>,
     session: Session,
+    /// The documents they have open.
+    rooms: HashMap<DocumentId, Room>,
+}
+
+struct Room {
+    issue: IssueId,
+    /// The number of the last update they got.
+    last: i64,
+    writable: bool,
+    /// They wrote in it, and the log of changes may not be told yet.
+    edited: bool,
+}
+
+/// What was heard and not looked at yet.
+#[derive(Default)]
+struct Heard {
+    workspace: bool,
+    documents: HashSet<DocumentId>,
+}
+
+/// `Err`: the connection ends, with this code or because the other side left.
+type Go<T = ()> = std::result::Result<T, Option<CloseCode>>;
+
+fn failed(e: &StoreError) -> Option<CloseCode> {
+    tracing::error!(error = ?e, "a live connection failed");
+    Some(CloseCode::Error)
 }
 
 impl Connection {
-    async fn run(mut self, mut messages: AggregatedMessageStream, mut changed: Receiver<Option<WorkspaceId>>) {
+    async fn run(mut self, mut messages: AggregatedMessageStream, mut changed: Receiver<Notice>) {
         let code = self.serve(&mut messages, &mut changed).await;
+        // If it fails, it is logged, and the text itself is saved.
+        let code = self.settle().await.err().unwrap_or(code);
         if let Some(code) = code {
             // It may be gone already.
             drop(timeout(SLOW, self.session.close(Some(CloseReason::from(code)))).await);
@@ -127,7 +162,7 @@ impl Connection {
     async fn serve(
         &mut self,
         messages: &mut AggregatedMessageStream,
-        changed: &mut Receiver<Option<WorkspaceId>>,
+        changed: &mut Receiver<Notice>,
     ) -> Option<CloseCode> {
         let mut beat = interval(BEAT);
         beat.reset();
@@ -148,21 +183,27 @@ impl Connection {
                         Ok(AggregatedMessage::Ping(bytes)) => self.session.pong(&bytes).await.ok()?,
                         Ok(AggregatedMessage::Pong(_)) => {}
                         Ok(AggregatedMessage::Close(_)) => return Some(CloseCode::Normal),
-                        // Clients have nothing to say yet.
-                        Ok(AggregatedMessage::Text(_) | AggregatedMessage::Binary(_)) => {
-                            return Some(CloseCode::Unsupported);
+                        Ok(AggregatedMessage::Text(text)) => {
+                            let Ok(request) = serde_json::from_str(&text) else {
+                                return Some(CloseCode::Unsupported);
+                            };
+                            if let Err(code) = self.answer(request).await {
+                                return code;
+                            }
                         }
+                        Ok(AggregatedMessage::Binary(_)) => return Some(CloseCode::Unsupported),
                         Err(_) => return Some(CloseCode::Protocol),
                     }
                 }
-                heard = changed.recv() => {
-                    let mut ours = self.concerns(heard)?;
+                notice = changed.recv() => {
+                    let mut heard = Heard::default();
+                    self.hear(notice, &mut heard)?;
                     // Several changes at once are read once.
                     while !changed.is_empty() {
-                        let heard = changed.recv().await;
-                        ours |= self.concerns(heard)?;
+                        let notice = changed.recv().await;
+                        self.hear(notice, &mut heard)?;
                     }
-                    if ours && let Err(code) = self.catch_up().await {
+                    if let Err(code) = self.pass_on(heard).await {
                         return code;
                     }
                 }
@@ -176,53 +217,214 @@ impl Connection {
                     if let Err(code) = self.workspace().await {
                         return code;
                     }
+                    if let Err(code) = self.settle().await {
+                        return code;
+                    }
                 }
             }
         }
     }
 
-    /// `None`: the server stops. Too many changes to hear them all: there may be some here.
-    fn concerns(&self, heard: std::result::Result<Option<WorkspaceId>, RecvError>) -> Option<bool> {
-        match heard {
-            Ok(workspace) => Some(workspace.is_none_or(|workspace| workspace == self.id)),
-            Err(RecvError::Lagged(_)) => Some(true),
-            Err(RecvError::Closed) => None,
+    /// `None`: the server stops.
+    fn hear(&self, notice: std::result::Result<Notice, RecvError>, heard: &mut Heard) -> Option<()> {
+        match notice {
+            Ok(Notice::Workspace(workspace)) => heard.workspace |= workspace == self.id,
+            Ok(Notice::Document(document)) => {
+                heard.documents.extend(self.rooms.contains_key(&document).then_some(document));
+            }
+            // Too many to hear them all: there may be some here.
+            Ok(Notice::Missed) | Err(RecvError::Lagged(_)) => {
+                heard.workspace = true;
+                heard.documents.extend(self.rooms.keys());
+            }
+            Err(RecvError::Closed) => return None,
         }
+        Some(())
     }
 
-    async fn workspace(&self) -> std::result::Result<Workspace, Option<CloseCode>> {
+    async fn pass_on(&mut self, heard: Heard) -> Go {
+        // First: they may have lost sight of a document.
+        if heard.workspace {
+            self.catch_up().await?;
+        }
+        for document in heard.documents {
+            self.send_edits(document).await?;
+        }
+        Ok(())
+    }
+
+    async fn workspace(&self) -> Go<Workspace> {
         own_workspace(&self.req, &self.stores, self.id).await.map_err(|refusal| {
             let ours = refusal.status.is_server_error();
             Some(if ours { CloseCode::Error } else { CloseCode::Policy })
         })
     }
 
+    async fn send(&mut self, message: &LiveMessage) -> Go {
+        let text = serde_json::to_string(message).map_err(|e| {
+            tracing::error!(error = ?e, "cannot write a live message");
+            Some(CloseCode::Error)
+        })?;
+        match timeout(SLOW, self.session.text(text)).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(Closed)) | Err(_) => Err(None),
+        }
+    }
+
+    async fn answer(&mut self, request: LiveRequest) -> Go {
+        match request {
+            LiveRequest::Open { issue, has } => self.open(issue, has).await,
+            LiveRequest::Edit { issue, update } => self.edit(issue, &update.0).await,
+            LiveRequest::Close { issue } => match self.room(&issue) {
+                Some(document) => self.leave(document).await,
+                None => Ok(()),
+            },
+        }
+    }
+
+    fn room(&self, issue: &str) -> Option<DocumentId> {
+        self.rooms.iter().find(|(_, room)| room.issue.to_string() == issue).map(|(document, _)| *document)
+    }
+
+    /// Whether they may write in the description of an issue. `None`: they may not even read it.
+    async fn access(&self, issue: &str) -> Go<Option<(IssueId, bool)>> {
+        let workspace = self.workspace().await?;
+        match issues::find(&self.stores, &workspace, issue).await {
+            Ok((issue, _, team)) => Ok(Some((issue.id, team.joined && issue.trashed_at.is_none()))),
+            Err(refusal) if refusal.status.is_server_error() => Err(Some(CloseCode::Error)),
+            Err(_) => Ok(None),
+        }
+    }
+
+    async fn open(&mut self, issue: String, has: Option<Bytes>) -> Go {
+        if let Some(document) = self.room(&issue) {
+            self.leave(document).await?;
+        }
+        if self.rooms.len() >= ROOMS_MAX {
+            return Err(Some(CloseCode::Policy));
+        }
+        let Some((id, writable)) = self.access(&issue).await? else {
+            return self.send(&LiveMessage::DocumentClosed { issue }).await;
+        };
+        let document = self.stores.issues.document(self.id, id).await.map_err(|e| failed(&e))?;
+        let (updates, last) = self.stores.documents.updates(self.id, document, -1).await.map_err(|e| failed(&e))?;
+        let copy =
+            Document::from_updates(updates.iter().map(Vec::as_slice)).map_err(|e| failed(&StoreError::backend(e)))?;
+        let update = match has {
+            Some(has) => copy.since(&has.0).map_err(|_| Some(CloseCode::Invalid))?,
+            None => copy.encode(),
+        };
+        self.rooms.insert(document, Room { issue: id, last, writable, edited: false });
+        // The name it has in the messages that follow, even if it was opened by its identifier.
+        let issue = id.to_string();
+        self.send(&LiveMessage::Document { issue, update: Bytes(update), has: Bytes(copy.version()) }).await
+    }
+
+    async fn edit(&mut self, issue: String, update: &[u8]) -> Go {
+        let document = self.room(&issue);
+        let Some(room) = document.and_then(|id| self.rooms.get_mut(&id)).filter(|room| room.writable) else {
+            return self.close(issue).await;
+        };
+        // Read again each time: the session may be over.
+        let id = room.issue;
+        room.edited = true;
+        let by = self.workspace().await?.member;
+        match self.stores.issues.edit(self.id, by, id, update).await {
+            Ok(()) => Ok(()),
+            Err(StoreError::NotFound) => self.close(issue).await,
+            Err(StoreError::Invalid(_)) => Err(Some(CloseCode::Invalid)),
+            Err(e) => Err(failed(&e)),
+        }
+    }
+
+    /// Tells them that they may not go on.
+    async fn close(&mut self, issue: String) -> Go {
+        if let Some(document) = self.room(&issue) {
+            self.leave(document).await?;
+        }
+        self.send(&LiveMessage::DocumentClosed { issue }).await
+    }
+
+    async fn leave(&mut self, document: DocumentId) -> Go {
+        match self.rooms.remove(&document) {
+            Some(room) if room.edited => self.stores.issues.settle(self.id, room.issue).await.map_err(|e| failed(&e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Tells the log of changes about what they wrote.
+    async fn settle(&mut self) -> Go {
+        for room in self.rooms.values_mut().filter(|room| room.edited) {
+            room.edited = false;
+            self.stores.issues.settle(self.id, room.issue).await.map_err(|e| failed(&e))?;
+        }
+        Ok(())
+    }
+
+    async fn send_edits(&mut self, document: DocumentId) -> Go {
+        let Some(room) = self.rooms.get_mut(&document) else { return Ok(()) };
+        let found = self.stores.documents.updates(self.id, document, room.last).await;
+        let (updates, last) = match found {
+            Ok(found) => found,
+            // Deleted: the log of changes tells them.
+            Err(StoreError::NotFound) => return Ok(()),
+            Err(e) => return Err(failed(&e)),
+        };
+        room.last = last;
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let issue = room.issue.to_string();
+        self.send(&LiveMessage::Edits { issue, updates: updates.into_iter().map(Bytes).collect() }).await
+    }
+
+    /// Looks again at what they may do in the documents a message is about.
+    async fn check(&mut self, message: &LiveMessage) -> Go {
+        let concerned = |issue: &IssueId| match message {
+            LiveMessage::Changes { changes, .. } => changes.iter().any(|change| match change {
+                Change::Issue(changed) => changed.id == issue.to_string(),
+                Change::IssueGone { id } => *id == issue.to_string(),
+                Change::Team(_) => false,
+            }),
+            _ => true,
+        };
+        let rooms = self.rooms.iter().filter(|(_, room)| concerned(&room.issue));
+        for (document, issue) in rooms.map(|(document, room)| (*document, room.issue)).collect::<Vec<_>>() {
+            match self.access(&issue.to_string()).await? {
+                Some((_, writable)) => {
+                    if let Some(room) = self.rooms.get_mut(&document) {
+                        room.writable = writable;
+                    }
+                }
+                None => self.close(issue.to_string()).await?,
+            }
+        }
+        Ok(())
+    }
+
     /// Sends everything that follows the last number.
-    async fn catch_up(&mut self) -> std::result::Result<(), Option<CloseCode>> {
+    async fn catch_up(&mut self) -> Go {
         loop {
             let workspace = self.workspace().await?;
-            let message = next(&self.stores, &workspace, self.after).await.map_err(|e| {
-                tracing::error!(error = ?e, "cannot read the changes");
-                Some(CloseCode::Error)
-            })?;
-            let Some(message) = message else { return Ok(()) };
-            let (LiveMessage::Reload { last } | LiveMessage::Changes { last, .. }) = &message;
-            self.after = Some(*last);
-            let text = serde_json::to_string(&message).map_err(|e| {
-                tracing::error!(error = ?e, "cannot write the changes");
-                Some(CloseCode::Error)
-            })?;
-            match timeout(SLOW, self.session.text(text)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(Closed)) | Err(_) => return Err(None),
-            }
+            let next = next(&self.stores, &workspace, self.after).await.map_err(|e| failed(&e))?;
+            let Some((last, message)) = next else { return Ok(()) };
+            self.after = Some(last);
+            self.send(&message).await?;
+            self.check(&message).await?;
         }
     }
 }
 
-/// What comes after a number, as one person may see it. `None`: they are up to date.
-pub(super) async fn next(stores: &Stores, workspace: &Workspace, after: Option<i64>) -> Result<Option<LiveMessage>> {
-    let reload = async || Ok(Some(LiveMessage::Reload { last: stores.changes.last(workspace.id).await? }));
+/// What comes after a number, as one person may see it, and the last number it holds. `None`: they are up to date.
+pub(super) async fn next(
+    stores: &Stores,
+    workspace: &Workspace,
+    after: Option<i64>,
+) -> Result<Option<(i64, LiveMessage)>> {
+    let reload = async || {
+        let last = stores.changes.last(workspace.id).await?;
+        Ok(Some((last, LiveMessage::Reload { last })))
+    };
     let Some(after) = after else { return reload().await };
     let Changes::Next(list) = stores.changes.since(workspace.id, after, BATCH).await? else { return reload().await };
     let Some(last) = list.last().map(|change| change.seq) else { return Ok(None) };
@@ -267,7 +469,7 @@ pub(super) async fn next(stores: &Stores, workspace: &Workspace, after: Option<i
             (entity, _) => tracing::warn!("changes of {entity} are not sent"),
         }
     }
-    Ok(Some(LiveMessage::Changes { last, changes }))
+    Ok(Some((last, LiveMessage::Changes { last, changes })))
 }
 
 #[cfg(test)]

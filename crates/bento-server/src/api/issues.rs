@@ -37,15 +37,15 @@ fn refusal(e: &StoreError) -> Refusal {
 }
 
 /// An issue of a team they may see; any other is a plain 404.
-async fn find(
+pub(super) async fn find(
     stores: &Stores,
     workspace: &Workspace,
     name: &str,
-) -> Result<(bento_domain::Issue, Description), Refusal> {
+) -> Result<(bento_domain::Issue, Description, bento_domain::Team), Refusal> {
     let name = IssueRef::parse(name).ok_or_else(not_found)?;
-    let found = stores.issues.read(workspace.id, &name).await.map_err(|e| refusal(&e))?;
-    seen(stores, workspace, found.0.team).await?;
-    Ok(found)
+    let (issue, description) = stores.issues.read(workspace.id, &name).await.map_err(|e| refusal(&e))?;
+    let team = seen(stores, workspace, issue.team).await?;
+    Ok((issue, description, team))
 }
 
 /// The admins of the workspace too must join a team to work in it.
@@ -59,8 +59,8 @@ fn members_only(team: &bento_domain::Team) -> Result<(), Refusal> {
 
 /// An issue they may change.
 async fn own(stores: &Stores, workspace: &Workspace, name: &str) -> Result<bento_domain::Issue, Refusal> {
-    let (issue, _) = find(stores, workspace, name).await?;
-    members_only(&seen(stores, workspace, issue.team).await?)?;
+    let (issue, _, team) = find(stores, workspace, name).await?;
+    members_only(&team)?;
     Ok(issue)
 }
 
@@ -289,7 +289,7 @@ pub async fn create_issue(
 #[get("/api/v1/workspaces/{id}/issues/{issue}")]
 pub async fn read_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, String)>) -> Answer<Issue> {
     let (id, name) = path.into_inner();
-    let (issue, description) = find(&stores, &own_workspace(&req, &stores, id).await?, &name).await?;
+    let (issue, description, _) = find(&stores, &own_workspace(&req, &stores, id).await?, &name).await?;
     Ok(Json(full(issue, description)))
 }
 
@@ -444,7 +444,7 @@ pub async fn read_activity(
     query: Query<ActivityQuery>,
 ) -> Answer<ActivityPage> {
     let (id, name) = path.into_inner();
-    let (issue, _) = find(&stores, &own_workspace(&req, &stores, id).await?, &name).await?;
+    let (issue, ..) = find(&stores, &own_workspace(&req, &stores, id).await?, &name).await?;
     let events = stores.events.about(id, issue.id.0, query.after, PAGE).await.map_err(|e| refusal(&e))?;
     let next = if events.len() == usize::from(PAGE) { events.last().map(|event| event.id.to_string()) } else { None };
     Ok(Json(ActivityPage { activity: events.into_iter().filter_map(activity).collect(), next }))

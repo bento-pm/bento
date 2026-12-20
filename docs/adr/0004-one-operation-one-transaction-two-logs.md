@@ -20,6 +20,10 @@ A port method is a whole business operation and commits once. In that transactio
 Connected clients follow `change_log` over a WebSocket. The commit itself wakes the servers, with a Postgres `NOTIFY`
 that only names the workspace: each connection then reads the log, and leaves out what its person may not see.
 
+Writing a description with others saves an update every few letters. Each one is committed and announced the same way,
+by the name of its document, but is not worth a line in the logs: `change_log` gets one at most every 10 seconds and
+one when the person stops, `events` one per person every 10 minutes.
+
 ClickHouse will be fed from `events`, never written to by an operation.
 
 ## Alternatives considered

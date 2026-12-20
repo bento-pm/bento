@@ -4,11 +4,13 @@ use bento_domain::ports::{DocumentStore, Result, StoreError};
 use bento_domain::{Description, DocumentId, WorkspaceId};
 use sqlx::PgConnection;
 
-use crate::{Postgres, error};
+use crate::{Postgres, error, log};
 
 /// How many updates stay beside the state, at least: a text can be merged if it was written from one of
 /// these last versions. They are merged into the state once there are twice as many.
 const KEPT: usize = 100;
+/// The most a document takes with its updates, in bytes, for people to go on writing in it.
+const SIZE_MAX: usize = 4 * 1024 * 1024;
 
 /// Creates a document in the transaction of the caller.
 pub async fn insert(tx: &mut PgConnection, workspace: WorkspaceId, markdown: &str) -> Result<DocumentId> {
@@ -32,18 +34,21 @@ impl DocumentStore for Postgres {
         insert(&mut *self.0.acquire().await.map_err(error)?, workspace, markdown).await
     }
 
-    async fn load(&self, workspace: WorkspaceId, id: DocumentId) -> Result<Vec<u8>> {
+    async fn updates(&self, workspace: WorkspaceId, id: DocumentId, after: i64) -> Result<(Vec<Vec<u8>>, i64)> {
         // One statement, so a compaction cannot fall between the state and its updates.
-        let (state, updates): (Vec<u8>, Vec<Vec<u8>>) = sqlx::query_as(
-            "SELECT d.state, ARRAY(SELECT u.data FROM document_updates u WHERE u.document_id = d.id ORDER BY u.seq)
+        let (state, updates, last): (Option<Vec<u8>>, Vec<Vec<u8>>, i64) = sqlx::query_as(
+            "SELECT CASE WHEN d.compacted_seq > $3 THEN d.state END,
+                    ARRAY(SELECT u.data FROM document_updates u WHERE u.document_id = d.id AND u.seq > $3 ORDER BY u.seq),
+                    d.last_seq
              FROM documents d WHERE d.workspace_id = $1 AND d.id = $2",
         )
         .bind(workspace.0)
         .bind(id.0)
+        .bind(after)
         .fetch_one(&self.0)
         .await
         .map_err(error)?;
-        Ok(merge(&state, updates.iter().map(Vec::as_slice))?.encode())
+        Ok((state.into_iter().chain(updates).collect(), last))
     }
 
     async fn markdown(&self, workspace: WorkspaceId, id: DocumentId) -> Result<String> {
@@ -54,15 +59,25 @@ impl DocumentStore for Postgres {
             .await
             .map_err(error)
     }
+}
 
-    async fn apply(&self, workspace: WorkspaceId, id: DocumentId, update: &[u8]) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
-        let stored = lock(&mut tx, workspace, id).await?;
-        let doc = stored.at(i64::MAX)?;
-        doc.apply(update).map_err(|e| StoreError::Invalid(e.to_string()))?;
-        stored.add(&mut tx, &doc, update).await?;
-        tx.commit().await.map_err(error)
+/// Merges an update in. Says whether it brought anything.
+pub async fn edit(tx: &mut PgConnection, workspace: WorkspaceId, id: DocumentId, update: &[u8]) -> Result<bool> {
+    let stored = lock(tx, workspace, id).await?;
+    let sizes = stored.updates.iter().map(|(_, update)| update.len()).chain([stored.state.len(), update.len()]);
+    if sizes.fold(0, usize::saturating_add) > SIZE_MAX {
+        return Err(StoreError::Invalid("size".into()));
     }
+    let doc = stored.at(i64::MAX)?;
+    let new = doc.take(update).map_err(|e| StoreError::Invalid(e.to_string()))?;
+    // Postgres does not hold this character.
+    if doc.markdown().contains('\0') {
+        return Err(StoreError::Invalid("text".into()));
+    }
+    if new {
+        stored.add(tx, &doc, update).await?;
+    }
+    Ok(new)
 }
 
 /// Merges a text written from a `version` with what changed since. Says whether it changed anything.
@@ -142,7 +157,7 @@ impl Stored {
                 .map_err(error)?;
         }
         sqlx::query(
-            "WITH d AS (UPDATE documents SET markdown = $2, last_seq = last_seq + 1, updated_at = now()
+            "WITH d AS (UPDATE documents SET markdown = $2, last_seq = last_seq + 1, updated_at = clock_timestamp()
                         WHERE id = $1 RETURNING id, workspace_id, last_seq)
              INSERT INTO document_updates (workspace_id, document_id, seq, data)
              SELECT workspace_id, id, last_seq, $3 FROM d",
@@ -150,10 +165,10 @@ impl Stored {
         .bind(self.id.0)
         .bind(doc.markdown())
         .bind(update)
-        .execute(tx)
+        .execute(&mut *tx)
         .await
         .map_err(error)?;
-        Ok(())
+        log::written(tx, self.id).await
     }
 }
 
@@ -167,6 +182,19 @@ mod tests {
 
     use super::*;
     use crate::schema_tests::first_workspace;
+
+    impl Postgres {
+        async fn load(&self, ws: WorkspaceId, id: DocumentId) -> Result<Vec<u8>> {
+            let (updates, _) = self.updates(ws, id, -1).await?;
+            Ok(merge(&[0, 0], updates.iter().map(Vec::as_slice))?.encode())
+        }
+
+        async fn apply(&self, ws: WorkspaceId, id: DocumentId, update: &[u8]) -> Result<()> {
+            let mut tx = self.0.begin().await.unwrap();
+            edit(&mut tx, ws, id, update).await?;
+            tx.commit().await.map_err(error)
+        }
+    }
 
     async fn open(pg: &Postgres, ws: WorkspaceId, id: DocumentId) -> Document {
         Document::from_updates([pg.load(ws, id).await.unwrap().as_slice()]).unwrap()
@@ -204,6 +232,17 @@ mod tests {
         }
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM document_updates").fetch_one(&pg.0).await.unwrap();
         assert_eq!(left, 105, "the last ones are kept");
+        // Someone who followed until then, or not since the updates they lack were merged.
+        for (after, count) in [(205, 0), (203, 2), (100, 105), (99, 106), (-1, 106)] {
+            let (updates, last) = pg.updates(ws, id, after).await.unwrap();
+            assert_eq!((updates.len(), last), (count, 205), "after {after}");
+        }
+        pg.apply(ws, id, &client.encode()).await.unwrap();
+        assert_eq!(pg.updates(ws, id, -1).await.unwrap().1, 205, "nothing new, nothing written");
+        let big = client.set_markdown(&"x".repeat(SIZE_MAX));
+        assert!(matches!(pg.apply(ws, id, &big).await, Err(StoreError::Invalid(what)) if what == "size"));
+        client.apply(&pg.load(ws, id).await.unwrap()).unwrap();
+        let client = open(&pg, ws, id).await;
         assert_eq!(pg.markdown(ws, id).await.unwrap(), client.markdown());
         assert_eq!(open(&pg, ws, id).await.markdown(), client.markdown());
     }
