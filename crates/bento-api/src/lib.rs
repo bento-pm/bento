@@ -280,6 +280,63 @@ fn given<'de, T: Deserialize<'de>, D: Deserializer<'de>>(value: D) -> Result<Opt
     Option::deserialize(value).map(Some)
 }
 
+/// What happened to an issue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Activity {
+    pub id: String,
+    /// RFC 3339, in UTC.
+    pub at: String,
+    /// Id of a membership in the workspace. None: the server did it.
+    pub actor: Option<String>,
+    pub action: Action,
+    /// What an `updated` changed.
+    pub changes: Vec<FieldChange>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Created,
+    Updated,
+    Trashed,
+    Restored,
+}
+
+/// Values are written as in `Issue`: ids for a team, a state and an assignee. None: there was none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FieldChange {
+    pub field: IssueField,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum IssueField {
+    Team,
+    /// It changes with the team.
+    Identifier,
+    Title,
+    State,
+    Priority,
+    Estimate,
+    DueDate,
+    Assignee,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ActivityPage {
+    /// The oldest first, 100 at most.
+    pub activity: Vec<Activity>,
+    /// Send it as `after` to get the following ones. None on the last page.
+    pub next: Option<String>,
+}
+
 /// Where uploaded files are kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

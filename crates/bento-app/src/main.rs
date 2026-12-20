@@ -7,6 +7,7 @@ mod client;
 mod compose;
 mod forms;
 mod icons;
+mod issue;
 mod issues;
 mod list;
 mod login;
@@ -38,7 +39,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         (Session::Unknown, _) => el(),
         (Session::Out, _) => login::view(s, t).key("login"),
         (Session::In(account), route)
-            if route.is_list()
+            if route.in_shell()
                 && let Some(workspace) = account.current() =>
         {
             shell::view(s, t, account, workspace, window, &mut layer).key("shell")

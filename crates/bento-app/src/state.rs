@@ -10,7 +10,9 @@ use serde::de::DeserializeOwned;
 use crate::client::{Body, Client, Failure, Request};
 use crate::compose::Compose;
 use crate::forms::{LoginForm, ProfileForm, StorageForm, WorkspaceForm};
+use crate::issue::Detail;
 use crate::issues::Issues;
+use crate::list::LIST;
 use crate::preference::{self, ThemeChoice};
 use crate::route::Route;
 use crate::teams::Teams;
@@ -45,6 +47,8 @@ pub struct State {
     pub workspace: WorkspaceForm,
     pub teams: Teams,
     pub issues: Issues,
+    /// The issue that is open.
+    pub detail: Detail,
     pub compose: Compose,
     pub storage: StorageForm,
     pub images: Images,
@@ -67,6 +71,7 @@ impl Default for State {
             workspace: WorkspaceForm::default(),
             teams: Teams::default(),
             issues: Issues::default(),
+            detail: Detail::default(),
             compose: Compose::default(),
             storage: StorageForm::default(),
             images: Images::default(),
@@ -164,12 +169,10 @@ impl State {
         let administers = |id: &str| account.workspaces.iter().any(|w| w.id == id && w.is_admin());
         match &route {
             Route::Login => self.allowed(Route::Issues),
-            Route::TeamIssues { workspace, .. } if !account.workspaces.iter().any(|w| w.url_key == *workspace) => {
+            _ if route.workspace().is_some_and(|key| !account.workspaces.iter().any(|w| w.url_key == key)) => {
                 Route::NotFound
             }
-            Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. } if account.current().is_none() => {
-                Route::Workspaces
-            }
+            _ if route.in_shell() && account.current().is_none() => Route::Workspaces,
             Route::Workspace(id) if !administers(id) => Route::Workspaces,
             Route::Teams | Route::NewTeam | Route::Team(_) if account.current().is_none() => Route::Workspaces,
             Route::Storage if !account.is_admin => Route::NotFound,
@@ -179,6 +182,10 @@ impl State {
 
     /// Fills the screen from what the server last said.
     fn enter(&mut self, route: Route, tx: &mut Tx) {
+        let from_issue = self.route.is_issue();
+        if from_issue {
+            self.leave_issue();
+        }
         self.route = route;
         self.notice = None;
         self.busy = false;
@@ -197,7 +204,13 @@ impl State {
                 self.load_storage();
             }
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
-            Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. } => self.open_issues(tx),
+            Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. } | Route::Issue { .. } => {
+                self.open_issues(tx);
+                // Back to the line of the issue they were reading.
+                if from_issue && !self.route.is_issue() && self.issues.selected_row().is_some() {
+                    tx.focus_when_shown(LIST, false);
+                }
+            }
             Route::Preferences | Route::Workspaces | Route::Teams | Route::NotFound => {}
         }
         if matches!(self.route, Route::Workspaces | Route::NewWorkspace | Route::Workspace(_))
@@ -233,6 +246,7 @@ impl State {
         self.images.loaded.clear();
         self.teams = Teams::default();
         self.issues = Issues::default();
+        self.detail = Detail::default();
         self.compose = Compose::default();
         self.show(Route::Login, tx);
     }

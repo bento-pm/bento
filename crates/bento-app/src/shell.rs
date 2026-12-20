@@ -8,6 +8,7 @@ use rune_kit::{Menu, MenuEntry, MenuItem};
 
 use crate::compose;
 use crate::icons;
+use crate::issue;
 use crate::list;
 use crate::route::Route;
 use crate::state::State;
@@ -27,9 +28,13 @@ pub fn view(
 ) -> El {
     let narrow = window.0 <= NARROW;
     let sidebar = sidebar(s, t, account, workspace, layer);
-    let list = list::view(s, t, account, workspace, narrow, layer);
+    let main = if s.route.is_issue() {
+        issue::view(s, t, window, narrow, layer)
+    } else {
+        list::view(s, t, account, workspace, narrow, layer)
+    };
     compose::dialog(s, t, window, layer);
-    frame(t, narrow, sidebar, list)
+    frame(t, narrow, sidebar, main)
 }
 
 fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &mut Vec<El>) -> El {

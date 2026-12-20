@@ -1,6 +1,9 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
-use bento_api::{Account, Issue, IssuePage, Priority, Role, Storage, StorageSetting, Team, TeamPerson, Workspace};
+use bento_api::{
+    Account, Action, Activity, ActivityPage, Issue, IssuePage, Priority, Role, Storage, StorageSetting, Team,
+    TeamPerson, Workspace,
+};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::client::{Body, Failure};
@@ -566,4 +569,129 @@ fn someone_in_no_team_cannot_create() {
     app.answer("GET /api/v1/workspaces/a/teams", Ok(&json(&vec![team("ops", false, false)])));
     app.click("compose");
     assert!(!app.0.state.compose.open);
+}
+
+const ISSUE: &str = "/api/v1/workspaces/a/issues/1";
+
+fn issue_route(identifier: &str) -> Route {
+    Route::Issue { workspace: "team-a".into(), identifier: identifier.into() }
+}
+
+fn happened(id: &str, action: Action) -> String {
+    let activity = Activity {
+        id: id.into(),
+        at: "2026-12-20T08:05:00.000Z".into(),
+        actor: Some("m1".into()),
+        action,
+        changes: Vec::new(),
+    };
+    json(&ActivityPage { activity: vec![activity], next: None })
+}
+
+impl App {
+    /// The page of `issue`, opened by its identifier.
+    fn with_issue(identifier: &str, issue: &Issue) -> Self {
+        let mut app = Self::signed_in(issue_route(identifier), account(false));
+        app.answer(&format!("GET /api/v1/workspaces/a/issues/{identifier}"), Ok(&json(issue)));
+        app.answer(&format!("GET /api/v1/workspaces/a/teams/{}/states", issue.team), Ok(&json(&states(&issue.team))));
+        app.answer(&format!("GET /api/v1/workspaces/a/teams/{}/members", issue.team), Ok(&people()));
+        app.answer(&format!("GET {ISSUE}/activity"), Ok(&happened("e1", Action::Created)));
+        app
+    }
+
+    fn type_in(&mut self, key: &str, text: &str) {
+        self.click(key);
+        self.0.key(KeyEvent { key: Key::Text("a".into()), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+        self.press(Key::Text(text.into()));
+    }
+}
+
+#[test]
+fn an_issue_opens_from_the_list_and_back() {
+    let mut app =
+        App::with_issues(vec![issue("2", "eng-todo", Priority::None), issue("1", "eng-todo", Priority::None)]);
+    app.0.update(|s, _| s.issues.select("1"));
+    app.0.update(|_, tx| tx.focus("issue-list", false));
+    app.frame();
+    app.press(Key::Enter);
+    assert_eq!(app.route(), &issue_route("ENG-1"));
+    app.answer("GET /api/v1/workspaces/a/issues/ENG-1", Ok(&json(&issue("1", "eng-todo", Priority::None))));
+    assert!(app.focused().contains("issue-page"), "{}", app.focused());
+
+    app.0.state.client.sent.clear();
+    app.0.update(|s, tx| s.go(Route::Issues, tx));
+    app.frame();
+    app.frame();
+    assert_eq!(app.0.state.issues.selected_row().as_deref(), Some("issue-1"));
+    assert!(app.focused().contains("issue-list"), "{}", app.focused());
+    app.click("issue-2");
+    assert_eq!(app.route(), &issue_route("ENG-2"));
+}
+
+#[test]
+fn fields_are_saved_when_left_and_only_what_changed_is_sent() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    let patch = format!("PATCH {ISSUE}");
+    app.type_in("issue-title", "Better");
+    app.press(Key::Enter);
+    // Typed while the first change is on its way: its answer leaves it alone.
+    app.type_in("issue-due-date", "2027-01-31");
+    let renamed = Issue { title: "Better".into(), ..issue("1", "eng-todo", Priority::None) };
+    assert_eq!(app.answer(&patch, Ok(&json(&renamed))), r#"{"title":"Better"}"#);
+    app.answer(&format!("GET {ISSUE}/activity?after=e1"), Ok(&happened("e2", Action::Restored)));
+    assert_eq!(app.0.state.detail.due_date.text, "2027-01-31");
+
+    // Leaving the page saves it too, and a refusal is told on the next one.
+    app.0.update(|s, tx| s.go(Route::Preferences, tx));
+    assert_eq!(app.answer(&patch, Err(422)), r#"{"due_date":"2027-01-31"}"#);
+    assert_eq!(app.0.state.notice, Some(Notice::Error("refused with 422".into())));
+    assert!(app.0.state.client.sent.is_empty());
+
+    // An empty title is refused here.
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    app.type_in("issue-title", " ");
+    app.press(Key::Enter);
+    assert!(app.0.state.client.sent.is_empty() && app.0.find("notice").is_some());
+}
+
+#[test]
+fn a_property_is_chosen_from_the_keyboard_and_adds_to_the_activity() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    for _ in 0..20 {
+        if app.focused().contains("issue-state") {
+            break;
+        }
+        app.press(Key::Tab);
+    }
+    for key in [Key::Enter, Key::Down, Key::Enter] {
+        app.press(key);
+    }
+    let done = issue("1", "eng-doing", Priority::None);
+    assert_eq!(app.answer(&format!("PATCH {ISSUE}"), Ok(&json(&done))), r#"{"state":"eng-doing"}"#);
+    app.answer(&format!("GET {ISSUE}/activity?after=e1"), Ok(&happened("e2", Action::Trashed)));
+    assert!(app.0.find("activity-e1-0").is_some() && app.0.find("activity-e2-0").is_some());
+}
+
+#[test]
+fn an_old_identifier_leads_to_the_issue_and_an_unknown_one_nowhere() {
+    let app = App::with_issue("OLD-7", &issue("1", "eng-todo", Priority::None));
+    assert_eq!(app.route(), &issue_route("ENG-1"));
+
+    let mut app = App::signed_in(issue_route("ENG-9"), account(false));
+    app.answer("GET /api/v1/workspaces/a/issues/ENG-9", Err(404));
+    assert_eq!(app.route(), &Route::NotFound);
+}
+
+#[test]
+fn others_and_the_trash_are_read_only() {
+    let elsewhere = Issue { team: "ops".into(), ..issue("1", "ops-todo", Priority::None) };
+    let trashed = Issue { trashed_at: Some("2026-12-20".into()), ..issue("1", "eng-todo", Priority::None) };
+    for shown in [elsewhere, trashed] {
+        let mut app = App::with_issue("ENG-1", &shown);
+        app.0.update(|s, tx| {
+            s.detail.title = rune::TextEdit::new("Mine");
+            s.go(Route::Preferences, tx);
+        });
+        assert!(app.0.state.client.sent.is_empty());
+    }
 }

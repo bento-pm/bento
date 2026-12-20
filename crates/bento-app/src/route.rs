@@ -11,6 +11,11 @@ pub enum Route {
         workspace: String,
         key: String,
     },
+    /// The URL key of a workspace, and what its members call one of its issues: `ENG-123`.
+    Issue {
+        workspace: String,
+        identifier: String,
+    },
     Profile,
     Preferences,
     Workspaces,
@@ -45,13 +50,28 @@ impl Route {
             [workspace, "team", key] => {
                 Self::TeamIssues { workspace: (*workspace).to_owned(), key: key.to_uppercase() }
             }
+            [workspace, "issue", identifier] => {
+                Self::Issue { workspace: (*workspace).to_owned(), identifier: identifier.to_uppercase() }
+            }
             _ => Self::NotFound,
         }
     }
 
-    /// Whether the screen is a list of issues.
-    pub fn is_list(&self) -> bool {
-        matches!(self, Self::Issues | Self::CreatedIssues | Self::TeamIssues { .. })
+    /// Whether the screen goes beside the sidebar of the workspace.
+    pub fn in_shell(&self) -> bool {
+        matches!(self, Self::Issues | Self::CreatedIssues | Self::TeamIssues { .. } | Self::Issue { .. })
+    }
+
+    pub fn is_issue(&self) -> bool {
+        matches!(self, Self::Issue { .. })
+    }
+
+    /// The URL key of the workspace the screen is in, when the URL says it.
+    pub fn workspace(&self) -> Option<&str> {
+        match self {
+            Self::TeamIssues { workspace, .. } | Self::Issue { workspace, .. } => Some(workspace),
+            _ => None,
+        }
     }
 
     pub fn url(&self) -> String {
@@ -60,6 +80,7 @@ impl Route {
             Self::Issues | Self::NotFound => "/",
             Self::CreatedIssues => "/my-issues/created",
             Self::TeamIssues { workspace, key } => return format!("/{workspace}/team/{key}"),
+            Self::Issue { workspace, identifier } => return format!("/{workspace}/issue/{identifier}"),
             Self::Profile => "/settings/profile",
             Self::Preferences => "/settings/preferences",
             Self::Workspaces => "/settings/workspaces",
@@ -79,6 +100,7 @@ impl Route {
             Self::Login => "Log in",
             Self::Issues | Self::CreatedIssues => "My issues",
             Self::TeamIssues { .. } => "Issues",
+            Self::Issue { .. } => "Issue",
             Self::Profile => "Profile",
             Self::Preferences => "Preferences",
             Self::Workspaces => "Workspaces",
@@ -96,6 +118,7 @@ impl Route {
         let title = self.title();
         match self {
             Self::TeamIssues { key, .. } => format!("{key} · {title} · Bento"),
+            Self::Issue { identifier, .. } => format!("{identifier} · Bento"),
             Self::Login | Self::Issues | Self::CreatedIssues | Self::NotFound => format!("{title} · Bento"),
             _ => format!("{title} · Settings · Bento"),
         }
@@ -113,6 +136,7 @@ mod tests {
             Route::Issues,
             Route::CreatedIssues,
             Route::TeamIssues { workspace: "acme".into(), key: "ENG".into() },
+            Route::Issue { workspace: "acme".into(), identifier: "ENG-123".into() },
             Route::Profile,
             Route::Preferences,
             Route::Workspaces,

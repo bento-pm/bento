@@ -9,11 +9,11 @@ use actix_web::http::Method;
 use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
-use bento_domain::ports::{AccountStore, InstanceStore, IssueStore, Result, TeamStore, WorkspaceStore};
+use bento_domain::ports::{AccountStore, EventStore, InstanceStore, IssueStore, Result, TeamStore, WorkspaceStore};
 use bento_domain::{
-    Credentials, Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId, NewIssue, PurgedIssues, Role,
-    StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId,
-    Workspace, WorkspaceDetails, WorkspaceId,
+    Credentials, Event, EventId, EventSubject, Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId, NewIssue,
+    PurgedIssues, Role, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState,
+    WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -32,6 +32,7 @@ struct Rows {
     workspaces: Vec<WorkspaceRow>,
     teams: Vec<(WorkspaceId, TeamId, TeamDetails, Vec<MemberId>)>,
     issues: Vec<(WorkspaceId, Issue, String)>,
+    events: Vec<Event>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
 }
@@ -316,6 +317,18 @@ impl IssueStore for Memory {
 }
 
 #[async_trait]
+impl EventStore for Memory {
+    async fn about(&self, _: WorkspaceId, id: uuid::Uuid, after: Option<EventId>, n: u16) -> Result<Vec<Event>> {
+        let data = self.data();
+        let events = data.events.iter().filter(|e| e.subject.id == id && after.is_none_or(|after| e.id.0 > after.0));
+        Ok(events.take(n.into()).cloned().collect())
+    }
+    async fn purge_before(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
+    }
+}
+
+#[async_trait]
 impl InstanceStore for Memory {
     async fn settings(&self) -> Result<HashMap<String, String>> {
         Ok(self.data().settings.clone())
@@ -340,6 +353,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         workspaces: memory.clone(),
         teams: memory.clone(),
         issues: memory.clone(),
+        events: memory.clone(),
         instance: memory.clone(),
     });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
@@ -660,7 +674,8 @@ async fn issues_are_changed_by_the_members_of_their_team() {
         assert_eq!(bob.json(Method::PATCH, &open, json!({ "title": "X" })).await.0, refused);
         assert_eq!(bob.bytes(Method::DELETE, &open, b"").await.0, refused);
         assert_eq!(bob.bytes(Method::PUT, &format!("{open}/restore"), b"").await.0, refused);
-        for path in [&secret, &of(1), &format!("{ws}/teams/{}/states", team(1))] {
+        assert_eq!(bob.send(TestRequest::with_uri(&format!("{open}/activity"))).await.0, status);
+        for path in [&secret, &format!("{secret}/activity"), &of(1), &format!("{ws}/teams/{}/states", team(1))] {
             assert_eq!(bob.send(TestRequest::with_uri(path)).await.0, 404, "{path}");
         }
         assert_eq!(bob.json(Method::POST, &of(1), json!({ "title": "X" })).await.0, 404);
@@ -742,4 +757,53 @@ async fn issues_are_changed_by_the_members_of_their_team() {
     assert_eq!(mine(&ann, "boss").await.0, 400);
     memory.data().issues[1].1.assignee = Some(MemberId(bob_id.0));
     assert_eq!(mine(&bob, "assignee").await.1, [json!("COR-1")], "not the one of a team they cannot see");
+}
+
+#[actix_web::test]
+async fn the_activity_of_an_issue_comes_from_its_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let (_, teams) = ann.send(TestRequest::with_uri(&format!("{ws}/teams"))).await;
+    let issues = format!("{ws}/teams/{}/issues", teams[0]["id"].as_str().unwrap());
+    let (_, issue) = ann.json(Method::POST, &issues, json!({ "title": "Ship" })).await;
+    let subject = EventSubject { kind: "issue".into(), id: issue["id"].as_str().unwrap().parse().unwrap() };
+    let event = |name: &str, payload: Value| Event {
+        id: EventId::new(),
+        occurred_at: Utc::now(),
+        name: name.into(),
+        actor: None,
+        subject: subject.clone(),
+        payload,
+    };
+    let before = json!({ "priority": 0, "estimate": null, "due_date": "2027-01-31", "later": 1 });
+    let after = json!({ "priority": 1, "estimate": 3, "due_date": null, "later": 2 });
+    let mut events = vec![
+        event("issue.created", json!({ "title": "Ship" })),
+        event("issue.unheard_of", json!({})),
+        event("issue.updated", json!({ "before": before, "after": after })),
+    ];
+    events.extend((0..98).map(|_| event("issue.trashed", json!({}))));
+    memory.data().events = events;
+
+    let path = format!("{ws}/issues/COR-1/activity");
+    let (status, page) = ann.send(TestRequest::with_uri(&path)).await;
+    assert_eq!((status, page["activity"].as_array().unwrap().len()), (200, 99), "one is unheard of");
+    assert_eq!((&page["activity"][0]["action"], &page["activity"][0]["changes"]), (&json!("created"), &json!([])));
+    let changes = page["activity"][1]["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 3);
+    for change in [
+        json!({ "field": "priority", "before": "none", "after": "urgent" }),
+        json!({ "field": "estimate", "before": null, "after": "3" }),
+        json!({ "field": "due_date", "before": "2027-01-31", "after": null }),
+    ] {
+        assert!(changes.contains(&change), "{change}");
+    }
+    let next = page["next"].as_str().unwrap();
+    let (_, page) = ann.send(TestRequest::with_uri(&format!("{path}?after={next}"))).await;
+    assert_eq!((page["activity"].as_array().unwrap().len(), &page["next"]), (1, &Value::Null));
 }

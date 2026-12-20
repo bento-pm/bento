@@ -947,6 +947,71 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/activity": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Read what happened to an issue",
+        "operationId": "read_activity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the page before, or the id of the last one known",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, the oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/restore": {
       "put": {
         "tags": [
@@ -1789,6 +1854,73 @@
           }
         }
       },
+      "Action": {
+        "type": "string",
+        "enum": [
+          "created",
+          "updated",
+          "trashed",
+          "restored"
+        ]
+      },
+      "Activity": {
+        "type": "object",
+        "description": "What happened to an issue.",
+        "required": [
+          "id",
+          "at",
+          "action",
+          "changes"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a membership in the workspace. None: the server did it."
+          },
+          "at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "What an `updated` changed."
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "ActivityPage": {
+        "type": "object",
+        "required": [
+          "activity"
+        ],
+        "properties": {
+          "activity": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Activity"
+            },
+            "description": "The oldest first, 100 at most."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send it as `after` to get the following ones. None on the last page."
+          }
+        }
+      },
       "Credentials": {
         "type": "object",
         "required": [
@@ -1824,6 +1956,30 @@
           "confirm": {
             "type": "string",
             "description": "The workspace's name, typed by the person."
+          }
+        }
+      },
+      "FieldChange": {
+        "type": "object",
+        "description": "Values are written as in `Issue`: ids for a team, a state and an assignee. None: there was none.",
+        "required": [
+          "field"
+        ],
+        "properties": {
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
+            "$ref": "#/components/schemas/IssueField"
           }
         }
       },
@@ -2013,6 +2169,19 @@
           }
         },
         "additionalProperties": false
+      },
+      "IssueField": {
+        "type": "string",
+        "enum": [
+          "team",
+          "identifier",
+          "title",
+          "state",
+          "priority",
+          "estimate",
+          "due_date",
+          "assignee"
+        ]
       },
       "IssuePage": {
         "type": "object",

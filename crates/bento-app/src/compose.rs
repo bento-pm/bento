@@ -7,11 +7,11 @@ use rune_kit::{ControlSize, Placement, Select, SelectAppearance, SelectOption, S
 use crate::client::{Body, Failure};
 use crate::issues::priority_name;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI_MEDIUM, NARROW, SECTION, Theme, UI};
-use crate::ui::{Tone, button, field, label, long_field, select_look};
+use crate::theme::{HAIRLINE, NARROW, SECTION, Theme, UI};
+use crate::ui::{Tone, button, field, label, long_field, named, select_look};
 
 const TITLE: &str = "compose-title";
-const NOBODY: &str = "nobody";
+pub const NOBODY: &str = "nobody";
 const GAP: f32 = 12.0;
 const PADDING: f32 = 20.0;
 
@@ -52,22 +52,27 @@ impl Compose {
             return Err(rules::TITLE_INVALID);
         }
         let filled = |field: &TextEdit| Some(field.text.trim().to_owned()).filter(|text| !text.is_empty());
-        let estimate = filled(&self.estimate).map(|text| text.parse::<u8>()).transpose();
         Ok(NewIssue {
             title,
             description: self.description.text.trim().to_owned(),
             state: self.state.clone(),
             priority: self.priority,
-            estimate: estimate.map_err(|_| "The estimate must be a whole number from 0 to 255.")?,
+            estimate: estimate(&self.estimate.text)?,
             due_date: filled(&self.due_date),
             assignee: self.assignee.clone(),
         })
     }
 }
 
+/// An estimate as it is typed; nothing typed is no estimate.
+pub fn estimate(text: &str) -> Result<Option<u8>, &'static str> {
+    let text = Some(text.trim()).filter(|text| !text.is_empty());
+    text.map(str::parse).transpose().map_err(|_| "The estimate must be a whole number from 0 to 255.")
+}
+
 impl State {
     /// The teams where they may create an issue: theirs.
-    fn own_teams(&self) -> impl Iterator<Item = &Team> {
+    pub fn own_teams(&self) -> impl Iterator<Item = &Team> {
         self.teams.list.iter().flatten().filter(|team| team.joined)
     }
 
@@ -230,9 +235,6 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .on_edit(|s: &mut State| &mut s.compose.description)
         .on_submit(State::create_issue);
 
-    let named = |name: &str, control: El| {
-        col().gap(4.0).child(label(name, MINI_MEDIUM, t.text_secondary).a11y_hidden()).child(control)
-    };
     let mut properties = vec![
         ("Status", state),
         ("Priority", priority),
@@ -245,11 +247,11 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .gap(GAP)
         .px(PADDING)
         .py(2.0)
-        .child(named("Team", team).w(column))
-        .child(named("Title", title))
-        .child(named("Description", description));
+        .child(named(t, "Team", team).w(column))
+        .child(named(t, "Title", title))
+        .child(named(t, "Description", description));
     while properties.len() > 0 {
-        let line = properties.by_ref().take(columns).map(|(name, control)| named(name, control).w(column));
+        let line = properties.by_ref().take(columns).map(|(name, control)| named(t, name, control).w(column));
         fields = fields.child(row().gap(GAP).children(line));
     }
 
@@ -299,9 +301,10 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     layer.append(&mut lists);
 }
 
-const PRIORITIES: [Priority; 5] = [Priority::None, Priority::Urgent, Priority::High, Priority::Medium, Priority::Low];
+pub const PRIORITIES: [Priority; 5] =
+    [Priority::None, Priority::Urgent, Priority::High, Priority::Medium, Priority::Low];
 
-fn select(key: &str, name: &str, options: Vec<SelectOption>, current: &str, width: f32) -> Select {
+pub fn select(key: &str, name: &str, options: Vec<SelectOption>, current: &str, width: f32) -> Select {
     Select::options(key, options)
         .label(name)
         .current(Some(current))
