@@ -1,10 +1,10 @@
 use async_trait::async_trait;
-use bento_domain::ports::{AccountStore, Result};
-use bento_domain::{Credentials, StoredImage, User, UserId, WorkspaceId};
+use bento_domain::ports::{AccountStore, Result, StoreError};
+use bento_domain::{Credentials, MemberId, StoredImage, TeamDetails, TeamKey, User, UserId, WorkspaceId};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::{Postgres, error};
+use crate::{Postgres, error, teams};
 
 type UserRow = (Uuid, String, String, Option<Uuid>, bool, Option<String>);
 
@@ -15,18 +15,23 @@ impl AccountStore for Postgres {
     }
 
     async fn create_first_admin(&self, email: &str, password_hash: &str) -> Result<()> {
-        sqlx::query(
+        let key = TeamKey::try_from("BEN".to_owned()).map_err(StoreError::backend)?;
+        let team = TeamDetails { key, name: "Bento".into(), private: false };
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let (workspace, member) = sqlx::query_as(
             "WITH w AS (INSERT INTO workspaces (name, url_key) VALUES ('Bento', 'bento') RETURNING id),
                   u AS (INSERT INTO users (email, name, password_hash, is_admin, current_workspace_id)
                         SELECT $1, 'Admin', $2, TRUE, w.id FROM w RETURNING id)
-             INSERT INTO workspace_members (workspace_id, user_id, role) SELECT w.id, u.id, 'admin' FROM w, u",
+             INSERT INTO workspace_members (workspace_id, user_id, role) SELECT w.id, u.id, 'admin' FROM w, u
+             RETURNING workspace_id, id",
         )
         .bind(email)
         .bind(password_hash)
-        .execute(&self.0)
+        .fetch_one(&mut *tx)
         .await
         .map_err(error)?;
-        Ok(())
+        teams::insert(&mut tx, WorkspaceId(workspace), MemberId(member), &team).await?;
+        tx.commit().await.map_err(error)
     }
 
     async fn credentials(&self, email: &str) -> Result<Option<Credentials>> {
@@ -126,7 +131,7 @@ mod tests {
     use sqlx::PgPool;
 
     use super::*;
-    use crate::schema_tests::{first_workspace, new_user};
+    use crate::schema_tests::{first_team, first_workspace, new_user};
 
     #[sqlx::test]
     async fn the_first_admin_lands_in_a_workspace(pool: PgPool) {
@@ -167,7 +172,7 @@ mod tests {
             .await
             .unwrap();
         let details = WorkspaceDetails { name: "Else".into(), url_key: "else".into(), color: "red".into() };
-        WorkspaceStore::create(&pg, &details, stranger).await.unwrap();
+        WorkspaceStore::create(&pg, &details, &first_team(), stranger).await.unwrap();
 
         let photo = |key: &str| StoredImage { key: key.into(), content_type: "image/png".into() };
         assert_eq!(pg.set_avatar(owner, Some(&photo("1"))).await.unwrap(), None);

@@ -1,0 +1,212 @@
+//! Teams. Any member of a workspace creates one; its members and the workspace's admins change it.
+
+use actix_web::http::StatusCode;
+use actix_web::web::{Data, Json, Path};
+use actix_web::{HttpRequest, delete, get, patch, post, put};
+use bento_api::{Problem, Team, TeamDetails, TeamPerson, rules};
+use bento_domain::ports::StoreError;
+use bento_domain::{MemberId, TeamId, TeamKey, Workspace, WorkspaceId};
+
+use super::{Answer, Refusal, signed_in};
+use crate::{Stores, auth};
+
+fn not_found() -> Refusal {
+    Refusal::new(StatusCode::NOT_FOUND, "Not found.")
+}
+
+fn refusal(e: &StoreError) -> Refusal {
+    match e {
+        StoreError::Conflict(_) => Refusal::new(StatusCode::CONFLICT, "This key is already used by another team."),
+        // A member or a team of another workspace.
+        StoreError::NotFound | StoreError::Invalid(_) => not_found(),
+        StoreError::Backend(_) => Refusal::failed(e),
+    }
+}
+
+/// The workspace as the signed-in person sees it. Someone else's is a plain 404.
+async fn own_workspace(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
+    let user = signed_in(req, stores).await?;
+    let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
+    list.into_iter().find(|w| w.id == id).ok_or_else(not_found)
+}
+
+/// A team they may see; a private one they are not in is a 404 too.
+async fn seen(stores: &Stores, workspace: &Workspace, id: TeamId) -> Result<bento_domain::Team, Refusal> {
+    let list = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
+    list.into_iter().find(|t| t.id == id).ok_or_else(not_found)
+}
+
+/// Someone may always join or leave by themselves a team they see; the rest is for its people and the admins.
+fn may_change(workspace: &Workspace, team: &bento_domain::Team) -> Result<(), Refusal> {
+    if team.joined || workspace.is_admin() {
+        Ok(())
+    } else {
+        Err(Refusal::new(StatusCode::FORBIDDEN, "Only the members of this team can do this."))
+    }
+}
+
+/// Reads the teams again, so the answer shows what was really saved.
+async fn list(stores: &Stores, workspace: &Workspace) -> Answer<Vec<Team>> {
+    let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
+    let teams = teams.into_iter().map(|t| Team {
+        id: t.id.to_string(),
+        key: t.details.key.to_string(),
+        name: t.details.name,
+        private: t.details.private,
+        members: t.members,
+        joined: t.joined,
+    });
+    Ok(Json(teams.collect()))
+}
+
+pub fn details(key: &str, name: &str, private: bool) -> Result<bento_domain::TeamDetails, Refusal> {
+    let name = name.trim().to_owned();
+    if !rules::valid_name(&name) {
+        return Err(Refusal::invalid(rules::NAME_INVALID));
+    }
+    let typed = key.trim().to_uppercase();
+    let key = if typed.is_empty() { rules::suggest_team_key(&name) } else { typed };
+    let key = TeamKey::try_from(key).map_err(|_| Refusal::invalid(rules::TEAM_KEY_INVALID))?;
+    Ok(bento_domain::TeamDetails { key, name, private })
+}
+
+/// List the teams of a workspace
+///
+/// A private team is only there for its members and the admins of the workspace.
+#[utoipa::path(tag = "teams", params(("id" = String, Path, description = "Id of the workspace")), responses(
+    (status = 200, description = "The teams, by name", body = Vec<Team>),
+    (status = 404, description = "Not a member of this workspace", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/teams")]
+pub async fn read_teams(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<Team>> {
+    list(&stores, &own_workspace(&req, &stores, *id).await?).await
+}
+
+/// Create a team
+///
+/// Everyone in the workspace joins it, or only its creator when it is private.
+#[utoipa::path(tag = "teams", params(("id" = String, Path, description = "Id of the workspace")), responses(
+    (status = 200, description = "Created: the teams of the workspace", body = Vec<Team>),
+    (status = 404, description = "Not a member of this workspace", body = Problem),
+    (status = 409, description = "The key is taken", body = Problem),
+    (status = 422, description = "A field is not valid", body = Problem),
+), security(("session" = [])))]
+#[post("/api/v1/workspaces/{id}/teams")]
+pub async fn create_team(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    id: Path<WorkspaceId>,
+    body: Json<TeamDetails>,
+) -> Answer<Vec<Team>> {
+    let workspace = own_workspace(&req, &stores, *id).await?;
+    let details = details(&body.key, &body.name, body.private)?;
+    stores.teams.create(workspace.id, workspace.member, &details).await.map_err(|e| refusal(&e))?;
+    list(&stores, &workspace).await
+}
+
+/// Change a team
+///
+/// Issues can still be found with the identifiers they had under the old key.
+#[utoipa::path(tag = "teams", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+), responses(
+    (status = 200, description = "Saved: the teams of the workspace", body = Vec<Team>),
+    (status = 403, description = "Not a member of this team", body = Problem),
+    (status = 404, description = "No such team", body = Problem),
+    (status = 409, description = "The key is taken", body = Problem),
+    (status = 422, description = "A field is not valid", body = Problem),
+), security(("session" = [])))]
+#[patch("/api/v1/workspaces/{id}/teams/{team}")]
+pub async fn change_team(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId)>,
+    body: Json<TeamDetails>,
+) -> Answer<Vec<Team>> {
+    let (id, team) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    may_change(&workspace, &seen(&stores, &workspace, team).await?)?;
+    let details = details(&body.key, &body.name, body.private)?;
+    stores.teams.change(id, workspace.member, team, &details).await.map_err(|e| refusal(&e))?;
+    list(&stores, &workspace).await
+}
+
+/// List the people of a workspace, and who is in the team
+#[utoipa::path(tag = "teams", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+), responses(
+    (status = 200, description = "Everyone in the workspace, by name", body = Vec<TeamPerson>),
+    (status = 404, description = "No such team", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/teams/{team}/members")]
+pub async fn read_people(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId)>,
+) -> Answer<Vec<TeamPerson>> {
+    let (id, team) = path.into_inner();
+    seen(&stores, &own_workspace(&req, &stores, id).await?, team).await?;
+    let people = stores.teams.people(id, team).await.map_err(|e| refusal(&e))?;
+    let people = people.into_iter().map(|p| TeamPerson {
+        id: p.id.to_string(),
+        user: p.user.map(|user| user.to_string()),
+        name: p.name,
+        avatar: p.user.zip(p.avatar_key).map(|(user, key)| auth::avatar_path(user, &key)),
+        joined: p.joined,
+    });
+    Ok(Json(people.collect()))
+}
+
+/// Add someone to a team
+#[utoipa::path(tag = "teams", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+    ("member" = String, Path, description = "Id of their membership in the workspace"),
+), responses(
+    (status = 200, description = "Added: the teams of the workspace", body = Vec<Team>),
+    (status = 403, description = "Not a member of this team", body = Problem),
+    (status = 404, description = "No such team or person", body = Problem),
+), security(("session" = [])))]
+#[put("/api/v1/workspaces/{id}/teams/{team}/members/{member}")]
+pub async fn add_to_team(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId, MemberId)>,
+) -> Answer<Vec<Team>> {
+    let (id, team, member) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let seen = seen(&stores, &workspace, team).await?;
+    if member != workspace.member {
+        may_change(&workspace, &seen)?;
+    }
+    stores.teams.join(id, workspace.member, team, member).await.map_err(|e| refusal(&e))?;
+    list(&stores, &workspace).await
+}
+
+/// Take someone out of a team
+#[utoipa::path(tag = "teams", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+    ("member" = String, Path, description = "Id of their membership in the workspace"),
+), responses(
+    (status = 200, description = "Removed: the teams of the workspace", body = Vec<Team>),
+    (status = 403, description = "Not a member of this team", body = Problem),
+    (status = 404, description = "No such team", body = Problem),
+), security(("session" = [])))]
+#[delete("/api/v1/workspaces/{id}/teams/{team}/members/{member}")]
+pub async fn remove_from_team(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId, MemberId)>,
+) -> Answer<Vec<Team>> {
+    let (id, team, member) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let seen = seen(&stores, &workspace, team).await?;
+    if member != workspace.member {
+        may_change(&workspace, &seen)?;
+    }
+    stores.teams.leave(id, workspace.member, team, member).await.map_err(|e| refusal(&e))?;
+    list(&stores, &workspace).await
+}

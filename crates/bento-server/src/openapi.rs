@@ -8,7 +8,7 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
-use crate::api::{self, Refusal};
+use crate::api::{self, Refusal, teams};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -17,6 +17,7 @@ use crate::api::{self, Refusal};
         (name = "instance", description = "This server"),
         (name = "account", description = "The signed-in person"),
         (name = "workspaces", description = "Workspaces and their settings"),
+        (name = "teams", description = "Teams of a workspace, and who is in them"),
     ),
     modifiers(&Security),
 )]
@@ -52,7 +53,13 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(api::change_workspace)
         .service(api::delete_workspace)
         .service(api::put_icon)
-        .service(api::delete_icon);
+        .service(api::delete_icon)
+        .service(teams::read_teams)
+        .service(teams::create_team)
+        .service(teams::change_team)
+        .service(teams::read_people)
+        .service(teams::add_to_team)
+        .service(teams::remove_from_team);
 }
 
 pub fn document() -> utoipa::openapi::OpenApi {
@@ -91,6 +98,6 @@ mod tests {
                 }
             }
         }
-        assert!(operations >= 15, "only {operations} operations: route collection is broken");
+        assert!(operations >= 21, "only {operations} operations: route collection is broken");
     }
 }

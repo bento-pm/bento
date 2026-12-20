@@ -8,6 +8,7 @@ pub const COLORS: [&str; 8] = ["indigo", "blue", "teal", "green", "yellow", "ora
 pub const NAME_INVALID: &str = "Name must be between 1 and 64 characters.";
 pub const URL_KEY_INVALID: &str =
     "URL can use 2 to 32 lowercase letters, digits and dashes, and must start with a letter or digit.";
+pub const TEAM_KEY_INVALID: &str = "Key can use 1 to 7 letters and digits, and must start with a letter.";
 pub const IMAGE_TOO_BIG: &str = "The image must be 512 KB or smaller.";
 pub const IMAGE_UNKNOWN: &str = "The image must be a PNG, JPEG, WebP or GIF file.";
 
@@ -23,21 +24,39 @@ pub fn valid_url_key(key: &str) -> bool {
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
+/// `key` is already in capitals.
+pub fn valid_team_key(key: &str) -> bool {
+    key.len() <= 7
+        && key.starts_with(|c: char| c.is_ascii_uppercase())
+        && key.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// "Engineering" → "ENG". Falls back to "TEAM" when the name does not start with a letter.
+pub fn suggest_team_key(name: &str) -> String {
+    let key: String =
+        name.to_lowercase().chars().map(without_accent).filter(char::is_ascii_alphanumeric).take(3).collect();
+    let key = key.to_ascii_uppercase();
+    if valid_team_key(&key) { key } else { "TEAM".into() }
+}
+
+fn without_accent(c: char) -> char {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+        'ç' => 'c',
+        'è' | 'é' | 'ê' | 'ë' => 'e',
+        'ì' | 'í' | 'î' | 'ï' => 'i',
+        'ñ' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+        'ù' | 'ú' | 'û' | 'ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        c => c,
+    }
+}
+
 /// "My Team!" → "my-team". Falls back to "workspace" when nothing usable is left.
 pub fn slugify(name: &str) -> String {
     let mut slug = String::new();
-    for c in name.to_lowercase().chars() {
-        let c = match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ñ' => 'n',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            c => c,
-        };
+    for c in name.to_lowercase().chars().map(without_accent) {
         if c.is_ascii_alphanumeric() {
             slug.push(c);
         } else if !slug.ends_with('-') && !slug.is_empty() {
@@ -87,6 +106,14 @@ mod tests {
         assert!(valid_url_key("a1-b2"));
         for bad in ["-bento", "Bento", "b", "a/b"] {
             assert!(!valid_url_key(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn team_keys_come_from_the_name() {
+        for (name, key) in [("Engineering", "ENG"), ("Équipe", "EQU"), ("R&D", "RD"), ("", "TEAM"), ("42", "TEAM")] {
+            assert_eq!(suggest_team_key(name), key, "{name}");
+            assert!(valid_team_key(key));
         }
     }
 

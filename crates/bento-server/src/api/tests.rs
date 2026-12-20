@@ -9,8 +9,11 @@ use actix_web::http::Method;
 use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
-use bento_domain::ports::{AccountStore, InstanceStore, Result, WorkspaceStore};
-use bento_domain::{Credentials, Role, StoredImage, User, UserId, Workspace, WorkspaceDetails, WorkspaceId};
+use bento_domain::ports::{AccountStore, InstanceStore, Result, TeamStore, WorkspaceStore};
+use bento_domain::{
+    Credentials, MemberId, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, Workspace,
+    WorkspaceDetails, WorkspaceId,
+};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use utoipa_actix_web::AppExt;
@@ -26,6 +29,7 @@ struct Rows {
     users: Vec<(User, String)>,
     sessions: HashMap<String, UserId>,
     workspaces: Vec<WorkspaceRow>,
+    teams: Vec<(WorkspaceId, TeamId, TeamDetails, Vec<MemberId>)>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
 }
@@ -110,11 +114,11 @@ impl WorkspaceStore for Memory {
             .iter()
             .filter_map(|(w, members, icon)| {
                 let role = members.iter().find(|(id, _)| *id == user)?.1;
-                Some(Workspace { role, has_icon: icon.is_some(), ..w.clone() })
+                Some(Workspace { role, member: MemberId(user.0), has_icon: icon.is_some(), ..w.clone() })
             })
             .collect())
     }
-    async fn create(&self, d: &WorkspaceDetails, admin: UserId) -> Result<WorkspaceId> {
+    async fn create(&self, d: &WorkspaceDetails, team: &TeamDetails, admin: UserId) -> Result<WorkspaceId> {
         let mut data = self.data();
         if data.workspaces.iter().any(|(w, _, _)| w.url_key == d.url_key) {
             return Err(StoreError::Conflict("url_key".into()));
@@ -127,10 +131,12 @@ impl WorkspaceStore for Memory {
             color: d.color.clone(),
             has_icon: false,
             version: 1,
+            member: MemberId(admin.0),
             role: Role::Admin,
             members: 1,
         };
         data.workspaces.push((workspace, vec![(admin, Role::Admin)], None));
+        data.teams.push((id, TeamId::new(), team.clone(), vec![MemberId(admin.0)]));
         data.users.iter_mut().filter(|(u, _)| u.id == admin).for_each(|(u, _)| u.current_workspace_id = Some(id));
         Ok(id)
     }
@@ -165,6 +171,60 @@ impl WorkspaceStore for Memory {
     }
 }
 
+/// A person's membership has the id of their account here.
+#[async_trait]
+impl TeamStore for Memory {
+    async fn list(&self, workspace: WorkspaceId, viewer: MemberId) -> Result<Vec<Team>> {
+        let admin = self.of(UserId(viewer.0)).await?.iter().any(|w| w.id == workspace && w.is_admin());
+        Ok(self
+            .data()
+            .teams
+            .iter()
+            .filter(|(ws, _, d, members)| *ws == workspace && (!d.private || admin || members.contains(&viewer)))
+            .map(|(_, id, details, members)| Team {
+                id: *id,
+                details: details.clone(),
+                members: members.len().try_into().unwrap(),
+                joined: members.contains(&viewer),
+            })
+            .collect())
+    }
+    async fn create(&self, workspace: WorkspaceId, by: MemberId, details: &TeamDetails) -> Result<TeamId> {
+        let mut data = self.data();
+        if data.teams.iter().any(|(ws, _, d, _)| *ws == workspace && d.key == details.key) {
+            return Err(StoreError::Conflict("key".into()));
+        }
+        let id = TeamId::new();
+        data.teams.push((workspace, id, details.clone(), vec![by]));
+        Ok(id)
+    }
+    async fn change(&self, _: WorkspaceId, _: MemberId, team: TeamId, details: &TeamDetails) -> Result<()> {
+        self.data().teams.iter_mut().filter(|t| t.1 == team).for_each(|t| t.2 = details.clone());
+        Ok(())
+    }
+    async fn people(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<TeamPerson>> {
+        let data = self.data();
+        let joined = &data.teams.iter().find(|t| t.1 == team).ok_or(StoreError::NotFound)?.3;
+        let (_, people, _) = data.workspaces.iter().find(|w| w.0.id == workspace).ok_or(StoreError::NotFound)?;
+        let person = |id: UserId| TeamPerson {
+            id: MemberId(id.0),
+            user: Some(id),
+            name: "Ann".into(),
+            avatar_key: Some("users/x/y".into()),
+            joined: joined.contains(&MemberId(id.0)),
+        };
+        Ok(people.iter().map(|(id, _)| person(*id)).collect())
+    }
+    async fn join(&self, _: WorkspaceId, _: MemberId, team: TeamId, member: MemberId) -> Result<()> {
+        self.data().teams.iter_mut().filter(|t| t.1 == team).for_each(|t| t.3.push(member));
+        Ok(())
+    }
+    async fn leave(&self, _: WorkspaceId, _: MemberId, team: TeamId, member: MemberId) -> Result<()> {
+        self.data().teams.iter_mut().filter(|t| t.1 == team).for_each(|t| t.3.retain(|m| *m != member));
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl InstanceStore for Memory {
     async fn settings(&self) -> Result<HashMap<String, String>> {
@@ -185,7 +245,12 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
     memory.add_user("ann@b.c", true);
     memory.add_user("bob@b.c", false);
     memory.data().settings.insert("fs_path".into(), dir.join("one").to_string_lossy().into());
-    let stores = Data::new(Stores { accounts: memory.clone(), workspaces: memory.clone(), instance: memory.clone() });
+    let stores = Data::new(Stores {
+        accounts: memory.clone(),
+        workspaces: memory.clone(),
+        teams: memory.clone(),
+        instance: memory.clone(),
+    });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
     (memory, stores, files)
 }
@@ -274,20 +339,24 @@ async fn a_form_of_another_site_changes_nothing() {
     let (memory, stores, files) = fixture(dir.path()).await;
     let app = app!(stores, files);
     let ann = sign_in_as(&app, "ann@b.c").await;
+    let own = json!({ "name": "Own", "url_key": "own", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", own).await;
     let spec = serde_json::to_value(crate::openapi::document()).unwrap();
     let paths = spec["paths"].as_object().unwrap();
     let posts: Vec<_> = paths.iter().filter(|(_, item)| item["post"].is_object()).map(|(path, _)| path).collect();
-    assert!(posts.len() >= 2, "only {posts:?}: the check is broken");
+    assert!(posts.len() >= 3, "only {posts:?}: the check is broken");
     for path in posts {
         for kind in ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"] {
-            let body = json!({ "email": "ann@b.c", "password": "right", "name": "X", "url_key": "xx", "color": "red" });
-            let request = TestRequest::post().uri(path).insert_header(("content-type", kind));
+            let body = json!({ "email": "ann@b.c", "password": "right", "name": "X", "url_key": "xx", "color": "red",
+                "key": "XX", "private": false });
+            let path = path.replace("{id}", me["current_workspace"].as_str().unwrap());
+            let request = TestRequest::post().uri(&path).insert_header(("content-type", kind));
             let (status, _) = ann.send(request.set_payload(body.to_string())).await;
             assert!((400..500).contains(&status), "{path} took {kind}: {status}");
         }
     }
-    assert!(memory.data().workspaces.is_empty());
-    assert_eq!(memory.data().sessions.len(), 1);
+    let data = memory.data();
+    assert_eq!((data.workspaces.len(), data.teams.len(), data.sessions.len()), (1, 1, 1));
 }
 
 #[actix_web::test]
@@ -394,4 +463,69 @@ async fn storage_is_for_instance_admins_and_keeps_its_secret() {
     let (status, body) = ann.json(Method::PUT, PATH, json!({ "fs_path": two, SECRET: "" })).await;
     assert_eq!((status, &body["copied"]), (200, &json!(1)));
     assert_eq!(memory.data().settings[SECRET], "hunter2", "empty keeps the secret");
+}
+
+#[actix_web::test]
+async fn teams_are_changed_by_their_people_and_the_admins() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Équipe", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let teams = format!("/api/v1/workspaces/{}/teams", me["current_workspace"].as_str().unwrap());
+    let details = |key: &str, name: &str, private: bool| json!({ "key": key, "name": name, "private": private });
+    let one = |list: &Value, key: &str| {
+        let found = list.as_array().unwrap().iter().find(|t| t["key"] == key).unwrap();
+        format!("{teams}/{}", found["id"].as_str().unwrap())
+    };
+
+    let (status, list) = ann.send(TestRequest::with_uri(&teams)).await;
+    assert_eq!((status, &list[0]["key"], &list[0]["name"]), (200, &json!("EQU"), &json!("Équipe")), "the first team");
+    let first = one(&list, "EQU");
+
+    // A stranger sees nothing, whatever they ask.
+    assert_eq!(bob.send(TestRequest::with_uri(&teams)).await.0, 404);
+    assert_eq!(bob.json(Method::POST, &teams, details("", "Mine", false)).await.0, 404);
+    assert_eq!(bob.json(Method::PATCH, &first, details("", "Mine", false)).await.0, 404);
+
+    let [ann_id, bob_id] = ["ann@b.c", "bob@b.c"].map(|email| {
+        let data = memory.data();
+        data.users.iter().find(|(u, _)| u.email == email).unwrap().0.id
+    });
+    memory.data().workspaces[0].1.push((bob_id, Role::Member));
+
+    // A plain member sees the open team, and cannot change it until they join.
+    assert_eq!(bob.json(Method::PATCH, &first, details("EQU", "Mine", false)).await.0, 403);
+    assert_eq!(bob.bytes(Method::DELETE, &format!("{first}/members/{ann_id}"), b"").await.0, 403);
+    let (status, list) = bob.bytes(Method::PUT, &format!("{first}/members/{bob_id}"), b"").await;
+    assert_eq!((status, &list[0]["joined"], &list[0]["members"]), (200, &json!(true), &json!(2)));
+    assert_eq!(bob.json(Method::PATCH, &first, details(" dev", "Dev", false)).await.1[0]["key"], "DEV");
+    let (status, people) = bob.send(TestRequest::with_uri(&format!("{first}/members"))).await;
+    assert_eq!((status, people.as_array().unwrap().len()), (200, 2));
+    assert_eq!(people[0]["avatar"], format!("/users/{ann_id}/avatar?v=y"));
+
+    for (key, name, why) in [("1A", "X", rules::TEAM_KEY_INVALID), ("", " ", rules::NAME_INVALID)] {
+        let (status, problem) = bob.json(Method::POST, &teams, details(key, name, false)).await;
+        assert_eq!((status, &problem["message"]), (422, &json!(why)));
+    }
+    assert_eq!(bob.json(Method::POST, &teams, details("DEV", "Again", false)).await.0, 409);
+
+    // Ann is not in Bob's private team: she sees it as an admin. The other way round, Bob does not.
+    let (_, list) = bob.json(Method::POST, &teams, details("", "Quiet", true)).await;
+    assert_eq!(ann.json(Method::PATCH, &one(&list, "QUI"), details("QUI", "Quieter", true)).await.0, 200);
+    let (_, list) = ann.json(Method::POST, &teams, details("", "Secret", true)).await;
+    let secret = one(&list, "SEC");
+    assert_eq!(bob.send(TestRequest::with_uri(&teams)).await.1.as_array().unwrap().len(), 2);
+    assert_eq!(bob.send(TestRequest::with_uri(&format!("{secret}/members"))).await.0, 404);
+    assert_eq!(bob.bytes(Method::PUT, &format!("{secret}/members/{bob_id}"), b"").await.0, 404);
+    let (status, list) = bob.bytes(Method::DELETE, &format!("{}/members/{bob_id}", one(&list, "QUI")), b"").await;
+    assert_eq!((status, list.as_array().unwrap().len()), (200, 1), "left a private team: out of sight");
+}
+
+#[test]
+fn clients_and_server_agree_on_team_keys() {
+    for key in ["E", "ENG", "A1", "ABCDEFG", "", "eng", "1A", "ENG-1", "ABCDEFGH", "ÉA"] {
+        assert_eq!(rules::valid_team_key(key), bento_domain::TeamKey::try_from(key.to_string()).is_ok(), "{key}");
+    }
 }

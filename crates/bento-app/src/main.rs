@@ -12,6 +12,7 @@ mod route;
 mod settings;
 mod shell;
 mod state;
+mod teams;
 #[cfg(test)]
 mod tests;
 mod theme;

@@ -1,4 +1,4 @@
-use crate::{UserId, WorkspaceId};
+use crate::{MemberId, UserId, WorkspaceId};
 
 /// A person, on the whole instance.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +33,8 @@ pub struct Workspace {
     pub has_icon: bool,
     /// Last update as epoch seconds: busts the icon cache after an edit.
     pub version: i64,
+    /// Who the viewer is in it.
+    pub member: MemberId,
     pub role: Role,
     pub members: i64,
 }

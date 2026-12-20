@@ -9,6 +9,9 @@ pub enum Route {
     Workspaces,
     NewWorkspace,
     Workspace(String),
+    Teams,
+    NewTeam,
+    Team(String),
     Storage,
     NotFound,
 }
@@ -27,6 +30,9 @@ impl Route {
             ["settings", "workspaces"] => Self::Workspaces,
             ["settings", "workspaces", "new"] => Self::NewWorkspace,
             ["settings", "workspaces", id] => Self::Workspace((*id).to_owned()),
+            ["settings", "teams"] => Self::Teams,
+            ["settings", "teams", "new"] => Self::NewTeam,
+            ["settings", "teams", id] => Self::Team((*id).to_owned()),
             ["settings", "storage"] => Self::Storage,
             _ => Self::NotFound,
         }
@@ -41,6 +47,9 @@ impl Route {
             Self::Workspaces => "/settings/workspaces",
             Self::NewWorkspace => "/settings/workspaces/new",
             Self::Workspace(id) => return format!("/settings/workspaces/{id}"),
+            Self::Teams => "/settings/teams",
+            Self::NewTeam => "/settings/teams/new",
+            Self::Team(id) => return format!("/settings/teams/{id}"),
             Self::Storage => "/settings/storage",
         };
         path.to_owned()
@@ -56,6 +65,9 @@ impl Route {
             Self::Workspaces => "Workspaces",
             Self::NewWorkspace => "Create workspace",
             Self::Workspace(_) => "Workspace",
+            Self::Teams => "Teams",
+            Self::NewTeam => "Create team",
+            Self::Team(_) => "Team",
             Self::Storage => "Storage",
             Self::NotFound => "Page not found",
         }
@@ -84,6 +96,9 @@ mod tests {
             Route::Workspaces,
             Route::NewWorkspace,
             Route::Workspace("0199".into()),
+            Route::Teams,
+            Route::NewTeam,
+            Route::Team("0199".into()),
             Route::Storage,
         ] {
             assert_eq!(Route::parse(&route.url()), route);

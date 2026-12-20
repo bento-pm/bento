@@ -1,0 +1,363 @@
+//! The teams of the current workspace: what is known of them, and their settings screens.
+
+use bento_api::{Team, TeamDetails, TeamPerson, rules};
+use rune::{Autofill, El, TextEdit, Tx, col, row, spacer};
+use rune_kit::Switch;
+
+use crate::client::{Body, Failure};
+use crate::route::Route;
+use crate::settings::Page;
+use crate::state::{State, request};
+use crate::theme::{MINI, UI, UI_MEDIUM};
+use crate::ui::{
+    Tone, card, chevron, field, label, link, locked_field, photo, pill, section, setting, small_button, team_mark,
+};
+
+#[derive(Default)]
+pub struct Teams {
+    /// The workspace they belong to.
+    workspace: Option<String>,
+    /// `None` until the server answers.
+    pub list: Option<Vec<Team>>,
+    /// Why the server did not give them.
+    error: Option<String>,
+    form: TeamForm,
+}
+
+#[derive(Default)]
+struct TeamForm {
+    name: TextEdit,
+    key: TextEdit,
+    /// The key follows the name until someone types one.
+    key_typed: bool,
+    private: bool,
+    people: Vec<TeamPerson>,
+}
+
+impl TeamForm {
+    fn new(team: &Team) -> Self {
+        Self {
+            name: TextEdit::new(team.name.clone()),
+            key: TextEdit::new(team.key.clone()),
+            key_typed: true,
+            private: team.private,
+            people: Vec::new(),
+        }
+    }
+
+    fn name_changed(&mut self) {
+        if !self.key_typed {
+            let name = &self.name.text;
+            let key = if name.trim().is_empty() { String::new() } else { rules::suggest_team_key(name) };
+            self.key = TextEdit::new(key);
+        }
+    }
+
+    fn key_changed(&mut self) {
+        self.key_typed = !self.key.text.is_empty();
+    }
+
+    /// What the server would refuse is refused here first, with the same words.
+    fn details(&self) -> Result<TeamDetails, &'static str> {
+        let name = self.name.text.trim().to_owned();
+        if !rules::valid_name(&name) {
+            return Err(rules::NAME_INVALID);
+        }
+        let typed = self.key.text.trim().to_uppercase();
+        let key = if typed.is_empty() { rules::suggest_team_key(&name) } else { typed };
+        if !rules::valid_team_key(&key) {
+            return Err(rules::TEAM_KEY_INVALID);
+        }
+        Ok(TeamDetails { key, name, private: self.private })
+    }
+}
+
+#[cfg(test)]
+impl Teams {
+    pub fn type_name(&mut self, name: &str) {
+        self.form.name = TextEdit::new(name);
+        self.form.name_changed();
+    }
+}
+
+impl State {
+    /// Loads the teams when the current workspace is not the one they were read for.
+    pub fn follow_workspace(&mut self) {
+        let current = self.account().and_then(|account| account.current()).map(|w| w.id.clone());
+        if self.teams.workspace == current {
+            return;
+        }
+        self.teams = Teams { workspace: current, ..Teams::default() };
+        let Some(path) = self.teams_path() else { return };
+        self.get(&path.clone(), move |s, teams: Result<Vec<Team>, Failure>, tx| {
+            if s.teams_path() != Some(path) {
+                return; // They switched to another workspace meanwhile.
+            }
+            match teams {
+                Ok(teams) => {
+                    s.teams.list = Some(teams);
+                    if matches!(s.route, Route::Team(_)) {
+                        s.open_team(tx);
+                    }
+                }
+                Err(failure) => s.teams.error = Some(failure.message),
+            }
+        });
+    }
+
+    fn teams_path(&self) -> Option<String> {
+        self.teams.workspace.as_ref().map(|id| format!("/api/v1/workspaces/{id}/teams"))
+    }
+
+    fn team_path(&self) -> Option<String> {
+        let Route::Team(id) = &self.route else { return None };
+        Some(format!("{}/{id}", self.teams_path()?))
+    }
+
+    /// The team whose settings are open.
+    fn edited_team(&self) -> Option<&Team> {
+        let Route::Team(id) = &self.route else { return None };
+        self.teams.list.as_ref()?.iter().find(|team| team.id == *id)
+    }
+
+    /// Fills the form of the team in the URL. While the teams are not there yet, `follow_workspace` calls it again.
+    pub fn open_team(&mut self, tx: &mut Tx) {
+        self.teams.form = self.edited_team().map(TeamForm::new).unwrap_or_default();
+        if !matches!(self.route, Route::Team(_)) || self.teams.list.is_none() {
+            return;
+        }
+        if self.edited_team().is_none() {
+            return self.show(Route::Teams, tx);
+        }
+        let Some(path) = self.team_path() else { return };
+        self.get(&format!("{path}/members"), move |s, people: Result<Vec<TeamPerson>, Failure>, _| {
+            if s.team_path() != Some(path) {
+                return;
+            }
+            match people {
+                Ok(people) => {
+                    s.load_images(people.iter().filter_map(|person| person.avatar.clone()).collect());
+                    s.teams.form.people = people;
+                }
+                Err(failure) => s.fail(failure.message),
+            }
+        });
+    }
+
+    fn save_team(&mut self, _: &mut Tx) {
+        let details = match self.teams.form.details() {
+            Ok(details) => details,
+            Err(message) => return self.fail(message),
+        };
+        let editing = self.team_path();
+        let (method, path) = match &editing {
+            Some(path) => ("PATCH", path.clone()),
+            None => {
+                let Some(path) = self.teams_path() else { return };
+                ("POST", path)
+            }
+        };
+        let (route, workspace) = (self.route.clone(), self.teams.workspace.clone());
+        self.change(request(method, &path, Body::json(&details)), move |s, saved: Result<Vec<Team>, Failure>, tx| {
+            match saved {
+                Ok(teams) if s.teams.workspace == workspace => s.teams.list = Some(teams),
+                Ok(_) => return,
+                Err(failure) if s.route == route => return s.fail(failure.message),
+                Err(_) => return,
+            }
+            if s.route != route {
+                return;
+            }
+            if editing.is_some() {
+                let people = std::mem::take(&mut s.teams.form.people);
+                s.teams.form = s.edited_team().map(TeamForm::new).unwrap_or_default();
+                s.teams.form.people = people;
+                s.done("Team saved.");
+            } else {
+                s.go(Route::Teams, tx);
+                s.done("Team created.");
+            }
+        });
+    }
+
+    /// Adds someone to the team that is open, or takes them out.
+    fn set_team_member(&mut self, id: String, joined: bool) {
+        let Some(team) = self.team_path() else { return };
+        let method = if joined { "PUT" } else { "DELETE" };
+        let (route, workspace) = (self.route.clone(), self.teams.workspace.clone());
+        let request = request(method, &format!("{team}/members/{id}"), Body::None);
+        self.change(request, move |s, saved: Result<Vec<Team>, Failure>, tx| {
+            match saved {
+                Ok(teams) if s.teams.workspace == workspace => s.teams.list = Some(teams),
+                Ok(_) => return,
+                Err(failure) if s.route == route => return s.fail(failure.message),
+                Err(_) => return,
+            }
+            if s.route != route {
+                return;
+            }
+            s.notice = None;
+            if s.edited_team().is_none() {
+                // They left a private team: it is out of their sight.
+                return s.show(Route::Teams, tx);
+            }
+            for person in s.teams.form.people.iter_mut().filter(|person| person.id == id) {
+                person.joined = joined;
+            }
+        });
+    }
+}
+
+fn members(count: i64) -> String {
+    if count == 1 { "1 member".to_owned() } else { format!("{count} members") }
+}
+
+impl Page<'_> {
+    /// Says why there is nothing to draw yet.
+    fn teams_wait(&self) -> El {
+        let (t, teams) = (self.t, &self.s.teams);
+        match &teams.error {
+            Some(error) => label(error.clone(), UI, t.danger_text).wrap().role("alert"),
+            None => label("Loading the teams…", UI, t.text_secondary).role("status"),
+        }
+    }
+
+    pub fn teams(&self) -> El {
+        let t = self.t;
+        let Some(teams) = &self.s.teams.list else { return col().child(self.teams_wait()) };
+        if teams.is_empty() {
+            return col().child(label("There is no team you can see here.", UI, t.text_secondary));
+        }
+        card(t, teams.iter().map(|team| self.team_row(team)))
+    }
+
+    fn team_row(&self, team: &Team) -> El {
+        let t = self.t;
+        let words = row()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(8.0)
+            .center_y()
+            .child(label(team.name.clone(), UI_MEDIUM, t.text).truncate())
+            .child(label(team.key.clone(), MINI, t.text_secondary));
+        let count = members(team.members);
+        let mut line = row()
+            .key(format!("team-{}", team.id))
+            .w_full()
+            .min_h(48.0)
+            .px(16.0)
+            .gap(12.0)
+            .center_y()
+            .child(team_mark())
+            .child(words);
+        let mut name = format!("{}, {}, {count}", team.name, team.key);
+        if !self.narrow() {
+            line = line.child(label(count, MINI, t.text_secondary));
+        }
+        for (on, word) in [(team.private, "Private"), (team.joined, "Joined")] {
+            if on {
+                line = line.child(pill(t, word));
+                name = format!("{name}, {word}");
+            }
+        }
+        let line = line.child(chevron(t)).hover_fill(t.sub.alpha(0.6)).focus_ring(1.0, -1.0, t.accent).label(name);
+        link(line, Route::Team(team.id.clone()))
+    }
+
+    pub fn team_form(&self) -> El {
+        let (t, form, narrow, width) = (self.t, &self.s.teams.form, self.narrow(), self.control_width());
+        let editing = self.s.edited_team();
+        if editing.is_none() && self.s.route != Route::NewTeam {
+            return col().child(self.teams_wait());
+        }
+        let admin = self.account.current().is_some_and(|w| w.is_admin());
+        // The others read it, and may join.
+        let may_change = admin || editing.is_none_or(|team| team.joined);
+        let name_help = "Shown in the sidebar.";
+        let key_help =
+            "Starts the identifier of each issue, such as ENG-123. Issues can still be found by their old one.";
+        let private_help = "Only its members and the admins of the workspace see it and its issues.";
+        let (name, key, private) = if may_change {
+            let name = field(t, "team-name", "Name", &form.name)
+                .w(width)
+                .max_len(64)
+                .required(true)
+                .autofill(Autofill::Off)
+                .description(name_help)
+                .on_edit(|s: &mut State| &mut s.teams.form.name)
+                .on_input_change(|s: &mut State, _: &mut Tx| s.teams.form.name_changed())
+                .on_submit(State::save_team);
+            let key = field(t, "team-key", "Key", &form.key)
+                .w(width)
+                .max_len(7)
+                .autofill(Autofill::Off)
+                .description(key_help)
+                .on_edit(|s: &mut State| &mut s.teams.form.key)
+                .on_input_change(|s: &mut State, _: &mut Tx| s.teams.form.key_changed())
+                .on_submit(State::save_team);
+            let private = Switch::new(form.private)
+                .key("team-private")
+                .label("Private")
+                .hide_label()
+                .on_toggle(|s: &mut State| s.teams.form.private = !s.teams.form.private)
+                .build(&t.kit)
+                .description(private_help);
+            (name, key, private)
+        } else {
+            let locked = |key, name, value: &str| locked_field(t, key, name, value).w(width);
+            let private = label(if form.private { "Yes" } else { "No" }, UI, t.text_secondary);
+            (locked("team-name", "Name", &form.name.text), locked("team-key", "Key", &form.key.text), private)
+        };
+        let rows = [
+            setting(t, "Name", name_help, name, narrow),
+            setting(t, "Key", key_help, key, narrow),
+            setting(t, "Private", private_help, private, false),
+        ];
+        let mut page = col().child(section(t, "General", true)).child(card(t, rows));
+        if may_change {
+            let cancel = link(crate::ui::button(t, "Cancel", Tone::Ghost, true), Route::Teams);
+            let save = if editing.is_some() { "Save changes" } else { "Create team" };
+            page = page.child(crate::settings::actions().child(cancel).child(self.submit(save, State::save_team)));
+        }
+        if editing.is_none() || form.people.is_empty() {
+            return page;
+        }
+        let people = form.people.iter().map(|person| self.person_row(person, may_change));
+        page.child(section(t, "Members", false)).child(card(t, people))
+    }
+
+    fn person_row(&self, person: &TeamPerson, may_change: bool) -> El {
+        let (t, busy) = (self.t, self.s.busy);
+        let is_me = person.user.as_ref() == Some(&self.account.id);
+        let image = person.avatar.as_deref().and_then(|path| self.s.images.get(path));
+        let name = if is_me { format!("{} (you)", person.name) } else { person.name.clone() };
+        let mut line = row()
+            .w_full()
+            .min_h(48.0)
+            .px(16.0)
+            .gap(12.0)
+            .center_y()
+            .child(photo(&person.name, image))
+            .child(label(name.clone(), UI_MEDIUM, t.text).truncate())
+            .child(spacer());
+        let (action, tone) = match (person.joined, is_me) {
+            (true, true) => ("Leave", Tone::Ghost),
+            (true, false) => ("Remove", Tone::Ghost),
+            (false, true) => ("Join", Tone::Secondary),
+            (false, false) => ("Add", Tone::Secondary),
+        };
+        if person.joined {
+            line = line.child(pill(t, "Member"));
+        }
+        if !may_change && !is_me {
+            return line;
+        }
+        let (id, joined) = (person.id.clone(), !person.joined);
+        let button = small_button(t, action, tone).key(format!("member-{id}")).label(format!("{action} {name}"));
+        line.child(if busy {
+            button.disabled(true)
+        } else {
+            button.on_press(move |s: &mut State| s.set_team_member(id.clone(), joined))
+        })
+    }
+}

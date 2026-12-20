@@ -14,16 +14,18 @@ const PURGE_BATCH: i64 = 10_000;
 pub async fn event(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
+    actor: MemberId,
     name: &str,
     (subject_kind, subject_id): (&str, Uuid),
     payload: &Value,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO events (id, workspace_id, occurred_at, name, subject_kind, subject_id, payload)
-         VALUES ($1, $2, now(), $3, $4, $5, $6)",
+        "INSERT INTO events (id, workspace_id, occurred_at, actor_id, name, subject_kind, subject_id, payload)
+         VALUES ($1, $2, now(), $3, $4, $5, $6, $7)",
     )
     .bind(EventId::new().0)
     .bind(workspace.0)
+    .bind(actor.0)
     .bind(name)
     .bind(subject_kind)
     .bind(subject_id)

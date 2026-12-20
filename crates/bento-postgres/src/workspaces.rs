@@ -1,18 +1,18 @@
 use async_trait::async_trait;
 use bento_domain::ports::{Result, StoreError, WorkspaceStore};
-use bento_domain::{Role, StoredImage, UserId, Workspace, WorkspaceDetails, WorkspaceId};
+use bento_domain::{MemberId, Role, StoredImage, TeamDetails, UserId, Workspace, WorkspaceDetails, WorkspaceId};
 use uuid::Uuid;
 
-use crate::{Postgres, error};
+use crate::{Postgres, error, teams};
 
-type WorkspaceRow = (Uuid, String, String, String, bool, i64, String, i64);
+type WorkspaceRow = (Uuid, String, String, String, bool, i64, Uuid, String, i64);
 
 #[async_trait]
 impl WorkspaceStore for Postgres {
     async fn of(&self, user: UserId) -> Result<Vec<Workspace>> {
         let rows: Vec<WorkspaceRow> = sqlx::query_as(
             "SELECT w.id, w.name, w.url_key, w.color, w.icon_key IS NOT NULL,
-                    extract(epoch FROM w.updated_at)::bigint, m.role,
+                    extract(epoch FROM w.updated_at)::bigint, m.id, m.role,
                     (SELECT count(*) FROM workspace_members x WHERE x.workspace_id = w.id AND x.kind = 'user')
              FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $1
              ORDER BY lower(w.name)",
@@ -22,32 +22,36 @@ impl WorkspaceStore for Postgres {
         .await
         .map_err(error)?;
         rows.into_iter()
-            .map(|(id, name, url_key, color, has_icon, version, role, members)| {
+            .map(|(id, name, url_key, color, has_icon, version, member, role, members)| {
                 let role = match role.as_str() {
                     "admin" => Role::Admin,
                     "member" => Role::Member,
                     other => return Err(StoreError::backend(format!("unknown role {other}"))),
                 };
-                Ok(Workspace { id: WorkspaceId(id), name, url_key, color, has_icon, version, role, members })
+                let (id, member) = (WorkspaceId(id), MemberId(member));
+                Ok(Workspace { id, name, url_key, color, has_icon, version, member, role, members })
             })
             .collect()
     }
 
-    async fn create(&self, details: &WorkspaceDetails, admin: UserId) -> Result<WorkspaceId> {
+    async fn create(&self, details: &WorkspaceDetails, team: &TeamDetails, admin: UserId) -> Result<WorkspaceId> {
+        let mut tx = self.0.begin().await.map_err(error)?;
         let id = WorkspaceId::new();
-        sqlx::query(
+        let member = sqlx::query_scalar(
             "WITH w AS (INSERT INTO workspaces (id, name, url_key, color) VALUES ($1, $2, $3, $4) RETURNING id),
-                  m AS (INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $5, 'admin' FROM w)
-             UPDATE users SET current_workspace_id = (SELECT id FROM w) WHERE id = $5",
+                  u AS (UPDATE users SET current_workspace_id = (SELECT id FROM w) WHERE id = $5)
+             INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $5, 'admin' FROM w RETURNING id",
         )
         .bind(id.0)
         .bind(&details.name)
         .bind(&details.url_key)
         .bind(&details.color)
         .bind(admin.0)
-        .execute(&self.0)
+        .fetch_one(&mut *tx)
         .await
         .map_err(error)?;
+        teams::insert(&mut tx, id, MemberId(member), team).await?;
+        tx.commit().await.map_err(error)?;
         Ok(id)
     }
 
@@ -115,11 +119,11 @@ impl WorkspaceStore for Postgres {
 
 #[cfg(test)]
 mod tests {
-    use bento_domain::ports::{AccountStore, InstanceStore};
+    use bento_domain::ports::{AccountStore, InstanceStore, TeamStore};
     use sqlx::PgPool;
 
     use super::*;
-    use crate::schema_tests::new_user;
+    use crate::schema_tests::{first_team, new_user};
 
     fn details(url_key: &str) -> WorkspaceDetails {
         WorkspaceDetails { name: url_key.to_uppercase(), url_key: url_key.into(), color: "teal".into() }
@@ -129,14 +133,17 @@ mod tests {
     async fn a_workspace_belongs_to_its_members(pool: PgPool) {
         let pg = Postgres(pool);
         let [ann, bob] = [new_user(&pg, "ann@b.c").await, new_user(&pg, "bob@b.c").await];
-        let a = WorkspaceStore::create(&pg, &details("aa"), ann).await.unwrap();
-        let b = WorkspaceStore::create(&pg, &details("bb"), bob).await.unwrap();
+        let a = WorkspaceStore::create(&pg, &details("aa"), &first_team(), ann).await.unwrap();
+        let b = WorkspaceStore::create(&pg, &details("bb"), &first_team(), bob).await.unwrap();
 
         let list = pg.of(ann).await.unwrap();
         assert_eq!((list.len(), list[0].id, list[0].members, list[0].is_admin()), (1, a, 1, true));
-        let taken = WorkspaceStore::create(&pg, &details("aa"), bob).await;
+        let taken = WorkspaceStore::create(&pg, &details("aa"), &first_team(), bob).await;
         assert!(matches!(taken, Err(StoreError::Conflict(_))));
         assert!(matches!(pg.update(b, &details("aa")).await, Err(StoreError::Conflict(_))));
+
+        let teams = TeamStore::list(&pg, a, list[0].member).await.unwrap();
+        assert_eq!((teams.len(), &teams[0].details, teams[0].joined), (1, &first_team(), true));
 
         let logo = StoredImage { key: "k".into(), content_type: "image/png".into() };
         assert_eq!(pg.set_icon(a, Some(&logo)).await.unwrap(), None);

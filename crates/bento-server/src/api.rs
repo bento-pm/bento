@@ -19,6 +19,8 @@ use crate::auth::{self, SignInError};
 use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
 use crate::workspace;
 
+pub mod teams;
+
 const SAVE_FAILED: &str = "Something went wrong, nothing was saved. Try again.";
 
 #[derive(Debug, thiserror::Error)]
@@ -245,7 +247,7 @@ fn not_saved(e: &StoreError) -> Refusal {
 
 /// Create a workspace
 ///
-/// The account becomes its admin and switches to it.
+/// The account becomes its admin and switches to it. It starts with one team, named after it.
 #[utoipa::path(tag = "workspaces", responses(
     (status = 200, description = "Created", body = Account),
     (status = 409, description = "The URL is taken", body = Problem),
@@ -254,7 +256,9 @@ fn not_saved(e: &StoreError) -> Refusal {
 #[post("/api/v1/workspaces")]
 pub async fn create_workspace(req: HttpRequest, stores: Data<Stores>, body: Json<WorkspaceDetails>) -> Answer<Account> {
     let user = signed_in(&req, &stores).await?;
-    stores.workspaces.create(&checked(&body)?, user.id).await.map_err(|e| not_saved(&e))?;
+    let details = checked(&body)?;
+    let team = teams::details("", &details.name, false)?;
+    stores.workspaces.create(&details, &team, user.id).await.map_err(|e| not_saved(&e))?;
     account_of(&req, &stores).await
 }
 

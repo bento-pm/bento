@@ -9,7 +9,8 @@ use crate::route::Route;
 use crate::state::State;
 use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM, UI_SEMIBOLD};
 use crate::ui::{
-    LogoSize, Tone, avatar, button, frame, icon_button, label, link, nav_icon, nav_item, nav_section, workspace_logo,
+    LogoSize, Tone, avatar, button, frame, icon_button, label, link, nav_icon, nav_item, nav_section, team_mark,
+    workspace_logo,
 };
 
 pub fn view(s: &State, t: &Theme, account: &Account, workspace: &Workspace, narrow: bool, layer: &mut Vec<El>) -> El {
@@ -18,7 +19,11 @@ pub fn view(s: &State, t: &Theme, account: &Account, workspace: &Workspace, narr
 
 fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &mut Vec<El>) -> El {
     let nothing_yet = |glyph, name| nav_item(t, nav_icon(glyph), name, false).role("link").aria_disabled(true);
-    let team = el().size(16.0, 16.0).radius(4.0).fill(rune::Color::srgb(0x26b5ce));
+    let teams = s.teams.list.iter().flatten().filter(|team| team.joined);
+    let teams = teams.map(|team| {
+        let item = nav_item(t, team_mark(), &team.name, false).key(format!("team-{}", team.id));
+        link(item, Route::Team(team.id.clone()))
+    });
     col()
         .child(top(s, t, account, workspace, layer))
         .child(nothing_yet(&icons::INBOX, "Inbox"))
@@ -27,7 +32,7 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
         .child(nothing_yet(&icons::PROJECTS, "Projects"))
         .child(nothing_yet(&icons::VIEWS, "Views"))
         .child(nav_section(t, "Your teams"))
-        .child(nav_item(t, team, "Core", false).role("link").aria_disabled(true))
+        .children(teams)
         .child(el().grow(1.0))
         .child(signed_in(s, t, account, workspace))
 }

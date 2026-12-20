@@ -26,7 +26,7 @@ pub struct Page<'a> {
 }
 
 impl Page<'_> {
-    fn narrow(&self) -> bool {
+    pub fn narrow(&self) -> bool {
         self.window.0 <= NARROW
     }
 
@@ -36,7 +36,7 @@ impl Page<'_> {
         (panel - 2.0 * (self.window.0 * 0.04).clamp(16.0, 48.0)).min(960.0)
     }
 
-    fn control_width(&self) -> f32 {
+    pub fn control_width(&self) -> f32 {
         let row = self.content_width() - 32.0;
         if self.narrow() { row } else { (row * 0.4).clamp(200.0, 360.0) }
     }
@@ -46,6 +46,8 @@ impl Page<'_> {
             Route::Profile => self.profile(),
             Route::Workspaces => self.workspaces(),
             Route::NewWorkspace | Route::Workspace(_) => self.workspace_form(),
+            Route::Teams => self.teams(),
+            Route::NewTeam | Route::Team(_) => self.team_form(),
             Route::Storage => self.storage(),
             Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
             _ => self.preferences(),
@@ -53,15 +55,20 @@ impl Page<'_> {
         let (t, route) = (self.t, &self.s.route);
         let heading = label(route.title(), TITLE, t.title).role("heading").level(1);
         let mut head = row().center_y().gap(16.0).mb(32.0).child(heading).child(spacer());
-        if *route == Route::Workspaces {
+        let create = match route {
+            Route::Workspaces => Some(("Create workspace", Route::NewWorkspace)),
+            Route::Teams => Some(("Create team", Route::NewTeam)),
+            _ => None,
+        };
+        if let Some((name, to)) = create {
             let create = button_box(t, Tone::Primary, true)
                 .h(28.0)
                 .px(12.0)
                 .radius(6.0)
                 .child(icon(&icons::PLUS, 16.0).color(t.accent_text))
-                .child(label("Create workspace", UI_MEDIUM, t.accent_text))
-                .label("Create workspace");
-            head = head.child(link(create, Route::NewWorkspace));
+                .child(label(name, UI_MEDIUM, t.accent_text))
+                .label(name);
+            head = head.child(link(create, to));
         }
         let mut content = col().w(self.content_width()).child(head);
         if let Some(message) = &self.s.notice {
@@ -79,17 +86,22 @@ impl Page<'_> {
             .scroll(ScrollSpec { stick_bottom: false })
             .child(content.child(body));
         let mut main = col().child(scroll);
-        if matches!(route, Route::NewWorkspace | Route::Workspace(_)) {
+        let up = match route {
+            Route::NewWorkspace | Route::Workspace(_) => Some(("Workspaces", Route::Workspaces)),
+            Route::NewTeam | Route::Team(_) => Some(("Teams", Route::Teams)),
+            _ => None,
+        };
+        if let Some((name, to)) = up {
             let crumb = row()
                 .absolute(16.0, 12.0)
                 .h(24.0)
                 .gap(4.0)
                 .center_y()
                 .hover_group()
-                .label("Workspaces")
+                .label(name)
                 .child(icon(&icons::CRUMB, 12.0).color(t.text_secondary).group_color(t.text))
-                .child(label("Workspaces", UI, t.text_secondary).group_color(t.text));
-            main = main.child(link(crumb, Route::Workspaces));
+                .child(label(name, UI, t.text_secondary).group_color(t.text));
+            main = main.child(link(crumb, to));
         }
         frame(t, self.narrow(), self.sidebar(), main)
     }
@@ -121,6 +133,11 @@ impl Page<'_> {
             let active = matches!(route, Route::Workspace(_));
             sidebar =
                 sidebar.child(nav_section(t, "Administration")).child(item(&icons::WORKSPACE, "Workspace", to, active));
+        }
+        if self.account.current().is_some() {
+            let active = matches!(route, Route::Teams | Route::NewTeam | Route::Team(_));
+            sidebar =
+                sidebar.child(nav_section(t, "Workspace")).child(item(&icons::TEAMS, "Teams", Route::Teams, active));
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;
@@ -192,7 +209,7 @@ impl Page<'_> {
     }
 
     /// The button that saves a form; it waits while the server answers.
-    fn submit(&self, name: &str, save: fn(&mut State, &mut Tx)) -> El {
+    pub fn submit(&self, name: &str, save: fn(&mut State, &mut Tx)) -> El {
         let button = button(self.t, name, Tone::Primary, !self.s.busy).key("save");
         if self.s.busy { button } else { button.on_press(save) }
     }
@@ -483,7 +500,7 @@ impl Page<'_> {
     }
 }
 
-fn actions() -> El {
+pub fn actions() -> El {
     row().justify_end().gap(8.0).mt(12.0)
 }
 
