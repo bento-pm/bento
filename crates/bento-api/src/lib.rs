@@ -58,8 +58,26 @@ impl Account {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    /// Also deletes the workspace and names other owners. A workspace always has one.
+    Owner,
+    /// The settings of the workspace, its invitations, and the roles of all but the owners.
     Admin,
     Member,
+    /// Only sees the teams they were added to.
+    Guest,
+}
+
+impl Role {
+    pub const ALL: [Self; 4] = [Self::Owner, Self::Admin, Self::Member, Self::Guest];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Owner => "Owner",
+            Self::Admin => "Admin",
+            Self::Member => "Member",
+            Self::Guest => "Guest",
+        }
+    }
 }
 
 /// A workspace as one of its members sees it.
@@ -82,8 +100,17 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// Admins and owners.
     pub fn is_admin(&self) -> bool {
-        self.role == Role::Admin
+        matches!(self.role, Role::Admin | Role::Owner)
+    }
+
+    pub fn is_owner(&self) -> bool {
+        self.role == Role::Owner
+    }
+
+    pub fn is_guest(&self) -> bool {
+        self.role == Role::Guest
     }
 }
 
@@ -116,6 +143,89 @@ pub struct DeleteWorkspace {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CurrentWorkspace {
     pub id: String,
+}
+
+/// Someone in a workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Member {
+    /// Id of their membership.
+    pub id: String,
+    /// Id of their account.
+    pub user: String,
+    pub name: String,
+    pub email: String,
+    /// Path of the profile photo. It changes with each upload, so it can be cached for good.
+    pub avatar: Option<String>,
+    pub role: Role,
+    /// RFC 3339, in UTC.
+    pub joined_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RoleChange {
+    pub role: Role,
+}
+
+/// Someone asked to join a workspace, who has not yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Invitation {
+    pub id: String,
+    pub email: String,
+    /// Never `owner`.
+    pub role: Role,
+    /// Ids of the teams they join; a guest joins only these.
+    pub teams: Vec<String>,
+    /// Their name, while they are still in the workspace.
+    pub invited_by: Option<String>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    /// RFC 3339, in UTC.
+    pub expires_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewInvitation {
+    pub email: String,
+    /// `admin`, `member` or `guest`. Only an owner or an admin invites an admin.
+    pub role: Role,
+    /// Ids of teams of the workspace. A guest needs one at least.
+    #[serde(default)]
+    pub teams: Vec<String>,
+}
+
+/// An invitation just made, and the link to send them. The link is only given here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct InvitationCreated {
+    pub invitation: Invitation,
+    pub link: String,
+}
+
+/// What the link of an invitation shows to whoever opens it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct InvitationPreview {
+    pub workspace: String,
+    pub workspace_name: String,
+    pub email: String,
+    pub role: Role,
+    pub invited_by: Option<String>,
+    /// An account has this email: they sign in to accept it, rather than make one.
+    pub has_account: bool,
+}
+
+/// A new account, made from an invitation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SignUp {
+    /// 1 to 64 characters.
+    pub name: String,
+    /// 8 to 256 characters.
+    pub password: String,
 }
 
 /// A team as one member of its workspace sees it.

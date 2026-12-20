@@ -29,6 +29,7 @@ ids!(
     CommentId,
     DocumentId,
     EventId,
+    InvitationId,
     IssueId,
     LabelGroupId,
     LabelId,

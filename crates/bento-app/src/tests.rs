@@ -244,7 +244,12 @@ fn the_url_follows_the_name_until_it_is_typed() {
 
 #[test]
 fn deleting_a_workspace_asks_for_its_name_and_escape_cancels() {
-    let mut app = App::signed_in(Route::Workspace("a".into()), account(false));
+    // An admin does not see the button; an owner does.
+    let app = App::signed_in(Route::Workspace("a".into()), account(false));
+    assert!(app.0.find("delete").is_none());
+    let mut owner = account(false);
+    owner.workspaces[0].role = Role::Owner;
+    let mut app = App::signed_in(Route::Workspace("a".into()), owner);
     app.0.state.client.sent.clear();
     app.click("delete");
     assert!(app.0.find("confirm").is_some());
@@ -1449,4 +1454,94 @@ fn c_starts_an_issue_from_anywhere_in_the_shell() {
     });
     app.frame();
     assert!(app.0.state.compose.open);
+}
+
+fn member(id: &str, name: &str, role: Role) -> bento_api::Member {
+    bento_api::Member {
+        id: id.into(),
+        user: if id == "m1" { "u1".into() } else { format!("user-{id}") },
+        name: name.into(),
+        email: format!("{}@bento.local", name.to_lowercase()),
+        avatar: None,
+        role,
+        joined_at: "2026-12-01T00:00:00.000Z".into(),
+    }
+}
+
+#[test]
+fn an_admin_invites_from_the_members_page_and_gets_the_link_once() {
+    let mut app = App::signed_in(Route::Members, account(false));
+    let people =
+        vec![member("m1", "Ada", Role::Admin), member("m2", "Owen", Role::Owner), member("m3", "Bob", Role::Member)];
+    app.answer("GET /api/v1/workspaces/a/members", Ok(&json(&people)));
+    app.answer("GET /api/v1/workspaces/a/invitations", Ok("[]"));
+    // An admin changes the role of a member, not of an owner; and leaves rather than removes themself.
+    assert!(app.0.find("role-m3-trigger").is_some() && app.0.find("remove-m3").is_some());
+    assert!(app.0.find("role-m2-trigger").is_none() && app.0.find("remove-m2").is_none());
+    assert!(app.0.find("leave").is_some());
+
+    app.click("invite");
+    app.0.update(|s, _| s.members.dialog.as_mut().unwrap().email = rune::TextEdit::new("nope"));
+    app.click("send-invite");
+    assert!(app.0.state.client.sent.is_empty(), "refused here first");
+    app.click("invite-role-guest");
+    app.0.update(|s, _| s.members.dialog.as_mut().unwrap().email = rune::TextEdit::new(" Zoe@Bento.local "));
+    app.click("send-invite");
+    assert_eq!(app.0.state.members.dialog.as_ref().unwrap().error.as_deref(), Some("A guest needs a team to work in."));
+    app.click("invite-team-eng");
+    app.click("send-invite");
+    let invitation = bento_api::Invitation {
+        id: "i1".into(),
+        email: "zoe@bento.local".into(),
+        role: Role::Guest,
+        teams: vec!["eng".into()],
+        invited_by: Some("Ada".into()),
+        created_at: "2026-12-20T00:00:00.000Z".into(),
+        expires_at: "2026-12-27T00:00:00.000Z".into(),
+    };
+    let made = bento_api::InvitationCreated { invitation, link: "https://bento.local/invite/t0k".into() };
+    let sent = app.answer("POST /api/v1/workspaces/a/invitations", Ok(&json(&made)));
+    assert_eq!(sent, r#"{"email":"zoe@bento.local","role":"guest","teams":["eng"]}"#);
+    assert!(app.0.find("copy-link").is_some());
+    assert!(app.0.find("invitation-i1").is_some() && app.0.find("revoke-i1").is_some());
+    app.click("invite-done");
+    assert!(app.0.state.members.dialog.is_none());
+}
+
+#[test]
+fn a_guest_has_no_members_page() {
+    let mut guest = account(false);
+    guest.workspaces[0].role = Role::Guest;
+    let app = App::signed_in(Route::Members, guest);
+    assert_eq!(app.route(), &Route::Workspaces);
+}
+
+#[test]
+fn an_invitation_link_makes_the_account_when_signed_out() {
+    let mut app = App::open(Route::Invite("t0k".into()));
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.frame();
+    assert_eq!(app.route(), &Route::Invite("t0k".into()), "not sent to the login");
+    let preview = bento_api::InvitationPreview {
+        workspace: "a".into(),
+        workspace_name: "Team a".into(),
+        email: "ada@bento.local".into(),
+        role: Role::Member,
+        invited_by: Some("Owen".into()),
+        has_account: false,
+    };
+    app.answer("GET /api/v1/invitations/t0k", Ok(&json(&preview)));
+    assert!(app.0.find("invite-name").is_some());
+    app.0.update(|s, _| {
+        s.members.page.name = rune::TextEdit::new("Ada");
+        s.members.page.password = rune::SecretInput::new("short");
+    });
+    app.click("join");
+    assert!(app.0.state.client.sent.is_empty());
+    assert_eq!(app.0.state.members.page.error.as_deref(), Some(bento_api::rules::PASSWORD_INVALID));
+    app.0.update(|s, _| s.members.page.password = rune::SecretInput::new("long enough"));
+    app.click("join");
+    let sent = app.answer("POST /api/v1/invitations/t0k/account", Ok(&json(&account(false))));
+    assert_eq!(sent, r#"{"name":"Ada","password":"long enough"}"#);
+    assert_eq!(app.route(), &Route::Issues);
 }

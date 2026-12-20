@@ -16,6 +16,7 @@ mod labels;
 mod list;
 mod live;
 mod login;
+mod members;
 mod palette;
 mod preference;
 mod presence;
@@ -33,6 +34,7 @@ use std::rc::Rc;
 
 use rune::{App, AppSpec, Cursor, Cx, El, el};
 
+use crate::route::Route;
 use crate::state::{Session, State};
 use crate::theme::Theme;
 
@@ -46,6 +48,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     let page = match (&s.session, &s.route) {
         (Session::Unknown, _) => el(),
+        (_, Route::Invite(_)) => members::invite_view(s, t).key("invite"),
         (Session::Out, _) => login::view(s, t).key("login"),
         (Session::In(account), route)
             if route.in_shell()

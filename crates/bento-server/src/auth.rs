@@ -15,11 +15,11 @@ const COOKIE: &str = "bento_session";
 const SESSION_DAYS: i64 = 30;
 
 /// 244 bits of OS randomness, hex. Two v4 UUIDs avoid pulling `rand` in.
-fn random_token() -> String {
+pub fn random_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
-fn sha256(s: &str) -> String {
+pub fn sha256(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
 
@@ -87,7 +87,11 @@ pub async fn sign_in(stores: &Stores, email: &str, password: &str) -> Result<(Us
     let Some(user) = found.filter(|_| ok).map(|c| c.user) else {
         return Err(SignInError::Refused);
     };
+    start_session(stores, user).await
+}
 
+/// Opens a session for someone known, and returns the cookie that carries it.
+pub async fn start_session(stores: &Stores, user: UserId) -> Result<(User, Cookie<'static>), SignInError> {
     let token = random_token();
     let hash = sha256(&token);
     let saved = match Utc::now().checked_add_signed(TimeDelta::days(SESSION_DAYS)) {

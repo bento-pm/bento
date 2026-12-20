@@ -8,7 +8,7 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Bytes, Data, Json, Path};
 use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, patch, post, put};
 use bento_api::{
-    Account, Credentials, CurrentWorkspace, DeleteWorkspace, Instance, Problem, Profile, Role, Storage as StorageBody,
+    Account, Credentials, CurrentWorkspace, DeleteWorkspace, Instance, Problem, Profile, Storage as StorageBody,
     StorageChange, StorageSaved, StorageSetting, Workspace, WorkspaceDetails, rules,
 };
 use bento_domain::ports::StoreError;
@@ -23,6 +23,7 @@ pub mod comments;
 pub mod issues;
 pub mod labels;
 pub mod live;
+pub mod members;
 pub mod teams;
 
 const SAVE_FAILED: &str = "Something went wrong, nothing was saved. Try again.";
@@ -104,7 +105,7 @@ async fn account_body(user: &User, stores: &Stores) -> Answer<Account> {
             .map(|w| Workspace {
                 id: w.id.to_string(),
                 icon: w.has_icon.then(|| workspace::icon_path(&w)),
-                role: if w.is_admin() { Role::Admin } else { Role::Member },
+                role: members::role(w.role),
                 name: w.name,
                 url_key: w.url_key,
                 color: w.color,
@@ -288,9 +289,11 @@ pub async fn change_workspace(
 }
 
 /// Delete a workspace and every membership in it
+///
+/// Owners only.
 #[utoipa::path(tag = "workspaces", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "Deleted", body = Account),
-    (status = 403, description = "Not an admin of this workspace", body = Problem),
+    (status = 403, description = "Not an owner of this workspace", body = Problem),
     (status = 422, description = "The name typed is not the workspace's", body = Problem),
 ), security(("session" = [])))]
 #[delete("/api/v1/workspaces/{id}")]
@@ -303,6 +306,9 @@ pub async fn delete_workspace(
 ) -> Answer<Account> {
     let user = workspace_admin(&req, &stores, *id).await?;
     let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
+    if !list.iter().any(|w| w.id == *id && w.is_owner()) {
+        return Err(Refusal::new(StatusCode::FORBIDDEN, "Only an owner of this workspace can delete it."));
+    }
     if !list.iter().any(|w| w.id == *id && w.name == body.confirm.trim()) {
         return Err(Refusal::invalid("The name did not match, nothing was deleted."));
     }

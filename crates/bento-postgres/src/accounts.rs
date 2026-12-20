@@ -22,7 +22,7 @@ impl AccountStore for Postgres {
             "WITH w AS (INSERT INTO workspaces (name, url_key) VALUES ('Bento', 'bento') RETURNING id),
                   u AS (INSERT INTO users (email, name, password_hash, is_admin, current_workspace_id)
                         SELECT $1, 'Admin', $2, TRUE, w.id FROM w RETURNING id)
-             INSERT INTO workspace_members (workspace_id, user_id, role) SELECT w.id, u.id, 'admin' FROM w, u
+             INSERT INTO workspace_members (workspace_id, user_id, role) SELECT w.id, u.id, 'owner' FROM w, u
              RETURNING workspace_id, id",
         )
         .bind(email)
@@ -112,7 +112,8 @@ impl AccountStore for Postgres {
              WHERE u.id = $1 AND u.avatar_key IS NOT NULL
                AND (u.id = $2 OR EXISTS (
                     SELECT 1 FROM workspace_members a JOIN workspace_members b ON a.workspace_id = b.workspace_id
-                    WHERE a.user_id = $1 AND b.user_id = $2))",
+                    WHERE a.user_id = $1 AND b.user_id = $2
+                      AND a.deactivated_at IS NULL AND b.deactivated_at IS NULL))",
         )
         .bind(user.0)
         .bind(viewer.0)

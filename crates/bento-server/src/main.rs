@@ -21,8 +21,8 @@ use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
-    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InstanceStore, IssueStore, LabelStore, TeamStore,
-    WorkspaceStore,
+    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InstanceStore, IssueStore, LabelStore,
+    MemberStore, TeamStore, WorkspaceStore,
 };
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
@@ -34,6 +34,7 @@ use crate::config::{Config, PUBLIC_URL};
 pub struct Stores {
     pub accounts: Arc<dyn AccountStore>,
     pub workspaces: Arc<dyn WorkspaceStore>,
+    pub members: Arc<dyn MemberStore>,
     pub teams: Arc<dyn TeamStore>,
     pub issues: Arc<dyn IssueStore>,
     pub comments: Arc<dyn CommentStore>,
@@ -99,6 +100,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let stores = Data::new(Stores {
         accounts: postgres.clone(),
         workspaces: postgres.clone(),
+        members: postgres.clone(),
         teams: postgres.clone(),
         issues: postgres.clone(),
         comments: postgres.clone(),
@@ -143,6 +145,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             // The screens of the client have their own URLs, and no file there.
             .route("/", get().to(client_page))
             .route("/login", get().to(client_page))
+            .route("/invite/{token}", get().to(client_page))
             .route("/my-issues/created", get().to(client_page))
             .route("/{workspace}/team/{key}", get().to(client_page))
             .route("/{workspace}/issue/{identifier}", get().to(client_page))

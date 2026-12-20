@@ -25,7 +25,11 @@ pub enum Route {
     NewTeam,
     Team(String),
     Labels,
+    /// The people of the current workspace.
+    Members,
     Storage,
+    /// The link of an invitation, with its token: it opens signed out too.
+    Invite(String),
     NotFound,
 }
 
@@ -47,7 +51,9 @@ impl Route {
             ["settings", "teams", "new"] => Self::NewTeam,
             ["settings", "teams", id] => Self::Team((*id).to_owned()),
             ["settings", "labels"] => Self::Labels,
+            ["settings", "members"] => Self::Members,
             ["settings", "storage"] => Self::Storage,
+            ["invite", token] => Self::Invite((*token).to_owned()),
             ["my-issues", "created"] => Self::CreatedIssues,
             [workspace, "team", key] => {
                 Self::TeamIssues { workspace: (*workspace).to_owned(), key: key.to_uppercase() }
@@ -92,7 +98,9 @@ impl Route {
             Self::NewTeam => "/settings/teams/new",
             Self::Team(id) => return format!("/settings/teams/{id}"),
             Self::Labels => "/settings/labels",
+            Self::Members => "/settings/members",
             Self::Storage => "/settings/storage",
+            Self::Invite(token) => return format!("/invite/{token}"),
         };
         path.to_owned()
     }
@@ -113,7 +121,9 @@ impl Route {
             Self::NewTeam => "Create team",
             Self::Team(_) => "Team",
             Self::Labels => "Labels",
+            Self::Members => "Members",
             Self::Storage => "Storage",
+            Self::Invite(_) => "Invitation",
             Self::NotFound => "Page not found",
         }
     }
@@ -123,7 +133,9 @@ impl Route {
         match self {
             Self::TeamIssues { key, .. } => format!("{key} · {title} · Bento"),
             Self::Issue { identifier, .. } => format!("{identifier} · Bento"),
-            Self::Login | Self::Issues | Self::CreatedIssues | Self::NotFound => format!("{title} · Bento"),
+            Self::Login | Self::Issues | Self::CreatedIssues | Self::Invite(_) | Self::NotFound => {
+                format!("{title} · Bento")
+            }
             _ => format!("{title} · Settings · Bento"),
         }
     }
@@ -150,7 +162,9 @@ mod tests {
             Route::NewTeam,
             Route::Team("0199".into()),
             Route::Labels,
+            Route::Members,
             Route::Storage,
+            Route::Invite("abc_DEF-123".into()),
         ] {
             assert_eq!(Route::parse(&route.url()), route);
             assert_eq!(Route::parse(&format!("https://bento.example{}?saved=1#top", route.url())), route);

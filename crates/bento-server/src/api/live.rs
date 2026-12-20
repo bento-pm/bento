@@ -584,6 +584,10 @@ pub(super) async fn next(
                 }
                 changes.extend(seen(named("team")).cloned().map(|team| Change::Team(teams::body(team))));
             }
+            // Their own role changed, or they were taken out: what they see changes with it.
+            ("member", _) if change.entity_id == workspace.member.0 => return reload().await,
+            // The others load the people of a team when they need them; invitations are for the settings.
+            ("member" | "invitation", _) => {}
             // Nobody gets what this does not know how to hide.
             (entity, _) => tracing::warn!("changes of {entity} are not sent"),
         }

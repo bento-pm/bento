@@ -129,6 +129,185 @@
         ]
       }
     },
+    "/api/v1/invitations/{token}": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Read an invitation from its link",
+        "operationId": "read_invitation",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token of its link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The invitation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationPreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Expired, used, or never made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/invitations/{token}/acceptance": {
+      "put": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Accept an invitation, signed in",
+        "description": "The account must have the email it was sent to. The workspace becomes their current one.",
+        "operationId": "accept_invitation",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token of its link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "In: the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The invitation is for another email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Expired, used, or never made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invitations/{token}/account": {
+      "post": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Accept an invitation with a new account",
+        "description": "The account takes the email of the invitation, and is signed in.",
+        "operationId": "sign_up",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token of its link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignUp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in: the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Expired, used, or never made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An account already has this email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "tags": [
@@ -467,6 +646,7 @@
           "workspaces"
         ],
         "summary": "Delete a workspace and every membership in it",
+        "description": "Owners only.",
         "operationId": "delete_workspace",
         "parameters": [
           {
@@ -501,7 +681,7 @@
             }
           },
           "403": {
-            "description": "Not an admin of this workspace",
+            "description": "Not an owner of this workspace",
             "content": {
               "application/json": {
                 "schema": {
@@ -725,6 +905,201 @@
           },
           "403": {
             "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/invitations": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "List the invitations not accepted yet",
+        "operationId": "read_invitations",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Invitation"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Invite someone",
+        "description": "The link works for 7 days, for their email only. Inviting the same email again replaces the first link.",
+        "operationId": "invite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewInvitation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Invited, with the link to send them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationCreated"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already in the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/invitations/{invitation}": {
+      "delete": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Cancel an invitation",
+        "operationId": "revoke_invitation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "invitation",
+            "in": "path",
+            "description": "Id of the invitation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Canceled: the invitations left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Invitation"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such invitation",
             "content": {
               "application/json": {
                 "schema": {
@@ -2011,6 +2386,281 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/members": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "List the people of a workspace",
+        "operationId": "read_members",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Everyone in it, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Member"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/members/{member}": {
+      "delete": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Take someone out of a workspace",
+        "description": "They leave its teams too. What they wrote stays, under their name.",
+        "operationId": "remove_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "description": "Id of their membership",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed: everyone in the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Member"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed to remove them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The last owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Change someone's role",
+        "description": "Only an owner names an owner, or changes the role of one.",
+        "operationId": "change_role",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "description": "Id of their membership",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved: everyone in the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Member"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed to give or take this role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "It would leave the workspace without an owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/membership": {
+      "delete": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Leave a workspace",
+        "operationId": "leave_workspace",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gone: the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The last owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/my-issues": {
       "get": {
         "tags": [
@@ -2165,6 +2815,16 @@
                   "items": {
                     "$ref": "#/components/schemas/Team"
                   }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -2503,7 +3163,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Everyone in the workspace, by name",
+            "description": "Everyone in the workspace, by name; only the team's for a guest",
             "content": {
               "application/json": {
                 "schema": {
@@ -3078,6 +3738,103 @@
           "version": {
             "type": "string",
             "description": "Version of the server, such as `0.1.0`."
+          }
+        }
+      },
+      "Invitation": {
+        "type": "object",
+        "description": "Someone asked to join a workspace, who has not yet.",
+        "required": [
+          "id",
+          "email",
+          "role",
+          "teams",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "email": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "id": {
+            "type": "string"
+          },
+          "invited_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their name, while they are still in the workspace."
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "Never `owner`."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the teams they join; a guest joins only these."
+          }
+        }
+      },
+      "InvitationCreated": {
+        "type": "object",
+        "description": "An invitation just made, and the link to send them. The link is only given here.",
+        "required": [
+          "invitation",
+          "link"
+        ],
+        "properties": {
+          "invitation": {
+            "$ref": "#/components/schemas/Invitation"
+          },
+          "link": {
+            "type": "string"
+          }
+        }
+      },
+      "InvitationPreview": {
+        "type": "object",
+        "description": "What the link of an invitation shows to whoever opens it.",
+        "required": [
+          "workspace",
+          "workspace_name",
+          "email",
+          "role",
+          "has_account"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "has_account": {
+            "type": "boolean",
+            "description": "An account has this email: they sign in to accept it, rather than make one."
+          },
+          "invited_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "workspace_name": {
+            "type": "string"
           }
         }
       },
@@ -3725,6 +4482,48 @@
         ],
         "description": "What a client asks on the same connection, to write a description with others. Documents are Yjs documents,\nwhose text named `markdown` is the description; updates and state vectors are encoded as v1."
       },
+      "Member": {
+        "type": "object",
+        "description": "Someone in a workspace.",
+        "required": [
+          "id",
+          "user",
+          "name",
+          "email",
+          "role",
+          "joined_at"
+        ],
+        "properties": {
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Path of the profile photo. It changes with each upload, so it can be cached for good."
+          },
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "Id of their membership."
+          },
+          "joined_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "user": {
+            "type": "string",
+            "description": "Id of their account."
+          }
+        }
+      },
       "NewComment": {
         "type": "object",
         "required": [
@@ -3740,6 +4539,29 @@
               "null"
             ],
             "description": "The comment it answers."
+          }
+        }
+      },
+      "NewInvitation": {
+        "type": "object",
+        "required": [
+          "email",
+          "role"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "`admin`, `member` or `guest`. Only an owner or an admin invites an admin."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of teams of the workspace. A guest needs one at least."
           }
         }
       },
@@ -3889,9 +4711,22 @@
       "Role": {
         "type": "string",
         "enum": [
+          "owner",
           "admin",
-          "member"
+          "member",
+          "guest"
         ]
+      },
+      "RoleChange": {
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        }
       },
       "Selection": {
         "type": "object",
@@ -3906,6 +4741,24 @@
           },
           "focus": {
             "$ref": "#/components/schemas/Bytes"
+          }
+        }
+      },
+      "SignUp": {
+        "type": "object",
+        "description": "A new account, made from an invitation.",
+        "required": [
+          "name",
+          "password"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 64 characters."
+          },
+          "password": {
+            "type": "string",
+            "description": "8 to 256 characters."
           }
         }
       },
@@ -4300,6 +5153,10 @@
     {
       "name": "workspaces",
       "description": "Workspaces and their settings"
+    },
+    {
+      "name": "members",
+      "description": "Who is in a workspace, their roles, and invitations to join"
     },
     {
       "name": "teams",

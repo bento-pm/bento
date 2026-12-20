@@ -52,6 +52,7 @@ pub struct State {
     pub profile: ProfileForm,
     pub workspace: WorkspaceForm,
     pub teams: Teams,
+    pub members: crate::members::Members,
     pub live: Live,
     pub documents: Documents,
     pub issues: Issues,
@@ -81,6 +82,7 @@ impl Default for State {
             profile: ProfileForm::default(),
             workspace: WorkspaceForm::default(),
             teams: Teams::default(),
+            members: crate::members::Members::default(),
             live: Live::default(),
             documents: Documents::default(),
             issues: Issues::default(),
@@ -181,6 +183,9 @@ impl State {
 
     /// Where this person may go, and where they land otherwise.
     fn allowed(&self, route: Route) -> Route {
+        if matches!(route, Route::Invite(_)) {
+            return route;
+        }
         let Some(account) = self.account() else { return Route::Login };
         let administers = |id: &str| account.workspaces.iter().any(|w| w.id == id && w.is_admin());
         match &route {
@@ -193,6 +198,7 @@ impl State {
             Route::Teams | Route::NewTeam | Route::Team(_) | Route::Labels if account.current().is_none() => {
                 Route::Workspaces
             }
+            Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
             Route::Storage if !account.is_admin => Route::NotFound,
             _ => route,
         }
@@ -223,6 +229,11 @@ impl State {
             }
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),
+            Route::Members => {
+                self.members.dialog = None;
+                self.load_members();
+            }
+            Route::Invite(_) => self.load_invitation(),
             Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. } | Route::Issue { .. } => {
                 self.open_issues(tx);
                 // Back to the line of the issue they were reading.
@@ -268,7 +279,10 @@ impl State {
         self.issues = Issues::default();
         self.detail = Detail::default();
         self.compose = Compose::default();
-        self.show(Route::Login, tx);
+        self.members = crate::members::Members::default();
+        // The link of an invitation is for those signed out too.
+        let route = if matches!(self.route, Route::Invite(_)) { self.route.clone() } else { Route::Login };
+        self.show(route, tx);
     }
 
     pub fn log_out(&mut self, tx: &mut Tx) {
