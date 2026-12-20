@@ -2,28 +2,32 @@ use actix_multipart::form::{MultipartForm, bytes::Bytes, text::Text};
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse, get, post, web};
 use serde::Deserialize;
+use bento_api::rules::{self, COLORS, initials};
 use bento_domain::ports::StoreError;
 use bento_domain::{User, UserId, Workspace, WorkspaceDetails, WorkspaceId};
 
 use crate::Stores;
 use crate::auth::current_user;
 use crate::storage::{self, ImageChange, Storage};
-use crate::web::{escape, initials, redirect, settings_page};
+use crate::web::{escape, redirect, settings_page};
 
 const LIST: &str = include_str!("../html/settings/workspaces.html");
 const FORM: &str = include_str!("../html/settings/workspace-form.html");
 
-/// Icon colours: names of `--color-*` tokens, so both themes stay in charge of the hex.
-pub const COLORS: [&str; 8] = ["indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink"];
 pub const ICON_GENERAL: &str = r#"<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3"/></svg>"#;
 const ICON_CHECK: &str = r#"<svg class="menu-check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>"#;
 const ICON_CHEVRON: &str = r#"<svg class="settings-chevron" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg>"#;
 const CRUMB: &str = r#"<a class="crumb" href="/settings/workspaces"><svg viewBox="0 0 16 16"><path d="M10 4 6 8l4 4"/></svg>Workspaces</a>"#;
 
+/// The version changes with each edit, so the logo can be cached for good.
+pub fn icon_path(ws: &Workspace) -> String {
+    format!("/workspaces/{}/icon?v={}", ws.id, ws.version)
+}
+
 /// Uploaded logo, or initials on the workspace colour. `size` is a `.ws-icon-*` modifier.
 pub fn icon_html(ws: &Workspace, size: &str) -> String {
     if ws.has_icon {
-        format!(r#"<img class="ws-icon ws-icon-{size}" src="/workspaces/{}/icon?v={}" alt="">"#, ws.id, ws.version)
+        format!(r#"<img class="ws-icon ws-icon-{size}" src="{}" alt="">"#, icon_path(ws))
     } else {
         format!(
             r#"<span class="ws-icon ws-icon-{size}" style="--ws-color: var(--color-{})" aria-hidden="true">{}</span>"#,
@@ -58,7 +62,7 @@ pub fn switch_menu_html(list: &[Workspace], current: &Workspace) -> String {
     }).collect()
 }
 
-fn public_host() -> String {
+pub fn public_host() -> String {
     let url = crate::config::PUBLIC_URL.get().cloned().unwrap_or_else(|| "http://localhost:8080".into());
     let host = url.split("://").nth(1).unwrap_or(&url).trim_end_matches('/').to_string();
     format!("{host}/")
@@ -216,54 +220,30 @@ struct WorkspaceForm {
     remove_icon: Option<Text<String>>,
 }
 
-/// "My Team!" → "my-team". Falls back to "workspace" when nothing usable is left.
-fn slugify(name: &str) -> String {
-    let mut slug = String::new();
-    for c in name.to_lowercase().chars() {
-        // Latin accents → base letter, as the browser does with normalize("NFD").
-        let c = match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ñ' => 'n',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            c => c,
-        };
-        if c.is_ascii_alphanumeric() {
-            slug.push(c);
-        } else if !slug.ends_with('-') && !slug.is_empty() {
-            slug.push('-');
-        }
-    }
-    let slug: String = slug.trim_end_matches('-').chars().take(32).collect();
-    let slug = slug.trim_end_matches('-').to_string();
-    if slug.len() < 2 { "workspace".into() } else { slug }
+pub fn details(name: &str, url_key: &str, color: &str) -> WorkspaceDetails {
+    let name = name.trim().to_string();
+    let typed_key = url_key.trim().to_lowercase();
+    let url_key = if typed_key.is_empty() { rules::slugify(&name) } else { typed_key };
+    let color = if COLORS.contains(&color) { color } else { "indigo" }.to_string();
+    WorkspaceDetails { name, url_key, color }
 }
 
-fn valid_url_key(key: &str) -> bool {
-    let b = key.as_bytes();
-    (2..=32).contains(&b.len())
-        && b.first().is_some_and(u8::is_ascii_alphanumeric)
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+pub fn check(details: &WorkspaceDetails) -> Result<(), &'static str> {
+    if !rules::valid_name(&details.name) {
+        return Err(rules::NAME_INVALID);
+    }
+    if !rules::valid_url_key(&details.url_key) {
+        return Err(rules::URL_KEY_INVALID);
+    }
+    Ok(())
 }
 
 /// Checks the form; on refusal returns the message and what to show back in the form.
 fn validate(form: WorkspaceForm) -> Result<(WorkspaceDetails, ImageChange), (String, WorkspaceDetails)> {
-    let name = form.name.trim().to_string();
-    let typed_key = form.url_key.map(|k| k.trim().to_lowercase()).unwrap_or_default();
-    let url_key = if typed_key.is_empty() { slugify(&name) } else { typed_key };
-    let color = form.color.map(|c| c.into_inner()).filter(|c| COLORS.contains(&c.as_str()))
-        .unwrap_or_else(|| "indigo".into());
-    let values = WorkspaceDetails { name, url_key, color };
-
-    if values.name.is_empty() || values.name.chars().count() > 64 {
-        return Err(("Name must be between 1 and 64 characters.".into(), values));
-    }
-    if !valid_url_key(&values.url_key) {
-        return Err(("URL can use 2 to 32 lowercase letters, digits and dashes, and must start with a letter or digit.".into(), values));
+    let text = |field: Option<Text<String>>| field.map(Text::into_inner).unwrap_or_default();
+    let values = details(&form.name, &text(form.url_key), &text(form.color));
+    if let Err(msg) = check(&values) {
+        return Err((msg.into(), values));
     }
     match storage::image_change(form.icon, form.remove_icon.is_some()) {
         Ok(icon) => Ok((values, icon)),
@@ -271,7 +251,7 @@ fn validate(form: WorkspaceForm) -> Result<(WorkspaceDetails, ImageChange), (Str
     }
 }
 
-const URL_TAKEN: &str = "This URL is already used by another workspace.";
+pub const URL_TAKEN: &str = "This URL is already used by another workspace.";
 const SAVE_FAILED: &str = "Something went wrong, nothing was saved. Try again.";
 
 fn save_error(e: &StoreError) -> &'static str {
@@ -282,7 +262,7 @@ fn save_error(e: &StoreError) -> &'static str {
     SAVE_FAILED
 }
 
-async fn apply_icon(stores: &Stores, files: &Storage, icon: ImageChange, id: WorkspaceId) -> Result<(), String> {
+pub async fn apply_icon(stores: &Stores, files: &Storage, icon: ImageChange, id: WorkspaceId) -> Result<(), String> {
     storage::apply_image(files, icon, &format!("workspaces/{id}"), async |image| {
         stores.workspaces.set_icon(id, image.as_ref()).await
     }).await
@@ -389,23 +369,4 @@ async fn icon_file(req: HttpRequest, stores: web::Data<Stores>, files: web::Data
         return HttpResponse::NotFound().finish();
     };
     crate::web::image_response(files.get(&image.key).await, &image.content_type)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slugs_and_keys() {
-        assert_eq!(slugify("My Team!"), "my-team");
-        assert_eq!(slugify("  Équipe  Core  "), "equipe-core");
-        assert_eq!(slugify("!"), "workspace");
-        assert_eq!(slugify(&"a".repeat(40)).len(), 32);
-        assert!(valid_url_key("bento"));
-        assert!(valid_url_key("a1-b2"));
-        assert!(!valid_url_key("-bento"));
-        assert!(!valid_url_key("Bento"));
-        assert!(!valid_url_key("b"));
-        assert!(!valid_url_key("a/b"));
-    }
 }

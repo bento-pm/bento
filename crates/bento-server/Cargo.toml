@@ -37,4 +37,6 @@ utoipa-actix-web = "0.2"
 uuid.workspace = true
 
 [dev-dependencies]
+actix-http = "3"
+async-trait.workspace = true
 tempfile = "3"

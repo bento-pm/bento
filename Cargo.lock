@@ -470,9 +470,11 @@ name = "bento-server"
 version = "0.1.0"
 dependencies = [
  "actix-files",
+ "actix-http",
  "actix-multipart",
  "actix-web",
  "argon2",
+ "async-trait",
  "bento-api",
  "bento-blob",
  "bento-domain",

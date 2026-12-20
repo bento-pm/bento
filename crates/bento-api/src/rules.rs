@@ -1,0 +1,105 @@
+//! What the server accepts. Clients check the same rules first, to answer at once.
+
+pub const IMAGE_MAX: usize = 512 * 1024;
+
+/// Names of `--color-*` tokens, so both themes stay in charge of the hex.
+pub const COLORS: [&str; 8] = ["indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink"];
+
+pub const NAME_INVALID: &str = "Name must be between 1 and 64 characters.";
+pub const URL_KEY_INVALID: &str =
+    "URL can use 2 to 32 lowercase letters, digits and dashes, and must start with a letter or digit.";
+pub const IMAGE_TOO_BIG: &str = "The image must be 512 KB or smaller.";
+pub const IMAGE_UNKNOWN: &str = "The image must be a PNG, JPEG, WebP or GIF file.";
+
+/// `name` is already trimmed.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().count() <= 64
+}
+
+pub fn valid_url_key(key: &str) -> bool {
+    let b = key.as_bytes();
+    (2..=32).contains(&b.len())
+        && b.first().is_some_and(u8::is_ascii_alphanumeric)
+        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// "My Team!" → "my-team". Falls back to "workspace" when nothing usable is left.
+pub fn slugify(name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.to_lowercase().chars() {
+        let c = match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            c => c,
+        };
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+        } else if !slug.ends_with('-') && !slug.is_empty() {
+            slug.push('-');
+        }
+    }
+    let slug: String = slug.trim_end_matches('-').chars().take(32).collect();
+    let slug = slug.trim_end_matches('-').to_string();
+    if slug.len() < 2 { "workspace".into() } else { slug }
+}
+
+/// What stands in for a missing photo or logo.
+pub fn initials(name: &str) -> String {
+    name.split_whitespace().take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect()
+}
+
+/// Content type from the file's first bytes, never from what the sender claims. No SVG: it can carry script.
+pub fn sniff_image(data: &[u8]) -> Option<&'static str> {
+    match data {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// The content type of an image the server would take, or why it would not.
+pub fn check_image(data: &[u8]) -> Result<&'static str, &'static str> {
+    if data.len() > IMAGE_MAX {
+        return Err(IMAGE_TOO_BIG);
+    }
+    sniff_image(data).ok_or(IMAGE_UNKNOWN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs_and_keys() {
+        assert_eq!(slugify("My Team!"), "my-team");
+        assert_eq!(slugify("  Équipe  Core  "), "equipe-core");
+        assert_eq!(slugify("!"), "workspace");
+        assert_eq!(slugify(&"a".repeat(40)).len(), 32);
+        assert!(valid_url_key("bento"));
+        assert!(valid_url_key("a1-b2"));
+        for bad in ["-bento", "Bento", "b", "a/b"] {
+            assert!(!valid_url_key(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn images_not_svg() {
+        assert_eq!(check_image(b"\x89PNG\r\n\x1a\n"), Ok("image/png"));
+        assert_eq!(check_image(b"RIFF\0\0\0\0WEBPVP8 "), Ok("image/webp"));
+        assert_eq!(check_image(b"<svg onload=alert(1)>"), Err(IMAGE_UNKNOWN));
+        assert_eq!(check_image(b""), Err(IMAGE_UNKNOWN));
+        let mut big = b"\x89PNG".to_vec();
+        big.resize(IMAGE_MAX, 0);
+        assert_eq!(check_image(&big), Ok("image/png"));
+        big.push(0);
+        assert_eq!(check_image(&big), Err(IMAGE_TOO_BIG));
+    }
+}

@@ -9,7 +9,7 @@ use bento_domain::User;
 
 use crate::Stores;
 use crate::auth::current_user;
-use crate::storage::{self, Config, FIELDS, Storage, explain};
+use crate::storage::{self, Config, Storage};
 use crate::web::{escape, redirect, settings_page};
 use crate::workspace;
 
@@ -104,8 +104,6 @@ async fn storage_page(req: HttpRequest, stores: web::Data<Stores>, files: web::D
     }
 }
 
-/// Builds the new storage, proves it works, copies the existing files over,
-/// and only then saves the settings and switches to it.
 #[post("/api/v1/admin/storage")]
 async fn save_storage(
     req: HttpRequest, stores: web::Data<Stores>, files: web::Data<Storage>, form: web::Form<HashMap<String, String>>,
@@ -114,43 +112,7 @@ async fn save_storage(
         Ok(u) => u,
         Err(res) => return res,
     };
-    let current = files.config();
-    // Start from what is saved, then apply the form; an empty secret keeps the saved one.
-    let mut saved = match stores.instance.settings().await {
-        Ok(saved) => saved,
-        Err(e) => {
-            let msg = format!("Could not read the current settings, nothing was changed: {}", explain(&e));
-            return page(&req, &user, &stores, &files, &msg, StatusCode::INTERNAL_SERVER_ERROR).await;
-        }
-    };
-    for (key, _, _) in FIELDS {
-        match form.get(key).map(|v| v.trim()) {
-            Some("") if key == "s3_secret_access_key" => {}
-            Some(v) => { saved.insert(key.into(), v.into()); }
-            None => {}
-        }
-    }
-    let next = Config::resolve(&saved);
-    let outcome: Result<usize, String> = async {
-        let store = next.build()?;
-        storage::probe(store.as_ref()).await
-            .map_err(|e| format!("Bento could not write to this storage, nothing was changed: {e}"))?;
-        let copied = if next == current {
-            0
-        } else {
-            let keys = stores.instance.files().await
-                .map_err(|e| format!("Could not list the files, nothing was changed: {}", explain(&e)))?;
-            storage::copy_all(&keys, files.store().as_ref(), store.as_ref()).await
-                .map_err(|e| format!("{e} Nothing was changed."))?
-        };
-        // Environment-set fields stay out of the database: they win anyway.
-        saved.retain(|key, _| FIELDS.iter().any(|(k, _, _)| k == key) && next.env_var(key).is_none());
-        stores.instance.save_settings(&saved).await.map_err(|e| format!("Could not save: {}", explain(&e)))?;
-        tracing::info!("file storage switched to {}", next.describe());
-        files.replace(next.clone(), store);
-        Ok(copied)
-    }.await;
-    match outcome {
+    match files.change(stores.instance.as_ref(), &form).await {
         Ok(copied) => redirect(&format!("/settings/storage?saved=1&copied={copied}")),
         Err(msg) => page(&req, &user, &stores, &files, &msg, StatusCode::UNPROCESSABLE_ENTITY).await,
     }

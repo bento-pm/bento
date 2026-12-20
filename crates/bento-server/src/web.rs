@@ -1,10 +1,11 @@
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse, get, web};
 
+use bento_api::rules::initials;
 use bento_domain::{User, UserId, Workspace};
 
 use crate::Stores;
-use crate::auth::current_user;
+use crate::auth::{self, current_user};
 use crate::workspace;
 
 // Templates are baked into the binary; `{{key}}` placeholders, mlab-style.
@@ -64,11 +65,6 @@ pub fn redirect(to: &str) -> HttpResponse {
     HttpResponse::SeeOther().insert_header(("Location", to)).finish()
 }
 
-pub fn initials(name: &str) -> String {
-    name.split_whitespace().take(2).filter_map(|w| w.chars().next())
-        .flat_map(char::to_uppercase).collect()
-}
-
 /// A stored image (logo, photo). Its URL changes with each upload, so it can be cached for good.
 pub fn image_response(data: Option<web::Bytes>, kind: &str) -> HttpResponse {
     match data {
@@ -84,8 +80,7 @@ pub fn image_response(data: Option<web::Bytes>, kind: &str) -> HttpResponse {
 pub fn avatar_html(id: UserId, name: &str, avatar_key: Option<&str>, size: &str) -> String {
     let class = if size.is_empty() { "avatar".to_string() } else { format!("avatar avatar-{size}") };
     match avatar_key {
-        // The key is a fresh UUID per upload: a perfect cache-buster.
-        Some(key) => format!(r#"<img class="{class}" src="/users/{id}/avatar?v={}" alt="">"#, escape(key.rsplit('/').next().unwrap_or(key))),
+        Some(key) => format!(r#"<img class="{class}" src="{}" alt="">"#, escape(&auth::avatar_path(id, key))),
         None => format!(r#"<span class="{class}" aria-hidden="true">{}</span>"#, escape(&initials(name))),
     }
 }

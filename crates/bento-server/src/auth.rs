@@ -3,6 +3,7 @@ use actix_multipart::form::{MultipartForm, bytes::Bytes, text::Text};
 use actix_web::{HttpRequest, HttpResponse, get, post, web};
 use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use argon2::Argon2;
+use bento_api::rules;
 use bento_domain::ports::StoreError;
 use bento_domain::{User, UserId};
 use chrono::{TimeDelta, Utc};
@@ -25,7 +26,7 @@ fn sha256(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
 
-fn hash_password(pw: &str) -> Result<String, argon2::password_hash::Error> {
+pub fn hash_password(pw: &str) -> Result<String, argon2::password_hash::Error> {
     Ok(Argon2::default().hash_password(pw.as_bytes())?.to_string())
 }
 
@@ -76,6 +77,14 @@ fn session_cookie(value: String, max_age: Duration) -> Cookie<'static> {
         .finish()
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum SignInError {
+    #[error("Incorrect email or password.")]
+    Refused,
+    #[error("Something went wrong, try again.")]
+    Failed,
+}
+
 #[derive(Deserialize)]
 struct LoginForm {
     email: String,
@@ -86,36 +95,57 @@ struct LoginForm {
 static DUMMY_HASH: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| hash_password("bento-dummy").unwrap_or_default());
 
-#[post("/api/v1/auth/login")]
-async fn login(stores: web::Data<Stores>, form: web::Form<LoginForm>) -> HttpResponse {
-    let found = stores.accounts.credentials(&form.email.trim().to_lowercase()).await
+/// Opens a session, and returns the cookie that carries it.
+pub async fn sign_in(stores: &Stores, email: &str, password: &str) -> Result<(User, Cookie<'static>), SignInError> {
+    let found = stores.accounts.credentials(&email.trim().to_lowercase()).await
         .inspect_err(|e| tracing::error!(error = ?e, "cannot read the account")).unwrap_or(None);
 
-    let ok = verify_password(&form.password, found.as_ref().map_or(DUMMY_HASH.as_str(), |c| &c.password_hash));
+    let ok = verify_password(password, found.as_ref().map_or(DUMMY_HASH.as_str(), |c| &c.password_hash));
     let Some(user) = found.filter(|_| ok).map(|c| c.user) else {
-        return redirect("/login?error=1");
+        return Err(SignInError::Refused);
     };
 
     let token = random_token();
+    let hash = sha256(&token);
     let saved = match Utc::now().checked_add_signed(TimeDelta::days(SESSION_DAYS)) {
-        Some(expires_at) => stores.accounts.open_session(&sha256(&token), user, expires_at).await,
+        Some(expires_at) => stores.accounts.open_session(&hash, user, expires_at).await,
         None => Err(StoreError::backend("the clock is out of range")),
     };
     if let Err(e) = saved {
         tracing::error!(error = ?e, "cannot open a session");
-        return redirect("/login?error=2");
+        return Err(SignInError::Failed);
     }
-    redirect_with("/", &session_cookie(token, Duration::days(SESSION_DAYS)))
+    match stores.accounts.session_user(&hash).await {
+        Ok(Some(user)) => Ok((user, session_cookie(token, Duration::days(SESSION_DAYS)))),
+        other => {
+            tracing::error!(session = ?other, "cannot read the new session");
+            Err(SignInError::Failed)
+        }
+    }
 }
 
-#[post("/api/v1/auth/logout")]
-async fn logout(req: HttpRequest, stores: web::Data<Stores>) -> HttpResponse {
+#[post("/api/v1/auth/login")]
+async fn login(stores: web::Data<Stores>, form: web::Form<LoginForm>) -> HttpResponse {
+    match sign_in(&stores, &form.email, &form.password).await {
+        Ok((_, cookie)) => redirect_with("/", &cookie),
+        Err(SignInError::Refused) => redirect("/login?error=1"),
+        Err(SignInError::Failed) => redirect("/login?error=2"),
+    }
+}
+
+/// Closes the session, and returns the cookie that clears it.
+pub async fn sign_out(req: &HttpRequest, stores: &Stores) -> Cookie<'static> {
     if let Some(c) = req.cookie(COOKIE)
         && let Err(e) = stores.accounts.close_session(&sha256(c.value())).await
     {
         tracing::error!(error = ?e, "cannot close the session");
     }
-    redirect_with("/login", &session_cookie(String::new(), Duration::ZERO))
+    session_cookie(String::new(), Duration::ZERO)
+}
+
+#[post("/api/v1/auth/logout")]
+async fn logout(req: HttpRequest, stores: web::Data<Stores>) -> HttpResponse {
+    redirect_with("/login", &sign_out(&req, &stores).await)
 }
 
 #[derive(MultipartForm)]
@@ -134,7 +164,7 @@ async fn update_profile(
         return redirect("/login");
     };
     let name = form.name.trim();
-    if name.is_empty() || name.chars().count() > 64 {
+    if !rules::valid_name(name) {
         return redirect("/settings/profile?error=name");
     }
     let avatar = match storage::image_change(form.avatar, form.remove_avatar.is_some()) {
@@ -154,6 +184,11 @@ async fn update_profile(
             redirect("/settings/profile?error=storage")
         }
     }
+}
+
+/// The key is a fresh UUID per upload: a perfect cache-buster.
+pub fn avatar_path(id: UserId, key: &str) -> String {
+    format!("/users/{id}/avatar?v={}", key.rsplit('/').next().unwrap_or(key))
 }
 
 /// Profile photo, for the user and the people who share a workspace with them.

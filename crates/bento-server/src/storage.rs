@@ -9,12 +9,14 @@ use std::time::Duration;
 
 use actix_multipart::form::bytes::Bytes as UploadedFile;
 use actix_web::web::Bytes;
+use bento_api::rules;
 use bento_blob::{Blobs, S3};
 use bento_domain::StoredImage;
 use bento_domain::ports::{self, BlobStore, InstanceStore, StoreError};
 use uuid::Uuid;
 
-pub const IMAGE_MAX: usize = 512 * 1024;
+/// The one setting that never goes back to a client.
+pub const SECRET: &str = "s3_secret_access_key";
 
 /// (setting key, environment variable, default). The secret is never shown back.
 pub const FIELDS: [(&str, &str, &str); 7] = [
@@ -24,7 +26,7 @@ pub const FIELDS: [(&str, &str, &str); 7] = [
     ("s3_region", "S3_REGION", "us-east-1"),
     ("s3_bucket", "S3_BUCKET", ""),
     ("s3_access_key_id", "S3_ACCESS_KEY_ID", ""),
-    ("s3_secret_access_key", "S3_SECRET_ACCESS_KEY", ""),
+    (SECRET, "S3_SECRET_ACCESS_KEY", ""),
 ];
 
 /// Resolved settings: key → (value, env var name when the environment set it).
@@ -155,8 +157,38 @@ impl Storage {
         self.active.read().unwrap_or_else(PoisonError::into_inner).1.clone()
     }
 
-    pub fn replace(&self, config: Config, store: Arc<dyn BlobStore>) {
-        *self.active.write().unwrap_or_else(PoisonError::into_inner) = (config, store);
+    /// Builds the new storage, proves it works, copies the existing files over, and only then saves
+    /// the settings and switches to it. Returns how many files were copied.
+    pub async fn change(&self, instance: &dyn InstanceStore, change: &HashMap<String, String>) -> Result<usize, String> {
+        let current = self.config();
+        // Start from what is saved, then apply the change; an empty secret keeps the saved one.
+        let mut saved = instance.settings().await
+            .map_err(|e| format!("Could not read the current settings, nothing was changed: {}", explain(&e)))?;
+        for (key, _, _) in FIELDS {
+            match change.get(key).map(|v| v.trim()) {
+                Some("") if key == SECRET => {}
+                Some(v) => { saved.insert(key.into(), v.into()); }
+                None => {}
+            }
+        }
+        let next = Config::resolve(&saved);
+        let store = next.build()?;
+        probe(store.as_ref()).await
+            .map_err(|e| format!("Bento could not write to this storage, nothing was changed: {e}"))?;
+        let copied = if next == current {
+            0
+        } else {
+            let keys = instance.files().await
+                .map_err(|e| format!("Could not list the files, nothing was changed: {}", explain(&e)))?;
+            copy_all(&keys, self.store().as_ref(), store.as_ref()).await
+                .map_err(|e| format!("{e} Nothing was changed."))?
+        };
+        // Environment-set fields stay out of the database: they win anyway.
+        saved.retain(|key, _| FIELDS.iter().any(|(k, _, _)| k == key) && next.env_var(key).is_none());
+        instance.save_settings(&saved).await.map_err(|e| format!("Could not save: {}", explain(&e)))?;
+        tracing::info!("file storage switched to {}", next.describe());
+        *self.active.write().unwrap_or_else(PoisonError::into_inner) = (next, store);
+        Ok(copied)
     }
 
     pub async fn get(&self, key: &str) -> Option<Bytes> {
@@ -188,28 +220,13 @@ pub async fn copy_all(keys: &[String], from: &dyn BlobStore, to: &dyn BlobStore)
 pub enum ImageChange {
     Keep,
     Remove,
-    Set(Vec<u8>, &'static str),
-}
-
-/// Content type from the file's first bytes, never from what the browser claims. No SVG: it can carry script.
-pub fn sniff_image(data: &[u8]) -> Option<&'static str> {
-    match data {
-        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
-        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
-        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
-        _ => None,
-    }
+    Set(Bytes, &'static str),
 }
 
 /// Reads an optional file field plus its "remove" checkbox.
 pub fn image_change(file: Option<UploadedFile>, remove: bool) -> Result<ImageChange, &'static str> {
     match file.filter(|f| !f.data.is_empty()) {
-        Some(f) if f.data.len() > IMAGE_MAX => Err("The image must be 512 KB or smaller."),
-        Some(f) => match sniff_image(&f.data) {
-            Some(kind) => Ok(ImageChange::Set(f.data.to_vec(), kind)),
-            None => Err("The image must be a PNG, JPEG, WebP or GIF file."),
-        },
+        Some(f) => rules::check_image(&f.data).map(|kind| ImageChange::Set(f.data, kind)),
         None if remove => Ok(ImageChange::Remove),
         None => Ok(ImageChange::Keep),
     }
@@ -231,7 +248,7 @@ pub async fn apply_image<F: Future<Output = ports::Result<Option<String>>>>(
         ImageChange::Remove => None,
         ImageChange::Set(data, kind) => {
             let key = new_key(prefix, kind);
-            storage.store().put(&key, data.into()).await
+            storage.store().put(&key, data).await
                 .map_err(|e| format!("The image could not be stored: {}", explain(&e)))?;
             Some(StoredImage { key, content_type: kind.into() })
         }
@@ -252,14 +269,6 @@ pub async fn apply_image<F: Future<Output = ports::Result<Option<String>>>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sniffs_images_not_svg() {
-        assert_eq!(sniff_image(b"\x89PNG\r\n\x1a\n"), Some("image/png"));
-        assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
-        assert_eq!(sniff_image(b"<svg onload=alert(1)>"), None);
-        assert_eq!(sniff_image(b""), None);
-    }
 
     #[test]
     fn env_wins_over_saved_settings() {
@@ -295,7 +304,7 @@ mod tests {
         let config = on_disk(dir.path());
         let store = config.build().unwrap();
         let storage = Storage { active: RwLock::new((config, store)) };
-        let png = || ImageChange::Set(b"png".to_vec(), "image/png");
+        let png = || ImageChange::Set(Bytes::from_static(b"png"), "image/png");
         let mut saved = None;
         apply_image(&storage, png(), "u", |i| { saved = i; async { Ok(None) } }).await.unwrap();
         let first = saved.take().unwrap().key;

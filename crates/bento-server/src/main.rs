@@ -1,6 +1,7 @@
 // The accounts, workspace and storage pages keep the style they were written in.
 #[rustfmt::skip]
 mod admin;
+mod api;
 #[rustfmt::skip]
 mod auth;
 mod config;
