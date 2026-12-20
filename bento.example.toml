@@ -1,0 +1,59 @@
+# Settings of a Bento instance. Copy to bento.toml, or point BENTO_CONFIG at it.
+#
+# Every setting has an environment variable that wins over this file: BENTO__<SECTION>__<NAME>,
+# such as BENTO__SERVER__PORT. Add _FILE to read the value from a file, for secrets.
+# DATABASE_URL, PORT, PUBLIC_URL, ADMIN_EMAIL and ADMIN_PASSWORD also work.
+#
+# Values below are the defaults. Lines starting with "#:" show a setting that has none.
+
+[database]
+url = "postgres://bento:bento@127.0.0.1:54329/bento"
+
+[server]
+port = 8080
+# https://... turns on Secure cookies.
+public_url = "http://localhost:8080"
+assets_dir = "assets"
+web_dir = "target/web"
+
+[storage]
+kind = "disk"
+path = "data/blobs"
+# Or a bucket, on AWS or on any S3 server:
+# kind = "s3"
+# bucket = "bento"
+# region = "us-east-1"
+# endpoint = "https://s3.example.com"
+# access_key_id = ""
+# secret_access_key = ""
+
+[sessions]
+days = 30
+
+# Not enforced yet: there is no sign-up.
+[signup]
+open = false
+
+# "admins" (of the instance) or "everyone". Not enforced yet.
+[workspaces]
+created_by = "admins"
+
+# Not enforced yet: there is no upload.
+[uploads]
+max_mib = 25
+
+[retention]
+# A client offline for longer loads its workspace again.
+change_log_days = 30
+# Activity and audit. Kept forever when unset.
+#: events_days = 365
+
+# Read on the first boot only.
+[bootstrap]
+admin_email = "admin@bento.local"
+# A random one is printed once in the logs when unset.
+#: admin_password = "change-me"
+workspace_slug = "bento"
+workspace_name = "Bento"
+team_key = "CORE"
+team_name = "Core"

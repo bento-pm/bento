@@ -5,3 +5,9 @@ target/
 # Added by cargo
 
 /target
+
+# Task's cache. Not .tasks/, which is tracked.
+.task/
+# Files attached in development, and local settings.
+/data
+/bento.toml

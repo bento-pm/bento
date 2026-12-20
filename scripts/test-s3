@@ -1,0 +1,10 @@
+#!/bin/sh
+# Starts an S3 server that keeps buckets as folders, and runs the storage tests against it.
+set -eu
+cd "$(dirname "$0")/.."
+engine=$(command -v podman || command -v docker)
+id=$("$engine" run -d --rm -p 127.0.0.1:7070:7070 --tmpfs /data --entrypoint sh docker.io/versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158 \
+    -c "mkdir -p /data/$TEST_S3_BUCKET && exec versitygw --port :7070 --access $TEST_S3_KEY --secret $TEST_S3_SECRET posix /data")
+trap '"$engine" stop -t 1 "$id" >/dev/null' EXIT
+curl -s -o /dev/null --retry 20 --retry-all-errors --retry-delay 1 "$TEST_S3_ENDPOINT"
+cargo test -p bento-blob -- --ignored

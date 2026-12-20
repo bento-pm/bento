@@ -1,15 +1,12 @@
-use actix_web::{HttpRequest, HttpResponse, get, web};
-use sqlx::PgPool;
-
-use crate::auth::current_user;
+use crate::auth::{Accounts, current_user};
+use actix_web::{HttpRequest, HttpResponse, get};
 
 // Templates are baked into the binary; `{{key}}` placeholders, mlab-style.
-const LOGIN: &str = include_str!("../html/login.html");
-const DASHBOARD: &str = include_str!("../html/dashboard.html");
+const LOGIN: &str = include_str!("../../../html/login.html");
+const DASHBOARD: &str = include_str!("../../../html/dashboard.html");
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-        .replace('"', "&quot;").replace('\'', "&#39;")
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
 fn render(tpl: &str, vars: &[(&str, &str)]) -> HttpResponse {
@@ -34,8 +31,8 @@ fn redirect(to: &str) -> HttpResponse {
 }
 
 #[get("/login")]
-async fn login_page(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
-    if current_user(&req, &pool).await.is_some() {
+async fn login_page(req: HttpRequest, accounts: Accounts) -> HttpResponse {
+    if current_user(&req, &accounts).await.is_some() {
         return redirect("/");
     }
     let error = match req.query_string() {
@@ -43,16 +40,32 @@ async fn login_page(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
         q if q.contains("error=2") => "Something went wrong, try again.",
         _ => "",
     };
-    render(LOGIN, &[("theme", theme(&req)), ("error", error), ("error_hidden", if error.is_empty() { "hidden" } else { "" })])
+    render(
+        LOGIN,
+        &[("theme", theme(&req)), ("error", error), ("error_hidden", if error.is_empty() { "hidden" } else { "" })],
+    )
 }
 
 #[get("/")]
-async fn dashboard(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+async fn dashboard(req: HttpRequest, accounts: Accounts) -> HttpResponse {
+    let Some(user) = current_user(&req, &accounts).await else {
         return redirect("/login");
     };
     let initial = user.name.chars().next().unwrap_or('?').to_uppercase().to_string();
     let theme = theme(&req);
-    let theme_label = match theme { "light" => "Light", "dark" => "Dark", _ => "System" };
-    render(DASHBOARD, &[("theme", theme), ("theme_label", theme_label), ("name", &user.name), ("email", &user.email), ("initial", &initial)])
+    let theme_label = match theme {
+        "light" => "Light",
+        "dark" => "Dark",
+        _ => "System",
+    };
+    render(
+        DASHBOARD,
+        &[
+            ("theme", theme),
+            ("theme_label", theme_label),
+            ("name", &user.name),
+            ("email", &user.email),
+            ("initial", &initial),
+        ],
+    )
 }
