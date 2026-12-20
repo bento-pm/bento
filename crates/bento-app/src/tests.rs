@@ -134,6 +134,29 @@ fn a_session_that_ended_goes_back_to_the_login() {
 }
 
 #[test]
+fn a_server_that_is_down_does_not_end_the_session() {
+    let mut app = App::open(Route::Issues);
+    app.0.update(|s, _| {
+        s.client.session.token = Some("abc".into());
+        s.load();
+    });
+    app.answer("GET /api/v1/me", Err(0));
+    assert_eq!(app.route(), &Route::Login);
+    assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 0"));
+    assert_eq!(app.0.state.client.session.token.as_deref(), Some("abc"));
+}
+
+#[test]
+fn an_answer_after_the_logout_does_not_sign_in_again() {
+    let mut app = App::signed_in(Route::Profile, account(false));
+    app.click("save");
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.answer("PATCH /api/v1/me", Ok(&json(&account(false))));
+    assert!(app.0.state.account().is_none());
+    assert_eq!(app.route(), &Route::Login);
+}
+
+#[test]
 fn a_bad_name_is_refused_before_it_is_sent() {
     let mut app = App::signed_in(Route::Profile, account(false));
     app.0.update(|s, _| s.profile.name = rune::TextEdit::new("  "));

@@ -105,14 +105,14 @@ impl State {
     }
 
     /// Asks who is signed in, then opens the screen the URL names.
-    fn load(&mut self) {
+    pub fn load(&mut self) {
         self.get("/api/v1/me", |s, account: Result<Account, Failure>, tx| match account {
             Ok(account) => s.sign_in(account, tx),
+            Err(failure) if failure.status == 401 => s.sign_out(tx),
+            // The session may still be good: it stays in the keychain for the next launch.
             Err(failure) => {
-                s.sign_out(tx);
-                if failure.status != 401 {
-                    s.login.error = Some(failure.message);
-                }
+                s.close(tx);
+                s.login.error = Some(failure.message);
             }
         });
     }
@@ -206,6 +206,10 @@ impl State {
     /// Forgets who was signed in, here only.
     pub fn sign_out(&mut self, tx: &mut Tx) {
         self.client.forget();
+        self.close(tx);
+    }
+
+    fn close(&mut self, tx: &mut Tx) {
         self.session = Session::Out;
         self.menu.close();
         self.images.loaded.clear();
@@ -265,6 +269,10 @@ impl State {
         self.busy = true;
         let route = self.route.clone();
         self.client.call(request, move |s, saved, tx| {
+            // They logged out before the answer came: it must not sign them in again.
+            if s.account().is_none() {
+                return;
+            }
             if matches!(&saved, Err(failure) if failure.status == 401) {
                 s.sign_out(tx);
                 return;
