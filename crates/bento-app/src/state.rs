@@ -1,0 +1,332 @@
+//! What the client knows, and what happens when someone acts on it. The screens only read it.
+
+use std::collections::HashMap;
+
+use bento_api::{Account, CurrentWorkspace, Instance, Workspace};
+use rune::{ColorScheme, Image, ImageCache, Tx, Waker};
+use rune_kit::{MenuState, SelectState};
+use serde::de::DeserializeOwned;
+
+use crate::client::{Body, Client, Failure, Request};
+use crate::forms::{LoginForm, ProfileForm, StorageForm, WorkspaceForm};
+use crate::preference::{self, ThemeChoice};
+use crate::route::Route;
+
+pub enum Session {
+    /// Until the first answer of the server.
+    Unknown,
+    Out,
+    In(Account),
+}
+
+/// The line above a form: what was saved, or why it was not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Done(String),
+    Error(String),
+}
+
+pub struct State {
+    pub client: Client,
+    pub session: Session,
+    pub instance: Option<Instance>,
+    pub route: Route,
+    pub theme: ThemeChoice,
+    pub notice: Option<Notice>,
+    /// A change is on its way to the server: its button waits.
+    pub busy: bool,
+    pub menu: MenuState,
+    pub select: SelectState,
+    pub login: LoginForm,
+    pub profile: ProfileForm,
+    pub workspace: WorkspaceForm,
+    pub storage: StorageForm,
+    pub images: Images,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            client: Client::default(),
+            session: Session::Unknown,
+            instance: None,
+            route: preference::current_route(),
+            theme: preference::theme(),
+            notice: None,
+            busy: false,
+            menu: MenuState::default(),
+            select: SelectState::default(),
+            login: LoginForm::default(),
+            profile: ProfileForm::default(),
+            workspace: WorkspaceForm::default(),
+            storage: StorageForm::default(),
+            images: Images::default(),
+        }
+    }
+}
+
+/// The logos and photos, by the path the server gave. A new upload has a new path.
+#[derive(Default)]
+pub struct Images {
+    pub cache: Option<ImageCache>,
+    /// The Bento logo.
+    pub symbol: Option<Image>,
+    loaded: HashMap<String, Option<Image>>,
+}
+
+impl Images {
+    pub fn get(&self, path: &str) -> Option<&Image> {
+        self.loaded.get(path)?.as_ref()
+    }
+}
+
+impl State {
+    pub fn setup(&mut self, wake: Waker) {
+        let cache = ImageCache::new(wake.clone());
+        self.images.symbol = Some(cache.load(&include_bytes!("../../../assets/img/bento-symbol-inverted-256.png")[..]));
+        self.images.cache = Some(cache);
+        self.client.set_waker(wake);
+    }
+
+    /// Finds the session of the last visit: in the browser's cookie, or the system's keychain.
+    pub fn start(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        self.load();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.client.run(crate::client::Session::stored, |s, stored, tx| {
+            s.client.session = stored.unwrap_or_default();
+            s.login.server = rune::TextEdit::new(s.client.session.server.clone());
+            if s.client.session.token.is_some() {
+                s.load();
+            } else {
+                s.sign_out(tx);
+            }
+        });
+    }
+
+    /// Asks who is signed in, then opens the screen the URL names.
+    pub fn load(&mut self) {
+        self.get("/api/v1/me", |s, account: Result<Account, Failure>, tx| match account {
+            Ok(account) => s.sign_in(account, tx),
+            Err(failure) if failure.status == 401 => s.sign_out(tx),
+            // The session may still be good: it stays in the keychain for the next launch.
+            Err(failure) => {
+                s.close(tx);
+                s.login.error = Some(failure.message);
+            }
+        });
+    }
+
+    pub fn account(&self) -> Option<&Account> {
+        match &self.session {
+            Session::In(account) => Some(account),
+            Session::Unknown | Session::Out => None,
+        }
+    }
+
+    /// The workspace whose settings are open.
+    pub fn edited_workspace(&self) -> Option<&Workspace> {
+        let Route::Workspace(id) = &self.route else { return None };
+        self.account()?.workspaces.iter().find(|w| w.id == *id)
+    }
+
+    /// Opens a screen from a link: a new entry in the browser's history.
+    pub fn go(&mut self, route: Route, tx: &mut Tx) {
+        self.menu.close();
+        let route = self.allowed(route);
+        if route != self.route {
+            preference::follow(tx.push_url(&route.url()));
+        }
+        self.enter(route, tx);
+    }
+
+    /// Opens a screen in place of the one in the URL: a redirect, or a step back in the history.
+    pub fn show(&mut self, route: Route, tx: &mut Tx) {
+        let allowed = self.allowed(route.clone());
+        if allowed != route || allowed != self.route {
+            preference::follow(tx.replace_url(&allowed.url()));
+        }
+        self.enter(allowed, tx);
+    }
+
+    /// Where this person may go, and where they land otherwise.
+    fn allowed(&self, route: Route) -> Route {
+        let Some(account) = self.account() else { return Route::Login };
+        let administers = |id: &str| account.workspaces.iter().any(|w| w.id == id && w.is_admin());
+        match route {
+            Route::Login => self.allowed(Route::Issues),
+            Route::Issues if account.current().is_none() => Route::Workspaces,
+            Route::Workspace(id) if !administers(&id) => Route::Workspaces,
+            Route::Storage if !account.is_admin => Route::NotFound,
+            route => route,
+        }
+    }
+
+    /// Fills the screen from what the server last said.
+    fn enter(&mut self, route: Route, tx: &mut Tx) {
+        self.route = route;
+        self.notice = None;
+        self.busy = false;
+        self.select = SelectState::default();
+        tx.set_title(self.route.window_title());
+        match &self.route {
+            Route::Login => {
+                self.login.password.clear();
+                tx.focus_when_shown(self.login.first_field(), false);
+            }
+            Route::Profile => self.fill_profile(),
+            Route::NewWorkspace | Route::Workspace(_) => self.fill_workspace(),
+            Route::Storage => {
+                self.storage = StorageForm::default();
+                self.load_storage();
+            }
+            Route::Issues | Route::Preferences | Route::Workspaces | Route::NotFound => {}
+        }
+        if matches!(self.route, Route::Workspaces | Route::NewWorkspace | Route::Workspace(_))
+            && self.instance.is_none()
+        {
+            self.get("/api/v1/instance", |s, instance: Result<Instance, Failure>, _| s.instance = instance.ok());
+        }
+    }
+
+    pub fn fill_profile(&mut self) {
+        self.profile = self.account().map(ProfileForm::new).unwrap_or_default();
+    }
+
+    pub fn fill_workspace(&mut self) {
+        self.workspace = self.edited_workspace().map(WorkspaceForm::new).unwrap_or_default();
+    }
+
+    pub fn sign_in(&mut self, account: Account, tx: &mut Tx) {
+        self.login = LoginForm { server: std::mem::take(&mut self.login.server), ..LoginForm::default() };
+        self.set_account(account);
+        self.show(self.route.clone(), tx);
+    }
+
+    /// Forgets who was signed in, here only.
+    pub fn sign_out(&mut self, tx: &mut Tx) {
+        self.client.forget();
+        self.close(tx);
+    }
+
+    fn close(&mut self, tx: &mut Tx) {
+        self.session = Session::Out;
+        self.menu.close();
+        self.images.loaded.clear();
+        self.show(Route::Login, tx);
+    }
+
+    pub fn log_out(&mut self, tx: &mut Tx) {
+        self.client.send(request("DELETE", "/api/v1/session", Body::None), |_, _, _| {});
+        self.sign_out(tx);
+    }
+
+    pub fn set_account(&mut self, account: Account) {
+        let paths = account.avatar.iter().chain(account.workspaces.iter().filter_map(|w| w.icon.as_ref()));
+        let missing: Vec<String> = paths.filter(|path| !self.images.loaded.contains_key(*path)).cloned().collect();
+        self.session = Session::In(account);
+        for path in missing {
+            self.images.loaded.insert(path.clone(), None);
+            self.client.send(request("GET", &path, Body::None), move |s, reply, _| {
+                let image = reply.ok().and_then(|data| Some(s.images.cache.as_ref()?.load(data)));
+                s.images.loaded.insert(path, image);
+            });
+        }
+    }
+
+    pub fn switch_workspace(&mut self, id: String, tx: &mut Tx) {
+        self.go(Route::Issues, tx);
+        self.change(
+            request("PUT", "/api/v1/me/current-workspace", Body::json(&CurrentWorkspace { id })),
+            |s, saved: Result<Account, Failure>, _| {
+                if let Ok(account) = saved {
+                    s.set_account(account);
+                }
+            },
+        );
+    }
+
+    pub fn set_theme(&mut self, theme: ThemeChoice, tx: &mut Tx) {
+        self.theme = theme;
+        preference::set_theme(theme);
+        tx.set_color_scheme(theme.scheme());
+    }
+
+    fn get<T: DeserializeOwned>(
+        &mut self,
+        path: &str,
+        then: impl FnOnce(&mut Self, Result<T, Failure>, &mut Tx) + Send + 'static,
+    ) {
+        self.client.call(request("GET", path, Body::None), then);
+    }
+
+    /// Sends what a form holds. `then` does not run when the session is over: they are back at the login.
+    pub fn change<T: DeserializeOwned>(
+        &mut self,
+        request: Request,
+        then: impl FnOnce(&mut Self, Result<T, Failure>, &mut Tx) + Send + 'static,
+    ) {
+        self.busy = true;
+        let route = self.route.clone();
+        self.client.call(request, move |s, saved, tx| {
+            // They logged out before the answer came: it must not sign them in again.
+            if s.account().is_none() {
+                return;
+            }
+            if matches!(&saved, Err(failure) if failure.status == 401) {
+                s.sign_out(tx);
+                return;
+            }
+            if s.route == route {
+                s.busy = false;
+            }
+            then(s, saved, tx);
+        });
+    }
+
+    pub fn done(&mut self, message: impl Into<String>) {
+        self.notice = Some(Notice::Done(message.into()));
+    }
+
+    pub fn fail(&mut self, message: impl Into<String>) {
+        self.notice = Some(Notice::Error(message.into()));
+    }
+}
+
+pub fn request(method: &'static str, path: &str, body: Body) -> Request {
+    Request { method, path: path.to_owned(), body }
+}
+
+/// Takes the answers of the server in the order they came.
+pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    while let Some(answer) = s.client.next() {
+        answer(s, tx);
+        changed = true;
+    }
+    changed
+}
+
+pub fn on_url_change(s: &mut State, url: &str, tx: &mut Tx) {
+    s.menu.close();
+    if matches!(s.session, Session::Unknown) {
+        s.route = Route::parse(url);
+        return;
+    }
+    let route = Route::parse(url);
+    let allowed = s.allowed(route.clone());
+    if allowed != route {
+        preference::follow(tx.replace_url(&allowed.url()));
+    }
+    s.enter(allowed, tx);
+}
+
+impl ThemeChoice {
+    pub fn scheme(self) -> ColorScheme {
+        match self {
+            Self::System => ColorScheme::System,
+            Self::Light => ColorScheme::Light,
+            Self::Dark => ColorScheme::Dark,
+        }
+    }
+}

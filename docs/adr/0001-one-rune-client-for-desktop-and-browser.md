@@ -14,7 +14,7 @@ called experimental, and it does not take pull requests.
 ## Decision
 
 `bento-app` is the only client. Every Rune crate is pinned to one `rev` in the workspace `Cargo.toml`. The server
-serves the wasm build under `/app`; the HTML pages on `/` go away once the client can sign in.
+serves the wasm build on `/`, and answers every URL of a screen with the page that starts it.
 
 ## Alternatives considered
 

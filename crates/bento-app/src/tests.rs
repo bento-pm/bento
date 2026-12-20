@@ -1,0 +1,258 @@
+//! The screens without a window or a server: each test answers the requests itself.
+
+use bento_api::{Account, Role, Storage, StorageSetting, Workspace};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use crate::client::{Body, Failure};
+use crate::forms::StorageForm;
+use crate::route::Route;
+use crate::state::{Notice, State};
+use crate::view;
+
+fn workspace(id: &str, role: Role) -> Workspace {
+    Workspace {
+        id: id.into(),
+        name: format!("Team {id}"),
+        url_key: format!("team-{id}"),
+        color: "teal".into(),
+        icon: None,
+        role,
+        members: 2,
+    }
+}
+
+fn account(is_admin: bool) -> Account {
+    Account {
+        id: "u1".into(),
+        email: "ada@bento.local".into(),
+        name: "Ada Lovelace".into(),
+        is_admin,
+        avatar: None,
+        workspaces: vec![workspace("a", Role::Admin), workspace("b", Role::Member)],
+        current_workspace: Some("a".into()),
+    }
+}
+
+struct App(Runtime<State>, f64);
+
+impl App {
+    fn open(route: Route) -> Self {
+        let mut rt = Runtime::new(State::default(), view, (1280.0, 800.0), Env { system_dark: true, scale: 1.0 });
+        rt.update(|s, _| {
+            s.route = route;
+            s.setup(std::sync::Arc::new(|| {}));
+        });
+        Self(rt, 0.0)
+    }
+
+    fn signed_in(route: Route, account: Account) -> Self {
+        let mut app = Self::open(route);
+        app.0.update(move |s, tx| s.sign_in(account, tx));
+        app.frame();
+        app
+    }
+
+    fn frame(&mut self) {
+        self.1 += 1.0;
+        self.0.frame(self.1);
+    }
+
+    fn click(&mut self, key: &str) {
+        assert!(self.0.find(key).is_some(), "no {key} on screen");
+        self.0.click(key);
+        self.frame();
+    }
+
+    /// Answers the oldest request, after checking it is the expected one; returns what it carried.
+    fn answer(&mut self, expected: &str, reply: Result<&str, u16>) -> String {
+        let (request, then) = self.0.state.client.sent.remove(0);
+        assert_eq!(format!("{} {}", request.method, request.path), expected);
+        let reply = reply
+            .map(|body| body.as_bytes().to_vec())
+            .map_err(|status| Failure { status, message: format!("refused with {status}") });
+        self.0.update(move |s, tx| then(s, reply, tx));
+        self.frame();
+        match request.body {
+            Body::Json(json) => json,
+            Body::None | Body::Bytes(_) => String::new(),
+        }
+    }
+
+    fn route(&self) -> &Route {
+        &self.0.state.route
+    }
+}
+
+fn json(value: &impl serde::Serialize) -> String {
+    serde_json::to_string(value).unwrap()
+}
+
+#[test]
+fn signing_in_opens_the_issues_and_a_refusal_stays_on_the_login() {
+    let mut app = App::open(Route::Issues);
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.frame();
+    assert_eq!(app.route(), &Route::Login);
+    app.0.update(|s, _| {
+        s.login.server = rune::TextEdit::new("localhost:8080");
+        s.login.email = rune::TextEdit::new("ada@bento.local");
+        s.login.password = rune::SecretInput::new("wrong");
+    });
+    app.frame();
+    app.click("submit");
+    let sent = app.answer("POST /api/v1/session", Err(401));
+    assert!(sent.contains("ada@bento.local") && sent.contains("wrong"));
+    assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 401"));
+    assert!(app.0.state.login.password.is_empty());
+
+    app.0.update(|s, _| s.login.password = rune::SecretInput::new("right"));
+    app.frame();
+    app.click("submit");
+    app.answer("POST /api/v1/session", Ok(&json(&account(false))));
+    assert_eq!(app.route(), &Route::Issues);
+    assert!(app.0.find("workspace-menu-trigger").is_some());
+}
+
+#[test]
+fn each_route_opens_only_for_who_may_see_it() {
+    let open = |route: Route, account: Account| App::signed_in(route, account).route().clone();
+    let nobody_in = Account { workspaces: Vec::new(), current_workspace: None, ..account(true) };
+    assert_eq!(open(Route::Login, account(false)), Route::Issues);
+    assert_eq!(open(Route::Issues, nobody_in), Route::Workspaces);
+    assert_eq!(open(Route::Workspace("a".into()), account(false)), Route::Workspace("a".into()));
+    assert_eq!(open(Route::Workspace("b".into()), account(false)), Route::Workspaces);
+    assert_eq!(open(Route::Storage, account(false)), Route::NotFound);
+    assert_eq!(open(Route::Storage, account(true)), Route::Storage);
+}
+
+#[test]
+fn a_session_that_ended_goes_back_to_the_login() {
+    let mut app = App::signed_in(Route::Profile, account(false));
+    app.click("save");
+    app.answer("PATCH /api/v1/me", Err(401));
+    assert_eq!(app.route(), &Route::Login);
+}
+
+#[test]
+fn a_server_that_is_down_does_not_end_the_session() {
+    let mut app = App::open(Route::Issues);
+    app.0.update(|s, _| {
+        s.client.session.token = Some("abc".into());
+        s.load();
+    });
+    app.answer("GET /api/v1/me", Err(0));
+    assert_eq!(app.route(), &Route::Login);
+    assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 0"));
+    assert_eq!(app.0.state.client.session.token.as_deref(), Some("abc"));
+}
+
+#[test]
+fn an_answer_after_the_logout_does_not_sign_in_again() {
+    let mut app = App::signed_in(Route::Profile, account(false));
+    app.click("save");
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.answer("PATCH /api/v1/me", Ok(&json(&account(false))));
+    assert!(app.0.state.account().is_none());
+    assert_eq!(app.route(), &Route::Login);
+}
+
+#[test]
+fn a_bad_name_is_refused_before_it_is_sent() {
+    let mut app = App::signed_in(Route::Profile, account(false));
+    app.0.update(|s, _| s.profile.name = rune::TextEdit::new("  "));
+    app.frame();
+    app.click("save");
+    assert!(app.0.state.client.sent.is_empty());
+    assert!(matches!(&app.0.state.notice, Some(Notice::Error(m)) if m.contains("1 and 64")));
+}
+
+#[test]
+fn the_url_follows_the_name_until_it_is_typed() {
+    let mut app = App::signed_in(Route::NewWorkspace, account(false));
+    app.0.update(|s, _| {
+        let form = &mut s.workspace;
+        form.name = rune::TextEdit::new("Équipe Core");
+        form.name_changed();
+        assert_eq!(form.url_key.text, "equipe-core");
+        form.url_key = rune::TextEdit::new("core");
+        form.url_changed();
+        form.name = rune::TextEdit::new("Other");
+        form.name_changed();
+        assert_eq!(form.url_key.text, "core");
+    });
+    app.frame();
+    app.0.state.client.sent.clear();
+    app.click("save");
+    let created = Account {
+        workspaces: vec![workspace("a", Role::Admin), workspace("c", Role::Admin)],
+        current_workspace: Some("c".into()),
+        ..account(false)
+    };
+    let sent = app.answer("POST /api/v1/workspaces", Ok(&json(&created)));
+    assert_eq!(sent, r#"{"name":"Other","url_key":"core","color":"indigo"}"#);
+    assert_eq!(app.route(), &Route::Workspaces);
+    assert_eq!(app.0.state.notice, Some(Notice::Done("Workspace created. You are now in it.".into())));
+}
+
+#[test]
+fn deleting_a_workspace_asks_for_its_name_and_escape_cancels() {
+    let mut app = App::signed_in(Route::Workspace("a".into()), account(false));
+    app.0.state.client.sent.clear();
+    app.click("delete");
+    assert!(app.0.find("confirm").is_some());
+    app.0.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    app.frame();
+    assert!(!app.0.state.workspace.deleting);
+
+    app.click("delete");
+    app.0.update(|s, _| s.workspace.confirm = rune::TextEdit::new("Team a"));
+    app.frame();
+    app.click("confirm-delete");
+    let left = Account {
+        workspaces: vec![workspace("b", Role::Member)],
+        current_workspace: Some("b".into()),
+        ..account(false)
+    };
+    let sent = app.answer("DELETE /api/v1/workspaces/a", Ok(&json(&left)));
+    assert_eq!(sent, r#"{"confirm":"Team a"}"#);
+    assert_eq!(app.route(), &Route::Workspaces);
+}
+
+#[test]
+fn the_environment_and_an_untouched_secret_stay_out_of_a_storage_change() {
+    let setting = |key: &str, value: &str, set_by: Option<&str>| StorageSetting {
+        key: key.into(),
+        value: value.into(),
+        is_set: true,
+        set_by: set_by.map(Into::into),
+    };
+    let storage = Storage {
+        description: "bucket uploads".into(),
+        error: None,
+        files: 1,
+        settings: vec![
+            setting("backend", "s3", None),
+            setting("s3_bucket", "uploads", Some("S3_BUCKET")),
+            setting("s3_secret_access_key", "", None),
+        ],
+    };
+    let mut app = App::signed_in(Route::Storage, account(true));
+    app.answer("GET /api/v1/admin/storage", Ok(&json(&storage)));
+    assert_eq!(app.0.state.storage.set_by("s3_bucket"), Some("S3_BUCKET"));
+    app.click("save");
+    let sent = app.answer("PUT /api/v1/admin/storage", Err(422));
+    assert!(sent.contains(r#""backend":"s3""#));
+    assert!(sent.contains(r#""s3_bucket":null"#) && sent.contains(r#""s3_secret_access_key":null"#));
+    let StorageForm { loaded, .. } = &app.0.state.storage;
+    assert!(loaded.is_some(), "a refusal keeps the form");
+}
+
+#[test]
+fn the_keyboard_alone_opens_the_workspace_menu() {
+    let mut app = App::signed_in(Route::Issues, account(false));
+    for key in [Key::Tab, Key::Enter] {
+        app.0.key(KeyEvent { key, mods: Mods::default() });
+        app.frame();
+    }
+    assert!(app.0.state.menu.is_open());
+}

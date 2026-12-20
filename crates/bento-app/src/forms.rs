@@ -1,0 +1,420 @@
+//! What people type, and what each form sends.
+
+use bento_api::{
+    Account, Credentials, DeleteWorkspace, Profile, Storage, StorageChange, StorageSaved, Workspace, WorkspaceDetails,
+    rules,
+};
+use rune::{FileDialogOptions, FileHandleResult, Image, SecretInput, TextEdit, Tx};
+
+use crate::client::{Body, Failure, Reply, Request};
+use crate::route::Route;
+use crate::state::{State, request};
+
+#[derive(Default)]
+pub struct LoginForm {
+    /// Desktop only: the browser already is on the server.
+    pub server: TextEdit,
+    pub email: TextEdit,
+    pub password: SecretInput,
+    pub error: Option<String>,
+}
+
+impl LoginForm {
+    pub fn first_field(&self) -> &'static str {
+        if cfg!(not(target_arch = "wasm32")) && self.server.text.is_empty() { "server" } else { "email" }
+    }
+}
+
+#[derive(Default)]
+pub struct ProfileForm {
+    pub name: TextEdit,
+    pub photo: ImageField,
+}
+
+impl ProfileForm {
+    pub fn new(account: &Account) -> Self {
+        Self { name: TextEdit::new(account.name.clone()), photo: ImageField::new(account.avatar.clone()) }
+    }
+}
+
+/// An image to upload with a form: what is stored, and what saving changes.
+#[derive(Default)]
+pub struct ImageField {
+    pub stored: Option<String>,
+    pub change: ImageChange,
+}
+
+#[derive(Default)]
+pub enum ImageChange {
+    #[default]
+    Keep,
+    Remove,
+    Upload(Vec<u8>, Image),
+}
+
+impl ImageField {
+    fn new(stored: Option<String>) -> Self {
+        Self { stored, change: ImageChange::Keep }
+    }
+
+    pub fn has_image(&self) -> bool {
+        match self.change {
+            ImageChange::Keep => self.stored.is_some(),
+            ImageChange::Remove => false,
+            ImageChange::Upload(..) => true,
+        }
+    }
+}
+
+pub struct WorkspaceForm {
+    pub name: TextEdit,
+    pub url_key: TextEdit,
+    /// The URL follows the name until someone types one.
+    pub url_typed: bool,
+    pub color: String,
+    pub logo: ImageField,
+    pub deleting: bool,
+    pub confirm: TextEdit,
+    pub not_deleted: Option<String>,
+}
+
+impl Default for WorkspaceForm {
+    fn default() -> Self {
+        Self {
+            name: TextEdit::default(),
+            url_key: TextEdit::default(),
+            url_typed: false,
+            color: "indigo".to_owned(),
+            logo: ImageField::default(),
+            deleting: false,
+            confirm: TextEdit::default(),
+            not_deleted: None,
+        }
+    }
+}
+
+impl WorkspaceForm {
+    pub fn new(workspace: &Workspace) -> Self {
+        Self {
+            name: TextEdit::new(workspace.name.clone()),
+            url_key: TextEdit::new(workspace.url_key.clone()),
+            url_typed: true,
+            color: workspace.color.clone(),
+            logo: ImageField::new(workspace.icon.clone()),
+            ..Self::default()
+        }
+    }
+
+    /// The URL suggested by the name; empty while there is no name.
+    pub fn name_changed(&mut self) {
+        if !self.url_typed {
+            let name = &self.name.text;
+            let key = if name.trim().is_empty() { String::new() } else { rules::slugify(name) };
+            self.url_key = TextEdit::new(key);
+        }
+    }
+
+    pub fn url_changed(&mut self) {
+        self.url_typed = !self.url_key.text.is_empty();
+    }
+
+    /// What the server would refuse is refused here first, with the same words.
+    fn details(&self) -> Result<WorkspaceDetails, &'static str> {
+        let name = self.name.text.trim().to_owned();
+        let typed = self.url_key.text.trim().to_lowercase();
+        let url_key = if typed.is_empty() { rules::slugify(&name) } else { typed };
+        if !rules::valid_name(&name) {
+            return Err(rules::NAME_INVALID);
+        }
+        if !rules::valid_url_key(&url_key) {
+            return Err(rules::URL_KEY_INVALID);
+        }
+        Ok(WorkspaceDetails { name, url_key, color: self.color.clone() })
+    }
+}
+
+/// The storage settings that are typed, by their key in the API.
+pub const STORAGE_FIELDS: [&str; 5] = ["fs_path", "s3_endpoint", "s3_region", "s3_bucket", "s3_access_key_id"];
+
+#[derive(Default)]
+pub struct StorageForm {
+    pub loaded: Option<Storage>,
+    pub backend: String,
+    pub fields: [TextEdit; 5],
+    pub secret: SecretInput,
+}
+
+impl StorageForm {
+    fn new(storage: Storage) -> Self {
+        let value = |key: &str| storage.setting(key).map(|s| s.value.clone()).unwrap_or_default();
+        Self {
+            backend: value("backend"),
+            fields: STORAGE_FIELDS.map(|key| TextEdit::new(value(key))),
+            secret: SecretInput::default(),
+            loaded: Some(storage),
+        }
+    }
+
+    /// The environment variable that decides this setting, if there is one.
+    pub fn set_by(&self, key: &str) -> Option<&str> {
+        self.loaded.as_ref()?.setting(key)?.set_by.as_deref()
+    }
+
+    /// Everything but what the environment decides, and a secret nobody typed.
+    fn change(&self) -> StorageChange {
+        let mut change = StorageChange::default();
+        let free = |key: &str, value: &str| self.set_by(key).is_none().then(|| value.to_owned());
+        let [path, endpoint, region, bucket, access_key] = &self.fields;
+        change.backend = free("backend", &self.backend);
+        change.fs_path = free("fs_path", &path.text);
+        change.s3_endpoint = free("s3_endpoint", &endpoint.text);
+        change.s3_region = free("s3_region", &region.text);
+        change.s3_bucket = free("s3_bucket", &bucket.text);
+        change.s3_access_key_id = free("s3_access_key_id", &access_key.text);
+        if !self.secret.is_empty() {
+            change.s3_secret_access_key = self.secret.expose_secret(|secret| free("s3_secret_access_key", secret));
+        }
+        change
+    }
+}
+
+/// Which form an image belongs to.
+#[derive(Clone, Copy)]
+pub enum Picture {
+    Photo,
+    Logo,
+}
+
+impl State {
+    pub fn submit_login(&mut self, _: &mut Tx) {
+        if self.busy {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        match crate::client::server_url(&self.login.server.text) {
+            Some(server) => self.client.session.server = server,
+            None => {
+                self.login.error = Some("Enter the address of your Bento server.".to_owned());
+                return;
+            }
+        }
+        let credentials = Credentials {
+            email: self.login.email.text.trim().to_owned(),
+            password: self.login.password.expose_secret(str::to_owned),
+        };
+        if credentials.email.is_empty() || credentials.password.is_empty() {
+            self.login.error = Some("Enter your email address and your password.".to_owned());
+            return;
+        }
+        self.busy = true;
+        self.login.error = None;
+        self.client.sign_in(request("POST", "/api/v1/session", Body::json(&credentials)), |s, reply: Reply, tx| {
+            s.busy = false;
+            let account = reply.and_then(|body| {
+                serde_json::from_slice(&body)
+                    .map_err(|_| Failure { status: 0, message: "Something went wrong, try again.".to_owned() })
+            });
+            match account {
+                Ok(account) => s.sign_in(account, tx),
+                Err(failure) => {
+                    s.login.password.clear();
+                    s.login.error = Some(failure.message);
+                }
+            }
+        });
+    }
+
+    pub fn save_profile(&mut self, _: &mut Tx) {
+        let name = self.profile.name.text.trim().to_owned();
+        if !rules::valid_name(&name) {
+            self.fail(rules::NAME_INVALID);
+            return;
+        }
+        self.change(request("PATCH", "/api/v1/me", Body::json(&Profile { name })), |s, saved, tx| {
+            let Some(account) = s.saved(saved) else { return };
+            let image = image_request(&mut s.profile.photo, "/api/v1/me/avatar");
+            s.after_image(image, account, Route::Profile, tx, |s, stored, _| {
+                s.fill_profile();
+                if stored {
+                    s.done("Profile saved.");
+                } else {
+                    s.fail(
+                        "Your name was saved, but the photo could not be stored. An admin can check Settings → Storage.",
+                    );
+                }
+            });
+        });
+    }
+
+    pub fn save_workspace(&mut self, _: &mut Tx) {
+        let details = match self.workspace.details() {
+            Ok(details) => details,
+            Err(message) => return self.fail(message),
+        };
+        let Route::Workspace(id) = self.route.clone() else {
+            self.change(request("POST", "/api/v1/workspaces", Body::json(&details)), |s, saved, tx| {
+                let Some(account) = s.saved(saved) else { return };
+                // A new workspace is the current one.
+                let id = account.current_workspace.clone().unwrap_or_default();
+                let image = image_request(&mut s.workspace.logo, &format!("/api/v1/workspaces/{id}/icon"));
+                s.after_image(image, account, Route::NewWorkspace, tx, move |s, stored, tx| {
+                    if stored {
+                        s.go(Route::Workspaces, tx);
+                        s.done("Workspace created. You are now in it.");
+                    } else {
+                        s.go(Route::Workspace(id), tx);
+                        s.fail(LOGO_FAILED);
+                    }
+                });
+            });
+            return;
+        };
+        let path = format!("/api/v1/workspaces/{id}");
+        self.change(request("PATCH", &path, Body::json(&details)), move |s, saved, tx| {
+            let Some(account) = s.saved(saved) else { return };
+            let image = image_request(&mut s.workspace.logo, &format!("{path}/icon"));
+            s.after_image(image, account, Route::Workspace(id), tx, |s, stored, _| {
+                s.fill_workspace();
+                if stored {
+                    s.done("Workspace saved.");
+                } else {
+                    s.fail(LOGO_FAILED);
+                }
+            });
+        });
+    }
+
+    /// The account a change gave back, or `None` after showing why there is none.
+    fn saved(&mut self, saved: Result<Account, Failure>) -> Option<Account> {
+        saved.map_err(|failure| self.fail(failure.message)).ok()
+    }
+
+    /// Sends the image of a form whose fields are saved. `then` learns whether it was stored, and
+    /// only runs if the person is still on `route`.
+    fn after_image(
+        &mut self,
+        image: Option<Request>,
+        account: Account,
+        route: Route,
+        tx: &mut Tx,
+        then: impl FnOnce(&mut Self, bool, &mut Tx) + Send + 'static,
+    ) {
+        self.set_account(account);
+        if self.route != route {
+            return;
+        }
+        let Some(image) = image else { return then(self, true, tx) };
+        self.change(image, move |s, saved: Result<Account, Failure>, tx| {
+            let stored = saved.map(|account| s.set_account(account)).is_ok();
+            if s.route == route {
+                then(s, stored, tx);
+            }
+        });
+    }
+
+    pub fn ask_to_delete(&mut self, _: &mut Tx) {
+        self.workspace.deleting = true;
+        self.workspace.confirm = TextEdit::default();
+    }
+
+    pub fn delete_workspace(&mut self, _: &mut Tx) {
+        let Route::Workspace(id) = self.route.clone() else { return };
+        let confirm = self.workspace.confirm.text.trim().to_owned();
+        self.workspace.deleting = false;
+        let body = Body::json(&DeleteWorkspace { confirm });
+        self.change(
+            request("DELETE", &format!("/api/v1/workspaces/{id}"), body),
+            move |s, deleted, tx| match deleted {
+                Ok(account) => {
+                    s.set_account(account);
+                    if s.route == Route::Workspace(id) {
+                        s.go(Route::Workspaces, tx);
+                        s.done("Workspace deleted.");
+                    }
+                }
+                Err(failure) => s.workspace.not_deleted = Some(failure.message),
+            },
+        );
+    }
+
+    pub fn load_storage(&mut self) {
+        self.change(request("GET", "/api/v1/admin/storage", Body::None), |s, storage, _| match storage {
+            Ok(storage) => s.storage = StorageForm::new(storage),
+            Err(failure) => s.fail(failure.message),
+        });
+    }
+
+    pub fn save_storage(&mut self, _: &mut Tx) {
+        let body = Body::json(&self.storage.change());
+        self.change(request("PUT", "/api/v1/admin/storage", body), |s, saved: Result<StorageSaved, Failure>, _| {
+            match saved {
+                Ok(saved) => {
+                    s.storage = StorageForm::new(saved.storage);
+                    let copied = match saved.copied {
+                        0 => String::new(),
+                        n => format!(" {n} file(s) copied to the new storage."),
+                    };
+                    s.done(format!("Storage saved and tested.{copied}"));
+                }
+                Err(failure) => s.fail(failure.message),
+            }
+        });
+    }
+
+    fn image_field(&mut self, picture: Picture) -> &mut ImageField {
+        match picture {
+            Picture::Photo => &mut self.profile.photo,
+            Picture::Logo => &mut self.workspace.logo,
+        }
+    }
+
+    pub fn pick_image(&mut self, picture: Picture, tx: &mut Tx) {
+        let options =
+            FileDialogOptions::new().filter("Images", &["png", "jpg", "jpeg", "webp", "gif"]).add_to_recent(false);
+        tx.pick_file(options, move |s: &mut Self, picked: FileHandleResult, _| {
+            let file = match picked {
+                Ok(Some(file)) => file,
+                Ok(None) => return,
+                Err(e) => return s.fail(format!("The file could not be opened: {e}")),
+            };
+            // Before reading it: a video would fill the memory.
+            if file.size().is_some_and(|size| size > rules::IMAGE_MAX as u64) {
+                return s.fail(rules::IMAGE_TOO_BIG);
+            }
+            let route = s.route.clone();
+            s.client.read(file, move |s, data, _| {
+                if s.route == route {
+                    s.set_image(picture, data);
+                }
+            });
+        });
+    }
+
+    fn set_image(&mut self, picture: Picture, data: std::io::Result<Vec<u8>>) {
+        let data = match data {
+            Ok(data) => data,
+            Err(e) => return self.fail(format!("The file could not be read: {e}")),
+        };
+        if let Err(message) = rules::check_image(&data) {
+            return self.fail(message);
+        }
+        let Some(image) = self.images.cache.as_ref().map(|cache| cache.load(data.clone())) else { return };
+        self.notice = None;
+        self.image_field(picture).change = ImageChange::Upload(data, image);
+    }
+
+    pub fn remove_image(&mut self, picture: Picture) {
+        let field = self.image_field(picture);
+        field.change = if field.stored.is_some() { ImageChange::Remove } else { ImageChange::Keep };
+    }
+}
+
+const LOGO_FAILED: &str = "The logo could not be stored, check Settings → Storage. Everything else was saved.";
+
+fn image_request(field: &mut ImageField, path: &str) -> Option<Request> {
+    match std::mem::take(&mut field.change) {
+        ImageChange::Keep => None,
+        ImageChange::Remove => Some(request("DELETE", path, Body::None)),
+        ImageChange::Upload(data, _) => Some(request("PUT", path, Body::Bytes(data))),
+    }
+}

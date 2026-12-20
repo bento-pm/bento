@@ -1,0 +1,80 @@
+//! The login screen. On the web its fields are real fields of one form, so password managers fill them.
+
+use rune::{Align, Autofill, El, EnterKeyHint, InputMode, LiveRegion, Tx, col, el, secret_input, text_input};
+
+use crate::state::State;
+use crate::theme::{HAIRLINE, LARGE, Theme, UI, UI_MEDIUM};
+use crate::ui::{Tone, button_box, label};
+
+pub fn view(s: &State, t: &Theme) -> El {
+    let logo = el().size(48.0, 48.0).radius(10.0).role("img").label("Bento").self_center();
+    let logo = match &s.images.symbol {
+        Some(symbol) => logo.pixels(symbol.pixels()),
+        None => logo,
+    };
+    let mut form = col().w_full().gap(16.0).mt(24.0).role("form").label("Log in to Bento");
+    if let Some(error) = &s.login.error {
+        let message = label(error.clone(), UI, t.danger_text).wrap().align(Align::Center);
+        form = form.child(message.key("login-error").role("alert").live_region(LiveRegion::Assertive));
+    }
+    if cfg!(not(target_arch = "wasm32")) {
+        let server = text_input(&s.login.server, UI).on_edit(|s: &mut State| &mut s.login.server);
+        form = form.child(
+            pill_field(t, server, "server", "Server", "Server address")
+                .input_mode(InputMode::Url)
+                .autofill(Autofill::Url),
+        );
+    }
+    let email = text_input(&s.login.email, UI).on_edit(|s: &mut State| &mut s.login.email);
+    let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
+    let submit = button_box(t, Tone::Primary, !s.busy)
+        .key("submit")
+        .h(44.0)
+        .w_full()
+        .radius(22.0)
+        .label("Continue with email")
+        .child(label("Continue with email", UI_MEDIUM, t.accent_text));
+    let submit = if s.busy { submit } else { submit.on_press(State::submit_login) };
+    form = form
+        .child(
+            pill_field(t, email, "email", "Email", "Enter your email address…")
+                .input_mode(InputMode::Email)
+                .autofill(Autofill::Email),
+        )
+        .child(pill_field(t, password, "password", "Password", "Password").autofill(Autofill::CurrentPassword))
+        .child(submit);
+    let foot = label("Accounts are created by your workspace admin.", UI, t.text_secondary)
+        .wrap()
+        .align(Align::Center)
+        .mt(32.0);
+    let card = col()
+        .w(288.0)
+        .mt(144.0)
+        .child(logo)
+        .child(label("Log in to Bento", LARGE, t.text).role("heading").level(1).self_center().mt(32.0))
+        .child(form)
+        .child(foot);
+    col().w_full().h_full().items_center().pt(48.0).pb(88.0).fill(t.base).role("main").child(card)
+}
+
+fn pill_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str) -> El {
+    field
+        .single_line()
+        .key(key.to_owned())
+        .label(name)
+        .required(true)
+        .w_full()
+        .h(44.0)
+        .px(18.0)
+        .align_y(Align::Center)
+        .radius(22.0)
+        .fill(t.base)
+        .color(t.text)
+        .caret_color(t.text)
+        .border(HAIRLINE, t.border_solid)
+        .hover_border(t.border_solid_hover)
+        .focus_within_ring(1.0, -1.0, t.accent)
+        .placeholder(placeholder, t.text_tertiary)
+        .enter_key_hint(EnterKeyHint::Go)
+        .on_submit(|s: &mut State, tx: &mut Tx| s.submit_login(tx))
+}

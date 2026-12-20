@@ -1,0 +1,219 @@
+//! The design tokens of `assets/css/tokens.css`, for a canvas that CSS does not reach.
+//! Names and values follow that file: change both together.
+
+use rune::{Color, El, Shadow, TextStyle};
+use rune_kit::{Kit, MenuMetrics, PaletteFocus, PaletteSeed, PopupRowMetrics};
+
+const FEATURES: &str = "'cv01' 1, 'ss03' 1";
+
+const fn style(size: f32, weight: f32, line_height: f32, spacing: f32) -> TextStyle {
+    TextStyle::new(size, weight).lh(line_height).tracking(size * spacing).features(FEATURES)
+}
+
+/// 13px, the size of the interface.
+pub const UI: TextStyle = style(13.0, 450.0, 19.5, -0.01);
+pub const UI_MEDIUM: TextStyle = style(13.0, 500.0, 19.5, -0.01);
+pub const UI_SEMIBOLD: TextStyle = style(13.0, 600.0, 19.5, -0.01);
+pub const MINI: TextStyle = style(12.0, 450.0, 18.0, -0.01);
+pub const MINI_MEDIUM: TextStyle = style(12.0, 500.0, 18.0, -0.01);
+pub const SECTION: TextStyle = style(15.0, 500.0, 22.5, -0.011);
+pub const LARGE: TextStyle = style(18.0, 500.0, 27.0, -0.012);
+pub const TITLE: TextStyle = style(24.0, 500.0, 28.8, -0.012);
+pub const CODE: TextStyle = TextStyle::new(11.0, 450.0).lh(19.5).mono();
+
+/// Under this width the sidebar narrows and the settings rows stack.
+pub const NARROW: f32 = 760.0;
+pub const HAIRLINE: f32 = 0.5;
+
+pub struct Theme {
+    pub chrome: Color,
+    pub base: Color,
+    pub shade_hover: Color,
+    pub sub: Color,
+    pub raised: Color,
+    pub raised_hover: Color,
+    pub translucent: Color,
+    pub translucent_strong: Color,
+    pub overlay: Color,
+    pub control: Color,
+    pub control_hover: Color,
+    pub tertiary_hover: Color,
+    pub tertiary_selected: Color,
+    pub border: Color,
+    pub border_solid: Color,
+    pub border_solid_hover: Color,
+    pub title: Color,
+    pub text: Color,
+    pub text_secondary: Color,
+    pub text_tertiary: Color,
+    pub accent: Color,
+    pub accent_hover: Color,
+    pub accent_text: Color,
+    pub danger: Color,
+    pub danger_hover: Color,
+    pub danger_text: Color,
+    pub danger_tint: Color,
+    pub success_tint: Color,
+    pub success: Color,
+    button_ring: Color,
+    shadow_high: &'static [(f32, f32, u32)],
+    shadow_low: &'static [Shadow2],
+    pub kit: Kit,
+}
+
+/// (y, blur, spread, rgba)
+type Shadow2 = (f32, f32, f32, u32);
+
+impl Theme {
+    pub fn new(dark: bool) -> Self {
+        let rgb = Color::srgb;
+        let rgba = Color::srgba;
+        let mut theme = if dark {
+            Self {
+                chrome: rgb(0x09090a),
+                base: rgb(0x111212),
+                shade_hover: rgb(0x171719),
+                sub: rgb(0x191a1b),
+                raised: rgb(0x1d1e1f),
+                raised_hover: rgb(0x28292b),
+                translucent: rgba(0xffffff0b),
+                translucent_strong: rgba(0xffffff14),
+                overlay: rgba(0x00000066),
+                control: rgb(0x1b1b1c),
+                control_hover: rgb(0x242526),
+                tertiary_hover: rgb(0x232324),
+                tertiary_selected: rgb(0x28292a),
+                border: rgb(0x232325),
+                border_solid: rgb(0x2c2d2f),
+                border_solid_hover: rgb(0x303133),
+                title: rgb(0xffffff),
+                text: rgb(0xe2e3e5),
+                text_secondary: rgb(0x949597),
+                text_tertiary: rgb(0x565658),
+                accent: rgb(0x5e69d1),
+                accent_hover: rgb(0x6974e1),
+                accent_text: rgb(0xfefeff),
+                danger: rgb(0xf34e52),
+                danger_hover: rgb(0xff5b5d),
+                danger_text: rgb(0xff8583),
+                danger_tint: rgb(0x321617),
+                success_tint: rgb(0x122315),
+                success: rgb(0x27a644),
+                button_ring: rgba(0xffffff22),
+                shadow_high: &[
+                    (4.0, 40.0, 0x00000019),
+                    (3.0, 20.0, 0x0000001f),
+                    (3.0, 12.0, 0x0000001f),
+                    (2.0, 8.0, 0x0000001f),
+                    (1.0, 1.0, 0x0000001f),
+                ],
+                shadow_low: &[(0.5, 1.0, 1.0, 0x0000004c)],
+                kit: Kit::neutral(dark),
+            }
+        } else {
+            Self {
+                chrome: rgb(0xeeeeef),
+                base: rgb(0xf8f8f9),
+                shade_hover: rgb(0xe4e4e5),
+                sub: rgb(0xeeeeef),
+                raised: rgb(0xfefeff),
+                raised_hover: rgb(0xf0f0f1),
+                translucent: rgba(0x00000007),
+                translucent_strong: rgba(0x00000016),
+                overlay: rgba(0x0000003f),
+                control: rgb(0xfefeff),
+                control_hover: rgb(0xf3f3f3),
+                tertiary_hover: rgb(0xf0f0f1),
+                tertiary_selected: rgb(0xececed),
+                border: rgb(0xdedede),
+                border_solid: rgb(0xe1e1e1),
+                border_solid_hover: rgb(0xd6d6d6),
+                title: rgb(0x1b1b1b),
+                text: rgb(0x2f2f31),
+                text_secondary: rgb(0x5b5c5e),
+                text_tertiary: rgb(0x9c9c9e),
+                accent: rgb(0x6d78d5),
+                accent_hover: rgb(0x5e69c1),
+                accent_text: rgb(0xfefeff),
+                danger: rgb(0xd9343f),
+                danger_hover: rgb(0xc62f39),
+                danger_text: rgb(0xd9343f),
+                danger_tint: rgb(0xfbe9e9),
+                success_tint: rgb(0xe6f4e9),
+                success: rgb(0x27a644),
+                button_ring: rgba(0x00000016),
+                shadow_high: &[(9.0, 48.0, 0x00000014), (6.0, 24.0, 0x00000019), (1.0, 1.0, 0x0000000a)],
+                shadow_low: &[(3.0, 6.0, -2.0, 0x00000005), (1.0, 1.0, 0.0, 0x0000000a)],
+                kit: Kit::neutral(dark),
+            }
+        };
+        theme.kit = theme.build_kit();
+        theme
+    }
+
+    /// The menus and selects come from Rune's kit, dressed in our tokens.
+    fn build_kit(&self) -> Kit {
+        let seed = PaletteSeed { bg: self.base, fg: self.text, accent: self.accent };
+        let mut kit = Kit::from_palette_focus(seed, PaletteFocus::Accent);
+        kit.c.layer_01 = self.raised;
+        kit.c.hover = self.raised_hover;
+        kit.c.border_muted = self.border_solid;
+        kit.c.text_muted = self.text_secondary;
+        kit.c.text_faint = self.text_secondary;
+        kit.c.icon_muted = self.text_secondary;
+        kit.c.icon_base = self.text_secondary;
+        for style in [&mut kit.ty.ui, &mut kit.ty.ui_medium, &mut kit.ty.ui_compact, &mut kit.ty.small] {
+            *style = UI;
+        }
+        kit.ty.small_medium = UI;
+        kit.radius.md = 8.0;
+        kit.radius.sm = 6.0;
+        kit.ring = None;
+        kit.elevation.floating = self.high();
+        kit.metrics.popup_row = Some(PopupRowMetrics { height: 32.0, radius: 6.0, selected_fill: None });
+        kit.metrics.menu = Some(MenuMetrics {
+            padding: 4.0,
+            separator_above: 4.0,
+            separator_below: 4.0,
+            border_width: HAIRLINE,
+            border_color: Some(self.border_solid),
+            ..MenuMetrics::kit(&kit)
+        });
+        kit
+    }
+
+    fn high(&self) -> Vec<Shadow> {
+        let shadow =
+            |&(y, blur, color): &(f32, f32, u32)| Shadow { y, blur, color: Color::srgba(color), ..Shadow::default() };
+        self.shadow_high.iter().map(shadow).collect()
+    }
+
+    pub fn raise_high(&self, el: El) -> El {
+        self.high().into_iter().fold(el, El::box_shadow)
+    }
+
+    pub fn raise_low(&self, el: El) -> El {
+        self.shadow_low.iter().fold(el, |el, &(y, blur, spread, color)| {
+            el.box_shadow(Shadow { y, blur, spread, color: Color::srgba(color), ..Shadow::default() })
+        })
+    }
+
+    /// The light rim of the secondary buttons.
+    pub fn button_rim(&self, el: El) -> El {
+        el.border(HAIRLINE, self.button_ring)
+    }
+}
+
+/// A workspace color, by its name in the API. The same in both themes.
+pub fn vivid(name: &str) -> Color {
+    Color::srgb(match name {
+        "blue" => 0x4ea7fc,
+        "teal" => 0x00b8cc,
+        "green" => 0x27a644,
+        "yellow" => 0xf0bf00,
+        "orange" => 0xfc7840,
+        "red" => 0xeb5757,
+        "pink" => 0xf671b4,
+        _ => 0x5e6ad2,
+    })
+}

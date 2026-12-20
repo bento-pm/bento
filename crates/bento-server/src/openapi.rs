@@ -1,16 +1,23 @@
 //! The API contract, built from the handlers (ADR-0006). `bento dump-spec` prints it.
 
-use actix_web::{get, web::Json};
-use bento_api::Instance;
+use actix_web::http::StatusCode;
+use actix_web::web::{JsonConfig, PayloadConfig};
+use bento_api::rules::IMAGE_MAX;
 use utoipa::OpenApi;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
+use crate::api::{self, Refusal};
+
 #[derive(OpenApi)]
 #[openapi(
     info(title = "Bento", description = "Bento API", contact(name = "Bento", url = "https://github.com/bento-pm/bento")),
-    tags((name = "instance", description = "This server")),
+    tags(
+        (name = "instance", description = "This server"),
+        (name = "account", description = "The signed-in person"),
+        (name = "workspaces", description = "Workspaces and their settings"),
+    ),
     modifiers(&Security),
 )]
 pub struct ApiDoc;
@@ -25,17 +32,27 @@ impl utoipa::Modify for Security {
     }
 }
 
-/// The JSON API: the server and the document both come from this list. The form posts of the HTML
-/// pages are not part of it.
+/// The JSON API: the server and the document both come from this list.
 pub fn routes(cfg: &mut ServiceConfig) {
-    cfg.service(instance);
-}
-
-/// Describe this server
-#[utoipa::path(tag = "instance", responses((status = 200, description = "This server", body = Instance)), security(()))]
-#[get("/api/v1/instance")]
-async fn instance() -> Json<Instance> {
-    Json(Instance { version: env!("CARGO_PKG_VERSION").into() })
+    cfg.app_data(PayloadConfig::new(IMAGE_MAX))
+        .app_data(
+            JsonConfig::default().error_handler(|e, _| Refusal::new(StatusCode::BAD_REQUEST, e.to_string()).into()),
+        )
+        .service(api::instance)
+        .service(api::read_storage)
+        .service(api::change_storage)
+        .service(api::sign_in)
+        .service(api::sign_out)
+        .service(api::read_account)
+        .service(api::change_profile)
+        .service(api::put_avatar)
+        .service(api::delete_avatar)
+        .service(api::switch_workspace)
+        .service(api::create_workspace)
+        .service(api::change_workspace)
+        .service(api::delete_workspace)
+        .service(api::put_icon)
+        .service(api::delete_icon);
 }
 
 pub fn document() -> utoipa::openapi::OpenApi {
@@ -74,6 +91,6 @@ mod tests {
                 }
             }
         }
-        assert!(operations >= 1, "only {operations} operations: route collection is broken");
+        assert!(operations >= 15, "only {operations} operations: route collection is broken");
     }
 }

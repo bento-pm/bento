@@ -1,0 +1,423 @@
+//! The JSON API. Handlers check who asks and what they send, then call the ports.
+//!
+//! Nothing here accepts what a plain HTML form can send: a write is a PUT, PATCH or DELETE, or a POST
+//! whose content type must be JSON. Another site therefore needs a CORS preflight, which is never granted.
+
+use actix_web::cookie::Cookie;
+use actix_web::http::StatusCode;
+use actix_web::web::{Bytes, Data, Json, Path};
+use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, patch, post, put};
+use bento_api::{
+    Account, Credentials, CurrentWorkspace, DeleteWorkspace, Instance, Problem, Profile, Role, Storage as StorageBody,
+    StorageChange, StorageSaved, StorageSetting, Workspace, WorkspaceDetails, rules,
+};
+use bento_domain::ports::StoreError;
+use bento_domain::{User, WorkspaceId};
+
+use crate::Stores;
+use crate::auth::{self, SignInError};
+use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
+use crate::workspace;
+
+const SAVE_FAILED: &str = "Something went wrong, nothing was saved. Try again.";
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct Refusal {
+    status: StatusCode,
+    message: String,
+}
+
+impl Refusal {
+    pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
+        Self { status, message: message.into() }
+    }
+
+    fn invalid(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY, message)
+    }
+
+    /// The cause goes to the log, not to the person.
+    fn failed(e: &StoreError) -> Self {
+        tracing::error!(error = ?e, "the request failed");
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, SAVE_FAILED)
+    }
+}
+
+impl ResponseError for Refusal {
+    fn status_code(&self) -> StatusCode {
+        self.status
+    }
+
+    fn error_response(&self) -> HttpResponse {
+        HttpResponse::build(self.status).json(Problem { message: self.message.clone() })
+    }
+}
+
+type Answer<T> = Result<Json<T>, Refusal>;
+
+async fn signed_in(req: &HttpRequest, stores: &Stores) -> Result<User, Refusal> {
+    auth::current_user(req, stores).await.ok_or_else(|| Refusal::new(StatusCode::UNAUTHORIZED, "Sign in first."))
+}
+
+/// Instance admins only; anyone else gets the same 404 as an unknown page.
+async fn instance_admin(req: &HttpRequest, stores: &Stores) -> Result<User, Refusal> {
+    match signed_in(req, stores).await? {
+        user if user.is_admin => Ok(user),
+        _ => Err(Refusal::new(StatusCode::NOT_FOUND, "Not found.")),
+    }
+}
+
+async fn workspace_admin(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<User, Refusal> {
+    let user = signed_in(req, stores).await?;
+    let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
+    if list.iter().any(|w| w.id == id && w.is_admin()) {
+        Ok(user)
+    } else {
+        Err(Refusal::new(StatusCode::FORBIDDEN, "Only an admin of this workspace can do this."))
+    }
+}
+
+/// Reads the account again, so the answer shows what was really saved.
+async fn account_of(req: &HttpRequest, stores: &Stores) -> Answer<Account> {
+    let user = signed_in(req, stores).await?;
+    account_body(&user, stores).await
+}
+
+async fn account_body(user: &User, stores: &Stores) -> Answer<Account> {
+    let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
+    Ok(Json(Account {
+        id: user.id.to_string(),
+        email: user.email.clone(),
+        name: user.name.clone(),
+        is_admin: user.is_admin,
+        avatar: user.avatar_key.as_deref().map(|key| auth::avatar_path(user.id, key)),
+        current_workspace: workspace::current(&list, user).map(|w| w.id.to_string()),
+        workspaces: list
+            .into_iter()
+            .map(|w| Workspace {
+                id: w.id.to_string(),
+                icon: w.has_icon.then(|| workspace::icon_path(&w)),
+                role: if w.is_admin() { Role::Admin } else { Role::Member },
+                name: w.name,
+                url_key: w.url_key,
+                color: w.color,
+                members: w.members,
+            })
+            .collect(),
+    }))
+}
+
+/// Describe this server
+#[utoipa::path(tag = "instance", responses((status = 200, description = "This server", body = Instance)), security(()))]
+#[get("/api/v1/instance")]
+pub async fn instance() -> Json<Instance> {
+    Json(Instance { version: env!("CARGO_PKG_VERSION").into(), host: workspace::public_host() })
+}
+
+/// Sign in
+///
+/// The session comes back as an HttpOnly cookie, never in the body: a script in the page cannot read it.
+#[utoipa::path(tag = "account", responses(
+    (status = 200, description = "Signed in", body = Account),
+    (status = 401, description = "Wrong email or password", body = Problem),
+), security(()))]
+#[post("/api/v1/session")]
+pub async fn sign_in(stores: Data<Stores>, body: Json<Credentials>) -> Result<HttpResponse, Refusal> {
+    let (user, cookie) = auth::sign_in(&stores, &body.email, &body.password).await.map_err(|e| {
+        let status = match e {
+            SignInError::Refused => StatusCode::UNAUTHORIZED,
+            SignInError::Failed => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Refusal::new(status, e.to_string())
+    })?;
+    let Json(account) = account_body(&user, &stores).await?;
+    Ok(HttpResponse::Ok().cookie(cookie).json(account))
+}
+
+/// Sign out
+#[utoipa::path(tag = "account", responses((status = 204, description = "Signed out")), security(("session" = [])))]
+#[delete("/api/v1/session")]
+pub async fn sign_out(req: HttpRequest, stores: Data<Stores>) -> HttpResponse {
+    let cookie: Cookie = auth::sign_out(&req, &stores).await;
+    HttpResponse::NoContent().cookie(cookie).finish()
+}
+
+/// Read the signed-in account and its workspaces
+#[utoipa::path(tag = "account", responses(
+    (status = 200, description = "The account", body = Account),
+    (status = 401, description = "Not signed in", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/me")]
+pub async fn read_account(req: HttpRequest, stores: Data<Stores>) -> Answer<Account> {
+    account_of(&req, &stores).await
+}
+
+/// Change the signed-in account's name
+#[utoipa::path(tag = "account", responses(
+    (status = 200, description = "Saved", body = Account),
+    (status = 422, description = "The name is not valid", body = Problem),
+), security(("session" = [])))]
+#[patch("/api/v1/me")]
+pub async fn change_profile(req: HttpRequest, stores: Data<Stores>, body: Json<Profile>) -> Answer<Account> {
+    let user = signed_in(&req, &stores).await?;
+    let name = body.name.trim();
+    if !rules::valid_name(name) {
+        return Err(Refusal::invalid(rules::NAME_INVALID));
+    }
+    stores.accounts.rename(user.id, name).await.map_err(|e| Refusal::failed(&e))?;
+    account_of(&req, &stores).await
+}
+
+fn uploaded(body: Result<Bytes, actix_web::Error>) -> Result<ImageChange, Refusal> {
+    let too_big = || Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, rules::IMAGE_TOO_BIG);
+    let data = body.map_err(|e| match e.as_response_error().status_code() {
+        StatusCode::PAYLOAD_TOO_LARGE => too_big(),
+        status => Refusal::new(status, "The image could not be read."),
+    })?;
+    let kind = rules::check_image(&data).map_err(Refusal::invalid)?;
+    Ok(ImageChange::Set(data, kind))
+}
+
+async fn set_avatar(req: &HttpRequest, stores: &Stores, files: &Storage, change: ImageChange) -> Answer<Account> {
+    let user = signed_in(req, stores).await?;
+    storage::apply_image(files, change, &format!("users/{}", user.id), async |image| {
+        stores.accounts.set_avatar(user.id, image.as_ref()).await
+    })
+    .await
+    .map_err(|e| {
+        tracing::warn!("user {} avatar: {e}", user.id);
+        Refusal::new(StatusCode::BAD_GATEWAY, "The photo could not be stored.")
+    })?;
+    account_of(req, stores).await
+}
+
+/// Set the profile photo
+#[utoipa::path(tag = "account", request_body(content = Vec<u8>, description = "PNG, JPEG, WebP or GIF, 512 KB at most", content_type = "application/octet-stream"), responses(
+    (status = 200, description = "Saved", body = Account),
+    (status = 413, description = "Over 512 KB", body = Problem),
+    (status = 422, description = "Not an image", body = Problem),
+    (status = 502, description = "The file storage refused it", body = Problem),
+), security(("session" = [])))]
+#[put("/api/v1/me/avatar")]
+pub async fn put_avatar(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    files: Data<Storage>,
+    body: Result<Bytes, actix_web::Error>,
+) -> Answer<Account> {
+    signed_in(&req, &stores).await?;
+    set_avatar(&req, &stores, &files, uploaded(body)?).await
+}
+
+/// Remove the profile photo
+#[utoipa::path(tag = "account", responses((status = 200, description = "Removed", body = Account)), security(("session" = [])))]
+#[delete("/api/v1/me/avatar")]
+pub async fn delete_avatar(req: HttpRequest, stores: Data<Stores>, files: Data<Storage>) -> Answer<Account> {
+    set_avatar(&req, &stores, &files, ImageChange::Remove).await
+}
+
+/// Switch to another workspace
+///
+/// Asking for one the account does not belong to changes nothing.
+#[utoipa::path(tag = "account", responses((status = 200, description = "The account", body = Account)), security(("session" = [])))]
+#[put("/api/v1/me/current-workspace")]
+pub async fn switch_workspace(req: HttpRequest, stores: Data<Stores>, body: Json<CurrentWorkspace>) -> Answer<Account> {
+    let user = signed_in(&req, &stores).await?;
+    if let Ok(id) = body.id.parse() {
+        stores.workspaces.switch(user.id, WorkspaceId(id)).await.map_err(|e| Refusal::failed(&e))?;
+    }
+    account_of(&req, &stores).await
+}
+
+fn checked(body: &WorkspaceDetails) -> Result<bento_domain::WorkspaceDetails, Refusal> {
+    let details = workspace::details(&body.name, &body.url_key, &body.color);
+    workspace::check(&details).map_err(Refusal::invalid)?;
+    Ok(details)
+}
+
+fn not_saved(e: &StoreError) -> Refusal {
+    match e {
+        StoreError::Conflict(_) => Refusal::new(StatusCode::CONFLICT, workspace::URL_TAKEN),
+        e => Refusal::failed(e),
+    }
+}
+
+/// Create a workspace
+///
+/// The account becomes its admin and switches to it.
+#[utoipa::path(tag = "workspaces", responses(
+    (status = 200, description = "Created", body = Account),
+    (status = 409, description = "The URL is taken", body = Problem),
+    (status = 422, description = "A field is not valid", body = Problem),
+), security(("session" = [])))]
+#[post("/api/v1/workspaces")]
+pub async fn create_workspace(req: HttpRequest, stores: Data<Stores>, body: Json<WorkspaceDetails>) -> Answer<Account> {
+    let user = signed_in(&req, &stores).await?;
+    stores.workspaces.create(&checked(&body)?, user.id).await.map_err(|e| not_saved(&e))?;
+    account_of(&req, &stores).await
+}
+
+/// Change a workspace
+#[utoipa::path(tag = "workspaces", params(("id" = String, Path, description = "Id of the workspace")), responses(
+    (status = 200, description = "Saved", body = Account),
+    (status = 403, description = "Not an admin of this workspace", body = Problem),
+    (status = 409, description = "The URL is taken", body = Problem),
+    (status = 422, description = "A field is not valid", body = Problem),
+), security(("session" = [])))]
+#[patch("/api/v1/workspaces/{id}")]
+pub async fn change_workspace(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    id: Path<WorkspaceId>,
+    body: Json<WorkspaceDetails>,
+) -> Answer<Account> {
+    workspace_admin(&req, &stores, *id).await?;
+    stores.workspaces.update(*id, &checked(&body)?).await.map_err(|e| not_saved(&e))?;
+    account_of(&req, &stores).await
+}
+
+/// Delete a workspace and every membership in it
+#[utoipa::path(tag = "workspaces", params(("id" = String, Path, description = "Id of the workspace")), responses(
+    (status = 200, description = "Deleted", body = Account),
+    (status = 403, description = "Not an admin of this workspace", body = Problem),
+    (status = 422, description = "The name typed is not the workspace's", body = Problem),
+), security(("session" = [])))]
+#[delete("/api/v1/workspaces/{id}")]
+pub async fn delete_workspace(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    files: Data<Storage>,
+    id: Path<WorkspaceId>,
+    body: Json<DeleteWorkspace>,
+) -> Answer<Account> {
+    let user = workspace_admin(&req, &stores, *id).await?;
+    let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
+    if !list.iter().any(|w| w.id == *id && w.name == body.confirm.trim()) {
+        return Err(Refusal::invalid("The name did not match, nothing was deleted."));
+    }
+    if let Some(key) = stores.workspaces.delete(*id).await.map_err(|e| Refusal::failed(&e))? {
+        files.delete(&key).await;
+    }
+    account_of(&req, &stores).await
+}
+
+async fn set_icon(
+    req: &HttpRequest,
+    stores: &Stores,
+    files: &Storage,
+    id: WorkspaceId,
+    change: ImageChange,
+) -> Answer<Account> {
+    workspace::apply_icon(stores, files, change, id).await.map_err(|e| {
+        tracing::warn!("workspace {id} logo: {e}");
+        Refusal::new(StatusCode::BAD_GATEWAY, "The logo could not be stored.")
+    })?;
+    account_of(req, stores).await
+}
+
+/// Set a workspace's logo
+#[utoipa::path(tag = "workspaces", params(("id" = String, Path, description = "Id of the workspace")), request_body(content = Vec<u8>, description = "PNG, JPEG, WebP or GIF, 512 KB at most", content_type = "application/octet-stream"), responses(
+    (status = 200, description = "Saved", body = Account),
+    (status = 403, description = "Not an admin of this workspace", body = Problem),
+    (status = 413, description = "Over 512 KB", body = Problem),
+    (status = 422, description = "Not an image", body = Problem),
+    (status = 502, description = "The file storage refused it", body = Problem),
+), security(("session" = [])))]
+#[put("/api/v1/workspaces/{id}/icon")]
+pub async fn put_icon(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    files: Data<Storage>,
+    id: Path<WorkspaceId>,
+    body: Result<Bytes, actix_web::Error>,
+) -> Answer<Account> {
+    workspace_admin(&req, &stores, *id).await?;
+    set_icon(&req, &stores, &files, *id, uploaded(body)?).await
+}
+
+/// Remove a workspace's logo
+#[utoipa::path(tag = "workspaces", params(("id" = String, Path, description = "Id of the workspace")), responses(
+    (status = 200, description = "Removed", body = Account),
+    (status = 403, description = "Not an admin of this workspace", body = Problem),
+), security(("session" = [])))]
+#[delete("/api/v1/workspaces/{id}/icon")]
+pub async fn delete_icon(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    files: Data<Storage>,
+    id: Path<WorkspaceId>,
+) -> Answer<Account> {
+    workspace_admin(&req, &stores, *id).await?;
+    set_icon(&req, &stores, &files, *id, ImageChange::Remove).await
+}
+
+async fn storage_body(stores: &Stores, files: &Storage) -> Result<StorageBody, Refusal> {
+    let config = files.config();
+    let count = stores.instance.files().await.map_err(|e| Refusal::failed(&e))?.len();
+    Ok(StorageBody {
+        description: config.describe(),
+        error: storage::probe(files.store().as_ref()).await.err(),
+        files: u64::try_from(count).unwrap_or(u64::MAX),
+        settings: FIELDS
+            .iter()
+            .map(|(key, _, _)| StorageSetting {
+                key: (*key).into(),
+                value: if *key == SECRET { String::new() } else { config.get(key).into() },
+                is_set: !config.get(key).is_empty(),
+                set_by: config.env_var(key).map(Into::into),
+            })
+            .collect(),
+    })
+}
+
+/// Read where files are kept, and whether it works
+///
+/// Instance admins only. The secret access key is never returned.
+#[utoipa::path(tag = "instance", responses(
+    (status = 200, description = "The storage", body = StorageBody),
+    (status = 404, description = "Not an instance admin", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/admin/storage")]
+pub async fn read_storage(req: HttpRequest, stores: Data<Stores>, files: Data<Storage>) -> Answer<StorageBody> {
+    instance_admin(&req, &stores).await?;
+    storage_body(&stores, &files).await.map(Json)
+}
+
+/// Change where files are kept
+///
+/// Tests the new storage and copies the files over first. On any failure nothing changes.
+#[utoipa::path(tag = "instance", responses(
+    (status = 200, description = "Saved", body = StorageSaved),
+    (status = 404, description = "Not an instance admin", body = Problem),
+    (status = 422, description = "The storage does not work", body = Problem),
+), security(("session" = [])))]
+#[put("/api/v1/admin/storage")]
+pub async fn change_storage(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    files: Data<Storage>,
+    body: Json<StorageChange>,
+) -> Answer<StorageSaved> {
+    instance_admin(&req, &stores).await?;
+    let StorageChange { backend, fs_path, s3_endpoint, s3_region, s3_bucket, s3_access_key_id, s3_secret_access_key } =
+        body.into_inner();
+    let change = [
+        ("backend", backend),
+        ("fs_path", fs_path),
+        ("s3_endpoint", s3_endpoint),
+        ("s3_region", s3_region),
+        ("s3_bucket", s3_bucket),
+        ("s3_access_key_id", s3_access_key_id),
+        (SECRET, s3_secret_access_key),
+    ];
+    let change = change.into_iter().filter_map(|(key, value)| Some((key.to_string(), value?))).collect();
+    let copied = files.change(stores.instance.as_ref(), &change).await.map_err(Refusal::invalid)?;
+    Ok(Json(StorageSaved {
+        copied: u64::try_from(copied).unwrap_or(u64::MAX),
+        storage: storage_body(&stores, &files).await?,
+    }))
+}
+
+#[cfg(test)]
+mod tests;

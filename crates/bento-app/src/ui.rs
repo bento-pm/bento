@@ -1,0 +1,284 @@
+//! The pieces every screen is made of.
+
+use bento_api::rules::initials;
+use bento_api::{Account, Workspace};
+use rune::{
+    Align, Color, El, Icon, LiveRegion, SecretInput, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row,
+    secret_input, text, text_input,
+};
+
+use crate::icons;
+use crate::route::Route;
+use crate::state::{Images, Notice, State};
+use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM, vivid};
+
+pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
+    text(content.into()).font(style).color(color)
+}
+
+/// A link to a screen: the browser shows its URL, opens it in a new tab, and reads it as a link.
+pub fn link(el: El, route: Route) -> El {
+    el.href(route.url()).on_press(move |s: &mut State, tx: &mut Tx| s.go(route.clone(), tx))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+/// A button 28px high, without its action. `on` is false while there is nothing to press.
+pub fn button(t: &Theme, name: &str, tone: Tone, on: bool) -> El {
+    button_box(t, tone, on).h(28.0).px(12.0).radius(6.0).child(label(name, UI_MEDIUM, ink(t, tone))).label(name)
+}
+
+pub fn small_button(t: &Theme, name: &str, tone: Tone) -> El {
+    button_box(t, tone, true).h(28.0).px(8.0).radius(6.0).child(label(name, MINI_MEDIUM, ink(t, tone))).label(name)
+}
+
+fn ink(t: &Theme, tone: Tone) -> Color {
+    match tone {
+        Tone::Primary => t.accent_text,
+        Tone::Secondary => t.text,
+        Tone::Ghost => t.text_secondary,
+        Tone::Danger => Color::WHITE,
+    }
+}
+
+pub fn button_box(t: &Theme, tone: Tone, on: bool) -> El {
+    let el = row().center().gap(8.0).role("button");
+    let el = match tone {
+        Tone::Primary => t.raise_low(el.fill(t.accent)),
+        Tone::Secondary => t.button_rim(el.fill(t.control)),
+        Tone::Ghost => el,
+        Tone::Danger => el.fill(t.danger),
+    };
+    if !on {
+        return el.disabled(true).layer_opacity(0.5);
+    }
+    el.hover_fill(match tone {
+        Tone::Primary => t.accent_hover,
+        Tone::Secondary => t.control_hover,
+        Tone::Ghost => t.tertiary_hover,
+        Tone::Danger => t.danger_hover,
+    })
+}
+
+/// A square icon button, 28px.
+pub fn icon_button(t: &Theme, glyph: &'static Icon, name: &str) -> El {
+    el().size(28.0, 28.0)
+        .center()
+        .radius(6.0)
+        .role("button")
+        .label(name)
+        .child(icon(glyph, 16.0).color(t.text_secondary))
+}
+
+fn field_look(t: &Theme, field: El) -> El {
+    field
+        .h(32.0)
+        .px(12.0)
+        .align_y(Align::Center)
+        .radius(6.0)
+        .fill(t.base)
+        .color(t.text)
+        .caret_color(t.text)
+        .border(HAIRLINE, t.border_solid)
+        .hover_border(t.border_solid_hover)
+        .focus_within_ring(1.0, -1.0, t.accent)
+}
+
+/// Gives the kit's select the look of our fields.
+pub fn select_look(t: &Theme, select: El) -> El {
+    select
+        .h(32.0)
+        .pl(12.0)
+        .radius(8.0)
+        .fill(t.control)
+        .border(HAIRLINE, t.border_solid)
+        .hover_fill(t.control)
+        .hover_border(t.border_solid_hover)
+        .focus_ring(1.0, -1.0, t.accent)
+}
+
+/// A one-line field, 32px high. The caller binds it with `on_edit`.
+pub fn field(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
+    field_look(t, text_input(value, UI).single_line()).key(key.to_owned()).label(name)
+}
+
+pub fn secret_field(t: &Theme, key: &str, name: &str, value: &SecretInput) -> El {
+    field_look(t, secret_input(value, UI).single_line()).key(key.to_owned()).label(name)
+}
+
+/// A value to read, in the shape of a field.
+pub fn locked_field(t: &Theme, key: &str, name: &str, value: &str) -> El {
+    row()
+        .key(key.to_owned())
+        .h(32.0)
+        .px(12.0)
+        .center_y()
+        .radius(6.0)
+        .fill(t.base)
+        .border(HAIRLINE, t.border_solid)
+        .role("textbox")
+        .label(name)
+        .description(value.to_owned())
+        .disabled(true)
+        .child(label(value, UI, t.text_secondary).truncate())
+}
+
+/// The two-letter square or the round photo; `size` is its side.
+struct Badge<'a> {
+    size: f32,
+    radius: f32,
+    letters: f32,
+    name: &'a str,
+    color: Color,
+}
+
+fn badge(look: &Badge, image: Option<&rune::Image>) -> El {
+    let shape = el().size(look.size, look.size).radius(look.radius).center().a11y_hidden();
+    if let Some(image) = image {
+        return shape.pixels_fit(image.pixels(), SurfaceFit::Fill);
+    }
+    let style = TextStyle::new(look.letters, 600.0).lh(look.letters);
+    shape.fill(look.color).child(label(initials(look.name), style, Color::WHITE))
+}
+
+/// The photo of the person, or their initials: a circle of 28px.
+pub fn avatar(images: &Images, account: &Account) -> El {
+    photo(&account.name, account.avatar.as_deref().and_then(|path| images.get(path)))
+}
+
+pub fn photo(name: &str, image: Option<&rune::Image>) -> El {
+    badge(&Badge { size: 28.0, radius: 14.0, letters: 12.0, name, color: vivid("indigo") }, image)
+}
+
+/// The sizes of a workspace's logo: in the menu, the sidebar and the settings.
+#[derive(Clone, Copy)]
+pub enum LogoSize {
+    Menu,
+    Sidebar,
+    Settings,
+}
+
+pub fn workspace_logo(images: &Images, workspace: &Workspace, size: LogoSize) -> El {
+    logo(&workspace.name, &workspace.color, workspace.icon.as_deref().and_then(|path| images.get(path)), size)
+}
+
+pub fn logo(name: &str, color: &str, image: Option<&rune::Image>, size: LogoSize) -> El {
+    let (size, radius, letters) = match size {
+        LogoSize::Menu => (18.0, 4.0, 9.0),
+        LogoSize::Sidebar => (20.0, 4.0, 10.0),
+        LogoSize::Settings => (28.0, 6.0, 12.0),
+    };
+    badge(&Badge { size, radius, letters, name, color: vivid(color) }, image)
+}
+
+pub fn section(t: &Theme, name: &str, first: bool) -> El {
+    label(name, SECTION, t.text).role("heading").level(2).mb(12.0).mt(if first { 0.0 } else { 48.0 })
+}
+
+/// Rows in a frame, with a line between them that stops 16px short of its edges.
+pub fn card(t: &Theme, rows: impl IntoIterator<Item = El>) -> El {
+    let card = col().w_full().radius(10.0).clip_rounded(10.0).fill(t.shade_hover).border(HAIRLINE, t.border_solid);
+    rows.into_iter().enumerate().fold(card, |card, (at, row)| {
+        let card = if at == 0 { card } else { card.child(el().h(HAIRLINE).mx(16.0).fill(t.border)) };
+        card.child(row)
+    })
+}
+
+/// A settings row: what it is at the left, its control at the right, or below on a narrow window.
+pub fn setting(t: &Theme, name: &str, help: &str, control: El, narrow: bool) -> El {
+    setting_with(name_and_help(t, name, help), control, narrow)
+}
+
+pub fn name_and_help(t: &Theme, name: &str, help: &str) -> El {
+    let words = col().gap(2.0).child(label(name, UI_MEDIUM, t.text));
+    if help.is_empty() { words } else { words.child(label(help, UI, t.text_secondary).wrap()) }
+}
+
+pub fn setting_with(words: El, control: El, narrow: bool) -> El {
+    let line = if narrow { col() } else { row().center_y() };
+    let words = if narrow { words } else { words.grow(1.0).min_w(0.0) };
+    line.w_full().min_h(60.0).py(12.0).px(16.0).gap(12.0).child(words).child(control)
+}
+
+/// What was saved, or what went wrong, above the form; read aloud when it appears.
+pub fn notice(t: &Theme, notice: &Notice) -> El {
+    let (fill, message, role, live) = match notice {
+        Notice::Done(message) => (t.success_tint, message, "status", LiveRegion::Polite),
+        Notice::Error(message) => (t.danger_tint, message, "alert", LiveRegion::Assertive),
+    };
+    row()
+        .key("notice")
+        .w_full()
+        .mb(16.0)
+        .py(8.0)
+        .px(12.0)
+        .radius(6.0)
+        .fill(fill)
+        .role(role)
+        .live_region(live)
+        .child(label(message.clone(), UI, t.text).wrap().grow(1.0))
+}
+
+/// One line of the sidebar. The caller adds where it goes.
+pub fn nav_item(t: &Theme, glyph: El, name: &str, active: bool) -> El {
+    let ink = if active { t.text } else { t.text_secondary };
+    let item = row()
+        .h(28.0)
+        .w_full()
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .hover_group()
+        .label(name)
+        .child(glyph.color(ink).group_color(t.text))
+        .child(label(name, UI_MEDIUM, ink).group_color(t.text).truncate());
+    if active { item.fill(t.translucent_strong).current(rune::Current::Page) } else { item.hover_fill(t.translucent) }
+}
+
+pub fn nav_icon(glyph: &'static Icon) -> El {
+    icon(glyph, 16.0)
+}
+
+pub fn nav_section(t: &Theme, name: &str) -> El {
+    row().h(28.0).mt(16.0).px(8.0).center_y().child(label(name, MINI_MEDIUM, t.text_secondary))
+}
+
+/// The window around a screen: the sidebar in the chrome, the content in an inset panel.
+pub fn frame(t: &Theme, narrow: bool, sidebar: El, main: El) -> El {
+    let sidebar =
+        sidebar.w(sidebar_width(narrow)).h_full().gap(1.0).pt(8.0).px(8.0).pb(12.0).role("navigation").label("Sidebar");
+    let main = main
+        .grow(1.0)
+        .min_w(0.0)
+        .my(8.0)
+        .mr(8.0)
+        .radius(12.0)
+        .clip_rounded(12.0)
+        .fill(t.base)
+        .border(HAIRLINE, t.border)
+        .role("main");
+    row().w_full().h_full().items_stretch().child(sidebar).child(main)
+}
+
+pub const fn sidebar_width(narrow: bool) -> f32 {
+    if narrow { 200.0 } else { 244.0 }
+}
+
+pub fn pill(t: &Theme, name: &str) -> El {
+    row().h(20.0).px(8.0).center_y().radius(10.0).border(HAIRLINE, t.border_solid).child(label(
+        name,
+        MINI,
+        t.text_secondary,
+    ))
+}
+
+pub fn chevron(t: &Theme) -> El {
+    icon(&icons::CHEVRON_RIGHT, 14.0).color(t.text_tertiary).a11y_hidden()
+}

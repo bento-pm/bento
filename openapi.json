@@ -13,6 +13,98 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/admin/storage": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Read where files are kept, and whether it works",
+        "description": "Instance admins only. The secret access key is never returned.",
+        "operationId": "read_storage",
+        "responses": {
+          "200": {
+            "description": "The storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Storage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an instance admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Change where files are kept",
+        "description": "Tests the new storage and copies the files over first. On any failure nothing changes.",
+        "operationId": "change_storage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageSaved"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an instance admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The storage does not work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/instance": {
       "get": {
         "tags": [
@@ -36,20 +128,953 @@
           {}
         ]
       }
+    },
+    "/api/v1/me": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Read the signed-in account and its workspaces",
+        "operationId": "read_account",
+        "responses": {
+          "200": {
+            "description": "The account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Change the signed-in account's name",
+        "operationId": "change_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Profile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/avatar": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Set the profile photo",
+        "operationId": "put_avatar",
+        "requestBody": {
+          "description": "PNG, JPEG, WebP or GIF, 512 KB at most",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over 512 KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not an image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The file storage refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Remove the profile photo",
+        "operationId": "delete_avatar",
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/current-workspace": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Switch to another workspace",
+        "description": "Asking for one the account does not belong to changes nothing.",
+        "operationId": "switch_workspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CurrentWorkspace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/session": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign in",
+        "description": "The session comes back as an HttpOnly cookie, never in the body: a script in the page cannot read it.",
+        "operationId": "sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong email or password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign out",
+        "operationId": "sign_out",
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces": {
+      "post": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Create a workspace",
+        "description": "The account becomes its admin and switches to it.",
+        "operationId": "create_workspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The URL is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}": {
+      "delete": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Delete a workspace and every membership in it",
+        "operationId": "delete_workspace",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteWorkspace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name typed is not the workspace's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Change a workspace",
+        "operationId": "change_workspace",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The URL is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/icon": {
+      "put": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Set a workspace's logo",
+        "operationId": "put_icon",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "PNG, JPEG, WebP or GIF, 512 KB at most",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over 512 KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not an image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The file storage refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Remove a workspace's logo",
+        "operationId": "delete_icon",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
     }
   },
   "components": {
     "schemas": {
+      "Account": {
+        "type": "object",
+        "description": "The signed-in person, and the workspaces they belong to.",
+        "required": [
+          "id",
+          "email",
+          "name",
+          "is_admin",
+          "workspaces"
+        ],
+        "properties": {
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Path of the profile photo. It changes with each upload, so it can be cached for good."
+          },
+          "current_workspace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the workspace picked last. None when they belong to none."
+          },
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_admin": {
+            "type": "boolean",
+            "description": "Manages instance-wide settings such as file storage."
+          },
+          "name": {
+            "type": "string"
+          },
+          "workspaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Workspace"
+            },
+            "description": "By name."
+          }
+        }
+      },
+      "Credentials": {
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "CurrentWorkspace": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "DeleteWorkspace": {
+        "type": "object",
+        "required": [
+          "confirm"
+        ],
+        "properties": {
+          "confirm": {
+            "type": "string",
+            "description": "The workspace's name, typed by the person."
+          }
+        }
+      },
       "Instance": {
         "type": "object",
         "description": "What a client needs to know before anyone signs in.",
         "required": [
-          "version"
+          "version",
+          "host"
         ],
         "properties": {
+          "host": {
+            "type": "string",
+            "description": "Where workspaces live, such as `bento.example.com/`: goes before a workspace's URL key."
+          },
           "version": {
             "type": "string",
             "description": "Version of the server, such as `0.1.0`."
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "Every refusal has this body. The status says what kind of refusal it is.",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "A sentence to show to the person."
+          }
+        }
+      },
+      "Profile": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 64 characters."
+          }
+        }
+      },
+      "Role": {
+        "type": "string",
+        "enum": [
+          "admin",
+          "member"
+        ]
+      },
+      "Storage": {
+        "type": "object",
+        "description": "Where uploaded files are kept.",
+        "required": [
+          "description",
+          "files",
+          "settings"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "One line, such as `S3 · bucket bento on http://localhost:9000`."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the storage does not answer. None when it works."
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageSetting"
+            }
+          }
+        }
+      },
+      "StorageChange": {
+        "type": "object",
+        "description": "Settings left out keep their value.",
+        "properties": {
+          "backend": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`fs` or `s3`.",
+            "default": null
+          },
+          "fs_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "s3_access_key_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "s3_bucket": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "s3_endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "s3_region": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "s3_secret_access_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty keeps the current one.",
+            "default": null
+          }
+        }
+      },
+      "StorageSaved": {
+        "type": "object",
+        "required": [
+          "copied",
+          "storage"
+        ],
+        "properties": {
+          "copied": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files copied to the new storage.",
+            "minimum": 0
+          },
+          "storage": {
+            "$ref": "#/components/schemas/Storage"
+          }
+        }
+      },
+      "StorageSetting": {
+        "type": "object",
+        "required": [
+          "key",
+          "value",
+          "is_set"
+        ],
+        "properties": {
+          "is_set": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string",
+            "description": "`backend`, `fs_path`, `s3_endpoint`, `s3_region`, `s3_bucket`, `s3_access_key_id` or `s3_secret_access_key`."
+          },
+          "set_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The environment variable that sets it, and locks it here."
+          },
+          "value": {
+            "type": "string",
+            "description": "Always empty for a secret."
+          }
+        }
+      },
+      "Workspace": {
+        "type": "object",
+        "description": "A workspace as one of its members sees it.",
+        "required": [
+          "id",
+          "name",
+          "url_key",
+          "color",
+          "role",
+          "members"
+        ],
+        "properties": {
+          "color": {
+            "type": "string",
+            "description": "One of `rules::COLORS`."
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Path of the logo. It changes with each edit, so it can be cached for good."
+          },
+          "id": {
+            "type": "string"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "url_key": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkspaceDetails": {
+        "type": "object",
+        "required": [
+          "name",
+          "url_key",
+          "color"
+        ],
+        "properties": {
+          "color": {
+            "type": "string",
+            "description": "One of `rules::COLORS`; anything else counts as `indigo`."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 64 characters."
+          },
+          "url_key": {
+            "type": "string",
+            "description": "2 to 32 lowercase letters, digits and dashes. Empty: made from the name."
           }
         }
       }
@@ -66,6 +1091,14 @@
     {
       "name": "instance",
       "description": "This server"
+    },
+    {
+      "name": "account",
+      "description": "The signed-in person"
+    },
+    {
+      "name": "workspaces",
+      "description": "Workspaces and their settings"
     }
   ]
 }
