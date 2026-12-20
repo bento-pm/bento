@@ -394,9 +394,8 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
     let others = s.documents.get(&issue.id).map(viewers).unwrap_or_default();
     let others = people(s, t, "issue-viewers", &others, "here too", !narrow);
     header = header.child(name).child(el().grow(1.0)).children(others);
-    let button = |glyph, name: &str, key: &str| {
-        icon_button(t, glyph, name).key(key.to_owned()).hover_fill(t.tertiary_hover).help(name)
-    };
+    let button =
+        |glyph, name: &str, key: &str| icon_button(t, glyph, name).key(key.to_owned()).hover_fill(t.tertiary_hover);
     if let Some((at, of, before, after)) = s.issues.around(&issue.id) {
         let arrow = |glyph, name, key, to: Option<Route>| match to {
             Some(to) => link(button(glyph, name, key), to),
@@ -406,8 +405,8 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
         let after = after.and_then(|issue| s.issue_route(issue));
         header = header
             .child(label(format!("{at} / {of}"), MINI, t.text_secondary).key("issue-place").mr(4.0))
-            .child(arrow(&icons::CHEVRON_UP, "Previous issue", "issue-previous", before))
-            .child(arrow(&icons::CHEVRON_DOWN, "Next issue", "issue-next", after));
+            .child(arrow(&icons::CHEVRON_UP, "Previous issue", "issue-previous", before).help("Previous issue  K"))
+            .child(arrow(&icons::CHEVRON_DOWN, "Next issue", "issue-next", after).help("Next issue  J"));
     }
     let here = s.issue_route(issue).map(|route| address(s, &route)).unwrap_or_default();
     let copy = here.clone();

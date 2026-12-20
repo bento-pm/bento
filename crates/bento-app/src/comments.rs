@@ -230,12 +230,7 @@ fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) ->
             .child(label("This comment was deleted.", MINI, t.text_secondary).key(format!("comment-gone-{id}")));
     }
     let action = |glyph, name: &str, key: String| {
-        icon_button(t, glyph, name)
-            .size(24.0, 24.0)
-            .key(key)
-            .hover_fill(t.tertiary_hover)
-            .help(name)
-            .group_opacity(0.0, 1.0)
+        icon_button(t, glyph, name).size(24.0, 24.0).key(key).hover_fill(t.tertiary_hover).group_opacity(0.0, 1.0)
     };
     if member && comment.parent.is_none() && !changing {
         let parent = id.clone();

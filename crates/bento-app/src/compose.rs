@@ -213,6 +213,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .child(spacer())
         .child(
             icon_button(t, &icons::CLOSE, "Close")
+                .help("Close  Esc")
                 .key("compose-close")
                 .hover_fill(t.tertiary_hover)
                 .on_press(|s: &mut State| s.compose.open = false),

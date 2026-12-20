@@ -13,8 +13,10 @@ use crate::icons;
 use crate::issues::{Column, Content, GroupBy, Issues, SortBy, Trait, View, priority_name};
 use crate::route::Route;
 use crate::state::{Images, State};
-use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM};
-use crate::ui::{Tone, icon_button, icon_small_button, label, link, notice, opens_on, small_button, small_photo};
+use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, Theme, UI, UI_MEDIUM};
+use crate::ui::{
+    Tone, empty_state, icon_button, icon_small_button, label, link, notice, opens_on, small_button, small_photo,
+};
 
 const ROW: f32 = 36.0;
 const GROUP: f32 = 36.0;
@@ -55,15 +57,17 @@ pub fn view(
     } else if s.teams.list.is_none() || list.waiting() {
         col().grow(1.0).center().child(label("Loading the issues…", UI, t.text_secondary).role("status"))
     } else if list.is_empty() {
-        nothing(t, &s.route, account)
+        nothing(s, t, account)
     } else if list.rows.is_empty() && !list.filtered() {
-        let words = label("No issues in this view", SECTION, t.title).role("heading").level(2);
-        col().grow(1.0).center().child(words)
+        let all = small_button(t, "Show all issues", Tone::Secondary).key("show-all");
+        let all = all.on_press(|s: &mut State| s.issues.show_view(View::All));
+        let words = "The issues of this view will show up here.";
+        empty_state(t, &icons::EMPTY, "No issues in this view", words, Some(all))
     } else if list.rows.is_empty() {
         let clear = small_button(t, "Clear filters", Tone::Secondary).key("clear-empty");
         let clear = clear.on_press(|s: &mut State| s.issues.clear_filters());
-        let words = label("No issue matches these filters", SECTION, t.title).role("heading").level(2);
-        col().grow(1.0).center().gap(12.0).child(words).child(clear)
+        let words = "Try other filters, or clear them.";
+        empty_state(t, &icons::FILTER, "No issue matches these filters", words, Some(clear))
     } else {
         rows(s, t, &title, narrow)
     };
@@ -114,8 +118,8 @@ fn views(s: &State, t: &Theme) -> El {
     })
 }
 
-fn nothing(t: &Theme, route: &Route, account: &Account) -> El {
-    let (title, words) = match route {
+fn nothing(s: &State, t: &Theme, account: &Account) -> El {
+    let (title, words) = match &s.route {
         Route::Issues => (
             "No issues assigned to you",
             format!("Welcome, {}. Issues assigned to you will show up here.", account.name),
@@ -123,14 +127,11 @@ fn nothing(t: &Theme, route: &Route, account: &Account) -> El {
         Route::CreatedIssues => ("No issues created by you", "Issues you create will show up here.".to_owned()),
         _ => ("No issues in this team", "Its issues will show up here.".to_owned()),
     };
-    let empty = col()
-        .w_full()
-        .max_w(320.0)
-        .items_center()
-        .child(icon(&icons::EMPTY, 48.0).color(t.text_tertiary).mb(20.0))
-        .child(label(title, SECTION, t.title).role("heading").level(2).mb(4.0))
-        .child(label(words, UI, t.text_secondary).wrap().w_full().align(rune::Align::Center));
-    col().grow(1.0).center().child(empty).child(el().h_frac(0.1))
+    let create = s.may_compose().then(|| {
+        let create = small_button(t, "Create issue", Tone::Primary).key("empty-compose").help("Create issue  C");
+        create.on_press(State::open_compose)
+    });
+    empty_state(t, &icons::EMPTY, title, &words, create)
 }
 
 /// The filters, how many issues are left, and how they are shown.
@@ -489,7 +490,10 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
 fn bulk_bar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
     let list = &s.issues;
     let set = |change: IssueChange| move |s: &mut State| s.change_checked(&change);
-    let clear = icon_button(t, &icons::CLOSE, "Uncheck all").key("bulk-clear").hover_fill(t.tertiary_hover);
+    let clear = icon_button(t, &icons::CLOSE, "Uncheck all")
+        .help("Uncheck all  Esc")
+        .key("bulk-clear")
+        .hover_fill(t.tertiary_hover);
     let mut bar = row()
         .key("bulk-bar")
         .h(40.0)

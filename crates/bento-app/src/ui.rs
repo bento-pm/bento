@@ -86,6 +86,7 @@ pub fn icon_button(t: &Theme, glyph: &'static Icon, name: &str) -> El {
         .radius(6.0)
         .role("button")
         .label(name)
+        .help(name)
         .child(icon(glyph, 16.0).color(t.text_secondary))
 }
 
@@ -331,4 +332,18 @@ pub fn team_mark() -> El {
 
 pub fn chevron(t: &Theme) -> El {
     icon(&icons::CHEVRON_RIGHT, 14.0).color(t.text_tertiary).a11y_hidden()
+}
+
+/// The same empty state everywhere, as in Linear: a large thin icon, a title, a line, and what to do next.
+pub fn empty_state(t: &Theme, glyph: &'static Icon, title: &str, words: &str, action: Option<El>) -> El {
+    let empty = col()
+        .key("empty-state")
+        .w_full()
+        .max_w(320.0)
+        .items_center()
+        .child(icon(glyph, 48.0).color(t.text_tertiary).mb(20.0).a11y_hidden())
+        .child(label(title, SECTION, t.title).role("heading").level(2).mb(4.0))
+        .child(label(words, UI, t.text_secondary).wrap().w_full().align(rune::Align::Center))
+        .children(action.map(|action| action.mt(16.0)));
+    col().grow(1.0).center().px(16.0).child(empty).child(el().h_frac(0.1))
 }

@@ -1310,3 +1310,33 @@ fn g_then_s_opens_the_settings() {
     app.frame();
     assert_eq!(app.route(), &Route::Preferences);
 }
+
+#[test]
+fn the_palette_opens_with_cmd_k_and_runs_what_is_typed() {
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    let cmd_k = KeyEvent {
+        key: Key::Command('k'),
+        mods: Mods { cmd: true, logo: cfg!(target_os = "macos"), ..Mods::default() },
+    };
+    app.0.update(|s, tx| {
+        crate::shell::on_key(s, &cmd_k, tx);
+    });
+    app.frame();
+    assert!(app.0.find("palette").is_some() && app.focused().contains("palette-query"), "{}", app.focused());
+    app.type_in("palette-query", "settings");
+    assert!(app.0.find("palette-settings").is_some() && app.0.find("palette-compose").is_none());
+    app.press(Key::Enter);
+    assert_eq!(app.route(), &Route::Preferences);
+    assert!(app.0.find("palette").is_none());
+}
+
+#[test]
+fn c_starts_an_issue_from_anywhere_in_the_shell() {
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    let c = KeyEvent { key: Key::Text("c".into()), mods: Mods::default() };
+    app.0.update(|s, tx| {
+        assert!(crate::shell::on_key(s, &c, tx));
+    });
+    app.frame();
+    assert!(app.0.state.compose.open);
+}

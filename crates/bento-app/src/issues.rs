@@ -548,6 +548,13 @@ impl Issues {
     }
 
     /// Keeps the issue the keyboard was on, or starts with the first.
+    /// Every issue read in this workspace, the last created first.
+    pub fn known(&self) -> impl Iterator<Item = &Issue> {
+        let mut all: Vec<&Issue> = self.known.values().map(Rc::as_ref).collect();
+        all.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        all.into_iter()
+    }
+
     pub fn focused(&mut self) {
         if self.selected.is_none() {
             let first = self.order().next().map(str::to_owned);

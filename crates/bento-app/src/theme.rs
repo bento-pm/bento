@@ -116,8 +116,8 @@ impl Theme {
         } else {
             Self {
                 dark,
-                chrome: rgb(0xeeeeef),
-                base: rgb(0xf8f8f9),
+                chrome: rgb(0xf3f3f4),
+                base: rgb(0xfdfdfd),
                 shade_hover: rgb(0xe4e4e5),
                 sub: rgb(0xeeeeef),
                 raised: rgb(0xfefeff),

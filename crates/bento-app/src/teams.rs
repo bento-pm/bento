@@ -13,7 +13,8 @@ use crate::settings::Page;
 use crate::state::{State, request};
 use crate::theme::{MINI, UI, UI_MEDIUM};
 use crate::ui::{
-    Tone, card, chevron, field, label, link, locked_field, photo, pill, section, setting, small_button, team_mark,
+    Tone, card, chevron, empty_state, field, label, link, locked_field, photo, pill, section, setting, small_button,
+    team_mark,
 };
 
 #[derive(Default)]
@@ -279,7 +280,8 @@ impl Page<'_> {
         let t = self.t;
         let Some(teams) = &self.s.teams.list else { return col().child(self.teams_wait()) };
         if teams.is_empty() {
-            return col().child(label("There is no team you can see here.", UI, t.text_secondary));
+            let words = "Teams you can see will show up here.";
+            return col().h(320.0).child(empty_state(t, &crate::icons::PROFILE, "No teams", words, None));
         }
         card(t, teams.iter().map(|team| self.team_row(team)))
     }

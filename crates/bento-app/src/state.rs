@@ -45,6 +45,7 @@ pub struct State {
     pub menu: MenuState,
     /// G was pressed: the next key says where to go, as in Linear.
     pub go_to: bool,
+    pub palette: crate::palette::Palette,
     pub select: SelectState,
     pub login: LoginForm,
     pub profile: ProfileForm,
@@ -72,6 +73,7 @@ impl Default for State {
             busy: false,
             menu: MenuState::default(),
             go_to: false,
+            palette: crate::palette::Palette::default(),
             select: SelectState::default(),
             login: LoginForm::default(),
             profile: ProfileForm::default(),
