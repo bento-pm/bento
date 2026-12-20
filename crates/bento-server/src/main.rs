@@ -11,13 +11,15 @@ mod storage;
 mod workspace;
 
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use actix_files::{Files, NamedFile};
+use actix_web::dev::{HttpServiceFactory, Service};
+use actix_web::http::header::{CACHE_CONTROL, HeaderValue};
 use actix_web::middleware::{Compress, DefaultHeaders};
-use actix_web::web::{Data, get};
-use actix_web::{App, HttpServer};
+use actix_web::web::{Data, get, scope};
+use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{AccountStore, InstanceStore, WorkspaceStore};
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
@@ -35,8 +37,29 @@ pub struct Stores {
 struct WebDir(PathBuf);
 
 /// The page that starts the client, which then opens the screen its URL names.
-async fn client_page(dir: Data<WebDir>) -> std::io::Result<NamedFile> {
-    NamedFile::open(dir.0.join("index.html"))
+/// It names the current build, so browsers ask for it each time.
+async fn client_page(dir: Data<WebDir>) -> std::io::Result<impl Responder> {
+    let page = NamedFile::open(dir.0.join("index.html"))?;
+    Ok(page.customize().insert_header((CACHE_CONTROL, "no-cache")))
+}
+
+/// The files of the client, already compressed when `scripts/app-web --size` made them. Each build
+/// has its own folder, so browsers keep them for good.
+fn client_files(dir: &Path) -> impl HttpServiceFactory + use<> {
+    scope("/app")
+        .wrap_fn(|req, files| {
+            let answer = files.call(req);
+            async {
+                let mut answer = answer.await?;
+                // Not on a 404: the file may be there after an update.
+                if answer.status().is_success() {
+                    let forever = HeaderValue::from_static("public, max-age=31536000, immutable");
+                    answer.headers_mut().insert(CACHE_CONTROL, forever);
+                }
+                Ok(answer)
+            }
+        })
+        .service(Files::new("", dir.join("app")).try_compressed())
 }
 
 /// Rune compiles WebAssembly, and draws diagrams and math in workers it makes from blobs.
@@ -86,7 +109,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .wrap(headers)
             .wrap(Compress::default())
             .service(Files::new("/assets", &assets_dir))
-            .service(Files::new("/app", &web_dir))
+            .service(client_files(&web_dir))
             .service(auth::avatar_file)
             .service(workspace::icon_file)
             // The screens of the client have their own URLs, and no file there.
@@ -98,4 +121,48 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .run()
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use actix_web::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE};
+    use actix_web::test::{TestRequest, call_service, init_service, read_body};
+
+    use super::*;
+
+    #[actix_web::test]
+    async fn the_client_is_sent_as_it_was_compressed_and_kept_for_good() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = dir.path().join("app/0123");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(build.join("app_bg.wasm"), "plain").unwrap();
+        std::fs::write(build.join("app_bg.wasm.br"), "compressed").unwrap();
+        std::fs::write(dir.path().join("index.html"), "page").unwrap();
+        let app = init_service(
+            App::new()
+                .app_data(Data::new(WebDir(dir.path().into())))
+                .wrap(Compress::default())
+                .service(client_files(dir.path()))
+                .route("/", get().to(client_page)),
+        )
+        .await;
+        let ask = |path: &str, encoding: &str| {
+            TestRequest::with_uri(path).insert_header((ACCEPT_ENCODING, encoding)).to_request()
+        };
+
+        let wasm = call_service(&app, ask("/app/0123/app_bg.wasm", "gzip, deflate, br, zstd")).await;
+        assert_eq!(wasm.headers().get(CONTENT_ENCODING).unwrap(), "br");
+        assert_eq!(wasm.headers().get(CONTENT_TYPE).unwrap(), "application/wasm");
+        assert_eq!(wasm.headers().get(CACHE_CONTROL).unwrap(), "public, max-age=31536000, immutable");
+        assert_eq!(read_body(wasm).await, "compressed");
+
+        let wasm = call_service(&app, ask("/app/0123/app_bg.wasm", "identity")).await;
+        assert_eq!(read_body(wasm).await, "plain");
+
+        let gone = call_service(&app, ask("/app/4567/app_bg.wasm", "br")).await;
+        assert_eq!((gone.status().as_u16(), gone.headers().get(CACHE_CONTROL)), (404, None));
+
+        let page = call_service(&app, ask("/", "identity")).await;
+        assert_eq!(page.headers().get(CACHE_CONTROL).unwrap(), "no-cache");
+    }
 }
