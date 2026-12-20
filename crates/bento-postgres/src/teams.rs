@@ -154,8 +154,9 @@ impl TeamStore for Postgres {
             .await
             .map_err(error)?;
         }
-        let change = payload(new);
-        let event = json!({ "before": payload(&old), "after": change });
+        let event = json!({ "before": payload(&old), "after": payload(new) });
+        let change =
+            json!({ "key": new.key.as_str(), "name": new.name, "private": new.private, "before": payload(&old) });
         log::event(&mut tx, workspace, by, "team.updated", ("team", team.0), &event).await?;
         log::change(&mut tx, workspace, ("team", team.0), ChangeOp::Upsert, &change).await?;
         tx.commit().await.map_err(error)
@@ -244,7 +245,8 @@ impl TeamStore for Postgres {
 
 #[cfg(test)]
 pub mod tests {
-    use bento_domain::ports::{DocumentStore, EventStore};
+    use bento_domain::Changes;
+    use bento_domain::ports::{ChangeLog, DocumentStore, EventStore};
     use sqlx::PgPool;
 
     use super::*;
@@ -357,6 +359,9 @@ pub mod tests {
         };
         let one = issue(first).await;
         TeamStore::change(&pg, ws, root, first, &team("DEV", false)).await.unwrap();
+        let last = pg.last(ws).await.unwrap();
+        let Changes::Next(told) = pg.since(ws, last.saturating_sub(1), 1).await.unwrap() else { panic!("expired") };
+        assert_eq!((&told[0].payload["key"], &told[0].payload["before"]["key"]), (&json!("DEV"), &json!("BEN")));
         assert_eq!(alias("BEN").await, Some(one));
 
         // Another team takes the free key, then leaves it too.

@@ -147,6 +147,11 @@ pub trait EventStore: Send + Sync {
 #[async_trait]
 pub trait ChangeLog: Send + Sync {
     async fn since(&self, workspace: WorkspaceId, seq: i64, limit: u16) -> Result<Changes>;
+    /// The number of the last change.
+    async fn last(&self, workspace: WorkspaceId) -> Result<i64>;
+    /// Calls `heard` with each workspace that changes, whichever server changed it. `None`: some may have been
+    /// missed, in any workspace. Only returns when it cannot go on.
+    async fn watch(&self, heard: &(dyn Fn(Option<WorkspaceId>) + Send + Sync)) -> Result<()>;
     /// Returns how many changes were deleted.
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64>;
 }

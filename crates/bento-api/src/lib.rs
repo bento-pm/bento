@@ -347,6 +347,30 @@ pub struct ActivityPage {
     pub next: Option<String>,
 }
 
+/// What the server tells about a workspace, as it changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LiveMessage {
+    /// Load the workspace again: the first time, after a long absence, or when they see other teams than before.
+    /// What changes after `last` follows.
+    Reload { last: i64 },
+    /// In order. `last` is the number to connect again with. Empty: what changed is not for them.
+    Changes { last: i64, changes: Vec<Change> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    /// What an issue has become, in the trash or not, without its description.
+    Issue(Box<Issue>),
+    /// Deleted for good, or moved to a team they do not see.
+    IssueGone { id: String },
+    /// What a team has become, or who is in it.
+    Team(Team),
+}
+
 /// Where uploaded files are kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

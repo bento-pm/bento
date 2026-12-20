@@ -104,10 +104,11 @@ fn fields(issue: &Issue) -> Map<String, Value> {
     ])
 }
 
-/// Tells the clients what the issue has become.
-async fn log_change(tx: &mut PgConnection, workspace: WorkspaceId, issue: &Issue) -> Result<()> {
+/// Tells the clients what the issue has become, and the team it was in if it moved.
+async fn log_change(tx: &mut PgConnection, workspace: WorkspaceId, issue: &Issue, from: Option<TeamId>) -> Result<()> {
     let mut payload = fields(issue);
     payload.extend([
+        ("from".into(), json!(from)),
         ("creator".into(), json!(issue.creator)),
         ("created_at".into(), json!(issue.created_at)),
         ("updated_at".into(), json!(issue.updated_at)),
@@ -172,7 +173,7 @@ async fn set_trashed(pg: &Postgres, workspace: WorkspaceId, by: MemberId, id: Is
     let name = if trashed { "issue.trashed" } else { "issue.restored" };
     log::event(&mut tx, workspace, by, name, ("issue", id.0), &json!({})).await?;
     let issue = lock(&mut tx, workspace, id).await?;
-    log_change(&mut tx, workspace, &issue).await?;
+    log_change(&mut tx, workspace, &issue, None).await?;
     tx.commit().await.map_err(error)
 }
 
@@ -213,7 +214,7 @@ impl IssueStore for Postgres {
         }
         let issue = lock(&mut tx, workspace, id).await?;
         log::event(&mut tx, workspace, by, "issue.created", ("issue", id.0), &fields(&issue).into()).await?;
-        log_change(&mut tx, workspace, &issue).await?;
+        log_change(&mut tx, workspace, &issue, None).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
     }
@@ -398,7 +399,7 @@ impl IssueStore for Postgres {
         }
         let event = json!({ "before": before, "after": after });
         log::event(&mut tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
-        log_change(&mut tx, workspace, &new).await?;
+        log_change(&mut tx, workspace, &new, (new.team != old.team).then_some(old.team)).await?;
         tx.commit().await.map_err(error)
     }
 
@@ -649,6 +650,8 @@ mod tests {
         let to = |team| IssueChange { team: Some(team), ..IssueChange::default() };
         let moved = f.change(id, to(ops)).await.unwrap();
         assert_eq!((moved.identifier().as_str(), moved.state), ("OPS-1", f.states(ops).await[3].id));
+        let told = f.last_change().await.payload;
+        assert_eq!((&told["team"], &told["from"]), (&json!(ops), &json!(f.team)));
         assert_eq!(f.get("ben-1").await.unwrap().id, id);
         let labels: Vec<String> =
             sqlx::query_scalar("SELECT l.name FROM issue_labels x JOIN labels l ON l.id = x.label_id")
