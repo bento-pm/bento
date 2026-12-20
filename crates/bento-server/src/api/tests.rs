@@ -10,8 +10,8 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InstanceStore, IssueStore, LabelStore,
-    MemberStore, Result, TeamStore, WorkspaceStore,
+    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InboxStore, InstanceStore, IssueStore,
+    LabelStore, MemberStore, Result, TeamStore, WorkspaceStore,
 };
 use bento_domain::{
     Change, ChangeOp, Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, EventSubject,
@@ -52,6 +52,9 @@ struct Rows {
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
     invitations: Vec<(WorkspaceId, Invitation, String)>,
+    /// Who is told, what, and whether it was archived.
+    inbox: Vec<(MemberId, bento_domain::Notification, bool)>,
+    subscriptions: Vec<(MemberId, IssueId)>,
 }
 
 #[derive(Default)]
@@ -384,6 +387,52 @@ impl MemberStore for Memory {
     }
 }
 
+/// The rules of who is told are tested with the database; here, what the routes need.
+#[async_trait]
+impl InboxStore for Memory {
+    async fn notifications(&self, _: WorkspaceId, member: MemberId, _: u16) -> Result<Vec<bento_domain::Notification>> {
+        let data = self.data();
+        Ok(data.inbox.iter().rev().filter(|(to, _, gone)| *to == member && !gone).map(|(_, n, _)| n.clone()).collect())
+    }
+    async fn set_read(
+        &self,
+        _: WorkspaceId,
+        member: MemberId,
+        id: bento_domain::NotificationId,
+        read: bool,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let found = data.inbox.iter_mut().find(|(to, n, gone)| *to == member && n.id == id && !gone);
+        let (_, n, _) = found.ok_or(StoreError::NotFound)?;
+        n.read_at = read.then(Utc::now);
+        Ok(())
+    }
+    async fn archive(&self, _: WorkspaceId, member: MemberId, id: bento_domain::NotificationId) -> Result<()> {
+        let mut data = self.data();
+        let found = data.inbox.iter_mut().find(|(to, n, gone)| *to == member && n.id == id && !gone);
+        found.ok_or(StoreError::NotFound)?.2 = true;
+        Ok(())
+    }
+    async fn read_all(&self, _: WorkspaceId, member: MemberId) -> Result<()> {
+        let mut data = self.data();
+        data.inbox.iter_mut().filter(|(to, n, _)| *to == member && n.read_at.is_none()).for_each(|(_, n, _)| {
+            n.read_at = Some(Utc::now());
+        });
+        Ok(())
+    }
+    async fn subscribed(&self, _: WorkspaceId, member: MemberId, issue: IssueId) -> Result<bool> {
+        Ok(self.data().subscriptions.contains(&(member, issue)))
+    }
+    async fn subscribe(&self, _: WorkspaceId, member: MemberId, issue: IssueId, on: bool) -> Result<()> {
+        let mut data = self.data();
+        data.subscriptions.retain(|s| *s != (member, issue));
+        if on {
+            data.subscriptions.push((member, issue));
+        }
+        Ok(())
+    }
+}
+
 impl Memory {
     fn edit(&self, id: IssueId, edit: impl FnOnce(&mut Issue)) -> Result<()> {
         let mut data = self.data();
@@ -674,6 +723,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         accounts: memory.clone(),
         workspaces: memory.clone(),
         members: memory.clone(),
+        inbox: memory.clone(),
         teams: memory.clone(),
         issues: memory.clone(),
         comments: memory.clone(),
@@ -1677,4 +1727,74 @@ async fn admins_invite_and_owners_stay() {
     let path = format!("{invitations}/{}", made["invitation"]["id"].as_str().unwrap());
     assert_eq!(ann.json(Method::DELETE, &path, json!({})).await.1, json!([]));
     assert_eq!(ann.json(Method::DELETE, &path, json!({})).await.0, 404);
+}
+
+#[actix_web::test]
+async fn each_person_reads_and_clears_their_own_inbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let (_, teams) = ann.send(TestRequest::with_uri(&format!("{ws}/teams"))).await;
+    let team = teams[0]["id"].as_str().unwrap().to_owned();
+    let (_, issue) = ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": "Ship" })).await;
+    let issue_id = IssueId(issue["id"].as_str().unwrap().parse().unwrap());
+    let [ann_id, bob_id] = ["ann@b.c", "bob@b.c"].map(|email| {
+        let data = memory.data();
+        MemberId(data.users.iter().find(|(u, _)| u.email == email).unwrap().0.id.0)
+    });
+    memory.data().workspaces[0].1.push((UserId(bob_id.0), Role::Member));
+    let told = |n: u8, kind| bento_domain::Notification {
+        id: bento_domain::NotificationId::new(),
+        kind,
+        actor: Some(bento_domain::Actor { member: ann_id, user: None, name: "Ann".into(), avatar_key: None }),
+        issue: Some(bento_domain::IssueSummary {
+            id: issue_id,
+            identifier: "COR-1".into(),
+            title: "Ship".into(),
+            state: "Doing".into(),
+            category: StateCategory::Started,
+            color: "#f2c94c".into(),
+        }),
+        comment: (n == 1).then(|| "Looks good".into()),
+        payload: json!({ "from": "Todo", "to": "Doing" }),
+        created_at: DateTime::UNIX_EPOCH,
+        read_at: None,
+    };
+    let first = told(0, bento_domain::Kind::Assigned);
+    let second = told(1, bento_domain::Kind::Commented);
+    let third = told(2, bento_domain::Kind::StateChanged);
+    memory.data().inbox.extend([(bob_id, first.clone(), false), (bob_id, second, false), (bob_id, third, false)]);
+
+    let inbox = format!("{ws}/notifications");
+    assert_eq!(ann.send(TestRequest::with_uri(&inbox)).await.1, json!([]), "only their own");
+    let (status, list) = bob.send(TestRequest::with_uri(&inbox)).await;
+    assert_eq!(status, 200);
+    assert_eq!(list.as_array().unwrap().len(), 3);
+    assert_eq!(
+        (&list[0]["kind"], &list[0]["from"], &list[0]["to"]),
+        (&json!("state_changed"), &json!("Todo"), &json!("Doing"))
+    );
+    assert_eq!((&list[1]["kind"], &list[1]["comment"]), (&json!("commented"), &json!("Looks good")));
+    assert_eq!((&list[2]["issue"]["identifier"], &list[2]["actor"]["name"]), (&json!("COR-1"), &json!("Ann")));
+
+    let one = format!("{inbox}/{}", first.id);
+    assert_eq!(ann.json(Method::PATCH, &one, json!({ "read": true })).await.0, 404);
+    let (_, list) = bob.json(Method::PATCH, &one, json!({ "read": true })).await;
+    assert!(list[2]["read_at"].is_string());
+    let (_, list) = bob.json(Method::PUT, &format!("{inbox}/read"), json!({})).await;
+    assert!(list.as_array().unwrap().iter().all(|n| n["read_at"].is_string()));
+    let (_, list) = bob.json(Method::DELETE, &one, json!({})).await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(bob.json(Method::DELETE, &one, json!({})).await.0, 404);
+
+    // Following an issue they may see.
+    let subscription = format!("{ws}/issues/COR-1/subscription");
+    assert_eq!(bob.send(TestRequest::with_uri(&subscription)).await.1, json!({ "subscribed": false }));
+    assert_eq!(bob.json(Method::PUT, &subscription, json!({ "subscribed": true })).await.1["subscribed"], true);
+    assert_eq!(bob.send(TestRequest::with_uri(&subscription)).await.1, json!({ "subscribed": true }));
+    assert_eq!(bob.send(TestRequest::with_uri(&format!("{ws}/issues/NOPE-9/subscription"))).await.0, 404);
 }

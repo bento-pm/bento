@@ -34,6 +34,7 @@ ids!(
     LabelGroupId,
     LabelId,
     MemberId,
+    NotificationId,
     TeamId,
     UserId,
     WorkflowStateId,

@@ -95,8 +95,10 @@ impl State {
         self.teams = Teams { workspace: current, ..Teams::default() };
         self.issues = Issues::default();
         self.compose = Compose::default();
+        self.inbox = crate::inbox::Inbox::default();
         self.follow(last);
         self.load_teams();
+        self.load_inbox();
     }
 
     pub fn load_teams(&mut self) {

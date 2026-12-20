@@ -3,6 +3,7 @@
 mod accounts;
 mod comments;
 mod ids;
+mod inbox;
 mod issues;
 mod labels;
 mod log;
@@ -15,9 +16,10 @@ mod workflow;
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
 pub use comments::Comment;
 pub use ids::{
-    CommentId, DocumentId, EventId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, TeamId, UserId,
-    WorkflowStateId, WorkspaceId,
+    CommentId, DocumentId, EventId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, NotificationId, TeamId,
+    UserId, WorkflowStateId, WorkspaceId,
 };
+pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
 pub use issues::{Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues};
 pub use labels::{Label, LabelDetails, LabelGroup};
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};

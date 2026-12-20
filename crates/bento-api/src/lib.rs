@@ -695,6 +695,77 @@ pub enum Change {
     Comment(Box<Comment>),
     /// Labels or their groups changed: read them again.
     Labels,
+    /// Their inbox changed: load it again.
+    Inbox,
+}
+
+/// Why someone is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationKind {
+    /// The issue was assigned to them.
+    Assigned,
+    /// Someone commented on an issue they follow.
+    Commented,
+    /// An issue they follow moved to another state: `from`, `to`.
+    StateChanged,
+}
+
+/// Something someone is told about, in their inbox.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Notification {
+    pub id: String,
+    pub kind: NotificationKind,
+    /// Who did it. None: the server.
+    pub actor: Option<NotificationActor>,
+    pub issue: Option<NotificationIssue>,
+    /// The comment, while it is not deleted.
+    pub comment: Option<String>,
+    /// The state before, for `state_changed`.
+    pub from: Option<String>,
+    /// The state after, for `state_changed`.
+    pub to: Option<String>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    /// None: unread.
+    pub read_at: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NotificationActor {
+    /// Id of their membership.
+    pub id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+}
+
+/// Enough of the issue to show it in the inbox.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NotificationIssue {
+    pub id: String,
+    /// `ENG-123`.
+    pub identifier: String,
+    pub title: String,
+    pub state: String,
+    pub category: StateCategory,
+    pub color: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ReadChange {
+    pub read: bool,
+}
+
+/// Whether someone hears of what happens to an issue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Subscription {
+    pub subscribed: bool,
 }
 
 /// Where uploaded files are kept.

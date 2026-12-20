@@ -55,6 +55,8 @@ pub struct Detail {
     assignee_menu: MenuState,
     more_menu: MenuState,
     label_menu: MenuState,
+    /// Whether they hear of what happens to it; `None` until the server answers.
+    pub subscribed: Option<bool>,
 }
 
 impl Detail {
@@ -93,6 +95,7 @@ impl State {
                     s.show_issue(issue, tx);
                     s.load_activity(None);
                     s.load_comments();
+                    s.load_subscription();
                 }
                 Err(failure) if failure.status == 401 => s.sign_out(tx),
                 Err(failure) if failure.status == 404 => s.show(Route::NotFound, tx),
@@ -434,6 +437,11 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
                 s.done("Link copied.");
             },
         ));
+    if let Some(on) = s.detail.subscribed {
+        let (name, key) = if on { ("Unsubscribe", "issue-unsubscribe") } else { ("Subscribe", "issue-subscribe") };
+        let item = MenuItem::new(name).key(key).icon(&icons::INBOX);
+        more = more.separator().item(item.on_select(move |s: &mut State| s.subscribe(!on)));
+    }
     if editable {
         let trash = MenuItem::new("Move to trash").key("issue-trash").icon(&icons::TRASH).danger(true);
         more = more.separator().item(trash.on_select(|s: &mut State| s.trash_issue()));

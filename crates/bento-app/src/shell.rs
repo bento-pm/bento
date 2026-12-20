@@ -28,7 +28,9 @@ pub fn view(
 ) -> El {
     let narrow = window.0 <= NARROW;
     let sidebar = sidebar(s, t, account, workspace, layer);
-    let main = if s.route.is_issue() {
+    let main = if s.route == Route::Inbox {
+        crate::inbox::view(s, t, narrow, layer)
+    } else if s.route.is_issue() {
         issue::view(s, t, window, narrow, layer)
     } else {
         list::view(s, t, account, workspace, narrow, layer)
@@ -59,8 +61,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if std::mem::take(&mut s.go_to) {
         match text.as_str() {
             "s" => s.go(Route::Preferences, tx),
-            // No inbox yet: the issues that are theirs stand in for it.
-            "i" => s.go(Route::Issues, tx),
+            "i" => s.go(Route::Inbox, tx),
             _ => {}
         }
         return true;
@@ -103,7 +104,7 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
     });
     col()
         .child(top(s, t, account, workspace, layer))
-        .child(nothing_yet(&icons::INBOX, "Inbox"))
+        .child(inbox_item(s, t))
         .child(link(nav_item(t, nav_icon(&icons::ISSUES), "My issues", mine), Route::Issues))
         .child(nav_section(t, "Workspace"))
         .child(nothing_yet(&icons::PROJECTS, "Projects"))
@@ -112,6 +113,18 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
         .children(teams)
         .child(el().grow(1.0))
         .child(signed_in(s, t, account, workspace))
+}
+
+/// Inbox, with how many are unread.
+fn inbox_item(s: &State, t: &Theme) -> El {
+    let unread = s.inbox.unread();
+    let name = if unread > 0 { format!("Inbox, {unread} unread") } else { "Inbox".to_owned() };
+    let mut item = nav_item(t, nav_icon(&icons::INBOX), "Inbox", s.route == Route::Inbox).key("nav-inbox");
+    if unread > 0 {
+        let count = if unread > 99 { "99+".to_owned() } else { unread.to_string() };
+        item = item.child(el().grow(1.0)).child(label(count, MINI, t.text_secondary).key("nav-inbox-count"));
+    }
+    link(item.label(name), Route::Inbox)
 }
 
 /// The workspace and its menu, search, and the new issue button.

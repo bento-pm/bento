@@ -3,6 +3,8 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Login,
+    /// What the signed-in person is told about, in the current workspace.
+    Inbox,
     /// The issues assigned to the signed-in person.
     Issues,
     CreatedIssues,
@@ -42,6 +44,7 @@ impl Route {
         match parts.as_slice() {
             [] => Self::Issues,
             ["login"] => Self::Login,
+            ["inbox"] => Self::Inbox,
             ["settings"] | ["settings", "preferences"] => Self::Preferences,
             ["settings", "profile"] => Self::Profile,
             ["settings", "workspaces"] => Self::Workspaces,
@@ -67,7 +70,7 @@ impl Route {
 
     /// Whether the screen goes beside the sidebar of the workspace.
     pub fn in_shell(&self) -> bool {
-        matches!(self, Self::Issues | Self::CreatedIssues | Self::TeamIssues { .. } | Self::Issue { .. })
+        matches!(self, Self::Inbox | Self::Issues | Self::CreatedIssues | Self::TeamIssues { .. } | Self::Issue { .. })
     }
 
     pub fn is_issue(&self) -> bool {
@@ -85,6 +88,7 @@ impl Route {
     pub fn url(&self) -> String {
         let path = match self {
             Self::Login => "/login",
+            Self::Inbox => "/inbox",
             Self::Issues | Self::NotFound => "/",
             Self::CreatedIssues => "/my-issues/created",
             Self::TeamIssues { workspace, key } => return format!("/{workspace}/team/{key}"),
@@ -109,6 +113,7 @@ impl Route {
     pub fn title(&self) -> &'static str {
         match self {
             Self::Login => "Log in",
+            Self::Inbox => "Inbox",
             Self::Issues | Self::CreatedIssues => "My issues",
             Self::TeamIssues { .. } => "Issues",
             Self::Issue { .. } => "Issue",
@@ -133,7 +138,7 @@ impl Route {
         match self {
             Self::TeamIssues { key, .. } => format!("{key} · {title} · Bento"),
             Self::Issue { identifier, .. } => format!("{identifier} · Bento"),
-            Self::Login | Self::Issues | Self::CreatedIssues | Self::Invite(_) | Self::NotFound => {
+            Self::Login | Self::Inbox | Self::Issues | Self::CreatedIssues | Self::Invite(_) | Self::NotFound => {
                 format!("{title} · Bento")
             }
             _ => format!("{title} · Settings · Bento"),
@@ -149,6 +154,7 @@ mod tests {
     fn every_screen_has_its_url() {
         for route in [
             Route::Login,
+            Route::Inbox,
             Route::Issues,
             Route::CreatedIssues,
             Route::TeamIssues { workspace: "acme".into(), key: "ENG".into() },

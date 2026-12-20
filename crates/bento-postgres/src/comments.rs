@@ -1,12 +1,12 @@
 use async_trait::async_trait;
 use bento_domain::ports::{CommentStore, Result, StoreError};
-use bento_domain::{ChangeOp, Comment, CommentId, IssueId, MemberId, WorkspaceId};
+use bento_domain::{ChangeOp, Comment, CommentId, IssueId, Kind, MemberId, NewNotification, WorkspaceId};
 use chrono::{DateTime, Utc};
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, error, log};
+use crate::{Postgres, error, inbox, log};
 
 type Row = (Uuid, Uuid, Option<Uuid>, Uuid, String, DateTime<Utc>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
 
@@ -118,6 +118,9 @@ impl CommentStore for Postgres {
         .await
         .map_err(error)?;
         logged(&mut tx, workspace, by, "comment.created", id).await?;
+        inbox::subscribe(&mut tx, workspace, issue, &[by]).await?;
+        let what = NewNotification::about_comment(Kind::Commented, issue, id);
+        inbox::notify_subscribers(&mut tx, workspace, Some(by), &what, &[]).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
     }
