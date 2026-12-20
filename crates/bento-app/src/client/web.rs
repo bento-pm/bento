@@ -27,6 +27,14 @@ pub struct Line {
     _closed: Closure<dyn FnMut(Event)>,
 }
 
+impl Line {
+    pub fn say(&self, text: String) {
+        if let Err(e) = self.socket.send_with_str(&text) {
+            eprintln!("live: {}", self::text(&e));
+        }
+    }
+}
+
 impl Drop for Line {
     fn drop(&mut self) {
         self.socket.set_onopen(None);

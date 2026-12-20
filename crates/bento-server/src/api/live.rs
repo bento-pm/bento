@@ -25,7 +25,7 @@ use crate::config::PUBLIC_URL;
 /// Changes in one message.
 const BATCH: u16 = 200;
 /// The largest message a client may send, in bytes.
-const MESSAGE_MAX: usize = 64 * 1024;
+const MESSAGE_MAX: usize = 2 * 1024 * 1024;
 /// How many messages a client may send between two beats.
 const MESSAGES_MAX: u32 = 1000;
 /// How many documents one connection may open at once.
@@ -331,8 +331,8 @@ impl Connection {
         let by = self.workspace().await?.member;
         match self.stores.issues.edit(self.id, by, id, update).await {
             Ok(()) => Ok(()),
-            Err(StoreError::NotFound) => self.close(issue).await,
-            Err(StoreError::Invalid(_)) => Err(Some(CloseCode::Invalid)),
+            // Invalid: not an update, or the document is full. Closing the connection would have them send it again.
+            Err(StoreError::NotFound | StoreError::Invalid(_)) => self.close(issue).await,
             Err(e) => Err(failed(&e)),
         }
     }

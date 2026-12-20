@@ -368,7 +368,7 @@ pub enum LiveMessage {
     Document { issue: String, update: Bytes, has: Bytes },
     /// What was written in an open document, by them too: their own edit is saved once it comes back.
     Edits { issue: String, updates: Vec<Bytes> },
-    /// They may not open this document, or write in it any more. What was not saved is lost.
+    /// They may not open this document, or write in it any more, or it cannot take what they sent: that is lost.
     DocumentClosed { issue: String },
 }
 
@@ -384,7 +384,7 @@ pub enum LiveRequest {
         #[serde(default)]
         has: Option<Bytes>,
     },
-    /// Write in an open document. The whole message takes 64 KiB at most.
+    /// Write in an open document. The whole message takes 2 MiB at most.
     Edit {
         issue: String,
         update: Bytes,

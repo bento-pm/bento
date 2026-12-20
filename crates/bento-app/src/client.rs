@@ -2,7 +2,7 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use bento_api::Problem;
+use bento_api::{LiveRequest, Problem};
 use rune::{FileHandle, Tx, Waker};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -93,6 +93,9 @@ pub struct Client {
     /// What is listened to, for a test that speaks itself.
     #[cfg(test)]
     pub line: Option<(String, Listener)>,
+    /// What was said on it.
+    #[cfg(test)]
+    pub said: Vec<LiveRequest>,
     /// Requests a test answers itself, instead of a server.
     #[cfg(test)]
     pub sent: Vec<(Request, Then)>,
@@ -106,6 +109,8 @@ impl Default for Client {
             answers: channel(),
             wake: None,
             line: None,
+            #[cfg(test)]
+            said: Vec::new(),
             #[cfg(test)]
             sent: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -161,6 +166,18 @@ impl Client {
                 let then = then.clone();
                 answer(Box::new(move |s, tx| then(s, heard, tx)));
             });
+        }
+    }
+
+    /// Says something on the connection that is open. It is lost if there is none.
+    pub fn say(&mut self, request: LiveRequest) {
+        #[cfg(test)]
+        self.said.push(request);
+        #[cfg(not(test))]
+        match (&self.line, serde_json::to_string(&request)) {
+            (Some(line), Ok(text)) => line.say(text),
+            (None, _) => {}
+            (_, Err(e)) => eprintln!("live: {e}"),
         }
     }
 

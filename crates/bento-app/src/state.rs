@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 
 use crate::client::{Body, Client, Failure, Request};
 use crate::compose::Compose;
+use crate::documents::Documents;
 use crate::forms::{LoginForm, ProfileForm, StorageForm, WorkspaceForm};
 use crate::issue::Detail;
 use crate::issues::Issues;
@@ -48,6 +49,7 @@ pub struct State {
     pub workspace: WorkspaceForm,
     pub teams: Teams,
     pub live: Live,
+    pub documents: Documents,
     pub issues: Issues,
     /// The issue that is open.
     pub detail: Detail,
@@ -73,6 +75,7 @@ impl Default for State {
             workspace: WorkspaceForm::default(),
             teams: Teams::default(),
             live: Live::default(),
+            documents: Documents::default(),
             issues: Issues::default(),
             detail: Detail::default(),
             compose: Compose::default(),
@@ -352,6 +355,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     s.reconnect(now, tx);
+    changed |= s.hear_documents(tx);
+    s.send_edits(now, tx);
     changed
 }
 

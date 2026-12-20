@@ -1,9 +1,10 @@
-//! The description of an issue, edited one block at a time: what one writes only touches that block, and is
-//! merged with what others wrote meanwhile (ADR-0005).
+//! The description of an issue, edited one block at a time: what one types goes at once to
+//! the others, and what they type shows there (ADR-0005).
 
-use bento_api::{Issue, IssueChange};
-use bento_collab::blocks;
-use rune::{El, TextEdit, Tx, col, row};
+use bento_api::Issue;
+use bento_collab::{Document, Passage, Place, blocks};
+use rune::time::UNIX_EPOCH;
+use rune::{El, KeyEvent, TextEdit, Tx, col, row};
 use rune_kit::Markdown;
 
 use crate::icons;
@@ -13,102 +14,109 @@ use crate::ui::{Tone, icon_button, label, long_field, small_button};
 
 const EDITOR: &str = "block-editor";
 const NEW: &str = "edit-new";
+/// In characters. What is written at once has to go in one message of the server.
+const LENGTH_MAX: usize = 200_000;
 
-/// A block being written.
+/// A block being written. What is typed goes at once in the document everyone shares.
 pub struct Editing {
-    /// Its place in `base`; the number of blocks for a new one at the end.
-    at: usize,
-    /// The description it was opened from, and its version.
-    base: String,
-    version: i64,
-    draft: TextEdit,
-    sending: bool,
-    /// They closed it from the keyboard: the focus goes back to its button.
-    by_key: bool,
-    /// The place and the text of the block they went to while this one was on its way.
-    then: Option<(usize, String)>,
-    error: Option<String>,
+    pub draft: TextEdit,
+    passage: Passage,
+    /// The server does not take it any more: it is only there to be copied.
+    pub lost: bool,
 }
 
-/// The description with another text for one of its blocks. Nothing left of it removes it.
-fn rewritten(base: &str, at: usize, text: &str) -> String {
-    let all = blocks(base);
-    let text = text.trim_end().trim_start_matches(['\r', '\n']);
-    let (before, rest) = all.split_at(at.min(all.len()));
-    let before = before.concat();
-    match rest.split_first() {
-        None if text.is_empty() => base.to_owned(),
-        None if before.trim().is_empty() => text.to_owned(),
-        None => format!("{}\n\n{text}", before.trim_end()),
-        Some((_, after)) if text.is_empty() => format!("{before}{}", after.concat()),
-        Some((old, after)) => {
-            let blank = old.get(old.trim_end().len()..).unwrap_or_default();
-            format!("{before}{text}{blank}{}", after.concat())
+impl Editing {
+    /// Holds the caret, or both ends of the selection, while others write: what they put beside it is not selected.
+    pub fn hold(&self, document: &Document) -> [Place; 2] {
+        let start = self.passage.range().start;
+        let (from, to) = self.draft.range();
+        [self.draft.anchor, self.draft.focus].map(|at| document.hold(start.saturating_add(at), from == to || at == to))
+    }
+
+    /// Shows what others wrote.
+    pub fn follow(&mut self, document: &Document, carets: &[Place; 2]) {
+        let start = self.passage.range().start;
+        self.draft.amend_text(self.passage.text());
+        let [anchor, focus] = carets.each_ref().map(|place| document.find(place).saturating_sub(start));
+        if (self.draft.anchor, self.draft.focus) != (anchor, focus) {
+            self.draft.set_selection(anchor, focus);
         }
+        self.forget();
+    }
+
+    /// An input method is putting a word together.
+    pub fn composing(&self) -> bool {
+        self.draft.is_composing()
+    }
+
+    /// The field would undo what others wrote: the document remembers instead.
+    fn forget(&mut self) {
+        self.draft.clear_history();
     }
 }
 
 impl State {
-    /// Opens a block, after the one that is open is saved. No text: a new one at the end.
+    /// Opens a block, in place of the one that is open. No text: a new one at the end.
     fn edit_block(&mut self, at: usize, text: &str, tx: &mut Tx) {
-        self.save_block(false, tx);
-        if let Some(open) = &mut self.detail.editing {
-            open.then = Some((at, text.to_owned()));
-            return;
-        }
-        let Some(issue) = self.detail.issue() else { return };
-        let (Some(base), Some(version)) = (issue.description.clone(), issue.description_version) else { return };
-        let all = blocks(&base);
-        // It may have moved: what others wrote came with the last answer.
-        let places = all.iter().enumerate().filter(|(_, block)| **block == text).map(|(place, _)| place);
-        let place = if text.is_empty() { Some(all.len()) } else { places.min_by_key(|place| place.abs_diff(at)) };
-        let Some(at) = place else { return };
-        self.detail.editing = Some(Editing {
-            at,
-            base,
-            version,
-            draft: TextEdit::new(text.trim_end().to_owned()),
-            sending: false,
-            by_key: false,
-            then: None,
-            error: None,
+        self.close_block(false, tx);
+        let shared = self.detail.issue().and_then(|issue| self.documents.get(&issue.id));
+        let Some(shared) = shared.filter(|shared| shared.ready) else {
+            return self.fail("The description cannot be changed until the connection is back.");
+        };
+        let all = shared.document.markdown();
+        let mut end = 0usize;
+        let places = blocks(&all).into_iter().enumerate().filter_map(|(place, block)| {
+            let start = end;
+            end = end.saturating_add(block.len());
+            (block == text).then_some((place, start))
         });
-        tx.focus_when_shown(EDITOR, false);
+        // It may have moved since it was drawn.
+        let start = match text {
+            "" => Some(all.len()),
+            _ => places.min_by_key(|(place, _)| place.abs_diff(at)).map(|(_, start)| start),
+        };
+        let Some(start) = start else { return };
+        let text = text.trim_end();
+        match shared.document.passage(start..start.saturating_add(text.len())) {
+            Ok(passage) => {
+                self.detail.editing = Some(Editing { draft: TextEdit::new(text.to_owned()), passage, lost: false });
+                tx.focus_when_shown(EDITOR, false);
+            }
+            Err(e) => self.fail(format!("This block cannot be changed: {e}.")),
+        }
     }
 
-    pub fn save_block(&mut self, by_key: bool, tx: &mut Tx) {
-        let Some(open) = self.detail.editing.as_mut().filter(|open| !open.sending) else { return };
-        open.by_key = by_key;
-        let text = rewritten(&open.base, open.at, &open.draft.text);
-        if text == open.base {
-            return self.close_block(tx);
-        }
-        open.sending = true;
-        open.error = None;
-        let description_version = Some(open.version);
-        self.save(&IssueChange { description: Some(text), description_version, ..IssueChange::default() });
+    fn write_block(&mut self, tx: &mut Tx) {
+        let Some(open) = &mut self.detail.editing else { return };
+        let now = tx.wall_time().duration_since(UNIX_EPOCH).unwrap_or_default();
+        open.passage.write(&open.draft.text, open.draft.focus, u64::try_from(now.as_millis()).unwrap_or(u64::MAX));
+        open.forget();
+        let updates = open.passage.take_updates();
+        self.wrote(updates);
     }
 
-    /// The block is saved, or there was nothing to save.
-    pub fn close_block(&mut self, tx: &mut Tx) {
-        let Some(closed) = self.detail.editing.take() else { return };
-        if let Some((at, text)) = closed.then {
-            return self.edit_block(at, &text, tx);
-        }
-        if closed.by_key {
+    /// Undoes what was typed in the block, and nothing others wrote.
+    fn undo_block(&mut self, redo: bool) {
+        let Some(open) = self.detail.editing.as_mut().filter(|open| !open.lost) else { return };
+        open.draft.cancel_composition();
+        let Some(caret) = open.passage.undo(redo) else { return };
+        open.draft.amend_text(open.passage.text());
+        open.draft.set_caret(caret);
+        open.forget();
+        let updates = open.passage.take_updates();
+        self.wrote(updates);
+    }
+
+    /// `by_key`: the focus goes back to its button.
+    pub fn close_block(&mut self, by_key: bool, tx: &mut Tx) {
+        let Some(open) = self.detail.editing.take().filter(|open| !open.lost) else { return };
+        open.passage.close();
+        self.wrote(open.passage.take_updates());
+        if by_key {
             let text = self.detail.issue().and_then(|issue| issue.description.as_deref()).unwrap_or_default();
-            let left = blocks(text).get(closed.at).is_some_and(|block| !block.trim().is_empty());
-            let button = if left { format!("edit-{}", closed.at) } else { NEW.to_owned() };
-            tx.focus_when_shown(button, true);
-        }
-    }
-
-    /// The server refused it: the text stays in the field.
-    pub fn reopen_block(&mut self, error: String) {
-        if let Some(open) = &mut self.detail.editing {
-            open.sending = false;
-            open.then = None;
-            open.error = Some(error);
+            let at = blocks(text.get(..open.passage.range().start).unwrap_or_default()).len();
+            let left = !open.passage.text().trim().is_empty();
+            tx.focus_when_shown(if left { format!("edit-{at}") } else { NEW.to_owned() }, true);
         }
     }
 }
@@ -135,16 +143,22 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
             markdown(t, "description", text)
         });
     }
-    let open = s.detail.editing.as_ref();
-    let all = blocks(open.map_or(text, |open| &open.base));
-    let shown = all.iter().enumerate().filter(|(_, block)| !block.trim().is_empty());
-    let mut page = page.children(shown.map(|(at, block)| match open.filter(|open| open.at == at) {
-        Some(open) => editor(t, open),
-        None => closed(t, at, block),
-    }));
-    if let Some(open) = open.filter(|open| open.at >= all.len()) {
-        page = page.child(editor(t, open));
-    }
+    let shown = |text: &str, from: usize| -> Vec<El> {
+        let blocks = blocks(text).into_iter().enumerate().filter(|(_, block)| !block.trim().is_empty());
+        blocks.map(|(at, block)| closed(t, from.saturating_add(at), block)).collect()
+    };
+    let page = match &s.detail.editing {
+        Some(open) => {
+            let range = open.passage.range();
+            let before = text.get(..range.start).unwrap_or_default();
+            let after = text.get(range.end..).unwrap_or_default().trim_start_matches(['\r', '\n']);
+            // As they are numbered once it is closed, so that a press on one still finds it.
+            let from = blocks(text.get(..range.end).unwrap_or_default()).len();
+            let connected = s.documents.get(&issue.id).is_some_and(|shared| shared.open);
+            page.children(shown(before, 0)).child(editor(t, open, connected)).children(shown(after, from))
+        }
+        None => page.children(shown(text, 0)),
+    };
     let name = if text.trim().is_empty() { "Add a description" } else { "Add a block" };
     let add = small_button(t, name, Tone::Ghost).key(NEW).self_start();
     page.child(add.on_press(|s: &mut State, tx: &mut Tx| s.edit_block(usize::MAX, "", tx)))
@@ -170,52 +184,44 @@ fn closed(t: &Theme, at: usize, block: &str) -> El {
         .child(edit)
 }
 
-fn editor(t: &Theme, open: &Editing) -> El {
-    let page = col().key("block-open").w_full().gap(4.0);
-    if open.sending {
-        return page.child(markdown(t, "block-sent", &open.draft.text)).child(label("Saving…", MINI, t.text_secondary));
-    }
+fn editor(t: &Theme, open: &Editing, connected: bool) -> El {
     let field = long_field(t, EDITOR, "Block, in Markdown", &open.draft)
         .w_full()
         .min_h(64.0)
-        .description("Control and Return, or leaving the field, saves. Escape cancels.")
+        .max_len(LENGTH_MAX)
+        .read_only(open.lost)
+        .description("Saved as you type. Escape, or Control and Return, closes it.")
         .on_edit_opt(|s: &mut State| s.detail.editing.as_mut().map(|open| &mut open.draft))
-        .on_submit(|s: &mut State, tx: &mut Tx| s.save_block(true, tx))
+        .on_input_change(State::write_block)
+        .on_submit(|s: &mut State, tx: &mut Tx| s.close_block(true, tx))
         .on_focus_change(|s: &mut State, on, tx: &mut Tx| {
-            if !on {
-                s.save_block(false, tx);
+            // What could not be saved stays until they leave the page.
+            if !on && s.detail.editing.as_ref().is_some_and(|open| !open.lost) {
+                s.close_block(false, tx);
             }
         });
-    let page = page
-        // Before the field loses the focus, which would save it.
-        .on_escape(|s: &mut State, tx: &mut Tx| {
-            if let Some(open) = &mut s.detail.editing {
-                open.by_key = true;
-                s.close_block(tx);
-            }
+    let problem = match (open.lost, connected) {
+        (true, _) => "This was not saved, and the description cannot be changed here any more. Copy what you need.",
+        (false, false) => "The connection is lost. What you write is saved when it is back.",
+        (false, true) => "",
+    };
+    let hint = "Markdown · Saved as you type · Esc closes";
+    let hint = label(hint, MINI, t.text_secondary).key("block-hint").wrap().a11y_hidden();
+    col()
+        .key("block-open")
+        .w_full()
+        .gap(4.0)
+        .on_key_preview(|s: &mut State, key: &KeyEvent, _: &mut Tx| {
+            let redo = match key.edit_command() {
+                Some('z') => key.mods.shift,
+                Some('y') => true,
+                _ => return false,
+            };
+            s.undo_block(redo);
+            true
         })
-        .child(field);
-    let hint = "Markdown · Ctrl+Enter saves · Esc cancels";
-    let page = page.child(label(hint, MINI, t.text_secondary).wrap().a11y_hidden());
-    match &open.error {
-        Some(error) => page.child(label(error.clone(), UI, t.danger_text).wrap().key("block-error").role("alert")),
-        None => page,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::rewritten;
-
-    #[test]
-    fn one_block_is_rewritten_in_its_place() {
-        let base = "# Plan\n\nWhy.\n\n\nThe end.\n";
-        assert_eq!(rewritten(base, 1, "Why not.\n"), "# Plan\n\nWhy not.\n\n\nThe end.\n");
-        assert_eq!(rewritten(base, 1, "One.\n\nTwo."), "# Plan\n\nOne.\n\nTwo.\n\n\nThe end.\n");
-        assert_eq!(rewritten(base, 1, " \n"), "# Plan\n\nThe end.\n");
-        assert_eq!(rewritten(base, 2, "The end."), base);
-        assert_eq!(rewritten(base, 3, "More."), "# Plan\n\nWhy.\n\n\nThe end.\n\nMore.");
-        assert_eq!(rewritten(base, 3, ""), base);
-        assert_eq!(rewritten("", 0, "First."), "First.");
-    }
+        .on_escape(|s: &mut State, tx: &mut Tx| s.close_block(true, tx))
+        .child(field)
+        .child(label(problem, UI, t.danger_text).key("block-problem").wrap().role("status"))
+        .child(hint)
 }
