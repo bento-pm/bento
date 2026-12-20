@@ -370,6 +370,31 @@ pub enum LiveMessage {
     Edits { issue: String, updates: Vec<Bytes> },
     /// They may not open this document, or write in it any more, or it cannot take what they sent: that is lost.
     DocumentClosed { issue: String },
+    /// Someone else has the document open, or moved in it. Forget them after `gone`, or once the connection is lost.
+    Here { issue: String, person: Viewer },
+    /// The `connection` of someone who left.
+    Gone { issue: String, connection: String },
+}
+
+/// Someone who has a document open. One person may have several connections.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Viewer {
+    pub connection: String,
+    /// Id of their membership in the workspace.
+    pub member: String,
+    pub name: String,
+    /// None: they only read.
+    pub selection: Option<Selection>,
+}
+
+/// Where someone writes. Both ends are Yjs relative positions, encoded as v1; `focus` is the one with the caret.
+/// Empty: the start of the document.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Selection {
+    pub anchor: Bytes,
+    pub focus: Bytes,
 }
 
 /// What a client asks on the same connection, to write a description with others. Documents are Yjs documents,
@@ -391,6 +416,12 @@ pub enum LiveRequest {
     },
     Close {
         issue: String,
+    },
+    /// Tell the others where they are in an open document. It is never stored.
+    Here {
+        issue: String,
+        #[serde(default)]
+        selection: Option<Selection>,
     },
 }
 

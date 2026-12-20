@@ -9,17 +9,21 @@ use actix_web::http::header::ORIGIN;
 use actix_web::web::{Data, Path, Payload, Query};
 use actix_web::{HttpRequest, HttpResponse, get};
 use actix_ws::{AggregatedMessage, AggregatedMessageStream, CloseCode, CloseReason, Closed, Session};
-use bento_api::{Bytes, Change, LiveMessage, LiveRequest, Problem};
+use bento_api::{Bytes, Change, LiveMessage, LiveRequest, Problem, Selection, Viewer};
 use bento_collab::Document;
 use bento_domain::ports::{ChangeLog, Result, StoreError};
-use bento_domain::{ChangeOp, Changes, DocumentId, IssueId, Notice, TeamId, Workspace, WorkspaceId};
+use bento_domain::{
+    ChangeOp, Changes, DocumentId, IssueId, MemberId, Notice, Presence, Sign, TeamId, Workspace, WorkspaceId,
+};
 use serde::Deserialize;
 use tokio::sync::broadcast::{Receiver, Sender, channel, error::RecvError};
-use tokio::time::{interval, sleep, timeout};
+use tokio::time::{Instant, interval, sleep, timeout};
+use uuid::Uuid;
 
 use super::teams::{self, own_workspace};
 use super::{Refusal, issues};
 use crate::Stores;
+use crate::auth::current_user;
 use crate::config::PUBLIC_URL;
 
 /// Changes in one message.
@@ -31,6 +35,10 @@ const MESSAGES_MAX: u32 = 1000;
 /// How many documents one connection may open at once.
 const ROOMS_MAX: usize = 20;
 const BEAT: Duration = Duration::from_secs(30);
+/// Who says nothing for this long left without a word: their server stopped.
+const ABSENT: Duration = Duration::from_secs(75);
+/// The largest position in a document, in bytes.
+const PLACE_MAX: usize = 64;
 /// How long a client may take to make room for a message.
 const SLOW: Duration = Duration::from_secs(10);
 
@@ -78,6 +86,7 @@ pub struct LiveQuery {
 /// To write the description of an issue with others, send `LiveRequest`s, as JSON texts too. Whoever sees the issue
 /// may follow it; only the members of its team write, and not in the trash. An edit is saved before anyone gets it.
 /// After a lost connection, open the document again with the state vector of one's copy, and send what `has` lacks.
+/// Everyone who has it open is told who else does, and where they are in it.
 ///
 /// A connection closed with the code 1008 must not be opened again before signing in.
 #[utoipa::path(tag = "workspaces", params(
@@ -103,12 +112,14 @@ pub async fn follow(
             return Err(Refusal::new(StatusCode::FORBIDDEN, "Another site cannot connect here.").into());
         }
     }
-    own_workspace(&req, &stores, *id).await?;
+    let member = own_workspace(&req, &stores, *id).await?.member;
+    let name = current_user(&req, &stores).await.map(|user| user.name).unwrap_or_default();
     // Before the first read: a change made in between is not missed.
     let changed = live.0.subscribe();
     let (response, session, messages) = actix_ws::handle(&req, body)?;
     let messages = messages.max_frame_size(MESSAGE_MAX).aggregate_continuations().max_continuation_size(MESSAGE_MAX);
-    let connection = Connection { req, stores, id: *id, after: query.after, session, rooms: HashMap::new() };
+    let (id, after, rooms) = (*id, query.after, HashMap::new());
+    let connection = Connection { req, stores, id, after, session, rooms, me: Uuid::now_v7(), member, name };
     actix_web::rt::spawn(connection.run(messages, changed));
     Ok(response)
 }
@@ -121,6 +132,10 @@ struct Connection {
     session: Session,
     /// The documents they have open.
     rooms: HashMap<DocumentId, Room>,
+    /// What the others know them by.
+    me: Uuid,
+    member: MemberId,
+    name: String,
 }
 
 struct Room {
@@ -130,6 +145,10 @@ struct Room {
     writable: bool,
     /// They wrote in it, and the log of changes may not be told yet.
     edited: bool,
+    /// Where they are, as they said.
+    here: Option<(Vec<u8>, Vec<u8>)>,
+    /// The other connections that have it open, and when they were last heard.
+    others: HashMap<Uuid, Instant>,
 }
 
 /// What was heard and not looked at yet.
@@ -137,6 +156,7 @@ struct Room {
 struct Heard {
     workspace: bool,
     documents: HashSet<DocumentId>,
+    presences: Vec<Presence>,
 }
 
 /// `Err`: the connection ends, with this code or because the other side left.
@@ -152,6 +172,9 @@ impl Connection {
         let code = self.serve(&mut messages, &mut changed).await;
         // If it fails, it is logged, and the text itself is saved.
         let code = self.settle().await.err().unwrap_or(code);
+        for document in self.rooms.keys() {
+            self.tell(*document, Sign::Gone).await;
+        }
         if let Some(code) = code {
             // It may be gone already.
             drop(timeout(SLOW, self.session.close(Some(CloseReason::from(code)))).await);
@@ -220,6 +243,9 @@ impl Connection {
                     if let Err(code) = self.settle().await {
                         return code;
                     }
+                    if let Err(code) = self.still_here().await {
+                        return code;
+                    }
                 }
             }
         }
@@ -231,6 +257,11 @@ impl Connection {
             Ok(Notice::Workspace(workspace)) => heard.workspace |= workspace == self.id,
             Ok(Notice::Document(document)) => {
                 heard.documents.extend(self.rooms.contains_key(&document).then_some(document));
+            }
+            Ok(Notice::Presence(told)) => {
+                if told.connection != self.me && self.rooms.contains_key(&told.document) {
+                    heard.presences.push(*told);
+                }
             }
             // Too many to hear them all: there may be some here.
             Ok(Notice::Missed) | Err(RecvError::Lagged(_)) => {
@@ -249,6 +280,58 @@ impl Connection {
         }
         for document in heard.documents {
             self.send_edits(document).await?;
+        }
+        for presence in heard.presences {
+            self.meet(presence).await?;
+        }
+        Ok(())
+    }
+
+    /// Nothing is lost if it fails: it is told again at the next beat.
+    async fn tell(&self, document: DocumentId, sign: Sign) {
+        let presence = Presence { document, connection: self.me, member: self.member, name: self.name.clone(), sign };
+        if let Err(e) = self.stores.changes.tell(&presence).await {
+            tracing::warn!(error = ?e, "cannot tell who has a document open");
+        }
+    }
+
+    /// Passes on where someone else is.
+    async fn meet(&mut self, presence: Presence) -> Go {
+        let Some(room) = self.rooms.get_mut(&presence.document) else { return Ok(()) };
+        let (issue, connection) = (room.issue.to_string(), presence.connection.to_string());
+        let selection = match presence.sign {
+            Sign::Gone if room.others.remove(&presence.connection).is_none() => return Ok(()),
+            Sign::Gone => return self.send(&LiveMessage::Gone { issue, connection }).await,
+            Sign::Arrived => {
+                let here = room.here.clone();
+                self.tell(presence.document, Sign::Here(here)).await;
+                None
+            }
+            Sign::Here(selection) => {
+                selection.map(|(anchor, focus)| Selection { anchor: Bytes(anchor), focus: Bytes(focus) })
+            }
+        };
+        if let Some(room) = self.rooms.get_mut(&presence.document) {
+            room.others.insert(presence.connection, Instant::now());
+        }
+        let person = Viewer { connection, member: presence.member.to_string(), name: presence.name, selection };
+        self.send(&LiveMessage::Here { issue, person }).await
+    }
+
+    /// Tells the others again, and forgets those who do not.
+    async fn still_here(&mut self) -> Go {
+        let mut gone = Vec::new();
+        for room in self.rooms.values_mut() {
+            let issue = room.issue;
+            let left = room.others.extract_if(|_, heard| heard.elapsed() > ABSENT);
+            gone.extend(left.map(|(connection, _)| (issue, connection)));
+        }
+        for (document, room) in &self.rooms {
+            self.tell(*document, Sign::Here(room.here.clone())).await;
+        }
+        for (issue, connection) in gone {
+            let (issue, connection) = (issue.to_string(), connection.to_string());
+            self.send(&LiveMessage::Gone { issue, connection }).await?;
         }
         Ok(())
     }
@@ -279,6 +362,19 @@ impl Connection {
                 Some(document) => self.leave(document).await,
                 None => Ok(()),
             },
+            LiveRequest::Here { issue, selection } => {
+                let here = selection.map(|place| (place.anchor.0, place.focus.0));
+                if here.as_ref().is_some_and(|(anchor, focus)| anchor.len().max(focus.len()) > PLACE_MAX) {
+                    return Err(Some(CloseCode::Invalid));
+                }
+                // It may have just been closed.
+                let Some(document) = self.room(&issue) else { return Ok(()) };
+                if let Some(room) = self.rooms.get_mut(&document) {
+                    room.here.clone_from(&here);
+                }
+                self.tell(document, Sign::Here(here)).await;
+                Ok(())
+            }
         }
     }
 
@@ -314,10 +410,13 @@ impl Connection {
             Some(has) => copy.since(&has.0).map_err(|_| Some(CloseCode::Invalid))?,
             None => copy.encode(),
         };
-        self.rooms.insert(document, Room { issue: id, last, writable, edited: false });
+        self.rooms
+            .insert(document, Room { issue: id, last, writable, edited: false, here: None, others: HashMap::new() });
         // The name it has in the messages that follow, even if it was opened by its identifier.
         let issue = id.to_string();
-        self.send(&LiveMessage::Document { issue, update: Bytes(update), has: Bytes(copy.version()) }).await
+        self.send(&LiveMessage::Document { issue, update: Bytes(update), has: Bytes(copy.version()) }).await?;
+        self.tell(document, Sign::Arrived).await;
+        Ok(())
     }
 
     async fn edit(&mut self, issue: String, update: &[u8]) -> Go {
@@ -346,7 +445,11 @@ impl Connection {
     }
 
     async fn leave(&mut self, document: DocumentId) -> Go {
-        match self.rooms.remove(&document) {
+        let left = self.rooms.remove(&document);
+        if left.is_some() {
+            self.tell(document, Sign::Gone).await;
+        }
+        match left {
             Some(room) if room.edited => self.stores.issues.settle(self.id, room.issue).await.map_err(|e| failed(&e)),
             _ => Ok(()),
         }

@@ -357,6 +357,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.reconnect(now, tx);
     changed |= s.hear_documents(tx);
     s.send_edits(now, tx);
+    s.tell_place(now, tx);
     changed
 }
 

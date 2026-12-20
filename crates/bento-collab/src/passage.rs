@@ -4,7 +4,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use yrs::branch::{Branch, BranchPtr};
 use yrs::undo::{Options, UndoManager};
+use yrs::updates::decoder::Decode;
+use yrs::updates::encoder::Encode;
 use yrs::{Assoc, IndexedSequence, StickyIndex, Text, Transact, TransactionMut, UpdateEvent};
 
 use crate::{CollabError, Document, common_prefix, common_suffix, offset};
@@ -29,7 +32,27 @@ pub struct Passage {
     wrote: Cell<bool>,
 }
 
+impl Place {
+    /// For the others. Empty: there is nothing to hold on to, so the start.
+    pub fn encode(&self) -> Vec<u8> {
+        self.0.as_ref().map(Encode::encode_v1).unwrap_or_default()
+    }
+
+    pub fn decode(place: &[u8]) -> Result<Self, CollabError> {
+        Ok(Self(if place.is_empty() { None } else { Some(StickyIndex::decode_v1(place)?) }))
+    }
+}
+
 impl Document {
+    /// Where a place someone else holds is now. None: it is in what this copy lacks.
+    pub fn locate(&self, place: &Place) -> Option<usize> {
+        let Some(place) = &place.0 else { return Some(0) };
+        let found = place.get_offset(&self.doc.transact())?;
+        // They could name anything.
+        (found.branch == BranchPtr::from(AsRef::<Branch>::as_ref(&self.text)))
+            .then(|| usize::try_from(found.index).ok())?
+    }
+
     /// Holds a place, by the character before it or the one after it.
     pub fn hold(&self, at: usize, before: bool) -> Place {
         let side = if before { Assoc::Before } else { Assoc::After };
@@ -266,6 +289,29 @@ mod tests {
         assert_eq!(ada.1.text(), "Two.");
         types(&mut ada, "Two and three.", 1);
         assert_eq!(ada.0.markdown(), "One.\n\nNew.\n\nTwo and three.\n\nMore.\n\nThree.");
+    }
+
+    #[test]
+    fn a_place_is_found_in_another_copy() {
+        let [ada, bob] = pair("One été.", "One").map(|(doc, _)| doc);
+        let sent = |doc: &Document, at| Place::decode(&doc.hold(at, true).encode()).unwrap();
+        let place = sent(&ada, 6);
+        ada.apply(&ada.since(&bob.version()).unwrap()).unwrap();
+        bob.apply(&ada.encode()).unwrap();
+        assert_eq!(bob.locate(&place), Some(6));
+        bob.set_markdown("Number One été.");
+        assert_eq!(bob.locate(&place), Some(13));
+        // Written here, and not received there yet.
+        bob.set_markdown("Number One été. More");
+        assert_eq!(ada.locate(&sent(&bob, 20)), None);
+        assert_eq!(Document::default().locate(&sent(&Document::default(), 0)), Some(0));
+        assert!(Place::decode(b"garbage").is_err());
+
+        // A text of another name is not the description.
+        let other = yrs::Doc::new();
+        let text = other.get_or_insert_text("other");
+        let elsewhere = StickyIndex::from_type(&other.transact(), &text, Assoc::Before).encode_v1();
+        assert_eq!(ada.locate(&Place::decode(&elsewhere).unwrap()), None);
     }
 
     #[test]

@@ -10,8 +10,8 @@ use chrono::{DateTime, Utc};
 
 use crate::{
     Changes, Credentials, Description, DocumentId, Event, EventId, Issue, IssueChange, IssueFilter, IssueId, IssueRef,
-    MemberId, NewIssue, Notice, PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId,
-    WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    MemberId, NewIssue, Notice, Presence, PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User,
+    UserId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -156,7 +156,10 @@ pub trait ChangeLog: Send + Sync {
     async fn since(&self, workspace: WorkspaceId, seq: i64, limit: u16) -> Result<Changes>;
     /// The number of the last change.
     async fn last(&self, workspace: WorkspaceId) -> Result<i64>;
-    /// Calls `heard` with each workspace and document that changes. Only returns when it cannot go on.
+    /// Tells every server where someone is, this one included. It may get lost.
+    async fn tell(&self, presence: &Presence) -> Result<()>;
+    /// Calls `heard` with each workspace and document that changes, and what is told. Only returns when it cannot
+    /// go on.
     async fn watch(&self, heard: &(dyn Fn(Notice) + Send + Sync)) -> Result<()>;
     /// Returns how many changes were deleted.
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64>;

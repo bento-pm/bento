@@ -113,6 +113,10 @@ impl State {
             }
             Ok(LiveMessage::Edits { issue, updates }) => self.live.documents.push(Told::Edits(issue, updates)),
             Ok(LiveMessage::DocumentClosed { issue }) => self.live.documents.push(Told::Closed(issue)),
+            Ok(LiveMessage::Here { issue, person }) => self.live.documents.push(Told::Here(issue, person)),
+            Ok(LiveMessage::Gone { issue, connection }) => {
+                self.live.documents.push(Told::Gone(issue, connection));
+            }
             // The server is newer than this client. Loading everything again still works.
             Err(e) => {
                 eprintln!("a change is not understood: {e}");

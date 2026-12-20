@@ -3,15 +3,16 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use bento_api::{Bytes, LiveRequest};
+use bento_api::{Bytes, LiveRequest, Viewer};
 use bento_collab::{CollabError, Document, merge};
 use rune::Tx;
 
 use crate::client::Client;
+use crate::presence::{self, Other};
 use crate::state::State;
 
 /// What is typed in this time, in seconds, goes in one message.
-const PACE: f64 = 0.1;
+pub const PACE: f64 = 0.1;
 
 /// By issue.
 pub type Documents = HashMap<String, Shared>;
@@ -22,6 +23,9 @@ pub enum Told {
     Document(String, Bytes, Bytes),
     Edits(String, Vec<Bytes>),
     Closed(String),
+    Here(String, Viewer),
+    /// The connection that left.
+    Gone(String, String),
 }
 
 #[derive(Default)]
@@ -34,10 +38,13 @@ pub struct Shared {
     /// It did on the connection there is now.
     pub open: bool,
     /// Written here and not sent yet.
-    waiting: Vec<Vec<u8>>,
+    pub waiting: Vec<Vec<u8>>,
     sent_at: f64,
     /// They left the page: kept until everything is saved.
     left: bool,
+    /// The other connections that have it open.
+    pub others: Vec<Other>,
+    pub told: presence::Told,
 }
 
 impl Shared {
@@ -71,7 +78,11 @@ impl State {
     }
 
     pub fn lose_documents(&mut self) {
-        self.documents.values_mut().for_each(|shared| shared.open = false);
+        for shared in self.documents.values_mut() {
+            shared.open = false;
+            shared.others.clear();
+            shared.told = presence::Told::default();
+        }
         // It is told again on the next connection.
         self.live.documents.clear();
     }
@@ -151,6 +162,8 @@ impl State {
                 Told::Document(issue, update, has) => self.hear_document(&issue, update, &has),
                 Told::Edits(issue, updates) => self.hear_edits(&issue, &updates),
                 Told::Closed(issue) => self.hear_closed(&issue),
+                Told::Here(issue, person) => self.hear_here(&issue, person),
+                Told::Gone(issue, connection) => self.hear_gone(&issue, &connection),
             }
         }
         true
