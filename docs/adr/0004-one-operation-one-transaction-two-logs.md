@@ -17,6 +17,9 @@ A port method is a whole business operation and commits once. In that transactio
 - `change_log`, numbered per workspace without gaps, which clients replay to catch up, purged after 30 days;
 - `events`, append-only, for activity, audit, agent steps and statistics, read through the `EventStore` port.
 
+Connected clients follow `change_log` over a WebSocket. The commit itself wakes the servers, with a Postgres `NOTIFY`
+that only names the workspace: each connection then reads the log, and leaves out what its person may not see.
+
 ClickHouse will be fed from `events`, never written to by an operation.
 
 ## Alternatives considered
@@ -24,9 +27,12 @@ ClickHouse will be fed from `events`, never written to by an operation.
 - **A transaction handle passed between ports**: flexible, but shows sqlx to the domain.
 - **One log for both**: the two have different readers, contents and lifetimes.
 - **Writing to Postgres and ClickHouse at once**: no transaction covers both, so they end up disagreeing.
+- **Sending changes from the memory of the server that made them**: a second server would not hear of them, and a lost
+  message would stay lost.
 
 ## Consequences
 
 - Writers of one workspace wait for each other while the number is taken, so it is taken last.
 - A client absent for longer than the retention loads its workspace again.
+- Each change costs a few reads per person connected. Share them per workspace if hundreds are connected at once.
 - Revisit if a single workspace needs more than a few hundred writes per second.

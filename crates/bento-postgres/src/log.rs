@@ -4,10 +4,13 @@ use bento_domain::{Change, ChangeOp, Changes, Event, EventId, EventSubject, Memb
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::PgConnection;
+use sqlx::postgres::PgListener;
 use uuid::Uuid;
 
 use crate::{Postgres, error};
 
+/// Where the workspaces that change are announced.
+const CHANNEL: &str = "bento_changes";
 const PURGE_BATCH: i64 = 10_000;
 
 /// Writes an event in the transaction of the operation it tells about. No actor: the server did it.
@@ -58,9 +61,16 @@ pub async fn change(
         ChangeOp::Delete => "delete",
     })
     .bind(payload)
-    .execute(tx)
+    .execute(&mut *tx)
     .await
     .map_err(error)?;
+    // Postgres sends it at the commit, once per workspace.
+    sqlx::query("SELECT pg_notify($1, $2)")
+        .bind(CHANNEL)
+        .bind(workspace.to_string())
+        .execute(tx)
+        .await
+        .map_err(error)?;
     Ok(())
 }
 
@@ -68,11 +78,7 @@ pub async fn change(
 impl ChangeLog for Postgres {
     async fn since(&self, workspace: WorkspaceId, seq: i64, limit: u16) -> Result<Changes> {
         // The counter first: a change committed between the two reads then only adds rows.
-        let last: i64 = sqlx::query_scalar("SELECT change_seq FROM workspaces WHERE id = $1")
-            .bind(workspace.0)
-            .fetch_one(&self.0)
-            .await
-            .map_err(error)?;
+        let last = self.last(workspace).await?;
         let rows: Vec<(i64, String, Uuid, String, Value)> = sqlx::query_as(
             "SELECT seq, entity, entity_id, op, payload FROM change_log
              WHERE workspace_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
@@ -101,6 +107,25 @@ impl ChangeLog for Postgres {
             Ok(Change { seq, entity, entity_id, op, payload })
         });
         Ok(Changes::Next(changes.collect::<Result<_>>()?))
+    }
+
+    async fn last(&self, workspace: WorkspaceId) -> Result<i64> {
+        sqlx::query_scalar("SELECT change_seq FROM workspaces WHERE id = $1")
+            .bind(workspace.0)
+            .fetch_one(&self.0)
+            .await
+            .map_err(error)
+    }
+
+    async fn watch(&self, heard: &(dyn Fn(Option<WorkspaceId>) + Send + Sync)) -> Result<()> {
+        let mut listener = PgListener::connect_with(&self.0).await.map_err(error)?;
+        listener.listen(CHANNEL).await.map_err(error)?;
+        heard(None);
+        loop {
+            // None: the connection was lost, and is open again.
+            let workspace = listener.try_recv().await.map_err(error)?;
+            heard(workspace.and_then(|told| told.payload().parse().ok()).map(WorkspaceId));
+        }
     }
 
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64> {
@@ -217,6 +242,27 @@ mod tests {
         assert_eq!(seqs(pg.since(ws, 1, 2).await.unwrap()), [2, 3]);
         assert_eq!(seqs(pg.since(ws, 4, 100).await.unwrap()), [0i64; 0]);
         assert_eq!(pg.since(ws, 9, 100).await.unwrap(), Changes::Expired);
+    }
+
+    #[sqlx::test]
+    async fn a_change_is_heard_once_committed(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let heard = move |workspace| tell.send(workspace).unwrap();
+        let check = async {
+            assert_eq!(told.recv().await.unwrap(), None, "listening");
+            let mut tx = pg.0.begin().await.unwrap();
+            change(&mut tx, ws, ("issue", Uuid::now_v7()), ChangeOp::Delete, &json!({})).await.unwrap();
+            assert!(told.try_recv().is_err());
+            tx.commit().await.unwrap();
+            assert_eq!(told.recv().await.unwrap(), Some(ws));
+            assert_eq!(pg.last(ws).await.unwrap(), 2);
+        };
+        tokio::select! {
+            stopped = pg.watch(&heard) => panic!("{stopped:?}"),
+            () = check => {}
+        }
     }
 
     #[sqlx::test]

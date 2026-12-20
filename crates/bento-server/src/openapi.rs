@@ -8,7 +8,7 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
-use crate::api::{self, Refusal, issues, teams};
+use crate::api::{self, Refusal, issues, live, teams};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -58,6 +58,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(api::delete_workspace)
         .service(api::put_icon)
         .service(api::delete_icon)
+        .service(live::follow)
         .service(teams::read_teams)
         .service(teams::create_team)
         .service(teams::change_team)

@@ -9,11 +9,13 @@ use actix_web::http::Method;
 use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
-use bento_domain::ports::{AccountStore, EventStore, InstanceStore, IssueStore, Result, TeamStore, WorkspaceStore};
+use bento_domain::ports::{
+    AccountStore, ChangeLog, EventStore, InstanceStore, IssueStore, Result, TeamStore, WorkspaceStore,
+};
 use bento_domain::{
-    Credentials, Description, Event, EventId, EventSubject, Issue, IssueChange, IssueFilter, IssueId, IssueRef,
-    MemberId, NewIssue, PurgedIssues, Role, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User,
-    UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
+    Change, ChangeOp, Changes, Credentials, Description, Event, EventId, EventSubject, Issue, IssueChange, IssueFilter,
+    IssueId, IssueRef, MemberId, NewIssue, PurgedIssues, Role, StateCategory, StoredImage, Team, TeamDetails, TeamId,
+    TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -33,6 +35,8 @@ struct Rows {
     teams: Vec<(WorkspaceId, TeamId, TeamDetails, Vec<MemberId>)>,
     issues: Vec<(WorkspaceId, Issue, String)>,
     events: Vec<Event>,
+    /// The first one has the number 1.
+    changes: Vec<Change>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
 }
@@ -337,6 +341,27 @@ impl EventStore for Memory {
 }
 
 #[async_trait]
+impl ChangeLog for Memory {
+    async fn since(&self, _: WorkspaceId, seq: i64, n: u16) -> Result<Changes> {
+        let data = self.data();
+        let last = i64::try_from(data.changes.len()).unwrap();
+        if !(0..=last).contains(&seq) {
+            return Ok(Changes::Expired);
+        }
+        Ok(Changes::Next(data.changes.iter().filter(|c| c.seq > seq).take(n.into()).cloned().collect()))
+    }
+    async fn last(&self, _: WorkspaceId) -> Result<i64> {
+        Ok(self.data().changes.len().try_into().unwrap())
+    }
+    async fn watch(&self, _: &(dyn Fn(Option<WorkspaceId>) + Send + Sync)) -> Result<()> {
+        std::future::pending().await
+    }
+    async fn purge_before(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
+    }
+}
+
+#[async_trait]
 impl InstanceStore for Memory {
     async fn settings(&self) -> Result<HashMap<String, String>> {
         Ok(self.data().settings.clone())
@@ -362,6 +387,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         teams: memory.clone(),
         issues: memory.clone(),
         events: memory.clone(),
+        changes: memory.clone(),
         instance: memory.clone(),
     });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
@@ -376,7 +402,8 @@ macro_rules! app {
                 .configure(crate::openapi::routes)
                 .into_app()
                 .app_data($stores.clone())
-                .app_data($files.clone()),
+                .app_data($files.clone())
+                .app_data(Data::new(live::Live::new())),
         )
         .await
     };
@@ -831,4 +858,148 @@ async fn the_activity_of_an_issue_comes_from_its_events() {
     let next = page["next"].as_str().unwrap();
     let (_, page) = ann.send(TestRequest::with_uri(&format!("{path}?after={next}"))).await;
     assert_eq!((page["activity"].as_array().unwrap().len(), &page["next"]), (1, &Value::Null));
+}
+
+/// Opens the WebSocket, sends one frame, and reads everything until the server closes.
+async fn connect<S, B>(who: &Client<'_, S>, path: &str, origin: Option<&str>, frame: &[u8]) -> (u16, Vec<u8>)
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = Error>,
+    B: MessageBody,
+{
+    let mut request = TestRequest::with_uri(path).insert_header(("connection", "upgrade"));
+    for header in [
+        ("upgrade", "websocket"),
+        ("sec-websocket-version", "13"),
+        ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
+        ("host", "b.c"),
+    ] {
+        request = request.insert_header(header);
+    }
+    if let Some(origin) = origin {
+        request = request.insert_header(("origin", origin));
+    }
+    let mut request = request.cookie(who.cookie.clone()).set_payload(frame.to_vec()).to_request();
+    request.head_mut().set_connection_type(actix_http::ConnectionType::Upgrade);
+    let response = who.app.call(request).await.unwrap();
+    (response.status().as_u16(), read_body(response).await.to_vec())
+}
+
+#[actix_web::test]
+async fn only_members_connect_and_from_our_own_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let path = format!("/api/v1/workspaces/{}/live", me["current_workspace"].as_str().unwrap());
+    // Text frames, with a mask of zeros.
+    let text = b"\x81\x82\0\0\0\0hi";
+    let too_big = b"\x81\xff\0\0\0\0\x7f\0\0\0\0\0\0\0hi";
+    let closed = |code: u16| move |got: &[u8]| got.windows(4).any(|w| w[0] == 0x88 && w[2..] == code.to_be_bytes());
+
+    for origin in [None, Some("http://b.c")] {
+        let (status, sent) = connect(&ann, &path, origin, text).await;
+        assert_eq!(status, 101, "{}", String::from_utf8_lossy(&sent));
+        assert!(String::from_utf8_lossy(&sent).contains(r#"{"type":"reload","last":0}"#), "{sent:?}");
+        assert!(closed(1003)(&sent), "clients have nothing to say yet: {sent:?}");
+    }
+    let (_, sent) = connect(&ann, &path, None, too_big).await;
+    assert!(closed(1002)(&sent), "{sent:?}");
+    let pings = b"\x89\x80\0\0\0\0".repeat(301);
+    let (_, sent) = connect(&ann, &path, None, &pings).await;
+    assert!(closed(1008)(&sent), "too many messages");
+
+    assert_eq!(connect(&ann, &path, Some("https://evil.test"), text).await.0, 403);
+    assert_eq!(connect(&ann, &path, Some("null"), text).await.0, 403);
+    assert_eq!(connect(&bob, &path, None, text).await.0, 404);
+    assert_eq!(ann.send(TestRequest::with_uri(&path)).await.0, 400, "not a WebSocket");
+    assert_eq!(ann.send(TestRequest::delete().uri("/api/v1/session")).await.0, 204);
+    assert_eq!(connect(&ann, &path, None, text).await.0, 401);
+}
+
+#[actix_web::test]
+async fn each_one_is_told_what_they_may_see() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, _) = fixture(dir.path()).await;
+    let [ann, bob] = ["ann@b.c", "bob@b.c"].map(|email| {
+        let data = memory.data();
+        data.users.iter().find(|(u, _)| u.email == email).unwrap().0.id
+    });
+    let details = workspace::details("Core", "core", "red");
+    let ws =
+        WorkspaceStore::create(&*memory, &details, &teams::details("", "Core", false).unwrap(), ann).await.unwrap();
+    memory.data().workspaces[0].1.push((bob, Role::Member));
+    let open = memory.data().teams[0].1;
+    let hidden = teams::details("HID", "Hidden", true).unwrap();
+    let hidden = TeamStore::create(&*memory, ws, MemberId(ann.0), &hidden).await.unwrap();
+    let issue = uuid::Uuid::now_v7();
+    let payload = |team: TeamId, from: Option<TeamId>| {
+        json!({ "team": team, "from": from, "identifier": "COR-1", "title": "Ship", "state": issue, "priority": 2,
+            "estimate": 3, "due_date": "2027-01-31", "assignee": null, "creator": ann.0,
+            "created_at": "2026-12-20T10:00:00.123456Z", "updated_at": "2026-12-20T10:00:00Z", "started_at": null,
+            "completed_at": null, "canceled_at": null, "trashed_at": null })
+    };
+    // What each of them is told of one change, after everything before it.
+    let told = async |entity: &str, id: uuid::Uuid, op: ChangeOp, payload: Value| {
+        let seq = i64::try_from(memory.data().changes.len()).unwrap();
+        let change = Change { seq: seq.saturating_add(1), entity: entity.into(), entity_id: id, op, payload };
+        memory.data().changes.push(change);
+        let mut all = Vec::new();
+        for user in [ann, bob] {
+            let workspace = memory.of(user).await.unwrap().remove(0);
+            let message = live::next(&stores, &workspace, Some(seq)).await.unwrap().unwrap();
+            let message = serde_json::to_value(message).unwrap();
+            assert_eq!(message["last"], seq.saturating_add(1));
+            all.push(if message["type"] == "reload" { json!("reload") } else { message["changes"].clone() });
+        }
+        (all.remove(0), all.remove(0))
+    };
+    use ChangeOp::{Delete, Upsert};
+    let gone = json!([{ "issue_gone": { "id": issue } }]);
+
+    let (a, b) = told("issue", issue, Upsert, payload(open, None)).await;
+    assert_eq!(a, b);
+    let seen = &a[0]["issue"];
+    assert_eq!((&seen["id"], &seen["priority"], &seen["estimate"]), (&json!(issue), &json!("high"), &json!(3)));
+    assert_eq!((&seen["created_at"], &seen["description"]), (&json!("2026-12-20T10:00:00.123Z"), &Value::Null));
+
+    // Moved out of sight, changed there, then back.
+    let (a, b) = told("issue", issue, Upsert, payload(hidden, Some(open))).await;
+    assert_eq!((&a[0]["issue"]["team"], b), (&json!(hidden), gone.clone()));
+    let (a, b) = told("issue", issue, Upsert, payload(hidden, None)).await;
+    assert_eq!((a[0]["issue"].is_object(), b), (true, json!([])));
+    assert_eq!(told("issue", issue, Delete, json!({ "team": hidden })).await, (gone.clone(), json!([])));
+    assert_eq!(told("issue", issue, Delete, json!({ "team": open })).await, (gone.clone(), gone));
+    let (a, b) = told("issue", issue, Upsert, payload(open, Some(hidden))).await;
+    assert_eq!((a[0]["issue"].is_object(), b[0]["issue"].is_object()), (true, true));
+    assert_eq!(told("issue", issue, Upsert, json!({ "team": open })).await, (json!("reload"), json!("reload")));
+
+    let team = |key: &str, private: bool| json!({ "key": key, "name": "Team", "private": private });
+    let changed = |before: Value, mut after: Value| {
+        after["before"] = before;
+        after
+    };
+    let (a, b) =
+        told("team", hidden.0, Upsert, changed(team("HID", true), json!({ "key": "HID", "private": true }))).await;
+    assert_eq!((&a[0]["team"]["key"], &a[0]["team"]["joined"], b), (&json!("HID"), &json!(true), json!([])));
+    let renamed = changed(team("OLD", true), team("HID", true));
+    assert_eq!(told("team", hidden.0, Upsert, renamed).await, (json!("reload"), json!([])));
+    let shut = changed(team("HID", false), team("HID", true));
+    assert_eq!(told("team", hidden.0, Upsert, shut).await, (json!("reload"), json!("reload")));
+    let (a, b) = told("team", open.0, Upsert, team("COR", false)).await;
+    assert_eq!((&a[0]["team"]["joined"], &b[0]["team"]["joined"]), (&json!(true), &json!(false)));
+
+    let (a, b) = told("team_member", bob.0, Delete, json!({ "team": hidden })).await;
+    assert_eq!((&a[0]["team"]["members"], b), (&json!(1), json!("reload")));
+    assert_eq!(told("team_member", ann.0, Upsert, json!({ "team": hidden })).await, (json!("reload"), json!([])));
+    assert_eq!(told("api_key", issue, Upsert, json!({ "team": open })).await, (json!([]), json!([])), "unheard of");
+
+    // Up to date, from now, and from a number that is no longer there.
+    let ann = memory.of(ann).await.unwrap().remove(0);
+    let last = i64::try_from(memory.data().changes.len()).unwrap();
+    assert_eq!(live::next(&stores, &ann, Some(last)).await.unwrap(), None);
+    for after in [None, Some(-1), Some(99)] {
+        assert_eq!(live::next(&stores, &ann, after).await.unwrap(), Some(bento_api::LiveMessage::Reload { last }));
+    }
 }

@@ -31,7 +31,8 @@ Storage can also be set by an instance admin in **Settings → Storage**; a vari
 [bento.example.toml](bento.example.toml) lists the other settings: use it as `bento.toml`, or set
 `BENTO__<SECTION>__<NAME>` variables.
 
-Put it behind a TLS reverse proxy for anything outside localhost.
+Put it behind a TLS reverse proxy for anything outside localhost. The proxy must let WebSockets through
+(`/api/v1/workspaces/*/live`), and either keep the `Host` header or have `PUBLIC_URL` set to the address people type.
 
 ## Dev
 

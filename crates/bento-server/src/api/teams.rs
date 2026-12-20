@@ -48,15 +48,18 @@ fn may_change(workspace: &Workspace, team: &bento_domain::Team) -> Result<(), Re
 /// Reads the teams again, so the answer shows what was really saved.
 async fn list(stores: &Stores, workspace: &Workspace) -> Answer<Vec<Team>> {
     let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
-    let teams = teams.into_iter().map(|t| Team {
-        id: t.id.to_string(),
-        key: t.details.key.to_string(),
-        name: t.details.name,
-        private: t.details.private,
-        members: t.members,
-        joined: t.joined,
-    });
-    Ok(Json(teams.collect()))
+    Ok(Json(teams.into_iter().map(body).collect()))
+}
+
+pub(super) fn body(team: bento_domain::Team) -> Team {
+    Team {
+        id: team.id.to_string(),
+        key: team.details.key.to_string(),
+        name: team.details.name,
+        private: team.details.private,
+        members: team.members,
+        joined: team.joined,
+    }
 }
 
 pub fn details(key: &str, name: &str, private: bool) -> Result<bento_domain::TeamDetails, Refusal> {

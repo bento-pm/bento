@@ -20,10 +20,11 @@ use actix_web::http::header::{CACHE_CONTROL, HeaderValue};
 use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
-use bento_domain::ports::{AccountStore, EventStore, InstanceStore, IssueStore, TeamStore, WorkspaceStore};
+use bento_domain::ports::{AccountStore, ChangeLog, EventStore, InstanceStore, IssueStore, TeamStore, WorkspaceStore};
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
 
+use crate::api::live::Live;
 use crate::config::{Config, PUBLIC_URL};
 
 /// What the handlers need from the database.
@@ -33,6 +34,7 @@ pub struct Stores {
     pub teams: Arc<dyn TeamStore>,
     pub issues: Arc<dyn IssueStore>,
     pub events: Arc<dyn EventStore>,
+    pub changes: Arc<dyn ChangeLog>,
     pub instance: Arc<dyn InstanceStore>,
 }
 
@@ -94,12 +96,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         teams: postgres.clone(),
         issues: postgres.clone(),
         events: postgres.clone(),
+        changes: postgres.clone(),
         instance: postgres.clone(),
     });
     auth::ensure_admin(&stores).await?;
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
     tokio::spawn(jobs::purge(postgres.clone(), postgres, config.retention));
     tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
+    let live = Data::new(Live::new());
+    tokio::spawn({
+        let (live, changes) = (live.clone(), stores.changes.clone());
+        async move { live.follow(changes).await }
+    });
 
     let (assets_dir, web_dir) = (config.server.assets_dir, config.server.web_dir);
     tracing::info!("bento listening on 0.0.0.0:{}", config.server.port);
@@ -115,6 +123,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .into_app()
             .app_data(stores.clone())
             .app_data(files.clone())
+            .app_data(live.clone())
             .app_data(Data::new(WebDir(web_dir.clone())))
             .wrap(headers)
             .wrap(Compress::default())
@@ -130,6 +139,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/{workspace}/issue/{identifier}", get().to(client_page))
             .route("/settings{path:(/.*)?}", get().to(client_page))
     })
+    // WebSockets never end by themselves, and Docker kills after 10 seconds.
+    .shutdown_timeout(5)
     .bind(("0.0.0.0", config.server.port))?
     .run()
     .await?;

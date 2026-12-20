@@ -108,6 +108,20 @@ fn body(issue: bento_domain::Issue) -> Issue {
     }
 }
 
+/// An issue as the log of changes holds it, with the names `Issue` has.
+pub(super) fn logged(id: Uuid, payload: &Value) -> Option<Issue> {
+    let mut issue = payload.as_object()?.clone();
+    issue.insert("id".into(), id.to_string().into());
+    let priority = value(IssueField::Priority, issue.get("priority")?);
+    issue.insert("priority".into(), priority.into());
+    for name in ["created_at", "updated_at", "started_at", "completed_at", "canceled_at", "trashed_at"] {
+        if let Some(Value::String(text)) = issue.get_mut(name) {
+            *text = date(text.parse().ok()?);
+        }
+    }
+    serde_json::from_value(issue.into()).ok()
+}
+
 fn title(title: &str) -> Result<String, Refusal> {
     let title = title.trim();
     if rules::valid_title(title) { Ok(title.into()) } else { Err(Refusal::invalid(rules::TITLE_INVALID)) }

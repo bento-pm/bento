@@ -1089,6 +1089,74 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/live": {
+      "get": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Follow the changes of a workspace",
+        "description": "A WebSocket. The server sends `LiveMessage`s, as JSON texts. The first connection is answered by a `reload`,\nwhich gives the number to start from; load the workspace after it. When the connection is lost, open another\none with the `last` number received. Changes of a private team only reach those who see it.\n\nA connection closed with the code 1008 must not be opened again before signing in.",
+        "operationId": "follow",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `last` number received. Left out: start from now",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Connected. The messages that follow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveMessage"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Opened by the page of another site",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/my-issues": {
       "get": {
         "tags": [
@@ -1932,6 +2000,57 @@
           }
         }
       },
+      "Change": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "What an issue has become, in the trash or not, without its description.",
+            "required": [
+              "issue"
+            ],
+            "properties": {
+              "issue": {
+                "$ref": "#/components/schemas/Issue",
+                "description": "What an issue has become, in the trash or not, without its description."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Deleted for good, or moved to a team they do not see.",
+            "required": [
+              "issue_gone"
+            ],
+            "properties": {
+              "issue_gone": {
+                "type": "object",
+                "description": "Deleted for good, or moved to a team they do not see.",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "What a team has become, or who is in it.",
+            "required": [
+              "team"
+            ],
+            "properties": {
+              "team": {
+                "$ref": "#/components/schemas/Team",
+                "description": "What a team has become, or who is in it."
+              }
+            }
+          }
+        ]
+      },
       "Credentials": {
         "type": "object",
         "required": [
@@ -2241,6 +2360,58 @@
             "description": "Send it as `before` to get the following ones. None on the last page."
           }
         }
+      },
+      "LiveMessage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Load the workspace again: the first time, after a long absence, or when they see other teams than before.\nWhat changes after `last` follows.",
+            "required": [
+              "last",
+              "type"
+            ],
+            "properties": {
+              "last": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reload"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "In order. `last` is the number to connect again with. Empty: what changed is not for them.",
+            "required": [
+              "last",
+              "changes",
+              "type"
+            ],
+            "properties": {
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Change"
+                }
+              },
+              "last": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "changes"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What the server tells about a workspace, as it changes."
       },
       "NewIssue": {
         "type": "object",
