@@ -766,7 +766,7 @@ fn said(id: &str, parent: Option<&str>, author: &str, body: &str) -> Comment {
 fn a_thread_is_written_answered_and_changed_by_its_authors() {
     let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
     let comments = format!("{ISSUE}/comments");
-    assert!(app.0.find("no-comments").is_some());
+    assert!(app.0.find("comment-composer").is_some() && app.0.find("comment-new").is_some());
 
     // Control and Return sends it; the field empties once it is saved.
     app.type_in("comment-new", "**Ready?**");

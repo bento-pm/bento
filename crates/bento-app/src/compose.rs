@@ -2,7 +2,7 @@
 
 use bento_api::{Issue, NewIssue, Priority, Team, TeamPerson, rules};
 use rune::{Autofill, El, Icon, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, spacer, text_input};
-use rune_kit::{ControlSize, Menu, MenuItem, MenuState, Placement, Select, SelectAppearance, SelectOption, Switch};
+use rune_kit::{Menu, MenuItem, MenuState, Switch};
 
 use crate::client::{Body, Failure};
 use crate::icons;
@@ -493,15 +493,3 @@ fn assignee_menu(s: &State, t: &Theme) -> Menu {
 
 pub const PRIORITIES: [Priority; 5] =
     [Priority::None, Priority::Urgent, Priority::High, Priority::Medium, Priority::Low];
-
-pub fn select(key: &str, name: &str, options: Vec<SelectOption>, current: &str, width: f32) -> Select {
-    Select::options(key, options)
-        .label(name)
-        .current(Some(current))
-        .appearance(SelectAppearance::Field)
-        .control_size(ControlSize::Large)
-        // With `Cx::web_focus` the list would keep the focus to itself, where the arrows do nothing.
-        .popup_autofocus(true)
-        .placement(Placement::BottomStart)
-        .width(width)
-}

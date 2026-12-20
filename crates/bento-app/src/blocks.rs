@@ -4,15 +4,15 @@
 use bento_api::Issue;
 use bento_collab::{Document, Passage, Place, blocks};
 use rune::time::UNIX_EPOCH;
-use rune::{El, KeyEvent, TextEdit, Tx, col, row};
+use rune::{Cursor, El, KeyEvent, TextEdit, Tx, col, row};
 use rune_kit::Markdown;
 
 use crate::documents::Shared;
 use crate::icons;
 use crate::presence::{highlights, people, writers};
 use crate::state::State;
-use crate::theme::{MINI, Theme, UI};
-use crate::ui::{Tone, icon_button, label, long_field, small_button};
+use crate::theme::{BODY, Theme, UI};
+use crate::ui::{bare_field, icon_button, label};
 
 const EDITOR: &str = "block-editor";
 const NEW: &str = "edit-new";
@@ -177,29 +177,55 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
         }
         None => page.children(shown(text, 0, 0)),
     };
-    let name = if text.trim().is_empty() { "Add a description" } else { "Add a block" };
-    let add = small_button(t, name, Tone::Ghost).key(NEW).self_start();
+    // Empty, the place of the text says so; otherwise a line under it continues it, shown on hover.
+    let empty = text.trim().is_empty();
+    let (name, words) = if empty { ("Add description", "Add description…") } else { ("Write more", "Write more…") };
+    let words = label(words, BODY, t.text_tertiary);
+    let add = row()
+        .key(NEW)
+        .w_full()
+        .min_h(if empty { 32.0 } else { 28.0 })
+        .px(8.0)
+        .center_y()
+        .radius(6.0)
+        .role("button")
+        .label(name)
+        .cursor(Cursor::Text)
+        .hover_group()
+        .hover_fill(t.translucent)
+        .focus_ring(1.0, -1.0, t.accent)
+        .child(if empty { words } else { words.group_opacity(0.0, 1.0) });
     page.child(add.on_press(|s: &mut State, tx: &mut Tx| s.edit_block(usize::MAX, "", tx)))
 }
 
-/// A block to read, and the button that opens it. The text itself is not pressed: its links, its selection and
-/// what a screen reader says of it stay as they are.
+/// A block to read: a press in it opens it, as in Linear. Its links still open, and its pencil, shown on hover,
+/// is how the keyboard and screen readers open it.
 fn closed(t: &Theme, at: usize, block: &str, here: Option<El>) -> El {
     let start: String = block.trim().chars().take(40).collect();
     let text = block.to_owned();
+    let opened = text.clone();
     let edit = icon_button(t, &icons::EDIT, &format!("Edit block: {}", start.replace('\n', " ")))
         .key(format!("edit-{at}"))
+        .size(24.0, 24.0)
         .hover_fill(t.tertiary_hover)
+        .group_opacity(0.0, 1.0)
         .on_press(move |s: &mut State, tx: &mut Tx| s.edit_block(at, &text, tx));
     let key = format!("block-{at}");
     let text = markdown(t, &key, block);
     row()
         .key(format!("block-row-{at}"))
         .w_full()
+        .px(8.0)
+        .py(2.0)
         .gap(4.0)
         .items_start()
+        .radius(6.0)
+        .cursor(Cursor::Text)
+        .hover_group()
+        .hover_fill(t.translucent)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.edit_block(at, &opened, tx))
         .child(col().key(key).grow(1.0).min_w(0.0).child(text))
-        .children(here.map(|people| people.h(28.0)))
+        .children(here.map(|people| people.h(24.0)))
         .child(edit)
 }
 
@@ -207,9 +233,9 @@ fn editor(t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) 
     let connected = shared.is_some_and(|shared| shared.open);
     let start = open.passage.range().start;
     let marks = shared.map(|shared| highlights(shared, start, &open.draft.text)).unwrap_or_default();
-    let field = long_field(t, EDITOR, "Block, in Markdown", &open.draft)
+    let field = bare_field(t, EDITOR, "Block, in Markdown", &open.draft)
         .w_full()
-        .min_h(64.0)
+        .min_h(24.0)
         .max_len(LENGTH_MAX)
         .read_only(open.lost)
         .text_highlights(marks)
@@ -228,12 +254,16 @@ fn editor(t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) 
         (false, false) => "The connection is lost. What you write is saved when it is back.",
         (false, true) => "",
     };
-    let hint = "Markdown · Saved as you type · Esc closes";
-    let hint = label(hint, MINI, t.text_secondary).key("block-hint").wrap().a11y_hidden();
+    // In place of the block, a light box: what is written shows as it will read.
     col()
         .key("block-open")
         .w_full()
         .gap(4.0)
+        .px(8.0)
+        .py(6.0)
+        .radius(6.0)
+        .fill(t.translucent)
+        .focus_within_ring(1.0, -1.0, t.accent)
         .on_key_preview(|s: &mut State, key: &KeyEvent, _: &mut Tx| {
             let redo = match key.edit_command() {
                 Some('z') => key.mods.shift,
@@ -247,5 +277,4 @@ fn editor(t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) 
         .child(field)
         .child(label(problem, UI, t.danger_text).key("block-problem").wrap().role("status"))
         .children(here)
-        .child(hint)
 }

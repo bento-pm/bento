@@ -514,6 +514,18 @@ impl Issues {
         })
     }
 
+    /// Where an issue is in the list, how many there are, and the ones before and after it: for its page's arrows.
+    pub fn around(&self, id: &str) -> Option<(usize, usize, Option<&Issue>, Option<&Issue>)> {
+        let order: Vec<&str> = self.order().collect();
+        let at = order.iter().position(|known| *known == id)?;
+        let find = |at: Option<usize>| {
+            let id = at.and_then(|at| order.get(at))?;
+            self.all.iter().find(|issue| issue.id == *id).map(Rc::as_ref)
+        };
+        let next = at.saturating_add(1);
+        Some((next, order.len(), find(at.checked_sub(1)), find(Some(next))))
+    }
+
     fn place(&self) -> Option<usize> {
         let selected = self.selected.as_deref()?;
         self.order().position(|id| id == selected)

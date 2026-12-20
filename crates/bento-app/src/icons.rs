@@ -43,6 +43,11 @@ icons! {
     PRIORITY_LOW = r#"<path d="M4 10.500v2" stroke-width="2.200"/><path d="M8 7v5.500M12 3.500v9" stroke-width="2.200" opacity=".3"/>"#;
     FILTER = r#"<path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/>"#;
     DISPLAY = r#"<path d="M4 2.5v3M4 9.5v4M8 2.5v6M8 12.5v1M12 2.5v1M12 7.5v6"/><circle cx="4" cy="7.5" r="1.5"/><circle cx="8" cy="10.5" r="1.5"/><circle cx="12" cy="5.5" r="1.5"/>"#;
+    TRASH = r#"<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>"#;
+    LINK = r#"<path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.7.7M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.7-.7"/>"#;
+    MORE = r#"<circle cx="3.5" cy="8" r=".9" fill="currentColor"/><circle cx="8" cy="8" r=".9" fill="currentColor"/><circle cx="12.5" cy="8" r=".9" fill="currentColor"/>"#;
+    CHEVRON_UP = r#"<path d="m5 9.5 3-3 3 3"/>"#;
+    REPLY = r#"<path d="M6.5 4 3 7.5 6.5 11M3.5 7.5H9a4 4 0 0 1 4 4v1"/>"#;
     CLOSE = r#"<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>"#;
     CALENDAR = r#"<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3"/>"#;
     ESTIMATE = r#"<path d="M8 2.5 13.5 12.5h-11z"/>"#;
