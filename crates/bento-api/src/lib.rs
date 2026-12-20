@@ -198,6 +198,8 @@ pub struct Issue {
     pub title: String,
     /// Markdown. None in a list.
     pub description: Option<String>,
+    /// Send it back with a new description. None in a list.
+    pub description_version: Option<i64>,
     /// Id of one of the team's states.
     pub state: String,
     pub priority: Priority,
@@ -273,6 +275,12 @@ pub struct IssueChange {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     pub assignee: Option<Option<String>>,
+    /// Markdown, the whole text. It is merged with what others changed since `description_version`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The one read with the text that was changed. Required with a description.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description_version: Option<i64>,
 }
 
 /// Tells `null` from a field left out, which serde reads the same way.
@@ -326,6 +334,8 @@ pub enum IssueField {
     Estimate,
     DueDate,
     Assignee,
+    /// Without its texts.
+    Description,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

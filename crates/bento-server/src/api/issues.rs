@@ -9,7 +9,8 @@ use bento_api::{
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    Event, EventId, IssueFilter, IssueId, IssueRef, MemberId, TeamId, WorkflowStateId, Workspace, WorkspaceId,
+    Description, Event, EventId, IssueFilter, IssueId, IssueRef, MemberId, TeamId, WorkflowStateId, Workspace,
+    WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
@@ -22,6 +23,7 @@ use crate::Stores;
 
 const PAGE: u16 = 100;
 const STATE_INVALID: &str = "This state is not one of the team's.";
+const VERSION_OLD: &str = "The description changed too much since this version: read the issue again.";
 const ASSIGNEE_INVALID: &str = "The assignee is not a member of this team.";
 
 fn refusal(e: &StoreError) -> Refusal {
@@ -29,12 +31,17 @@ fn refusal(e: &StoreError) -> Refusal {
         StoreError::NotFound => not_found(),
         StoreError::Invalid(what) if what == "state" => Refusal::invalid(STATE_INVALID),
         StoreError::Invalid(what) if what == "assignee" => Refusal::invalid(ASSIGNEE_INVALID),
+        StoreError::Invalid(what) if what == "version" => Refusal::new(StatusCode::CONFLICT, VERSION_OLD),
         e => Refusal::failed(e),
     }
 }
 
 /// An issue of a team they may see; any other is a plain 404.
-async fn find(stores: &Stores, workspace: &Workspace, name: &str) -> Result<(bento_domain::Issue, String), Refusal> {
+async fn find(
+    stores: &Stores,
+    workspace: &Workspace,
+    name: &str,
+) -> Result<(bento_domain::Issue, Description), Refusal> {
     let name = IssueRef::parse(name).ok_or_else(not_found)?;
     let found = stores.issues.read(workspace.id, &name).await.map_err(|e| refusal(&e))?;
     seen(stores, workspace, found.0.team).await?;
@@ -60,7 +67,12 @@ async fn own(stores: &Stores, workspace: &Workspace, name: &str) -> Result<bento
 /// Reads the issue again, so the answer shows what was really saved.
 async fn answer(stores: &Stores, workspace: &Workspace, id: IssueId) -> Answer<Issue> {
     let (issue, description) = stores.issues.read(workspace.id, &IssueRef::Id(id)).await.map_err(|e| refusal(&e))?;
-    Ok(Json(Issue { description: Some(description), ..body(issue) }))
+    Ok(Json(full(issue, description)))
+}
+
+fn full(issue: bento_domain::Issue, description: Description) -> Issue {
+    let Description { text, version } = description;
+    Issue { description: Some(text), description_version: Some(version), ..body(issue) }
 }
 
 fn date(date: DateTime<Utc>) -> String {
@@ -74,6 +86,7 @@ fn body(issue: bento_domain::Issue) -> Issue {
         team: issue.team.to_string(),
         title: issue.title,
         description: None,
+        description_version: None,
         state: issue.state.to_string(),
         priority: match issue.priority {
             bento_domain::Priority::None => Priority::None,
@@ -98,6 +111,13 @@ fn body(issue: bento_domain::Issue) -> Issue {
 fn title(title: &str) -> Result<String, Refusal> {
     let title = title.trim();
     if rules::valid_title(title) { Ok(title.into()) } else { Err(Refusal::invalid(rules::TITLE_INVALID)) }
+}
+
+fn description(text: String) -> Result<String, Refusal> {
+    if text.contains('\0') {
+        return Err(Refusal::invalid("The description holds a character that is not text."));
+    }
+    Ok(text)
 }
 
 fn priority(priority: Priority) -> bento_domain::Priority {
@@ -229,12 +249,9 @@ pub async fn create_issue(
     let workspace = own_workspace(&req, &stores, id).await?;
     members_only(&seen(&stores, &workspace, team).await?)?;
     let body = body.into_inner();
-    if body.description.contains('\0') {
-        return Err(Refusal::invalid("The description holds a character that is not text."));
-    }
     let new = bento_domain::NewIssue {
         title: title(&body.title)?,
-        description: body.description,
+        description: description(body.description)?,
         state: body.state.as_deref().map(state).transpose()?,
         priority: priority(body.priority),
         estimate: body.estimate,
@@ -259,10 +276,12 @@ pub async fn create_issue(
 pub async fn read_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, String)>) -> Answer<Issue> {
     let (id, name) = path.into_inner();
     let (issue, description) = find(&stores, &own_workspace(&req, &stores, id).await?, &name).await?;
-    Ok(Json(Issue { description: Some(description), ..body(issue) }))
+    Ok(Json(full(issue, description)))
 }
 
 /// Change an issue, or move it to another team
+///
+/// A new description is merged with what others wrote since `description_version`: the answer has the result.
 #[utoipa::path(tag = "issues", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
@@ -270,6 +289,7 @@ pub async fn read_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(Work
     (status = 200, description = "Saved", body = Issue),
     (status = 403, description = "Not a member of its team, or of the one it moves to", body = Problem),
     (status = 404, description = "No such issue or team, or the issue is in the trash", body = Problem),
+    (status = 409, description = "The version of the description is too old to merge with", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
 ), security(("session" = [])))]
 #[patch("/api/v1/workspaces/{id}/issues/{issue}")]
@@ -290,7 +310,14 @@ pub async fn change_issue(
         }
         None => None,
     };
+    let body = body.into_inner();
+    let new_text = match (body.description, body.description_version) {
+        (Some(text), Some(version)) => Some(Description { text: description(text)?, version }),
+        (Some(_), None) => return Err(Refusal::invalid("A description goes with the version it was written from.")),
+        (None, _) => None,
+    };
     let change = bento_domain::IssueChange {
+        description: new_text,
         title: body.title.as_deref().map(title).transpose()?,
         team,
         state: body.state.as_deref().map(state).transpose()?,

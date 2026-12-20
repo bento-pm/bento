@@ -11,9 +11,9 @@ use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{AccountStore, EventStore, InstanceStore, IssueStore, Result, TeamStore, WorkspaceStore};
 use bento_domain::{
-    Credentials, Event, EventId, EventSubject, Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId, NewIssue,
-    PurgedIssues, Role, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState,
-    WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
+    Credentials, Description, Event, EventId, EventSubject, Issue, IssueChange, IssueFilter, IssueId, IssueRef,
+    MemberId, NewIssue, PurgedIssues, Role, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User,
+    UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -272,14 +272,16 @@ impl IssueStore for Memory {
         data.issues.push((workspace, issue, new.description.clone()));
         Ok(id)
     }
-    async fn read(&self, workspace: WorkspaceId, name: &IssueRef) -> Result<(Issue, String)> {
+    async fn read(&self, workspace: WorkspaceId, name: &IssueRef) -> Result<(Issue, Description)> {
         let data = self.data();
         let named = |i: &Issue| match name {
             IssueRef::Id(id) => i.id == *id,
             IssueRef::Identifier(key, number) => i.key == *key && i.number == *number,
         };
         let found = data.issues.iter().find(|(ws, i, _)| *ws == workspace && named(i));
-        found.map(|(_, i, text)| (i.clone(), text.clone())).ok_or(StoreError::NotFound)
+        found
+            .map(|(_, i, text)| (i.clone(), Description { text: text.clone(), version: 7 }))
+            .ok_or(StoreError::NotFound)
     }
     async fn list(&self, _: WorkspaceId, f: &IssueFilter, before: Option<IssueId>, n: u16) -> Result<Vec<Issue>> {
         let data = self.data();
@@ -296,6 +298,12 @@ impl IssueStore for Memory {
     async fn change(&self, _: WorkspaceId, _: MemberId, issue: IssueId, change: &IssueChange) -> Result<()> {
         if change.assignee.flatten().is_some_and(|member| !self.data().teams.iter().any(|t| t.3.contains(&member))) {
             return Err(StoreError::Invalid("assignee".into()));
+        }
+        if let Some(new) = &change.description {
+            if new.version != 7 {
+                return Err(StoreError::Invalid("version".into()));
+            }
+            self.data().issues.iter_mut().find(|(_, i, _)| i.id == issue).unwrap().2 = new.text.clone();
         }
         self.edit(issue, |i| {
             i.title = change.title.clone().unwrap_or(i.title.clone());
@@ -713,11 +721,28 @@ async fn issues_are_changed_by_the_members_of_their_team() {
         (json!({ "state": "done" }), 422, "This state is not one of the team's."),
         (json!({ "assignee": MemberId::new().0 }), 422, "The assignee is not a member of this team."),
         (json!({ "team": "ops" }), 404, "Not found."),
+        (json!({ "description": "x" }), 422, "A description goes with the version it was written from."),
+        (
+            json!({ "description": "\0", "description_version": 7 }),
+            422,
+            "The description holds a character that is not text.",
+        ),
+        (
+            json!({ "description": "x", "description_version": 1 }),
+            409,
+            "The description changed too much since this version: read the issue again.",
+        ),
     ] {
         let (got, problem) = ann.json(Method::PATCH, &open, change.clone()).await;
         assert_eq!((got, &problem["message"]), (status, &json!(why)), "{change}");
     }
-    for change in [json!({ "description": "x" }), json!({ "estimate": 256 }), json!({ "priority": "top" })] {
+    let (status, issue) =
+        ann.json(Method::PATCH, &open, json!({ "description": "# Plan B", "description_version": 7 })).await;
+    assert_eq!(
+        (status, &issue["description"], &issue["description_version"], &issue["title"]),
+        (200, &json!("# Plan B"), &json!(7), &json!("Ship it"))
+    );
+    for change in [json!({ "description": null, "x": 1 }), json!({ "estimate": 256 }), json!({ "priority": "top" })] {
         assert_eq!(ann.json(Method::PATCH, &open, change.clone()).await.0, 400, "{change}");
     }
     let nul = json!({ "title": "X", "description": "a\0b" });

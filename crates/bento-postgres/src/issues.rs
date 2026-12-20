@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{IssueStore, Result, StoreError};
 use bento_domain::{
-    ChangeOp, Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId, NewIssue, Priority, PurgedIssues, TeamId,
-    TeamKey, WorkflowStateId, WorkspaceId,
+    ChangeOp, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId, NewIssue,
+    Priority, PurgedIssues, TeamId, TeamKey, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
@@ -218,7 +218,7 @@ impl IssueStore for Postgres {
         Ok(id)
     }
 
-    async fn read(&self, workspace: WorkspaceId, issue: &IssueRef) -> Result<(Issue, String)> {
+    async fn read(&self, workspace: WorkspaceId, issue: &IssueRef) -> Result<(Issue, Description)> {
         let row = match issue {
             IssueRef::Id(id) => {
                 sqlx::query_as::<_, Row>(select!("WHERE i.workspace_id = $1 AND i.id = $2"))
@@ -243,14 +243,14 @@ impl IssueStore for Postgres {
             }
         };
         let issue = Issue::try_from(row.map_err(error)?)?;
-        let description = sqlx::query_scalar(
-            "SELECT d.markdown FROM documents d JOIN issues i ON i.description_id = d.id WHERE i.id = $1",
+        let (text, version) = sqlx::query_as(
+            "SELECT d.markdown, d.last_seq FROM documents d JOIN issues i ON i.description_id = d.id WHERE i.id = $1",
         )
         .bind(issue.id.0)
         .fetch_one(&self.0)
         .await
         .map_err(error)?;
-        Ok((issue, description))
+        Ok((issue, Description { text, version }))
     }
 
     async fn list(
@@ -310,7 +310,18 @@ impl IssueStore for Postgres {
             assignee: change.assignee.unwrap_or(old.assignee),
             ..old.clone()
         };
-        if new == old {
+        let rewritten = match &change.description {
+            Some(description) => {
+                let document = sqlx::query_scalar("SELECT description_id FROM issues WHERE id = $1")
+                    .bind(id.0)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(error)?;
+                documents::rewrite(&mut tx, workspace, DocumentId(document), description).await?
+            }
+            None => false,
+        };
+        if new == old && !rewritten {
             return Ok(());
         }
         if new.team != old.team {
@@ -380,6 +391,11 @@ impl IssueStore for Postgres {
         let (mut before, mut after) = (fields(&old), fields(&new));
         before.retain(|name, value| after.get(name) != Some(value));
         after.retain(|name, _| before.contains_key(name));
+        if rewritten {
+            // The texts are too long to keep twice here.
+            before.insert("description".into(), Value::Null);
+            after.insert("description".into(), Value::Null);
+        }
         let event = json!({ "before": before, "after": after });
         log::event(&mut tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
         log_change(&mut tx, workspace, &new).await?;
@@ -509,7 +525,7 @@ mod tests {
         };
         let id = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
         let (issue, description) = f.pg.read(f.ws, &IssueRef::parse("BEN-1").unwrap()).await.unwrap();
-        assert_eq!((issue.id, issue.identifier().as_str(), description.as_str()), (id, "BEN-1", "# Plan"));
+        assert_eq!((issue.id, issue.identifier().as_str(), description.text.as_str()), (id, "BEN-1", "# Plan"));
         assert_eq!((issue.state, issue.priority, issue.estimate), (states[2].id, Priority::High, Some(3)));
         assert_eq!((issue.due_date, issue.assignee, issue.creator), (new.due_date, Some(f.root), f.root));
         assert!(issue.started_at.is_some() && issue.completed_at.is_none());
@@ -594,6 +610,14 @@ mod tests {
         let state = |id: WorkflowStateId, estimate: Value| json!({ "state": id, "estimate": estimate });
         let expected = json!({ "before": state(states[4].id, json!(5)), "after": state(states[3].id, Value::Null) });
         assert_eq!((last.name.as_str(), last.payload), ("issue.updated", expected));
+
+        let read = async || f.pg.read(f.ws, &IssueRef::Id(id)).await.unwrap().1;
+        let description = Some(Description { text: "About two".into(), version: read().await.version });
+        let change = IssueChange { description, ..change };
+        f.change(id, change.clone()).await.unwrap();
+        assert_eq!(read().await, Description { text: "About two".into(), version: 1 });
+        let nothing = json!({ "description": null });
+        assert_eq!(f.events(id).await.pop().unwrap().payload, json!({ "before": nothing, "after": nothing }));
 
         let count = f.events(id).await.len();
         f.change(id, change).await.unwrap();
