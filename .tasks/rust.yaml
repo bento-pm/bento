@@ -19,6 +19,16 @@ tasks:
     cmds:
       - cargo test --workspace
 
+  test:s3:
+    desc: Test the S3 storage against a local S3 server (needs podman or docker)
+    env:
+      TEST_S3_ENDPOINT: http://127.0.0.1:7070
+      TEST_S3_BUCKET: bento
+      TEST_S3_KEY: bento
+      TEST_S3_SECRET: bento-secret
+    cmds:
+      - scripts/test-s3
+
   openapi:
     desc: Write openapi.json from the code
     # Through a file: a failed build must not leave an empty openapi.json.

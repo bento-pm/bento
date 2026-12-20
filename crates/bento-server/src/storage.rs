@@ -3,15 +3,15 @@
 //! environment variable when set, else from Settings → Storage (instance_settings).
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::path::Path;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use actix_multipart::form::bytes::Bytes as UploadedFile;
-use object_store::aws::AmazonS3Builder;
-use object_store::local::LocalFileSystem;
-use object_store::path::Path;
-use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
-use sqlx::PgPool;
+use actix_web::web::Bytes;
+use bento_blob::{Blobs, S3};
+use bento_domain::StoredImage;
+use bento_domain::ports::{self, BlobStore, InstanceStore, StoreError};
 use uuid::Uuid;
 
 pub const IMAGE_MAX: usize = 512 * 1024;
@@ -42,19 +42,17 @@ impl Config {
 
     /// Environment first, then `saved` (the database or a submitted form), then the default.
     pub fn resolve(saved: &HashMap<String, String>) -> Config {
-        Config(FIELDS.iter().map(|&(key, env, default)| {
-            let value = match std::env::var(env) {
-                Ok(v) if !v.is_empty() => (v, Some(env)),
-                _ => (saved.get(key).cloned().filter(|v| !v.is_empty()).unwrap_or_else(|| default.into()), None),
+        Config::resolve_with(saved, |name| std::env::var(name).ok())
+    }
+
+    fn resolve_with(saved: &HashMap<String, String>, env: impl Fn(&str) -> Option<String>) -> Config {
+        Config(FIELDS.iter().map(|&(key, name, default)| {
+            let value = match env(name).filter(|v| !v.is_empty()) {
+                Some(v) => (v, Some(name)),
+                None => (saved.get(key).cloned().filter(|v| !v.is_empty()).unwrap_or_else(|| default.into()), None),
             };
             (key, value)
         }).collect())
-    }
-
-    pub async fn load(pool: &PgPool) -> Config {
-        let saved: HashMap<String, String> = sqlx::query_as("SELECT key, value FROM instance_settings")
-            .fetch_all(pool).await.expect("read instance_settings").into_iter().collect();
-        Config::resolve(&saved)
     }
 
     pub fn is_s3(&self) -> bool {
@@ -71,12 +69,12 @@ impl Config {
         }
     }
 
-    pub fn build(&self) -> Result<Arc<dyn ObjectStore>, String> {
-        match self.get("backend") {
+    /// The one place that picks a file storage.
+    pub fn build(&self) -> Result<Arc<dyn BlobStore>, String> {
+        let blobs = match self.get("backend") {
             "fs" => {
                 let path = self.get("fs_path");
-                std::fs::create_dir_all(path).map_err(|e| format!("Cannot create {path}: {e}"))?;
-                Ok(Arc::new(LocalFileSystem::new_with_prefix(path).map_err(|e| e.to_string())?))
+                Blobs::on_disk(Path::new(path)).map_err(|e| format!("Cannot use {path}: {}", explain(&e)))?
             }
             "s3" => {
                 for (key, label) in [("s3_bucket", "Bucket"), ("s3_access_key_id", "Access key ID"), ("s3_secret_access_key", "Secret access key")] {
@@ -84,39 +82,44 @@ impl Config {
                         return Err(format!("{label} is required for S3."));
                     }
                 }
-                let mut b = AmazonS3Builder::new()
-                    .with_bucket_name(self.get("s3_bucket"))
-                    .with_region(self.get("s3_region"))
-                    .with_access_key_id(self.get("s3_access_key_id"))
-                    .with_secret_access_key(self.get("s3_secret_access_key"));
-                // A custom endpoint (Silo, MinIO, Garage, R2…) uses path-style URLs, the default here.
-                let endpoint = self.get("s3_endpoint");
-                if !endpoint.is_empty() {
-                    b = b.with_endpoint(endpoint).with_allow_http(endpoint.starts_with("http://"));
-                }
-                Ok(Arc::new(b.build().map_err(|e| e.to_string())?))
+                Blobs::on_s3(S3 {
+                    bucket: self.get("s3_bucket").into(),
+                    region: self.get("s3_region").into(),
+                    endpoint: Some(self.get("s3_endpoint").to_string()).filter(|e| !e.is_empty()),
+                    access_key_id: self.get("s3_access_key_id").into(),
+                    secret_access_key: self.get("s3_secret_access_key").into(),
+                }).map_err(|e| explain(&e))?
             }
-            other => Err(format!("Unknown storage backend \"{other}\": use fs or s3.")),
-        }
+            other => return Err(format!("Unknown storage backend \"{other}\": use fs or s3.")),
+        };
+        Ok(Arc::new(blobs))
     }
 }
 
 /// Writes, reads back and deletes a small object: proves the storage really works.
-pub async fn probe(store: &dyn ObjectStore) -> Result<(), String> {
-    let path = Path::from(format!(".bento-probe-{}", Uuid::new_v4().simple()));
+pub async fn probe(store: &dyn BlobStore) -> Result<(), String> {
+    let key = format!(".bento-probe-{}", Uuid::new_v4().simple());
     let check = async {
-        store.put(&path, PutPayload::from_static(b"ok")).await?;
-        store.get(&path).await?.bytes().await?;
-        store.delete(&path).await
+        store.put(&key, Bytes::from_static(b"ok")).await?;
+        store.get(&key).await?;
+        store.delete(&key).await
     };
     match tokio::time::timeout(Duration::from_secs(8), check).await {
         Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => Err(short_error(&e.to_string())),
+        Ok(Err(e)) => Err(explain(&e)),
         Err(_) => Err("No answer within 8 seconds.".into()),
     }
 }
 
-/// object_store errors carry the whole request; the first line is what an admin needs.
+/// What went wrong, for an admin: the cause, not our "storage failed".
+pub fn explain(e: &StoreError) -> String {
+    match e {
+        StoreError::Backend(cause) => short_error(&cause.to_string()),
+        e => e.to_string(),
+    }
+}
+
+/// Storage errors carry the whole request; the first line is what an admin needs.
 fn short_error(e: &str) -> String {
     let line = e.lines().next().unwrap_or(e);
     // Drop the request dump and the raw XML body: "… for path X: Error performing PUT …".
@@ -131,64 +134,50 @@ fn short_error(e: &str) -> String {
 
 /// The live storage. Swapped in place when an admin saves new settings.
 pub struct Storage {
-    active: RwLock<(Config, Arc<dyn ObjectStore>)>,
+    active: RwLock<(Config, Arc<dyn BlobStore>)>,
 }
 
 impl Storage {
     /// Boot: a storage that cannot be built is a configuration error, so stop here.
-    pub async fn start(pool: &PgPool) -> Storage {
-        let config = Config::load(pool).await;
-        let store = config.build().unwrap_or_else(|e| panic!("file storage: {e}"));
+    pub async fn start(instance: &dyn InstanceStore) -> Result<Storage, String> {
+        let saved = instance.settings().await.map_err(|e| format!("file storage settings: {}", explain(&e)))?;
+        let config = Config::resolve(&saved);
+        let store = config.build().map_err(|e| format!("file storage: {e}"))?;
         tracing::info!("file storage: {}", config.describe());
-        Storage { active: RwLock::new((config, store)) }
+        Ok(Storage { active: RwLock::new((config, store)) })
     }
 
     pub fn config(&self) -> Config {
-        self.active.read().unwrap().0.clone()
+        self.active.read().unwrap_or_else(PoisonError::into_inner).0.clone()
     }
 
-    pub fn store(&self) -> Arc<dyn ObjectStore> {
-        self.active.read().unwrap().1.clone()
+    pub fn store(&self) -> Arc<dyn BlobStore> {
+        self.active.read().unwrap_or_else(PoisonError::into_inner).1.clone()
     }
 
-    pub fn replace(&self, config: Config, store: Arc<dyn ObjectStore>) {
-        *self.active.write().unwrap() = (config, store);
+    pub fn replace(&self, config: Config, store: Arc<dyn BlobStore>) {
+        *self.active.write().unwrap_or_else(PoisonError::into_inner) = (config, store);
     }
 
-    pub async fn put(&self, key: &str, data: Vec<u8>) -> Result<(), String> {
-        self.store().put(&Path::from(key), PutPayload::from(data)).await.map(|_| ()).map_err(|e| short_error(&e.to_string()))
-    }
-
-    pub async fn get(&self, key: &str) -> Option<actix_web::web::Bytes> {
-        let got = async { self.store().get(&Path::from(key)).await?.bytes().await };
-        got.await.inspect_err(|e| tracing::warn!("storage get {key}: {}", short_error(&e.to_string()))).ok()
+    pub async fn get(&self, key: &str) -> Option<Bytes> {
+        self.store().get(key).await.inspect_err(|e| tracing::warn!("storage get {key}: {}", explain(e))).ok()
     }
 
     /// Best effort: a leftover file is not worth failing the user's action.
     pub async fn delete(&self, key: &str) {
-        if let Err(e) = self.store().delete(&Path::from(key)).await {
-            tracing::warn!("storage delete {key}: {}", short_error(&e.to_string()));
+        if let Err(e) = self.store().delete(key).await {
+            tracing::warn!("storage delete {key}: {}", explain(&e));
         }
     }
 }
 
-/// Every stored file, for copying them when the storage changes.
-pub async fn all_keys(pool: &PgPool) -> Vec<String> {
-    sqlx::query_scalar(
-        "SELECT avatar_key FROM users WHERE avatar_key IS NOT NULL
-         UNION ALL SELECT icon_key FROM workspaces WHERE icon_key IS NOT NULL",
-    )
-    .fetch_all(pool).await.unwrap_or_default()
-}
-
 /// Copies each file from the old storage to the new one; stops at the first failure.
-pub async fn copy_all(keys: &[String], from: &dyn ObjectStore, to: &dyn ObjectStore) -> Result<usize, String> {
+pub async fn copy_all(keys: &[String], from: &dyn BlobStore, to: &dyn BlobStore) -> Result<usize, String> {
     for key in keys {
-        let path = Path::from(key.as_str());
-        let data = async { from.get(&path).await?.bytes().await }.await
-            .map_err(|e| format!("Could not read {key} from the current storage: {}", short_error(&e.to_string())))?;
-        to.put(&path, PutPayload::from(data)).await
-            .map_err(|e| format!("Could not copy {key} to the new storage: {}", short_error(&e.to_string())))?;
+        let data = from.get(key).await
+            .map_err(|e| format!("Could not read {key} from the current storage: {}", explain(&e)))?;
+        to.put(key, data).await
+            .map_err(|e| format!("Could not copy {key} to the new storage: {}", explain(&e)))?;
     }
     Ok(keys.len())
 }
@@ -232,30 +221,30 @@ pub fn new_key(prefix: &str, kind: &str) -> String {
     format!("{prefix}/{}.{ext}", Uuid::new_v4().simple())
 }
 
-/// Applies an image change to one row: stores the new file, updates the row,
-/// then removes the file it replaced. `sql` takes ($1 key, $2 type, $3 row id)
-/// and returns the previous key.
-pub async fn apply_image(
-    storage: &Storage, pool: &PgPool, change: ImageChange, prefix: &str, sql: &'static str, id: Uuid,
+/// Applies an image change: stores the new file, records it, then removes the file it replaced.
+/// `record` saves the new image and returns the key of the previous one.
+pub async fn apply_image<F: Future<Output = ports::Result<Option<String>>>>(
+    storage: &Storage, change: ImageChange, prefix: &str, record: impl FnOnce(Option<StoredImage>) -> F,
 ) -> Result<(), String> {
-    let (key, kind) = match change {
+    let image = match change {
         ImageChange::Keep => return Ok(()),
-        ImageChange::Remove => (None, None),
+        ImageChange::Remove => None,
         ImageChange::Set(data, kind) => {
             let key = new_key(prefix, kind);
-            storage.put(&key, data).await.map_err(|e| format!("The image could not be stored: {e}"))?;
-            (Some(key), Some(kind))
+            storage.store().put(&key, data.into()).await
+                .map_err(|e| format!("The image could not be stored: {}", explain(&e)))?;
+            Some(StoredImage { key, content_type: kind.into() })
         }
     };
-    let old: Result<Option<String>, _> = sqlx::query_scalar(sql).bind(&key).bind(kind).bind(id).fetch_one(pool).await;
-    match old {
+    let key = image.as_ref().map(|i| i.key.clone());
+    match record(image).await {
         Ok(old) => {
             if let Some(old) = old { storage.delete(&old).await }
             Ok(())
         }
         Err(e) => {
             if let Some(key) = key { storage.delete(&key).await }
-            Err(format!("The image could not be saved: {e}"))
+            Err(format!("The image could not be saved: {}", explain(&e)))
         }
     }
 }
@@ -274,10 +263,8 @@ mod tests {
 
     #[test]
     fn env_wins_over_saved_settings() {
-        // SAFETY: single-threaded test, variable unique to it.
-        unsafe { std::env::set_var("S3_REGION", "eu-west-3") };
         let saved = HashMap::from([("s3_region".to_string(), "us-east-2".to_string()), ("backend".to_string(), "s3".to_string())]);
-        let c = Config::resolve(&saved);
+        let c = Config::resolve_with(&saved, |name| (name == "S3_REGION").then(|| "eu-west-3".to_string()));
         assert_eq!(c.get("s3_region"), "eu-west-3");
         assert_eq!(c.env_var("s3_region"), Some("S3_REGION"));
         assert_eq!(c.get("backend"), "s3");
@@ -286,12 +273,39 @@ mod tests {
         assert!(c.build().is_err(), "S3 without bucket or keys is refused");
     }
 
-    #[tokio::test]
-    async fn local_disk_round_trip() {
-        let dir = std::env::temp_dir().join(format!("bento-test-{}", Uuid::new_v4().simple()));
-        let saved = HashMap::from([("fs_path".to_string(), dir.to_string_lossy().into_owned())]);
-        let store = Config::resolve(&saved).build().unwrap();
-        probe(store.as_ref()).await.unwrap();
-        let _ = std::fs::remove_dir_all(dir);
+    fn on_disk(dir: &Path) -> Config {
+        Config::resolve_with(&HashMap::from([("fs_path".to_string(), dir.to_string_lossy().into_owned())]), |_| None)
+    }
+
+    #[actix_web::test]
+    async fn changing_storage_copies_the_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let [old, new] = ["old", "new"].map(|name| on_disk(&dir.path().join(name)).build().unwrap());
+        probe(old.as_ref()).await.unwrap();
+        old.put("users/1/a.png", Bytes::from_static(b"a")).await.unwrap();
+        assert_eq!(copy_all(&["users/1/a.png".into()], old.as_ref(), new.as_ref()).await, Ok(1));
+        assert_eq!(new.get("users/1/a.png").await.unwrap(), "a");
+        let missing = copy_all(&["gone".into()], old.as_ref(), new.as_ref()).await.unwrap_err();
+        assert!(missing.contains("gone"), "{missing}");
+    }
+
+    #[actix_web::test]
+    async fn a_file_lives_as_long_as_its_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = on_disk(dir.path());
+        let store = config.build().unwrap();
+        let storage = Storage { active: RwLock::new((config, store)) };
+        let png = || ImageChange::Set(b"png".to_vec(), "image/png");
+        let mut saved = None;
+        apply_image(&storage, png(), "u", |i| { saved = i; async { Ok(None) } }).await.unwrap();
+        let first = saved.take().unwrap().key;
+        assert!(storage.get(&first).await.is_some());
+        // Refused by the database: the new file goes, the old one stays.
+        let refused = apply_image(&storage, png(), "u", |i| { saved = i; async { Err(StoreError::NotFound) } }).await;
+        assert!(refused.is_err());
+        assert!(storage.get(&saved.take().unwrap().key).await.is_none());
+        let old = first.clone();
+        apply_image(&storage, png(), "u", |_| async { Ok(Some(old)) }).await.unwrap();
+        assert!(storage.get(&first).await.is_none());
     }
 }

@@ -1,0 +1,18 @@
+[package]
+name = "bento-blob"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+bento-domain.workspace = true
+bytes.workspace = true
+object_store = { version = "0.14", features = ["aws", "fs"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio.workspace = true

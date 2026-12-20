@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -14,7 +16,13 @@ macro_rules! ids {
                 Self(Uuid::now_v7())
             }
         }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
     )+};
 }
 
-ids!(DocumentId, EventId, MemberId, TeamId, WorkflowStateId, WorkspaceId);
+ids!(DocumentId, EventId, MemberId, TeamId, UserId, WorkflowStateId, WorkspaceId);

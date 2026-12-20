@@ -49,8 +49,8 @@ task test lint     # what CI runs; `task --list` has the rest
 | Crate | Holds |
 |---|---|
 | `bento-domain` | Entities, rules, and the ports: what the application needs from the outside |
-| `bento-postgres` | Adapter: Postgres |
-| `bento-server` | HTTP, accounts and settings pages, file storage, wiring |
+| `bento-postgres`, `bento-blob` | Adapters: Postgres, and files on disk or S3 |
+| `bento-server` | HTTP, accounts and settings pages, wiring |
 | `bento-api` | What the server and its clients exchange |
 | `bento-collab` | Text edited by several people at once, on both sides |
 | `bento-app` | The client, native and wasm |

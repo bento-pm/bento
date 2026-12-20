@@ -1,10 +1,11 @@
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse, get, web};
-use sqlx::PgPool;
 
-use crate::auth::{User, current_user};
-use crate::workspace::{self, Workspace};
-use uuid::Uuid;
+use bento_domain::{User, UserId, Workspace};
+
+use crate::Stores;
+use crate::auth::current_user;
+use crate::workspace;
 
 // Templates are baked into the binary; `{{key}}` placeholders, mlab-style.
 const LOGIN: &str = include_str!("../html/login.html");
@@ -26,11 +27,11 @@ fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
     let mut rest = tpl;
     while let Some(start) = rest.find("{{") {
         out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
+        let after = &rest[start.saturating_add(2)..];
         match after.find("}}").map(|end| (&after[..end], end)) {
             Some((key, end)) if let Some((_, v)) = vars.iter().find(|(k, _)| *k == key) => {
                 if key.ends_with("_html") { out.push_str(v) } else { out.push_str(&escape(v)) }
-                rest = &after[end + 2..];
+                rest = &after[end.saturating_add(2)..];
             }
             _ => {
                 out.push_str("{{");
@@ -80,7 +81,7 @@ pub fn image_response(data: Option<web::Bytes>, kind: &str) -> HttpResponse {
 }
 
 /// Profile photo, or initials. `size` is an `.avatar-*` modifier ("" for the default).
-pub fn avatar_html(id: Uuid, name: &str, avatar_key: Option<&str>, size: &str) -> String {
+pub fn avatar_html(id: UserId, name: &str, avatar_key: Option<&str>, size: &str) -> String {
     let class = if size.is_empty() { "avatar".to_string() } else { format!("avatar avatar-{size}") };
     match avatar_key {
         // The key is a fresh UUID per upload: a perfect cache-buster.
@@ -91,7 +92,7 @@ pub fn avatar_html(id: Uuid, name: &str, avatar_key: Option<&str>, size: &str) -
 
 /// Settings pages share one layout: the sidebar marks `active` and shows the
 /// Workspace section only when the user administers their current workspace.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each page fills the same layout")]
 pub fn settings_page(
     req: &HttpRequest, user: &User, current: Option<&Workspace>, status: StatusCode,
     active: &str, title: &str, body: &str, extra: &[(&str, &str)],
@@ -136,8 +137,8 @@ pub fn settings_page(
 }
 
 #[get("/login")]
-async fn login_page(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
-    if current_user(&req, &pool).await.is_some() {
+async fn login_page(req: HttpRequest, stores: web::Data<Stores>) -> HttpResponse {
+    if current_user(&req, &stores).await.is_some() {
         return redirect("/");
     }
     let error = match req.query_string() {
@@ -149,11 +150,11 @@ async fn login_page(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
 }
 
 #[get("/")]
-async fn dashboard(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+async fn dashboard(req: HttpRequest, stores: web::Data<Stores>) -> HttpResponse {
+    let Some(user) = current_user(&req, &stores).await else {
         return redirect("/login");
     };
-    let list = workspace::list_for(&pool, user.id).await;
+    let list = workspace::list_for(&stores, user.id).await;
     let Some(current) = workspace::current(&list, &user) else {
         return redirect("/settings/workspaces");
     };
@@ -163,7 +164,7 @@ async fn dashboard(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
         ("email", &user.email),
         ("initial", &initials(&user.name)),
         ("ws_name", &current.name),
-        ("ws_icon_html", &current.icon_html("sm")),
+        ("ws_icon_html", &workspace::icon_html(current, "sm")),
         ("ws_switch_html", &workspace::switch_menu_html(&list, current)),
         ("ws_admin_html", &if current.is_admin() {
             format!(r#"<a class="menu-item" role="menuitem" href="/settings/workspaces/{}"><span class="menu-label">Workspace settings</span></a>
@@ -180,8 +181,8 @@ async fn settings_home() -> HttpResponse {
 }
 
 #[get("/settings/{page}")]
-async fn settings(req: HttpRequest, pool: web::Data<PgPool>, page: web::Path<String>) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+async fn settings(req: HttpRequest, stores: web::Data<Stores>, page: web::Path<String>) -> HttpResponse {
+    let Some(user) = current_user(&req, &stores).await else {
         return redirect("/login");
     };
     let (title, body) = match page.as_str() {
@@ -189,7 +190,7 @@ async fn settings(req: HttpRequest, pool: web::Data<PgPool>, page: web::Path<Str
         "preferences" => ("Preferences", SETTINGS_PREFERENCES),
         _ => return HttpResponse::NotFound().finish(),
     };
-    let list = workspace::list_for(&pool, user.id).await;
+    let list = workspace::list_for(&stores, user.id).await;
     let theme = theme(&req);
     let selected = |t: &str| if theme == t { "selected" } else { "" };
     let error = match req.query_string() {

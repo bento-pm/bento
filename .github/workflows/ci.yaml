@@ -33,6 +33,7 @@ jobs:
         with: { install_args: task }
       - run: task lint
       - run: task test
+      - run: task test:s3
 
   web:
     runs-on: ubuntu-24.04

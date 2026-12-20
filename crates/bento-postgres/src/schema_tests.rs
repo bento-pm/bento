@@ -1,25 +1,25 @@
 //! The rules the schema itself must hold, whatever the code above it does.
 
-use bento_domain::ports::{DocumentStore, TeamStore};
-use bento_domain::{TeamKey, WorkspaceId};
+use bento_domain::ports::{AccountStore, DocumentStore, TeamStore, WorkspaceStore};
+use bento_domain::{TeamKey, UserId, WorkspaceId};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::Postgres;
 
-/// One person, their workspace, inserted the way the server's pages do it, and one team.
+pub async fn new_user(pg: &Postgres, email: &str) -> UserId {
+    sqlx::query_scalar("INSERT INTO users (email, name, password_hash) VALUES ($1, 'Someone', 'x') RETURNING id")
+        .bind(email)
+        .fetch_one(&pg.0)
+        .await
+        .map(UserId)
+        .unwrap()
+}
+
+/// The workspace of a fresh install, with its admin `a@b.c` and one team.
 pub async fn first_workspace(pg: &Postgres) -> WorkspaceId {
-    let ws = sqlx::query_scalar(
-        "WITH w AS (INSERT INTO workspaces (name, url_key) VALUES ('Acme', 'acme') RETURNING id),
-              u AS (INSERT INTO users (email, name, password_hash, is_admin, current_workspace_id)
-                    SELECT 'a@b.c', 'Admin', 'x', TRUE, w.id FROM w RETURNING id)
-         INSERT INTO workspace_members (workspace_id, user_id, role)
-         SELECT w.id, u.id, 'admin' FROM w, u RETURNING workspace_id",
-    )
-    .fetch_one(&pg.0)
-    .await
-    .map(WorkspaceId)
-    .unwrap();
+    pg.create_first_admin("a@b.c", "x").await.unwrap();
+    let ws = sqlx::query_scalar("SELECT id FROM workspaces").fetch_one(&pg.0).await.map(WorkspaceId).unwrap();
     TeamStore::create(pg, ws, &TeamKey::try_from("ENG".to_string()).unwrap(), "Engineering").await.unwrap();
     ws
 }
@@ -61,7 +61,6 @@ async fn a_team_starts_with_its_states_and_people(pool: PgPool) {
     assert_eq!(people, 1);
 }
 
-/// The settings page deletes a workspace with one DELETE, whatever it holds.
 #[sqlx::test]
 async fn a_workspace_is_deleted_with_everything_in_it(pool: PgPool) {
     let pg = Postgres(pool.clone());
@@ -88,7 +87,7 @@ async fn a_workspace_is_deleted_with_everything_in_it(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query("DELETE FROM workspaces WHERE id = $1").bind(ws.0).execute(&pool).await.unwrap();
+    WorkspaceStore::delete(&pg, ws).await.unwrap();
     let left: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM comments) + (SELECT count(*) FROM documents)")
         .fetch_one(&pool)
         .await

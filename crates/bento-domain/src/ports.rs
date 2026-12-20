@@ -1,17 +1,24 @@
 //! What the application needs from the outside. One method is one business operation and one
 //! transaction: an adapter never shows its transactions (ADR-0004).
 
+use std::collections::HashMap;
 use std::error::Error;
 
 use async_trait::async_trait;
+use bytes::Bytes;
 use chrono::{DateTime, Utc};
 
-use crate::{Changes, DocumentId, Event, EventId, TeamId, TeamKey, WorkspaceId};
+use crate::{
+    Changes, Credentials, DocumentId, Event, EventId, StoredImage, TeamId, TeamKey, User, UserId, Workspace,
+    WorkspaceDetails, WorkspaceId,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("not found")]
     NotFound,
+    #[error("already taken: {0}")]
+    Conflict(String),
     #[error("rejected: {0}")]
     Invalid(String),
     #[error("storage failed")]
@@ -25,6 +32,59 @@ impl StoreError {
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
+
+#[async_trait]
+pub trait AccountStore: Send + Sync {
+    async fn has_users(&self) -> Result<bool>;
+    /// The instance admin and a first workspace, so a fresh install lands on a usable app.
+    async fn create_first_admin(&self, email: &str, password_hash: &str) -> Result<()>;
+    async fn credentials(&self, email: &str) -> Result<Option<Credentials>>;
+    async fn open_session(&self, token_hash: &str, user: UserId, expires_at: DateTime<Utc>) -> Result<()>;
+    async fn session_user(&self, token_hash: &str) -> Result<Option<User>>;
+    async fn close_session(&self, token_hash: &str) -> Result<()>;
+    async fn rename(&self, user: UserId, name: &str) -> Result<()>;
+    /// Returns the key of the photo it replaces.
+    async fn set_avatar(&self, user: UserId, image: Option<&StoredImage>) -> Result<Option<String>>;
+    /// `None` too when `viewer` shares no workspace with them.
+    async fn avatar(&self, user: UserId, viewer: UserId) -> Result<Option<StoredImage>>;
+}
+
+#[async_trait]
+pub trait WorkspaceStore: Send + Sync {
+    /// The workspaces someone belongs to, by name.
+    async fn of(&self, user: UserId) -> Result<Vec<Workspace>>;
+    /// Makes `admin` its first member, and it their current workspace. `Conflict`: the URL is taken.
+    async fn create(&self, details: &WorkspaceDetails, admin: UserId) -> Result<WorkspaceId>;
+    /// `Conflict`: the URL is taken.
+    async fn update(&self, id: WorkspaceId, details: &WorkspaceDetails) -> Result<()>;
+    /// Returns the key of its logo.
+    async fn delete(&self, id: WorkspaceId) -> Result<Option<String>>;
+    /// Changes nothing when `user` is not a member of `to`.
+    async fn switch(&self, user: UserId, to: WorkspaceId) -> Result<()>;
+    /// Returns the key of the logo it replaces.
+    async fn set_icon(&self, id: WorkspaceId, image: Option<&StoredImage>) -> Result<Option<String>>;
+    /// `None` too when `viewer` is not a member.
+    async fn icon(&self, id: WorkspaceId, viewer: UserId) -> Result<Option<StoredImage>>;
+}
+
+#[async_trait]
+pub trait InstanceStore: Send + Sync {
+    async fn settings(&self) -> Result<HashMap<String, String>>;
+    /// Adds or replaces the settings given, all or none.
+    async fn save_settings(&self, settings: &HashMap<String, String>) -> Result<()>;
+    /// The key of every file the database knows of. A table that stores one must be added here, or
+    /// its files stay behind when the storage changes.
+    async fn files(&self) -> Result<Vec<String>>;
+}
+
+/// File contents. Who may read one is checked before coming here.
+#[async_trait]
+pub trait BlobStore: Send + Sync {
+    async fn put(&self, key: &str, data: Bytes) -> Result<()>;
+    async fn get(&self, key: &str) -> Result<Bytes>;
+    /// Deleting a missing file succeeds.
+    async fn delete(&self, key: &str) -> Result<()>;
+}
 
 #[async_trait]
 pub trait TeamStore: Send + Sync {

@@ -18,17 +18,16 @@ actix-multipart = { version = "0.8.11", default-features = false, features = ["d
 actix-web = "4.24.2"
 argon2 = "0.6.0"
 bento-api = { workspace = true, features = ["openapi"] }
+bento-blob.workspace = true
 bento-domain.workspace = true
 bento-postgres.workspace = true
 chrono.workspace = true
 config = { version = "0.15", default-features = false, features = ["toml"] }
 dotenvy = "0.15.7"
 hex = "0.4.3"
-object_store = { version = "0.14.3", features = ["aws"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11.3"
-sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

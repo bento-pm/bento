@@ -4,10 +4,12 @@ use std::collections::HashMap;
 
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse, get, post, web};
-use sqlx::PgPool;
 
-use crate::auth::{User, current_user};
-use crate::storage::{self, Config, FIELDS, Storage};
+use bento_domain::User;
+
+use crate::Stores;
+use crate::auth::current_user;
+use crate::storage::{self, Config, FIELDS, Storage, explain};
 use crate::web::{escape, redirect, settings_page};
 use crate::workspace;
 
@@ -51,11 +53,11 @@ fn rows(config: &Config, fields: &[(&str, &str, &str, &str)]) -> String {
     }).collect()
 }
 
-async fn page(req: &HttpRequest, user: &User, pool: &PgPool, files: &Storage, error: &str, status: StatusCode) -> HttpResponse {
+async fn page(req: &HttpRequest, user: &User, stores: &Stores, files: &Storage, error: &str, status: StatusCode) -> HttpResponse {
     let config = files.config();
     let check = storage::probe(files.store().as_ref()).await;
-    let count = storage::all_keys(pool).await.len();
-    let list = workspace::list_for(pool, user.id).await;
+    let count = stores.instance.files().await.map_or(0, |files| files.len());
+    let list = workspace::list_for(stores, user.id).await;
     let flash = match req.query_string() {
         q if q.contains("saved=") => "Storage saved and tested.",
         _ => "",
@@ -84,9 +86,10 @@ async fn page(req: &HttpRequest, user: &User, pool: &PgPool, files: &Storage, er
     ])
 }
 
+#[expect(clippy::result_large_err, reason = "the error is the response to send")]
 /// Instance admins only; anyone else gets the same 404 as an unknown page.
-async fn admin(req: &HttpRequest, pool: &PgPool) -> Result<User, HttpResponse> {
-    match current_user(req, pool).await {
+async fn admin(req: &HttpRequest, stores: &Stores) -> Result<User, HttpResponse> {
+    match current_user(req, stores).await {
         Some(u) if u.is_admin => Ok(u),
         Some(_) => Err(HttpResponse::NotFound().finish()),
         None => Err(redirect("/login")),
@@ -94,9 +97,9 @@ async fn admin(req: &HttpRequest, pool: &PgPool) -> Result<User, HttpResponse> {
 }
 
 #[get("/settings/storage")]
-async fn storage_page(req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>) -> HttpResponse {
-    match admin(&req, &pool).await {
-        Ok(user) => page(&req, &user, &pool, &files, "", StatusCode::OK).await,
+async fn storage_page(req: HttpRequest, stores: web::Data<Stores>, files: web::Data<Storage>) -> HttpResponse {
+    match admin(&req, &stores).await {
+        Ok(user) => page(&req, &user, &stores, &files, "", StatusCode::OK).await,
         Err(res) => res,
     }
 }
@@ -105,16 +108,21 @@ async fn storage_page(req: HttpRequest, pool: web::Data<PgPool>, files: web::Dat
 /// and only then saves the settings and switches to it.
 #[post("/api/v1/admin/storage")]
 async fn save_storage(
-    req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, form: web::Form<HashMap<String, String>>,
+    req: HttpRequest, stores: web::Data<Stores>, files: web::Data<Storage>, form: web::Form<HashMap<String, String>>,
 ) -> HttpResponse {
-    let user = match admin(&req, &pool).await {
+    let user = match admin(&req, &stores).await {
         Ok(u) => u,
         Err(res) => return res,
     };
     let current = files.config();
     // Start from what is saved, then apply the form; an empty secret keeps the saved one.
-    let mut saved: HashMap<String, String> = sqlx::query_as("SELECT key, value FROM instance_settings")
-        .fetch_all(pool.get_ref()).await.unwrap_or_default().into_iter().collect();
+    let mut saved = match stores.instance.settings().await {
+        Ok(saved) => saved,
+        Err(e) => {
+            let msg = format!("Could not read the current settings, nothing was changed: {}", explain(&e));
+            return page(&req, &user, &stores, &files, &msg, StatusCode::INTERNAL_SERVER_ERROR).await;
+        }
+    };
     for (key, _, _) in FIELDS {
         match form.get(key).map(|v| v.trim()) {
             Some("") if key == "s3_secret_access_key" => {}
@@ -130,27 +138,20 @@ async fn save_storage(
         let copied = if next == current {
             0
         } else {
-            let keys = storage::all_keys(&pool).await;
+            let keys = stores.instance.files().await
+                .map_err(|e| format!("Could not list the files, nothing was changed: {}", explain(&e)))?;
             storage::copy_all(&keys, files.store().as_ref(), store.as_ref()).await
                 .map_err(|e| format!("{e} Nothing was changed."))?
         };
         // Environment-set fields stay out of the database: they win anyway.
-        let mut tx = pool.begin().await.map_err(|e| format!("Could not save: {e}"))?;
-        for (key, _, _) in FIELDS {
-            let Some(value) = saved.get(key).filter(|_| next.env_var(key).is_none()) else { continue };
-            sqlx::query(
-                "INSERT INTO instance_settings (key, value) VALUES ($1, $2)
-                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
-            )
-            .bind(key).bind(value).execute(&mut *tx).await.map_err(|e| format!("Could not save: {e}"))?;
-        }
-        tx.commit().await.map_err(|e| format!("Could not save: {e}"))?;
+        saved.retain(|key, _| FIELDS.iter().any(|(k, _, _)| k == key) && next.env_var(key).is_none());
+        stores.instance.save_settings(&saved).await.map_err(|e| format!("Could not save: {}", explain(&e)))?;
         tracing::info!("file storage switched to {}", next.describe());
         files.replace(next.clone(), store);
         Ok(copied)
     }.await;
     match outcome {
         Ok(copied) => redirect(&format!("/settings/storage?saved=1&copied={copied}")),
-        Err(msg) => page(&req, &user, &pool, &files, &msg, StatusCode::UNPROCESSABLE_ENTITY).await,
+        Err(msg) => page(&req, &user, &stores, &files, &msg, StatusCode::UNPROCESSABLE_ENTITY).await,
     }
 }

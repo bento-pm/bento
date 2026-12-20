@@ -1,22 +1,16 @@
 // The accounts, workspace and storage pages keep the style they were written in.
 #[rustfmt::skip]
-#[expect(clippy::result_large_err, reason = "written before the house lints, to clear when the file next changes")]
 mod admin;
 #[rustfmt::skip]
-#[expect(clippy::cast_possible_truncation, clippy::expect_used, clippy::let_underscore_must_use, let_underscore_drop, reason = "written before the house lints, to clear when the file next changes")]
 mod auth;
 mod config;
 mod jobs;
 mod openapi;
 #[rustfmt::skip]
-#[expect(clippy::expect_used, clippy::panic, clippy::unwrap_used, reason = "written before the house lints, to clear when the file next changes")]
-#[cfg_attr(test, expect(clippy::let_underscore_must_use, let_underscore_drop, unsafe_code, reason = "test code"))]
 mod storage;
 #[rustfmt::skip]
-#[expect(clippy::allow_attributes, clippy::allow_attributes_without_reason, clippy::arithmetic_side_effects, reason = "written before the house lints, to clear when the file next changes")]
 mod web;
 #[rustfmt::skip]
-#[expect(clippy::indexing_slicing, clippy::let_underscore_must_use, let_underscore_drop, reason = "written before the house lints, to clear when the file next changes")]
 mod workspace;
 
 use std::error::Error;
@@ -27,10 +21,18 @@ use actix_files::Files;
 use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, redirect, scope};
 use actix_web::{App, HttpServer};
+use bento_domain::ports::{AccountStore, InstanceStore, WorkspaceStore};
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
 
 use crate::config::{Config, PUBLIC_URL};
+
+/// What the pages need from the database.
+pub struct Stores {
+    pub accounts: Arc<dyn AccountStore>,
+    pub workspaces: Arc<dyn WorkspaceStore>,
+    pub instance: Arc<dyn InstanceStore>,
+}
 
 const PAGES_CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
      object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -58,9 +60,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     PUBLIC_URL.get_or_init(|| config.server.public_url);
 
     let postgres = Arc::new(Postgres::connect(&config.database.url).await?);
-    let pool = Data::new(postgres.pool().clone());
-    auth::ensure_admin(&pool).await;
-    let files = Data::new(storage::Storage::start(&pool).await);
+    let stores =
+        Data::new(Stores { accounts: postgres.clone(), workspaces: postgres.clone(), instance: postgres.clone() });
+    auth::ensure_admin(&stores).await?;
+    let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
     tokio::spawn(jobs::purge(postgres.clone(), postgres, config.retention));
 
     let (assets_dir, web_dir) = (config.server.assets_dir, config.server.web_dir);
@@ -75,7 +78,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .into_utoipa_app()
             .configure(openapi::routes)
             .into_app()
-            .app_data(pool.clone())
+            .app_data(stores.clone())
             .app_data(files.clone())
             .wrap(headers)
             .wrap(Compress::default())
