@@ -410,7 +410,7 @@
           "workspaces"
         ],
         "summary": "Create a workspace",
-        "description": "The account becomes its admin and switches to it.",
+        "description": "The account becomes its admin and switches to it. It starts with one team, named after it.",
         "operationId": "create_workspace",
         "requestBody": {
           "content": {
@@ -740,6 +740,449 @@
           }
         ]
       }
+    },
+    "/api/v1/workspaces/{id}/teams": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "List the teams of a workspace",
+        "description": "A private team is only there for its members and the admins of the workspace.",
+        "operationId": "read_teams",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The teams, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Team"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Create a team",
+        "description": "Everyone in the workspace joins it, or only its creator when it is private.",
+        "operationId": "create_team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created: the teams of the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Team"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}": {
+      "patch": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Change a team",
+        "description": "Issues can still be found with the identifiers they had under the old key.",
+        "operationId": "change_team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved: the teams of the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Team"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}/members": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "List the people of a workspace, and who is in the team",
+        "operationId": "read_people",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Everyone in the workspace, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TeamPerson"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}/members/{member}": {
+      "put": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Add someone to a team",
+        "operationId": "add_to_team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "description": "Id of their membership in the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Added: the teams of the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Team"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team or person",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Take someone out of a team",
+        "operationId": "remove_from_team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "description": "Id of their membership in the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed: the teams of the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Team"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -1015,6 +1458,98 @@
           }
         }
       },
+      "Team": {
+        "type": "object",
+        "description": "A team as one member of its workspace sees it.",
+        "required": [
+          "id",
+          "key",
+          "name",
+          "private",
+          "members",
+          "joined"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "joined": {
+            "type": "boolean",
+            "description": "Whether the signed-in person is in it."
+          },
+          "key": {
+            "type": "string",
+            "description": "The `ENG` of `ENG-123`."
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Only its members and the admins of the workspace see it."
+          }
+        }
+      },
+      "TeamDetails": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "private"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "1 to 7 letters and digits, starting with a letter. Empty: made from the name."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 64 characters."
+          },
+          "private": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TeamPerson": {
+        "type": "object",
+        "description": "Someone of the workspace, and whether they are in the team.",
+        "required": [
+          "id",
+          "name",
+          "joined"
+        ],
+        "properties": {
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Path of the profile photo. It changes with each upload, so it can be cached for good."
+          },
+          "id": {
+            "type": "string",
+            "description": "Id of their membership in the workspace."
+          },
+          "joined": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of their account. None for an agent or an integration."
+          }
+        }
+      },
       "Workspace": {
         "type": "object",
         "description": "A workspace as one of its members sees it.",
@@ -1099,6 +1634,10 @@
     {
       "name": "workspaces",
       "description": "Workspaces and their settings"
+    },
+    {
+      "name": "teams",
+      "description": "Teams of a workspace, and who is in them"
     }
   ]
 }

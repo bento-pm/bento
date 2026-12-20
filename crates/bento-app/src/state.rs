@@ -11,6 +11,7 @@ use crate::client::{Body, Client, Failure, Request};
 use crate::forms::{LoginForm, ProfileForm, StorageForm, WorkspaceForm};
 use crate::preference::{self, ThemeChoice};
 use crate::route::Route;
+use crate::teams::Teams;
 
 pub enum Session {
     /// Until the first answer of the server.
@@ -40,6 +41,7 @@ pub struct State {
     pub login: LoginForm,
     pub profile: ProfileForm,
     pub workspace: WorkspaceForm,
+    pub teams: Teams,
     pub storage: StorageForm,
     pub images: Images,
 }
@@ -59,6 +61,7 @@ impl Default for State {
             login: LoginForm::default(),
             profile: ProfileForm::default(),
             workspace: WorkspaceForm::default(),
+            teams: Teams::default(),
             storage: StorageForm::default(),
             images: Images::default(),
         }
@@ -157,6 +160,7 @@ impl State {
             Route::Login => self.allowed(Route::Issues),
             Route::Issues if account.current().is_none() => Route::Workspaces,
             Route::Workspace(id) if !administers(&id) => Route::Workspaces,
+            Route::Teams | Route::NewTeam | Route::Team(_) if account.current().is_none() => Route::Workspaces,
             Route::Storage if !account.is_admin => Route::NotFound,
             route => route,
         }
@@ -180,7 +184,8 @@ impl State {
                 self.storage = StorageForm::default();
                 self.load_storage();
             }
-            Route::Issues | Route::Preferences | Route::Workspaces | Route::NotFound => {}
+            Route::NewTeam | Route::Team(_) => self.open_team(tx),
+            Route::Issues | Route::Preferences | Route::Workspaces | Route::Teams | Route::NotFound => {}
         }
         if matches!(self.route, Route::Workspaces | Route::NewWorkspace | Route::Workspace(_))
             && self.instance.is_none()
@@ -213,6 +218,7 @@ impl State {
         self.session = Session::Out;
         self.menu.close();
         self.images.loaded.clear();
+        self.teams = Teams::default();
         self.show(Route::Login, tx);
     }
 
@@ -222,10 +228,18 @@ impl State {
     }
 
     pub fn set_account(&mut self, account: Account) {
-        let paths = account.avatar.iter().chain(account.workspaces.iter().filter_map(|w| w.icon.as_ref()));
-        let missing: Vec<String> = paths.filter(|path| !self.images.loaded.contains_key(*path)).cloned().collect();
+        let icons = account.workspaces.iter().filter_map(|w| w.icon.clone());
+        let paths: Vec<String> = account.avatar.iter().cloned().chain(icons).collect();
         self.session = Session::In(account);
-        for path in missing {
+        self.load_images(paths);
+        self.follow_workspace();
+    }
+
+    pub fn load_images(&mut self, paths: Vec<String>) {
+        for path in paths {
+            if self.images.loaded.contains_key(&path) {
+                continue;
+            }
             self.images.loaded.insert(path.clone(), None);
             self.client.send(request("GET", &path, Body::None), move |s, reply, _| {
                 let image = reply.ok().and_then(|data| Some(s.images.cache.as_ref()?.load(data)));
@@ -252,7 +266,7 @@ impl State {
         tx.set_color_scheme(theme.scheme());
     }
 
-    fn get<T: DeserializeOwned>(
+    pub fn get<T: DeserializeOwned>(
         &mut self,
         path: &str,
         then: impl FnOnce(&mut Self, Result<T, Failure>, &mut Tx) + Send + 'static,

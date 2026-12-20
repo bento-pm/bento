@@ -1,7 +1,7 @@
 //! The rules the schema itself must hold, whatever the code above it does.
 
-use bento_domain::ports::{AccountStore, DocumentStore, TeamStore, WorkspaceStore};
-use bento_domain::{TeamKey, UserId, WorkspaceId};
+use bento_domain::ports::{AccountStore, DocumentStore, WorkspaceStore};
+use bento_domain::{TeamDetails, TeamKey, UserId, WorkspaceId};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -19,20 +19,22 @@ pub async fn new_user(pg: &Postgres, email: &str) -> UserId {
 /// The workspace of a fresh install, with its admin `a@b.c` and one team.
 pub async fn first_workspace(pg: &Postgres) -> WorkspaceId {
     pg.create_first_admin("a@b.c", "x").await.unwrap();
-    let ws = sqlx::query_scalar("SELECT id FROM workspaces").fetch_one(&pg.0).await.map(WorkspaceId).unwrap();
-    TeamStore::create(pg, ws, &TeamKey::try_from("ENG".to_string()).unwrap(), "Engineering").await.unwrap();
-    ws
+    sqlx::query_scalar("SELECT id FROM workspaces").fetch_one(&pg.0).await.map(WorkspaceId).unwrap()
+}
+
+pub fn first_team() -> TeamDetails {
+    TeamDetails { key: TeamKey::try_from("ENG".to_string()).unwrap(), name: "Engineering".into(), private: false }
 }
 
 /// A second tenant with one team, one state, one member. Returns (workspace, team, state, member).
-async fn other_tenant(pool: &PgPool) -> (Uuid, Uuid, Uuid, Uuid) {
+pub async fn other_tenant(pool: &PgPool) -> (Uuid, Uuid, Uuid, Uuid) {
     let [ws, team, state, member] = [(); 4].map(|()| Uuid::now_v7());
     sqlx::query("INSERT INTO workspaces (id, url_key, name) VALUES ($1, 'other', 'Other')")
         .bind(ws)
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO teams (id, workspace_id, key, name) VALUES ($1, $2, 'ENG', 'Same key')")
+    sqlx::query("INSERT INTO teams (id, workspace_id, key, name) VALUES ($1, $2, 'BEN', 'Same key')")
         .bind(team)
         .bind(ws)
         .execute(pool)

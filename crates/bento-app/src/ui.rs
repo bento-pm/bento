@@ -279,6 +279,11 @@ pub fn pill(t: &Theme, name: &str) -> El {
     ))
 }
 
+/// The square beside a team's name.
+pub fn team_mark() -> El {
+    el().size(16.0, 16.0).radius(4.0).fill(Color::srgb(0x26b5ce)).a11y_hidden()
+}
+
 pub fn chevron(t: &Theme) -> El {
     icon(&icons::CHEVRON_RIGHT, 14.0).color(t.text_tertiary).a11y_hidden()
 }

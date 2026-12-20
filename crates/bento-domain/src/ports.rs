@@ -9,8 +9,8 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 
 use crate::{
-    Changes, Credentials, DocumentId, Event, EventId, StoredImage, TeamId, TeamKey, User, UserId, Workspace,
-    WorkspaceDetails, WorkspaceId,
+    Changes, Credentials, DocumentId, Event, EventId, MemberId, StoredImage, Team, TeamDetails, TeamId, TeamPerson,
+    User, UserId, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -54,7 +54,7 @@ pub trait WorkspaceStore: Send + Sync {
     /// The workspaces someone belongs to, by name.
     async fn of(&self, user: UserId) -> Result<Vec<Workspace>>;
     /// Makes `admin` its first member, and it their current workspace. `Conflict`: the URL is taken.
-    async fn create(&self, details: &WorkspaceDetails, admin: UserId) -> Result<WorkspaceId>;
+    async fn create(&self, details: &WorkspaceDetails, team: &TeamDetails, admin: UserId) -> Result<WorkspaceId>;
     /// `Conflict`: the URL is taken.
     async fn update(&self, id: WorkspaceId, details: &WorkspaceDetails) -> Result<()>;
     /// Returns the key of its logo.
@@ -88,8 +88,17 @@ pub trait BlobStore: Send + Sync {
 
 #[async_trait]
 pub trait TeamStore: Send + Sync {
-    /// Creates a team with its default states, and adds every active person of the workspace to it.
-    async fn create(&self, workspace: WorkspaceId, key: &TeamKey, name: &str) -> Result<TeamId>;
+    /// The teams `viewer` may see, by name: a private one only for its members and the admins.
+    async fn list(&self, workspace: WorkspaceId, viewer: MemberId) -> Result<Vec<Team>>;
+    /// Creates a team with its default states. Every active person of the workspace joins it, or only
+    /// `by` when it is private. `Conflict`: the key is taken.
+    async fn create(&self, workspace: WorkspaceId, by: MemberId, details: &TeamDetails) -> Result<TeamId>;
+    /// Issues keep the identifiers they had under another key. `Conflict`: the key is taken.
+    async fn change(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, details: &TeamDetails) -> Result<()>;
+    /// Every active member of the workspace, by name.
+    async fn people(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<TeamPerson>>;
+    async fn join(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()>;
+    async fn leave(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()>;
 }
 
 /// Read side of the events. Operations write theirs in their own transaction.

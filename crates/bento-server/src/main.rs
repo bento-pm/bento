@@ -20,7 +20,7 @@ use actix_web::http::header::{CACHE_CONTROL, HeaderValue};
 use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
-use bento_domain::ports::{AccountStore, InstanceStore, WorkspaceStore};
+use bento_domain::ports::{AccountStore, InstanceStore, TeamStore, WorkspaceStore};
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
 
@@ -30,6 +30,7 @@ use crate::config::{Config, PUBLIC_URL};
 pub struct Stores {
     pub accounts: Arc<dyn AccountStore>,
     pub workspaces: Arc<dyn WorkspaceStore>,
+    pub teams: Arc<dyn TeamStore>,
     pub instance: Arc<dyn InstanceStore>,
 }
 
@@ -85,8 +86,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     PUBLIC_URL.get_or_init(|| config.server.public_url);
 
     let postgres = Arc::new(Postgres::connect(&config.database.url).await?);
-    let stores =
-        Data::new(Stores { accounts: postgres.clone(), workspaces: postgres.clone(), instance: postgres.clone() });
+    let stores = Data::new(Stores {
+        accounts: postgres.clone(),
+        workspaces: postgres.clone(),
+        teams: postgres.clone(),
+        instance: postgres.clone(),
+    });
     auth::ensure_admin(&stores).await?;
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
     tokio::spawn(jobs::purge(postgres.clone(), postgres, config.retention));

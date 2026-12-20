@@ -112,6 +112,45 @@ pub struct CurrentWorkspace {
     pub id: String,
 }
 
+/// A team as one member of its workspace sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Team {
+    pub id: String,
+    /// The `ENG` of `ENG-123`.
+    pub key: String,
+    pub name: String,
+    /// Only its members and the admins of the workspace see it.
+    pub private: bool,
+    pub members: i64,
+    /// Whether the signed-in person is in it.
+    pub joined: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TeamDetails {
+    /// 1 to 7 letters and digits, starting with a letter. Empty: made from the name.
+    pub key: String,
+    /// 1 to 64 characters.
+    pub name: String,
+    pub private: bool,
+}
+
+/// Someone of the workspace, and whether they are in the team.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TeamPerson {
+    /// Id of their membership in the workspace.
+    pub id: String,
+    /// Id of their account. None for an agent or an integration.
+    pub user: Option<String>,
+    pub name: String,
+    /// Path of the profile photo. It changes with each upload, so it can be cached for good.
+    pub avatar: Option<String>,
+    pub joined: bool,
+}
+
 /// Where uploaded files are kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

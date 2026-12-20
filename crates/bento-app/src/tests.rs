@@ -1,6 +1,6 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
-use bento_api::{Account, Role, Storage, StorageSetting, Workspace};
+use bento_api::{Account, Role, Storage, StorageSetting, Team, TeamPerson, Workspace};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::client::{Body, Failure};
@@ -33,6 +33,10 @@ fn account(is_admin: bool) -> Account {
     }
 }
 
+fn team(id: &str, private: bool, joined: bool) -> Team {
+    Team { id: id.into(), key: id.to_uppercase(), name: format!("Team {id}"), private, members: 1, joined }
+}
+
 struct App(Runtime<State>, f64);
 
 impl App {
@@ -47,8 +51,12 @@ impl App {
 
     fn signed_in(route: Route, account: Account) -> Self {
         let mut app = Self::open(route);
+        let path = account.current_workspace.as_ref().map(|id| format!("GET /api/v1/workspaces/{id}/teams"));
         app.0.update(move |s, tx| s.sign_in(account, tx));
         app.frame();
+        if let Some(path) = path {
+            app.answer(&path, Ok(&json(&vec![team("eng", false, true), team("ops", false, false)])));
+        }
         app
     }
 
@@ -255,4 +263,60 @@ fn the_keyboard_alone_opens_the_workspace_menu() {
         app.frame();
     }
     assert!(app.0.state.menu.is_open());
+}
+
+#[test]
+fn the_sidebar_shows_the_teams_one_is_in_and_follows_the_workspace() {
+    let mut app = App::signed_in(Route::Issues, account(false));
+    assert!(app.0.find("team-eng").is_some() && app.0.find("team-ops").is_none());
+    app.0.update(|s, _| s.set_account(Account { current_workspace: Some("b".into()), ..account(false) }));
+    app.frame();
+    assert!(app.0.find("team-eng").is_none(), "the teams of the other workspace are gone at once");
+    app.answer("GET /api/v1/workspaces/b/teams", Ok(&json(&vec![team("sre", false, true)])));
+    assert!(app.0.find("team-sre").is_some());
+}
+
+#[test]
+fn a_team_is_created_with_the_key_of_its_name() {
+    let mut app = App::signed_in(Route::NewTeam, account(false));
+    app.0.update(|s, _| s.teams.type_name("Équipe Core"));
+    app.frame();
+    app.click("team-private");
+    app.click("save");
+    let teams = json(&vec![team("eng", false, true), team("equ", true, true)]);
+    let sent = app.answer("POST /api/v1/workspaces/a/teams", Ok(&teams));
+    assert_eq!(sent, r#"{"key":"EQU","name":"Équipe Core","private":true}"#);
+    assert_eq!(app.route(), &Route::Teams);
+    assert!(app.0.find("team-equ").is_some());
+}
+
+#[test]
+fn only_its_people_and_the_admins_change_a_team() {
+    let person = |id: &str, joined| TeamPerson {
+        id: format!("m-{id}"),
+        user: Some(id.into()),
+        name: id.into(),
+        avatar: None,
+        joined,
+    };
+    // Ada is a plain member of the workspace `b`, and not in `ops`.
+    let plain = || Account { current_workspace: Some("b".into()), ..account(false) };
+    let people = json(&vec![person("u1", false), person("u2", true)]);
+    let mut app = App::signed_in(Route::Team("ops".into()), plain());
+    app.answer("GET /api/v1/workspaces/b/teams/ops/members", Ok(&people));
+    assert!(app.0.find("save").is_none() && app.0.find("member-m-u2").is_none());
+    app.click("member-m-u1");
+    let joined = json(&vec![team("eng", false, true), team("ops", false, true)]);
+    app.answer("PUT /api/v1/workspaces/b/teams/ops/members/m-u1", Ok(&joined));
+    assert!(app.0.find("save").is_some() && app.0.find("member-m-u2").is_some());
+
+    // Leaving a private team puts it out of sight.
+    app.click("member-m-u1");
+    app.answer("DELETE /api/v1/workspaces/b/teams/ops/members/m-u1", Ok(&json(&vec![team("eng", false, true)])));
+    assert_eq!(app.route(), &Route::Teams);
+
+    let mut app = App::signed_in(Route::Team("ops".into()), account(false));
+    app.answer("GET /api/v1/workspaces/a/teams/ops/members", Ok(&people));
+    assert!(app.0.find("save").is_some(), "an admin of the workspace");
+    assert_eq!(App::signed_in(Route::Team("gone".into()), account(false)).route(), &Route::Teams);
 }
