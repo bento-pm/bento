@@ -1,0 +1,23 @@
+[package]
+name = "bento-app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rune-kit = { workspace = true, features = ["markdown", "math", "mermaid", "syntax"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rune = { workspace = true, features = ["default"] }
+
+# Rune's defaults without what a browser has no use for: windowing systems, developer tools,
+# codecs the browser already has, video, PDF and terminal. Keeps the download under 5 MB.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rune = { workspace = true, features = [
+    "a11y-tree", "accessibility", "app-drag", "cpu-boot", "css-grid", "embedded-fonts", "full-runtime",
+    "icons", "jspi", "layer-effects", "partial-damage", "png", "retained-paint", "spellcheck", "svg",
+    "text-edit", "text-full", "text-selection", "uber-shaders", "virtual-list", "web-browser",
+] }
