@@ -9,6 +9,7 @@ mod issues;
 mod labels;
 mod log;
 mod members;
+mod projects;
 mod teams;
 mod workspaces;
 

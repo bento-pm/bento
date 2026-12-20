@@ -61,6 +61,7 @@ pub struct State {
     pub detail: Detail,
     pub compose: Compose,
     pub inbox: crate::inbox::Inbox,
+    pub projects: crate::projects::Projects,
     pub storage: StorageForm,
     pub images: Images,
 }
@@ -91,6 +92,7 @@ impl Default for State {
             detail: Detail::default(),
             compose: Compose::default(),
             inbox: crate::inbox::Inbox::default(),
+            projects: crate::projects::Projects::default(),
             storage: StorageForm::default(),
             images: Images::default(),
         }
@@ -212,11 +214,24 @@ impl State {
         if from_issue {
             self.leave_issue(tx);
         }
+        let same_project = match (&self.route, &route) {
+            (Route::Project { id, .. }, Route::Project { id: next, .. }) => id == next,
+            _ => false,
+        };
+        if !same_project {
+            self.leave_project(tx);
+        }
+        // An issue opened from a milestone's list goes through that list with its arrows.
+        let keeps_filter = same_project || matches!(route, Route::Issue { .. });
+        if !keeps_filter {
+            self.issues.only_milestone(None);
+        }
         self.route = route;
         self.notice = None;
         self.busy = false;
         self.select = SelectState::default();
         self.compose.open = false;
+        self.projects.form.open = false;
         tx.set_title(self.route.window_title());
         match &self.route {
             Route::Login => {
@@ -241,6 +256,20 @@ impl State {
                 // Back to the line of the issue they were reading.
                 if from_issue && !self.route.is_issue() && self.issues.selected_row().is_some() {
                     tx.focus_when_shown(LIST, false);
+                }
+            }
+            Route::Projects => {
+                self.load_projects();
+                if self.issues.people().is_empty() {
+                    self.load_people();
+                }
+                tx.focus_when_shown("projects-list", false);
+            }
+            Route::Project { id, issues, .. } => {
+                let (id, issues) = (id.clone(), *issues);
+                self.open_project(&id, tx);
+                if issues {
+                    self.open_issues(tx);
                 }
             }
             Route::Inbox => {
@@ -292,6 +321,7 @@ impl State {
         self.detail = Detail::default();
         self.compose = Compose::default();
         self.members = crate::members::Members::default();
+        self.projects = crate::projects::Projects::default();
         // The link of an invitation is for those signed out too.
         let route = if matches!(self.route, Route::Invite(_)) { self.route.clone() } else { Route::Login };
         self.show(route, tx);

@@ -196,7 +196,7 @@ impl LabelStore for Postgres {
         // shortcut: one change per issue that had it, in this transaction; a label on very many issues makes
         // it long. Do it in batches if that shows.
         for issue in held {
-            issues::relabeled(&mut tx, workspace, IssueId(issue)).await?;
+            issues::retold(&mut tx, workspace, IssueId(issue)).await?;
         }
         logged(&mut tx, workspace, by, "label.deleted", ("label", id.0), old.team, ChangeOp::Delete).await?;
         tx.commit().await.map_err(error)

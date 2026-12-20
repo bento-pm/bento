@@ -8,6 +8,7 @@ use crate::client::{Body, Failure};
 use crate::icons;
 use crate::issues::{Trait, priority_name};
 use crate::list::{priority_icon, state_icon};
+use crate::route::Route;
 use crate::state::{State, request};
 use crate::theme::{BODY, HAIRLINE, LARGE, MINI, MINI_MEDIUM, NARROW, Theme};
 use crate::ui::{Tone, button, icon_button, label, opens_on, small_button, small_photo, team_mark};
@@ -33,6 +34,9 @@ pub struct Compose {
     estimate: TextEdit,
     /// The members of the team.
     people: Vec<TeamPerson>,
+    /// Id of a project; its team joins it.
+    pub project: Option<String>,
+    project_menu: MenuState,
     team_menu: MenuState,
     state_menu: MenuState,
     priority_menu: MenuState,
@@ -67,6 +71,8 @@ impl Compose {
             assignee: self.assignee.clone(),
             labels: Vec::new(),
             parent: self.parent.as_ref().map(|parent| parent.0.clone()),
+            project: self.project.clone(),
+            milestone: None,
         })
     }
 }
@@ -93,7 +99,12 @@ impl State {
         let Some(here) = here.map(|team| team.id.clone()) else { return };
         if self.compose.is_blank() {
             self.compose = Compose::default();
+            // In a project, a new issue is of it.
+            if let Route::Project { id, .. } = &self.route {
+                self.compose.project = Some(id.clone());
+            }
         }
+
         if !self.own_teams().any(|team| team.id == self.compose.team) {
             self.set_compose_team(here);
         } else {
@@ -274,6 +285,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         state_menu(s).trigger(state_chip(s, t)).build(&t.kit, &mut menus),
         priority_menu(s, t).trigger(priority_chip(s, t)).build(&t.kit, &mut menus),
         assignee_menu(s, t).trigger(assignee_chip(s, t)).build(&t.kit, &mut menus),
+        project_menu(s, t).trigger(project_chip(s, t)).build(&t.kit, &mut menus),
         typed_chip(t, &icons::ESTIMATE, "compose-estimate", "Estimate", &form.estimate, 3, 52.0)
             .on_edit(|s: &mut State| &mut s.compose.estimate)
             .on_submit(State::create_issue),
@@ -283,7 +295,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
             .on_submit(State::create_issue),
     ];
     let mut chips = chips.into_iter();
-    let per_line = if window.0 <= NARROW { 3 } else { 5 };
+    let per_line = if window.0 <= NARROW { 3 } else { 6 };
     let mut properties = col().key("compose-properties").px(PADDING).pt(12.0).pb(16.0).gap(6.0);
     while chips.len() > 0 {
         properties = properties.child(row().gap(6.0).children(chips.by_ref().take(per_line)));
@@ -505,6 +517,35 @@ fn assignee_menu(s: &State, t: &Theme) -> Menu {
             .lead(person_photo(s, person))
             .checked(form.assignee.as_deref() == Some(id.as_str()));
         menu.item(item.on_select(move |s: &mut State| s.compose.assignee = Some(id.clone())))
+    })
+}
+
+fn project_chip(s: &State, t: &Theme) -> El {
+    match s.compose.project.as_deref().and_then(|id| s.projects.get(id)) {
+        Some(project) => chip(t, crate::projects::mark(&project.color, 16.0), project.name.clone(), true),
+        None => chip(t, icon(&icons::PROJECTS, 16.0).color(t.text_secondary).a11y_hidden(), "Project", false),
+    }
+}
+
+fn project_menu(s: &State, t: &Theme) -> Menu {
+    let form = &s.compose;
+    let current = form.project.as_deref().unwrap_or(NOBODY);
+    let menu = menu("compose-project", "Project", format!("compose-project-{current}"), &form.project_menu, |s| {
+        &mut s.compose.project_menu
+    })
+    .on_toggle(State::know_projects);
+    let none = MenuItem::new("No project")
+        .key(format!("compose-project-{NOBODY}"))
+        .lead(icon(&icons::PROJECTS, 16.0).color(t.text_secondary).a11y_hidden())
+        .checked(form.project.is_none());
+    let menu = menu.item(none.on_select(|s: &mut State| s.compose.project = None));
+    s.projects.list.iter().flatten().fold(menu, |menu, project| {
+        let id = project.id.clone();
+        let item = MenuItem::new(project.name.clone())
+            .key(format!("compose-project-{id}"))
+            .lead(crate::projects::mark(&project.color, 16.0))
+            .checked(form.project.as_deref() == Some(id.as_str()));
+        menu.item(item.on_select(move |s: &mut State| s.compose.project = Some(id.clone())))
     })
 }
 

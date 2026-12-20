@@ -8,7 +8,7 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
-use crate::api::{self, Refusal, comments, inbox, issues, labels, live, members, teams};
+use crate::api::{self, Refusal, comments, inbox, issues, labels, live, members, projects, teams};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -22,6 +22,7 @@ use crate::api::{self, Refusal, comments, inbox, issues, labels, live, members, 
         (name = "issues", description = "Issues of a team, and its trash"),
         (name = "comments", description = "What people say about an issue"),
         (name = "labels", description = "Labels of issues, and their groups"),
+        (name = "projects", description = "Projects across teams, and their milestones"),
         (name = "inbox", description = "What someone is told about, and the issues they follow"),
     ),
     components(schemas(bento_api::LiveRequest)),
@@ -103,6 +104,15 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(labels::create_label_group)
         .service(labels::rename_label_group)
         .service(labels::delete_label_group)
+        .service(projects::read_projects)
+        .service(projects::create_project)
+        .service(projects::read_project)
+        .service(projects::change_project)
+        .service(projects::delete_project)
+        .service(projects::read_project_issues)
+        .service(projects::create_milestone)
+        .service(projects::change_milestone)
+        .service(projects::delete_milestone)
         .service(inbox::read_inbox)
         .service(inbox::read_all)
         .service(inbox::change_notification)

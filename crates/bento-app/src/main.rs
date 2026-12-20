@@ -22,6 +22,7 @@ mod members;
 mod palette;
 mod preference;
 mod presence;
+mod projects;
 mod route;
 mod settings;
 mod shell;

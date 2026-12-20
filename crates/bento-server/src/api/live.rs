@@ -13,7 +13,7 @@ use bento_api::{Bytes, Change, LiveMessage, LiveRequest, Problem, Selection, Vie
 use bento_collab::Document;
 use bento_domain::ports::{ChangeLog, Result, StoreError};
 use bento_domain::{
-    ChangeOp, Changes, DocumentId, IssueId, MemberId, Notice, Presence, Sign, TeamId, Workspace, WorkspaceId,
+    ChangeOp, Changes, DocumentId, IssueId, MemberId, Notice, Presence, ProjectId, Sign, TeamId, Workspace, WorkspaceId,
 };
 use serde::Deserialize;
 use tokio::sync::broadcast::{Receiver, Sender, channel, error::RecvError};
@@ -21,7 +21,7 @@ use tokio::time::{Instant, interval, sleep, timeout};
 use uuid::Uuid;
 
 use super::teams::{self, own_workspace};
-use super::{Refusal, comments, issues};
+use super::{Refusal, comments, issues, projects};
 use crate::Stores;
 use crate::auth::current_user;
 use crate::config::PUBLIC_URL;
@@ -138,8 +138,26 @@ struct Connection {
     name: String,
 }
 
+/// What a description is of. Messages name a project's as `project:<id>`, an issue's by its id.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subject {
+    Issue(IssueId),
+    Project(ProjectId),
+}
+
+impl std::fmt::Display for Subject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Issue(id) => write!(f, "{id}"),
+            Self::Project(id) => write!(f, "{PROJECT}{id}"),
+        }
+    }
+}
+
+const PROJECT: &str = "project:";
+
 struct Room {
-    issue: IssueId,
+    issue: Subject,
     /// The number of the last update they got.
     last: i64,
     writable: bool,
@@ -382,14 +400,40 @@ impl Connection {
         self.rooms.iter().find(|(_, room)| room.issue.to_string() == issue).map(|(document, _)| *document)
     }
 
-    /// Whether they may write in the description of an issue. `None`: they may not even read it.
-    async fn access(&self, issue: &str) -> Go<Option<(IssueId, bool)>> {
+    /// Whether they may write in the description of an issue or a project. `None`: they may not even read it.
+    async fn access(&self, name: &str) -> Go<Option<(Subject, bool)>> {
         let workspace = self.workspace().await?;
-        match issues::find(&self.stores, &workspace, issue).await {
-            Ok((issue, _, team)) => Ok(Some((issue.id, team.joined && issue.trashed_at.is_none()))),
+        let found = match name.strip_prefix(PROJECT) {
+            Some(id) => {
+                let Ok(id) = Uuid::try_parse(id).map(ProjectId) else { return Ok(None) };
+                projects::visible(&self.stores, &workspace, id)
+                    .await
+                    .map(|_| (Subject::Project(id), !workspace.is_guest()))
+            }
+            None => issues::find(&self.stores, &workspace, name)
+                .await
+                .map(|(issue, _, team)| (Subject::Issue(issue.id), team.joined && issue.trashed_at.is_none())),
+        };
+        match found {
+            Ok(found) => Ok(Some(found)),
             Err(refusal) if refusal.status.is_server_error() => Err(Some(CloseCode::Error)),
             Err(_) => Ok(None),
         }
+    }
+
+    async fn document(&self, subject: Subject) -> Result<DocumentId> {
+        match subject {
+            Subject::Issue(id) => self.stores.issues.document(self.id, id).await,
+            Subject::Project(id) => self.stores.projects.document(self.id, id).await,
+        }
+    }
+
+    async fn settle_one(&self, subject: Subject) -> Go {
+        let settled = match subject {
+            Subject::Issue(id) => self.stores.issues.settle(self.id, id).await,
+            Subject::Project(id) => self.stores.projects.settle(self.id, id).await,
+        };
+        settled.map_err(|e| failed(&e))
     }
 
     async fn open(&mut self, issue: String, has: Option<Bytes>) -> Go {
@@ -402,7 +446,7 @@ impl Connection {
         let Some((id, writable)) = self.access(&issue).await? else {
             return self.send(&LiveMessage::DocumentClosed { issue }).await;
         };
-        let document = self.stores.issues.document(self.id, id).await.map_err(|e| failed(&e))?;
+        let document = self.document(id).await.map_err(|e| failed(&e))?;
         let (updates, last) = self.stores.documents.updates(self.id, document, -1).await.map_err(|e| failed(&e))?;
         let copy =
             Document::from_updates(updates.iter().map(Vec::as_slice)).map_err(|e| failed(&StoreError::backend(e)))?;
@@ -428,7 +472,11 @@ impl Connection {
         let id = room.issue;
         room.edited = true;
         let by = self.workspace().await?.member;
-        match self.stores.issues.edit(self.id, by, id, update).await {
+        let edited = match id {
+            Subject::Issue(id) => self.stores.issues.edit(self.id, by, id, update).await,
+            Subject::Project(id) => self.stores.projects.edit(self.id, by, id, update).await,
+        };
+        match edited {
             Ok(()) => Ok(()),
             // Invalid: not an update, or the document is full. Closing the connection would have them send it again.
             Err(StoreError::NotFound | StoreError::Invalid(_)) => self.close(issue).await,
@@ -450,16 +498,24 @@ impl Connection {
             self.tell(document, Sign::Gone).await;
         }
         match left {
-            Some(room) if room.edited => self.stores.issues.settle(self.id, room.issue).await.map_err(|e| failed(&e)),
+            Some(room) if room.edited => self.settle_one(room.issue).await,
             _ => Ok(()),
         }
     }
 
     /// Tells the log of changes about what they wrote.
     async fn settle(&mut self) -> Go {
-        for room in self.rooms.values_mut().filter(|room| room.edited) {
-            room.edited = false;
-            self.stores.issues.settle(self.id, room.issue).await.map_err(|e| failed(&e))?;
+        let edited: Vec<Subject> = self
+            .rooms
+            .values_mut()
+            .filter(|room| room.edited)
+            .map(|room| {
+                room.edited = false;
+                room.issue
+            })
+            .collect();
+        for subject in edited {
+            self.settle_one(subject).await?;
         }
         Ok(())
     }
@@ -483,11 +539,12 @@ impl Connection {
 
     /// Looks again at what they may do in the documents a message is about.
     async fn check(&mut self, message: &LiveMessage) -> Go {
-        let concerned = |issue: &IssueId| match message {
-            LiveMessage::Changes { changes, .. } => changes.iter().any(|change| match change {
-                Change::Issue(changed) => changed.id == issue.to_string(),
-                Change::IssueGone { id } => *id == issue.to_string(),
-                Change::Team(_) | Change::Comment(_) | Change::Labels | Change::Inbox => false,
+        let concerned = |subject: &Subject| match message {
+            LiveMessage::Changes { changes, .. } => changes.iter().any(|change| match (change, subject) {
+                (Change::Issue(changed), Subject::Issue(issue)) => changed.id == issue.to_string(),
+                (Change::IssueGone { id }, Subject::Issue(issue)) => *id == issue.to_string(),
+                (Change::Projects, Subject::Project(_)) => true,
+                _ => false,
             }),
             _ => true,
         };
@@ -567,6 +624,17 @@ pub(super) async fn next(
                     && !changes.contains(&Change::Labels)
                 {
                     changes.push(Change::Labels);
+                }
+            }
+            // Those who see one of its teams, before or after, read the projects again.
+            ("project", _) => {
+                let teams_in = |name: &str| -> Vec<TeamId> {
+                    payload.get(name).and_then(|list| serde_json::from_value(list.clone()).ok()).unwrap_or_default()
+                };
+                let concerned =
+                    teams_in("teams").into_iter().chain(teams_in("before")).any(|team| seen(Some(team)).is_some());
+                if concerned && !changes.contains(&Change::Projects) {
+                    changes.push(Change::Projects);
                 }
             }
             ("team", _) => {

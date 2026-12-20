@@ -96,6 +96,7 @@ impl State {
         self.issues = Issues::default();
         self.compose = Compose::default();
         self.inbox = crate::inbox::Inbox::default();
+        self.projects = crate::projects::Projects::default();
         self.follow(last);
         self.load_teams();
         self.load_inbox();
@@ -120,6 +121,11 @@ impl State {
                         if first || s.edited_team().is_none() { s.open_team(tx) } else { s.load_team_people() }
                     } else if s.detail.issue().is_some() {
                         s.refresh_issue();
+                    } else if matches!(s.route, Route::Projects | Route::Project { issues: false, .. }) {
+                        // The leads are people of the workspace, read through a team.
+                        if s.issues.people().is_empty() {
+                            s.load_people();
+                        }
                     } else if s.route.in_shell() {
                         s.open_issues(tx);
                     }

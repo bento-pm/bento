@@ -1677,3 +1677,115 @@ fn an_issue_is_linked_by_identifier_and_unlinked() {
         r#"{"parent":null}"#
     );
 }
+
+fn project(id: &str, name: &str) -> bento_api::Project {
+    bento_api::Project {
+        id: id.into(),
+        name: name.into(),
+        summary: "The big one".into(),
+        color: "#5e6ad2".into(),
+        status: bento_api::ProjectStatus::Started,
+        lead: Some("m1".into()),
+        start_date: None,
+        target_date: Some("2027-03-31".into()),
+        teams: vec!["eng".into()],
+        creator: Some("m1".into()),
+        progress: bento_api::Progress { issues: 10, started: 2, completed: 3 },
+        description: None,
+        description_version: None,
+        milestones: None,
+        created_at: String::new(),
+        updated_at: String::new(),
+        started_at: None,
+        completed_at: None,
+        canceled_at: None,
+    }
+}
+
+fn milestone(id: &str, name: &str, issues: u32) -> bento_api::Milestone {
+    let progress = bento_api::Progress { issues, started: 0, completed: 1 };
+    bento_api::Milestone { id: id.into(), name: name.into(), target_date: None, progress }
+}
+
+#[test]
+fn a_project_is_created_and_its_page_says_what_deleting_keeps() {
+    const PROJECTS: &str = "GET /api/v1/workspaces/a/projects";
+    let mut app = App::signed_in(Route::Projects, account(false));
+    app.answer(PROJECTS, Ok(&json(&vec![project("p1", "Launch")])));
+    app.answer(PEOPLE, Ok(&people()));
+    assert!(app.0.find("project-p1").is_some());
+    app.click("projects-tab-closed");
+    assert!(app.0.find("project-p1").is_none(), "a started one is not closed");
+    app.click("projects-tab-all-projects");
+
+    // The dialog refuses an empty name, then creates in the first of their teams.
+    app.click("projects-new");
+    app.click("project-new-create");
+    assert!(app.0.find("project-new-error").is_some() && app.0.state.client.sent.is_empty());
+    app.0.update(|s, _| s.projects.form.name = rune::TextEdit::new(" Billing "));
+    app.frame();
+    app.click("project-new-create");
+    let made = project("p2", "Billing");
+    let sent: bento_api::NewProject =
+        serde_json::from_str(&app.answer("POST /api/v1/workspaces/a/projects", Ok(&json(&made)))).unwrap();
+    assert_eq!((sent.name.as_str(), sent.teams.as_slice()), ("Billing", &["eng".to_owned()][..]));
+    let page = Route::Project { workspace: "team-a".into(), id: "p2".into(), issues: false };
+    assert_eq!(app.route(), &page);
+    let full = bento_api::Project {
+        description: Some("# Plan".into()),
+        description_version: Some(1),
+        milestones: Some(vec![milestone("m1", "Beta", 4), milestone("m2", "GA", 0)]),
+        ..made.clone()
+    };
+    app.answer("GET /api/v1/workspaces/a/projects/p2", Ok(&json(&full)));
+    assert!(app.0.find("project-percent").is_some() && app.0.find("milestone-m2").is_some());
+
+    // A milestone's target date is typed in place.
+    app.type_in("milestone-date-m2", "2027-01-31");
+    app.press(Key::Enter);
+    let ga = bento_api::Milestone { target_date: Some("2027-01-31".into()), ..milestone("m2", "GA", 0) };
+    let full = bento_api::Project { milestones: Some(vec![milestone("m1", "Beta", 4), ga]), ..full };
+    let dated = app.answer("PATCH /api/v1/workspaces/a/milestones/m2", Ok(&json(&full)));
+    assert!(dated.contains("2027-01-31"), "{dated}");
+
+    // A milestone opens the project's issues, only its own, until the filter is taken off.
+    app.click("milestone-open-m2");
+    assert_eq!(app.route(), &Route::Project { workspace: "team-a".into(), id: "p2".into(), issues: true });
+    let of = |id: &str, milestone: Option<&str>| Issue {
+        project: Some("p2".into()),
+        milestone: milestone.map(Into::into),
+        ..issue(id, "eng-todo", Priority::None)
+    };
+    app.answer("GET /api/v1/workspaces/a/projects/p2", Ok(&json(&full)));
+    app.answer(
+        "GET /api/v1/workspaces/a/projects/p2/issues",
+        Ok(&self::page(vec![of("1", Some("m2")), of("2", Some("m1")), of("3", None)], None)),
+    );
+    app.answer(PEOPLE, Ok(&people()));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    assert_eq!(app.0.state.issues.order().collect::<Vec<_>>(), ["1"]);
+    app.click("project-milestone-filter-clear");
+    assert_eq!(app.0.state.issues.order().count(), 3);
+    app.click("project-tab-overview");
+    app.answer("GET /api/v1/workspaces/a/projects/p2", Ok(&json(&full)));
+    assert_eq!(app.0.state.issues.milestone, None, "the overview shows them all");
+
+    // A milestone that goes hands its issues to another.
+    app.click("milestone-more-m1");
+    app.click("milestone-delete-m1");
+    assert!(app.0.find("milestone-move-none").is_some());
+    app.click("milestone-move-m2");
+    app.click("milestone-confirm-delete");
+    let left = bento_api::Project { milestones: Some(vec![milestone("m2", "GA", 4)]), ..full.clone() };
+    app.answer("DELETE /api/v1/workspaces/a/milestones/m1?move_to=m2", Ok(&json(&left)));
+    assert!(app.0.find("milestone-m1").is_none());
+
+    // Deleting the project says its issues stay.
+    app.click("project-more-button");
+    app.click("project-delete");
+    assert!(app.0.find("project-delete-dialog").is_some());
+    app.click("project-confirm-delete");
+    app.answer("DELETE /api/v1/workspaces/a/projects/p2", Ok(&json(&vec![project("p1", "Launch")])));
+    assert_eq!(app.route(), &Route::Projects);
+    assert!(matches!(&app.0.state.notice, Some(Notice::Done(words)) if words.contains("stay")));
+}

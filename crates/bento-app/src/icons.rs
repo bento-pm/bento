@@ -35,6 +35,8 @@ icons! {
     STATE_UNSTARTED = r#"<circle cx="8" cy="8" r="5.500"/>"#;
     STATE_STARTED = r#"<circle cx="8" cy="8" r="5.500"/><path d="M8 5a3 3 0 0 1 0 6z" fill="currentColor" stroke="none"/>"#;
     STATE_COMPLETED = r#"<circle cx="8" cy="8" r="5.500"/><path d="m5.600 8.200 1.700 1.700 3.200-3.500"/>"#;
+    PAUSED = r#"<circle cx="8" cy="8" r="5.500"/><path d="M6.600 6v4M9.400 6v4"/>"#;
+    MILESTONE = r#"<path d="M8 2.500 13.500 8 8 13.500 2.500 8z"/>"#;
     STATE_CANCELED = r#"<circle cx="8" cy="8" r="5.500"/><path d="m6.200 6.200 3.600 3.600M9.800 6.200 6.200 9.800"/>"#;
     PRIORITY_NONE = r#"<path d="M3 8h1.500M7.250 8h1.500M11.500 8h1.500"/>"#;
     PRIORITY_URGENT = r#"<rect x="2.500" y="2.500" width="11" height="11" rx="2.500"/><path d="M8 5.200v3.300M8 10.800v.01"/>"#;

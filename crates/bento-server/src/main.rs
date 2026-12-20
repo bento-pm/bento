@@ -22,7 +22,7 @@ use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
     AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InboxStore, InstanceStore, IssueStore,
-    LabelStore, MemberStore, TeamStore, WorkspaceStore,
+    LabelStore, MemberStore, ProjectStore, TeamStore, WorkspaceStore,
 };
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
@@ -40,6 +40,7 @@ pub struct Stores {
     pub issues: Arc<dyn IssueStore>,
     pub comments: Arc<dyn CommentStore>,
     pub labels: Arc<dyn LabelStore>,
+    pub projects: Arc<dyn ProjectStore>,
     pub events: Arc<dyn EventStore>,
     pub changes: Arc<dyn ChangeLog>,
     pub documents: Arc<dyn DocumentStore>,
@@ -107,6 +108,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         issues: postgres.clone(),
         comments: postgres.clone(),
         labels: postgres.clone(),
+        projects: postgres.clone(),
         events: postgres.clone(),
         changes: postgres.clone(),
         documents: postgres.clone(),
@@ -151,6 +153,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/my-issues/created", get().to(client_page))
             .route("/{workspace}/team/{key}", get().to(client_page))
             .route("/inbox", get().to(client_page))
+            .route("/projects", get().to(client_page))
+            .route("/{workspace}/project/{id}", get().to(client_page))
+            .route("/{workspace}/project/{id}/issues", get().to(client_page))
             .route("/{workspace}/issue/{identifier}", get().to(client_page))
             .route("/settings{path:(/.*)?}", get().to(client_page))
     })

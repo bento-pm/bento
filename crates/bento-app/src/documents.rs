@@ -14,8 +14,11 @@ use crate::state::State;
 /// What is typed in this time, in seconds, goes in one message.
 pub const PACE: f64 = 0.1;
 
-/// By issue.
+/// By issue, or by `project:<id>`.
 pub type Documents = HashMap<String, Shared>;
+
+/// How the live connection names the description of a project.
+pub const PROJECT: &str = "project:";
 
 /// What the server says of a document, by issue.
 pub enum Told {
@@ -57,6 +60,23 @@ impl Shared {
 }
 
 impl State {
+    /// The description on the page, by the name the live connection gives it, and its text as shown.
+    pub fn described(&self) -> Option<(String, &str)> {
+        if let Some(issue) = self.detail.issue() {
+            return Some((issue.id.clone(), issue.description.as_deref().unwrap_or_default()));
+        }
+        let project = self.projects.open.as_ref()?;
+        Some((format!("{PROJECT}{}", project.id), project.description.as_deref().unwrap_or_default()))
+    }
+
+    fn described_mut(&mut self, name: &str) -> Option<&mut Option<String>> {
+        if let Some(issue) = self.detail.issue.as_mut() {
+            return (issue.id == name).then_some(&mut issue.description);
+        }
+        let project = self.projects.open.as_mut()?;
+        (format!("{PROJECT}{}", project.id) == name).then_some(&mut project.description)
+    }
+
     /// Follows the description of an issue, from now or as soon as there is a connection.
     pub fn open_document(&mut self, issue: &str) {
         if let Some(shared) = self.documents.get_mut(issue) {
@@ -113,10 +133,12 @@ impl State {
 
     /// Sends what was written, and shows it on the page.
     pub fn wrote(&mut self, updates: Vec<Vec<u8>>) {
-        let Some(issue) = &mut self.detail.issue else { return };
-        if let Some(shared) = self.documents.get_mut(&issue.id) {
-            shared.waiting.extend(updates);
-            issue.description = Some(shared.document.markdown());
+        let Some((name, _)) = self.described() else { return };
+        let Some(shared) = self.documents.get_mut(&name) else { return };
+        shared.waiting.extend(updates);
+        let text = shared.document.markdown();
+        if let Some(description) = self.described_mut(&name) {
+            *description = Some(text);
         }
     }
 
@@ -187,9 +209,9 @@ impl State {
 
     /// Someone wrote; it may be what was sent from here, which is then saved.
     fn hear_edits(&mut self, issue: &str, updates: &[Bytes]) {
+        let here = self.described().is_some_and(|(name, _)| name == issue);
         let Some(shared) = self.documents.get_mut(issue) else { return };
-        let here = self.detail.issue.as_mut().filter(|open| open.id == issue);
-        let mut editing = self.detail.editing.as_mut().filter(|_| here.is_some());
+        let mut editing = self.detail.editing.as_mut().filter(|_| here);
         let carets = editing.as_ref().map(|open| open.hold(&shared.document));
         let apply = |update: &Bytes| -> Result<(), CollabError> {
             shared.saved.apply(&update.0)?;
@@ -202,8 +224,9 @@ impl State {
         if let (Some(open), Some(carets)) = (&mut editing, carets) {
             open.follow(&shared.document, &carets);
         }
-        if let Some(open) = here {
-            open.description = Some(shared.document.markdown());
+        let text = shared.document.markdown();
+        if let Some(description) = self.described_mut(issue) {
+            *description = Some(text);
         }
         self.drop_saved(issue);
     }
@@ -212,7 +235,7 @@ impl State {
     fn hear_closed(&mut self, issue: &str) {
         let Some(shared) = self.documents.remove(issue) else { return };
         let lost = !shared.document.same_as(&shared.saved);
-        let here = self.detail.issue().is_some_and(|open| open.id == issue);
+        let here = self.described().is_some_and(|(name, _)| name == issue);
         match &mut self.detail.editing {
             Some(open) if here && lost => open.lost = true,
             editing if here => *editing = None,

@@ -21,6 +21,8 @@ enum Scope {
     Team(String),
     Assigned,
     Created,
+    /// The issues of a project, of the teams they see.
+    Project(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -179,6 +181,8 @@ pub enum Content {
 #[derive(Default)]
 pub struct Issues {
     scope: Option<Scope>,
+    /// In a project, only the issues of this milestone.
+    pub milestone: Option<String>,
     /// Goes up each time a list is asked for: the pages of an older one are ignored.
     asked: u64,
     /// Every issue read in this workspace, by id, without its description.
@@ -235,6 +239,11 @@ impl Issues {
         self.all.get(at).map(Rc::as_ref)
     }
 
+    /// The last version read of an issue.
+    pub fn read(&self, id: &str) -> Option<&Issue> {
+        self.known.get(id).map(Rc::as_ref)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.all.is_empty()
     }
@@ -254,6 +263,10 @@ impl Issues {
             Some(Scope::Team(team)) => *team == issue.team,
             Some(Scope::Assigned) => issue.assignee.as_ref() == Some(&self.me),
             Some(Scope::Created) => issue.creator == self.me,
+            Some(Scope::Project(project)) => {
+                issue.project.as_ref() == Some(project)
+                    && self.milestone.as_ref().is_none_or(|only| issue.milestone.as_ref() == Some(only))
+            }
             None => false,
         };
         here && issue.trashed_at.is_none()
@@ -295,6 +308,14 @@ impl Issues {
     pub fn keep_teams(&mut self, teams: &[Team]) {
         self.known.retain(|_, issue| teams.iter().any(|team| team.id == issue.team));
         self.gather_all();
+    }
+
+    /// Shows the issues of one milestone of the project, or all of them again.
+    pub fn only_milestone(&mut self, milestone: Option<String>) {
+        if self.milestone != milestone {
+            self.milestone = milestone;
+            self.gather_all();
+        }
     }
 
     /// Makes the list again from what is known.
@@ -663,6 +684,7 @@ impl State {
                 None => return self.show(Route::NotFound, tx),
             },
             Route::Issue { identifier, .. } => return self.open_issue(&identifier.clone(), tx),
+            Route::Project { id, issues: true, .. } => Scope::Project(id.clone()),
             _ => return,
         };
         let Some(workspace) = self.workspace_path() else { return };
@@ -688,6 +710,7 @@ impl State {
             Scope::Team(team) => format!("{workspace}/teams/{team}/issues?"),
             Scope::Assigned => format!("{workspace}/my-issues?role=assignee&"),
             Scope::Created => format!("{workspace}/my-issues?role=creator&"),
+            Scope::Project(project) => format!("{workspace}/projects/{project}/issues?"),
         };
         self.load_page(path, None);
         self.load_people();
@@ -865,6 +888,8 @@ pub mod tests {
             trashed_at: None,
             labels: Vec::new(),
             parent: None,
+            project: None,
+            milestone: None,
         }
     }
 

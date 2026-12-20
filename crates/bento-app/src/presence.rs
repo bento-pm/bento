@@ -73,7 +73,7 @@ impl State {
 
     /// Tells the others where the caret is, if it moved. `now` is in seconds.
     pub fn tell_place(&mut self, now: f64, tx: &mut Tx) {
-        let Some(issue) = self.detail.issue().map(|issue| issue.id.clone()) else { return };
+        let Some(issue) = self.described().map(|(name, _)| name) else { return };
         let Some(shared) = self.documents.get_mut(&issue) else { return };
         // After what was written: they could not find the place yet.
         if !shared.open || !shared.waiting.is_empty() {

@@ -9,8 +9,8 @@ use bento_api::{
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    Description, Event, EventId, IssueFilter, IssueId, IssueRef, LabelId, MemberId, Relation, TeamId, WorkflowStateId,
-    Workspace, WorkspaceId,
+    Description, Event, EventId, IssueFilter, IssueId, IssueRef, LabelId, MemberId, MilestoneId, ProjectId, Relation,
+    TeamId, WorkflowStateId, Workspace, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
@@ -29,6 +29,8 @@ const LABELS_INVALID: &str = "A label is not shared nor one of this team's, or t
 const PARENT_INVALID: &str =
     "The parent is not an issue out of the trash, or it is this issue or one of its sub-issues.";
 const RELATED_INVALID: &str = "The other issue is not one out of the trash, or it is this one.";
+const PROJECT_INVALID: &str = "This project is not one you see.";
+const MILESTONE_INVALID: &str = "This milestone is not one of the issue's project.";
 
 fn refusal(e: &StoreError) -> Refusal {
     match e {
@@ -37,6 +39,8 @@ fn refusal(e: &StoreError) -> Refusal {
         StoreError::Invalid(what) if what == "assignee" => Refusal::invalid(ASSIGNEE_INVALID),
         StoreError::Invalid(what) if what == "labels" => Refusal::invalid(LABELS_INVALID),
         StoreError::Invalid(what) if what == "parent" => Refusal::invalid(PARENT_INVALID),
+        StoreError::Invalid(what) if what == "project" => Refusal::invalid(PROJECT_INVALID),
+        StoreError::Invalid(what) if what == "milestone" => Refusal::invalid(MILESTONE_INVALID),
         StoreError::Invalid(what) if what == "version" => Refusal::new(StatusCode::CONFLICT, VERSION_OLD),
         e => Refusal::failed(e),
     }
@@ -113,6 +117,8 @@ fn body(issue: bento_domain::Issue) -> Issue {
         trashed_at: issue.trashed_at.map(date),
         labels: issue.labels.iter().map(ToString::to_string).collect(),
         parent: issue.parent.map(|parent| parent.to_string()),
+        project: issue.project.map(|project| project.to_string()),
+        milestone: issue.milestone.map(|milestone| milestone.to_string()),
     }
 }
 
@@ -173,11 +179,25 @@ async fn parent(stores: &Stores, workspace: &Workspace, id: &str) -> Result<Issu
     Ok(issue.id)
 }
 
+/// A project they see, or none.
+async fn project(stores: &Stores, workspace: &Workspace, id: Option<&str>) -> Result<Option<ProjectId>, Refusal> {
+    let Some(id) = id else { return Ok(None) };
+    let id = Uuid::try_parse(id).map(ProjectId).map_err(|_| Refusal::invalid(PROJECT_INVALID))?;
+    match super::projects::visible(stores, workspace, id).await {
+        Ok(_) => Ok(Some(id)),
+        Err(_) => Err(Refusal::invalid(PROJECT_INVALID)),
+    }
+}
+
+fn milestone(id: &str) -> Result<MilestoneId, Refusal> {
+    Uuid::try_parse(id).map(MilestoneId).map_err(|_| Refusal::invalid(MILESTONE_INVALID))
+}
+
 fn member(id: &str) -> Result<MemberId, Refusal> {
     Uuid::try_parse(id).map(MemberId).map_err(|_| Refusal::invalid(ASSIGNEE_INVALID))
 }
 
-async fn page(
+pub(super) async fn page(
     stores: &Stores,
     workspace: &Workspace,
     filter: &IssueFilter,
@@ -299,6 +319,8 @@ pub async fn create_issue(
             Some(id) => Some(parent(&stores, &workspace, id).await?),
             None => None,
         },
+        project: project(&stores, &workspace, body.project.as_deref()).await?,
+        milestone: body.milestone.as_deref().map(milestone).transpose()?,
     };
     let issue = stores.issues.create(id, workspace.member, team, &new).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue).await
@@ -373,6 +395,11 @@ pub async fn change_issue(
             Some(None) => Some(None),
             None => None,
         },
+        project: match &body.project {
+            Some(new) => Some(project(&stores, &workspace, new.as_deref()).await?),
+            None => None,
+        },
+        milestone: body.milestone.as_ref().map(|new| new.as_deref().map(milestone).transpose()).transpose()?,
     };
     stores.issues.change(id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue.id).await

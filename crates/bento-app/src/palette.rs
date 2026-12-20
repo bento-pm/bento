@@ -41,6 +41,7 @@ struct Command {
 impl State {
     pub fn open_palette(&mut self, tx: &mut Tx) {
         self.palette = Palette { open: true, ..Palette::default() };
+        self.know_projects();
         tx.focus_when_shown(QUERY, false);
     }
 
@@ -74,11 +75,29 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
     }
     all.push(command("inbox", "Go to Inbox", glyph(t, &icons::INBOX), "G then I", Action::Go(Route::Inbox)));
     all.push(command("my-issues", "Go to My issues", glyph(t, &icons::ISSUES), "", Action::Go(Route::Issues)));
+    all.push(command(
+        "projects",
+        "Go to Projects",
+        glyph(t, &icons::PROJECTS),
+        "G then P",
+        Action::Go(Route::Projects),
+    ));
     let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone()).unwrap_or_default();
     for team in s.teams.list.iter().flatten().filter(|team| team.joined) {
         let to = Route::TeamIssues { workspace: workspace.clone(), key: team.key.clone() };
         let mark = team_mark().size(14.0, 14.0).radius(4.0);
         all.push(command(&format!("team-{}", team.id), &format!("Go to {}", team.name), mark, "", Action::Go(to)));
+    }
+    for project in s.projects.list.iter().flatten() {
+        let to = Route::Project { workspace: workspace.clone(), id: project.id.clone(), issues: false };
+        let mark = crate::projects::mark(&project.color, 16.0);
+        all.push(command(
+            &format!("project-{}", project.id),
+            &format!("Go to {}", project.name),
+            mark,
+            "",
+            Action::Go(to),
+        ));
     }
     all.push(command(
         "settings",

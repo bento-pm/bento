@@ -17,6 +17,7 @@ use crate::labels::{self, LabelBook};
 use crate::list::{day, priority_icon, state_icon};
 use crate::preference;
 use crate::presence::{people, viewers};
+use crate::projects::Projects;
 use crate::route::Route;
 use crate::state::{State, request};
 use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM};
@@ -56,6 +57,8 @@ pub struct Detail {
     assignee_menu: MenuState,
     more_menu: MenuState,
     label_menu: MenuState,
+    project_menu: MenuState,
+    milestone_menu: MenuState,
     /// Whether they hear of what happens to it; `None` until the server answers.
     pub subscribed: Option<bool>,
     pub links: crate::links::Links,
@@ -156,6 +159,14 @@ impl State {
             self.route = route;
         }
         tx.set_title(format!("{} {} · Bento", issue.identifier, issue.title));
+        if let Some(project) =
+            issue.project.as_ref().filter(|_| old.as_ref().is_none_or(|old| old.project != issue.project))
+        {
+            self.load_milestones(project);
+            if self.projects.list.is_none() {
+                self.load_projects();
+            }
+        }
         if old.is_none_or(|old| old.team != issue.team) {
             self.detail.people.clear();
             self.load_team(issue.team);
@@ -339,7 +350,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         content = content.child(lines);
     }
     let content = content
-        .child(blocks::view(s, t, issue, editable))
+        .child(blocks::view(s, t, &issue.id, issue.description.as_deref().unwrap_or_default(), editable))
         .child(crate::links::view(s, t, issue, editable, layer))
         .child(activity(s, t, editable));
     let text = col()
@@ -385,7 +396,7 @@ fn failed(t: &Theme, error: &str, retry: fn(&mut State, &mut Tx)) -> El {
 
 /// The address of a page, as it is shared.
 #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
-fn address(s: &State, route: &Route) -> String {
+pub fn address(s: &State, route: &Route) -> String {
     #[cfg(target_arch = "wasm32")]
     let origin = preference::origin();
     #[cfg(not(target_arch = "wasm32"))]
@@ -534,6 +545,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         .into_iter()
         .map(|line| line.hover_fill(rune::Color::TRANSPARENT))
         .chain([labels_line(t, &held, None).key("issue-labels")])
+        .chain(project_lines(s, t, issue))
         .collect();
     }
     let change = |change: IssueChange| move |s: &mut State| s.save(&change);
@@ -648,6 +660,99 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         estimate_row.focus_within_ring(1.0, -1.0, t.accent).child(estimate),
         labels.key("issue-labels"),
     ]
+    .into_iter()
+    .chain(project_menus(s, t, issue, layer))
+    .collect()
+}
+
+fn project_mark(s: &State, t: &Theme, issue: &Issue) -> (El, String, bool) {
+    match issue.project.as_deref().and_then(|id| s.projects.get(id)) {
+        Some(project) => (crate::projects::mark(&project.color, 16.0), project.name.clone(), true),
+        None if issue.project.is_some() => (glyph(t, &icons::PROJECTS), "A project".to_owned(), true),
+        None => (glyph(t, &icons::PROJECTS), "Add to project".to_owned(), false),
+    }
+}
+
+fn milestone_name(s: &State, issue: &Issue) -> Option<String> {
+    let id = issue.milestone.as_deref()?;
+    Some(s.projects.milestone(id).map_or_else(|| "A milestone".to_owned(), |m| m.name.clone()))
+}
+
+/// A way to its project's page, under the property.
+fn open_project(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
+    let route = s.project_route(issue.project.as_deref()?, false)?;
+    let line = row()
+        .key("issue-open-project")
+        .h(24.0)
+        .pl(34.0)
+        .gap(4.0)
+        .center_y()
+        .radius(6.0)
+        .label("Open project")
+        .hover_fill(t.tertiary_hover)
+        .focus_ring(1.0, -1.0, t.accent)
+        .child(label("Open project", MINI, t.text_secondary))
+        .child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.text_secondary).a11y_hidden());
+    Some(link(line, route))
+}
+
+/// Read only: its project, and its milestone in it.
+fn project_lines(s: &State, t: &Theme, issue: &Issue) -> Vec<El> {
+    let (mark, name, set) = project_mark(s, t, issue);
+    let still = |line: El| line.hover_fill(rune::Color::TRANSPARENT);
+    let mut lines =
+        vec![still(property(t, mark, if set { name } else { "No project".into() }, set).key("issue-project"))];
+    lines.extend(open_project(s, t, issue));
+    if let Some(milestone) = milestone_name(s, issue) {
+        lines.push(still(property(t, glyph(t, &icons::MILESTONE), milestone, true).key("issue-milestone")));
+    }
+    lines
+}
+
+fn project_menus(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Vec<El> {
+    let page = &s.detail;
+    let change = |change: IssueChange| move |s: &mut State| s.save(&change);
+    let current = issue.project.as_deref().unwrap_or(NOBODY);
+    let projects = menu("issue-project", "Project", format!("issue-project-{current}"), &page.project_menu, |s| {
+        &mut s.detail.project_menu
+    })
+    .on_toggle(State::know_projects);
+    let none = MenuItem::new("No project").key(format!("issue-project-{NOBODY}")).lead(glyph(t, &icons::PROJECTS));
+    let none = none.checked(issue.project.is_none());
+    let projects = projects.item(none.on_select(change(IssueChange { project: Some(None), ..IssueChange::default() })));
+    let projects = s.projects.list.iter().flatten().fold(projects, |menu, project| {
+        let item = MenuItem::new(project.name.clone())
+            .key(format!("issue-project-{}", project.id))
+            .lead(crate::projects::mark(&project.color, 16.0))
+            .checked(issue.project.as_deref() == Some(project.id.as_str()));
+        let to = IssueChange { project: Some(Some(project.id.clone())), ..IssueChange::default() };
+        menu.item(item.on_select(change(to)))
+    });
+    let (mark, name, set) = project_mark(s, t, issue);
+    let mut lines = vec![projects.trigger(property(t, mark, name, set).key("issue-project")).build(&t.kit, layer)];
+    lines.extend(open_project(s, t, issue));
+    let Some(project) = issue.project.as_deref() else { return lines };
+    let current = issue.milestone.as_deref().unwrap_or(NOBODY);
+    let milestones =
+        menu("issue-milestone", "Milestone", format!("issue-milestone-{current}"), &page.milestone_menu, |s| {
+            &mut s.detail.milestone_menu
+        });
+    let none = MenuItem::new("No milestone").key(format!("issue-milestone-{NOBODY}")).lead(glyph(t, &icons::MILESTONE));
+    let none = none.checked(issue.milestone.is_none());
+    let milestones =
+        milestones.item(none.on_select(change(IssueChange { milestone: Some(None), ..IssueChange::default() })));
+    let milestones = s.projects.milestones_of(project).iter().fold(milestones, |menu, m| {
+        let item = MenuItem::new(m.name.clone())
+            .key(format!("issue-milestone-{}", m.id))
+            .lead(glyph(t, &icons::MILESTONE))
+            .checked(issue.milestone.as_deref() == Some(m.id.as_str()));
+        menu.item(item.on_select(change(IssueChange { milestone: Some(Some(m.id.clone())), ..IssueChange::default() })))
+    });
+    let name = milestone_name(s, issue);
+    let trigger =
+        property(t, glyph(t, &icons::MILESTONE), name.clone().unwrap_or("Add to milestone".into()), name.is_some());
+    lines.push(milestones.trigger(trigger.key("issue-milestone")).build(&t.kit, layer));
+    lines
 }
 
 /// The labels of an issue. With what it holds, each one is a button that takes it off.
@@ -688,7 +793,7 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
             None => "Bento".to_owned(),
         };
         let photo = person.and_then(|person| s.images.get(person.avatar.as_deref()?));
-        for (at, words) in sentences(&s.issues, &s.labels, activity).into_iter().enumerate() {
+        for (at, words) in sentences(&s.issues, &s.labels, &s.projects, activity).into_iter().enumerate() {
             let line = row()
                 .key(format!("activity-{}-{at}", activity.id))
                 .gap(8.0)
@@ -742,7 +847,7 @@ pub fn moment(at: &str) -> String {
 }
 
 /// What the person did, to read after their name.
-fn sentences(list: &Issues, book: &LabelBook, activity: &Activity) -> Vec<String> {
+fn sentences(list: &Issues, book: &LabelBook, projects: &Projects, activity: &Activity) -> Vec<String> {
     match activity.action {
         Action::Created => vec!["created the issue".to_owned()],
         Action::Trashed => vec!["moved the issue to the trash".to_owned()],
@@ -752,13 +857,13 @@ fn sentences(list: &Issues, book: &LabelBook, activity: &Activity) -> Vec<String
             .iter()
             .flat_map(|change| match change.field {
                 IssueField::Labels => labeled(book, change),
-                _ => sentence(list, change).into_iter().collect(),
+                _ => sentence(list, projects, change).into_iter().collect(),
             })
             .collect(),
     }
 }
 
-fn sentence(list: &Issues, change: &FieldChange) -> Option<String> {
+fn sentence(list: &Issues, projects: &Projects, change: &FieldChange) -> Option<String> {
     let name = match change.field {
         // The identifier tells it.
         IssueField::Team => return None,
@@ -779,6 +884,8 @@ fn sentence(list: &Issues, change: &FieldChange) -> Option<String> {
         IssueField::Estimate => "estimate",
         IssueField::DueDate => "due date",
         IssueField::Assignee => "assignee",
+        IssueField::Project => "project",
+        IssueField::Milestone => "milestone",
     };
     let shown = |value: &Option<String>| {
         let value = value.as_deref()?;
@@ -792,6 +899,10 @@ fn sentence(list: &Issues, change: &FieldChange) -> Option<String> {
                 .map(|priority| priority_name(priority).to_owned()),
             IssueField::DueDate => Some(day(value)),
             IssueField::Assignee => Some(list.person_name(Some(value))),
+            IssueField::Project => Some(projects.get(value).map_or("a deleted project".to_owned(), |p| p.name.clone())),
+            IssueField::Milestone => {
+                Some(projects.milestone(value).map_or("another milestone".to_owned(), |m| format!("“{}”", m.name)))
+            }
             _ => Some(value.to_owned()),
         }
     };
@@ -844,7 +955,8 @@ mod tests {
         let list = list(Vec::new());
         let said = |field, before: &str, after: &str| {
             let value = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
-            sentence(&list, &FieldChange { field, before: value(before), after: value(after) }).unwrap_or_default()
+            sentence(&list, &Projects::default(), &FieldChange { field, before: value(before), after: value(after) })
+                .unwrap_or_default()
         };
         assert_eq!(said(IssueField::Title, "A", "B"), "changed the title from “A” to “B”");
         assert_eq!(said(IssueField::State, "eng-todo", "eng-done"), "changed the status from Todo to Done");

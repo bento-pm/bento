@@ -45,6 +45,10 @@ pub fn view(
             header.child(settings).child(views(s, t)).child(spacer())
         }
         (Route::TeamIssues { .. }, None) => header.child(spacer()),
+        (Route::Project { .. }, _) => match crate::projects::issues_header(s, t, narrow, layer) {
+            Some(project) => project,
+            None => header.child(spacer()),
+        },
         _ => header.child(tabs(s, t).grow(1.0)),
     };
     let list = &s.issues;
@@ -125,6 +129,10 @@ fn nothing(s: &State, t: &Theme, account: &Account) -> El {
             format!("Welcome, {}. Issues assigned to you will show up here.", account.name),
         ),
         Route::CreatedIssues => ("No issues created by you", "Issues you create will show up here.".to_owned()),
+        Route::Project { .. } => (
+            "No issues in this project",
+            "Issues of this project, from all the teams you see, show up here.".to_owned(),
+        ),
         _ => ("No issues in this team", "Its issues will show up here.".to_owned()),
     };
     let create = s.may_compose().then(|| {

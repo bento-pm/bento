@@ -3009,6 +3009,176 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/milestones/{milestone}": {
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Delete a milestone",
+        "description": "Its issues move to `move_to`, or out of any milestone.",
+        "operationId": "delete_milestone",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "milestone",
+            "in": "path",
+            "description": "Id of the milestone",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "move_to",
+            "in": "query",
+            "description": "Id of another milestone of the project, for its issues",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: its project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such milestone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`move_to` is not another milestone of the project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Change a milestone, or move it in the list",
+        "operationId": "change_milestone",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "milestone",
+            "in": "path",
+            "description": "Id of the milestone",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MilestoneChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved: its project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such milestone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/my-issues": {
       "get": {
         "tags": [
@@ -3275,6 +3445,501 @@
           },
           "404": {
             "description": "Not in their inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/projects": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List the projects",
+        "operationId": "read_projects",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Those of the teams one sees, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Project"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Create a project",
+        "operationId": "create_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created, with its description and milestones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/projects/{project}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Read a project",
+        "operationId": "read_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Id of the project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "With its description and milestones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Delete a project",
+        "description": "Its issues stay, out of any project. Its milestones go.",
+        "operationId": "delete_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Id of the project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: the projects left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Project"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Change a project",
+        "description": "A new description is merged with what others wrote since `description_version`: the answer has the result.",
+        "operationId": "change_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Id of the project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A team left still has issues in it, or the version is too old",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/projects/{project}/issues": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List the issues of a project",
+        "operationId": "read_project_issues",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Id of the project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Those of the teams one sees, the last created first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuePage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/projects/{project}/milestones": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Add a milestone to a project",
+        "operationId": "create_milestone",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Id of the project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMilestone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Added last: the project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
             "content": {
               "application/json": {
                 "schema": {
@@ -4163,6 +4828,13 @@
           },
           {
             "type": "string",
+            "description": "Projects they see changed, or their milestones: read them again.",
+            "enum": [
+              "projects"
+            ]
+          },
+          {
+            "type": "string",
             "description": "Their inbox changed: load it again.",
             "enum": [
               "inbox"
@@ -4494,6 +5166,13 @@
             },
             "description": "Ids of its labels."
           },
+          "milestone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a milestone of its project."
+          },
           "parent": {
             "type": [
               "string",
@@ -4503,6 +5182,13 @@
           },
           "priority": {
             "$ref": "#/components/schemas/Priority"
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of its project."
           },
           "started_at": {
             "type": [
@@ -4590,6 +5276,14 @@
             "description": "All its labels: those left out are taken off.",
             "default": null
           },
+          "milestone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a milestone of the project it has then.",
+            "default": null
+          },
           "parent": {
             "type": [
               "string",
@@ -4607,6 +5301,14 @@
                 "type": "null"
               }
             ],
+            "default": null
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a project they see; the team joins it. Another project takes it out of its milestone.",
             "default": null
           },
           "state": {
@@ -4654,7 +5356,9 @@
           "blocked_by",
           "relates",
           "duplicates",
-          "duplicated_by"
+          "duplicated_by",
+          "project",
+          "milestone"
         ]
       },
       "IssueLinks": {
@@ -5149,6 +5853,64 @@
           }
         }
       },
+      "Milestone": {
+        "type": "object",
+        "description": "A step of a project. Its issues are those that name it.",
+        "required": [
+          "id",
+          "name",
+          "progress"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/Progress"
+          },
+          "target_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Such as `2026-12-31`."
+          }
+        }
+      },
+      "MilestoneChange": {
+        "type": "object",
+        "description": "Fields left out keep their value.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Where it goes, from 0. The others make room.",
+            "default": null,
+            "minimum": 0
+          },
+          "target_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
       "NewComment": {
         "type": "object",
         "required": [
@@ -5229,6 +5991,13 @@
             },
             "description": "Ids of labels shared by the workspace or of the team, one of each group at most."
           },
+          "milestone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a milestone of that project."
+          },
           "parent": {
             "type": [
               "string",
@@ -5238,6 +6007,13 @@
           },
           "priority": {
             "$ref": "#/components/schemas/Priority"
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a project they see. The team joins it."
           },
           "state": {
             "type": [
@@ -5301,6 +6077,84 @@
               "null"
             ],
             "description": "Id of its team. None: shared by the workspace, which only its admins do."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewMilestone": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 255 characters, on one line."
+          },
+          "target_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewProject": {
+        "type": "object",
+        "required": [
+          "name",
+          "teams"
+        ],
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Such as `#5e6ad2`. None: the accent."
+          },
+          "description": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "lead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a membership in the workspace."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 255 characters, on one line."
+          },
+          "start_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Such as `2026-12-31`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProjectStatus"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Up to 255 characters, on one line."
+          },
+          "target_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of teams they are in; one at least."
           }
         },
         "additionalProperties": false
@@ -5490,6 +6344,252 @@
             "description": "1 to 64 characters."
           }
         }
+      },
+      "Progress": {
+        "type": "object",
+        "description": "How far some issues went. Canceled ones are not counted.",
+        "required": [
+          "issues",
+          "started",
+          "completed"
+        ],
+        "properties": {
+          "completed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "issues": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "started": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Started and not completed.",
+            "minimum": 0
+          }
+        }
+      },
+      "Project": {
+        "type": "object",
+        "description": "Work across teams. Seen by whoever sees one of its teams.",
+        "required": [
+          "id",
+          "name",
+          "summary",
+          "color",
+          "status",
+          "teams",
+          "progress",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "canceled_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "color": {
+            "type": "string",
+            "description": "Such as `#5e6ad2`."
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "creator": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the membership of who created it."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown. Only with one project."
+          },
+          "description_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a membership in the workspace."
+          },
+          "milestones": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Milestone"
+            },
+            "description": "In order. Only with one project."
+          },
+          "name": {
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/Progress"
+          },
+          "start_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Such as `2026-12-31`."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProjectStatus"
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line, under the name."
+          },
+          "target_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of its teams, one at least."
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "ProjectChange": {
+        "type": "object",
+        "description": "Fields left out keep their value. `null` empties a lead or a date.",
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown, the whole text, merged with what others changed since `description_version`.",
+            "default": null
+          },
+          "description_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "default": null
+          },
+          "lead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "start_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "target_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "teams": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "All its teams. A team that still has issues in the project stays.",
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectStatus": {
+        "type": "string",
+        "description": "Where a project is.",
+        "enum": [
+          "backlog",
+          "planned",
+          "started",
+          "paused",
+          "completed",
+          "canceled"
+        ]
       },
       "ReadChange": {
         "type": "object",
@@ -6006,6 +7106,10 @@
     {
       "name": "labels",
       "description": "Labels of issues, and their groups"
+    },
+    {
+      "name": "projects",
+      "description": "Projects across teams, and their milestones"
     },
     {
       "name": "inbox",

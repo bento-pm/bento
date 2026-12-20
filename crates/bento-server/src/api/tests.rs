@@ -11,14 +11,15 @@ use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InboxStore, InstanceStore, IssueStore,
-    LabelStore, MemberStore, Result, TeamStore, WorkspaceStore,
+    LabelStore, MemberStore, ProjectStore, Result, TeamStore, WorkspaceStore,
 };
 use bento_domain::{
     Change, ChangeOp, Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, EventSubject,
     Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label,
-    LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, NewIssue, Notice, Presence, PurgedIssues, Relation,
-    Role, Sign, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState,
-    WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, Milestone, MilestoneChange, MilestoneId, NewIssue,
+    Notice, Presence, Progress, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Sign,
+    StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId,
+    Workspace, WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -56,6 +57,8 @@ struct Rows {
     /// Who is told, what, and whether it was archived.
     inbox: Vec<(MemberId, bento_domain::Notification, bool)>,
     subscriptions: Vec<(MemberId, IssueId)>,
+    projects: Vec<(Project, String)>,
+    milestones: Vec<Milestone>,
 }
 
 #[derive(Default)]
@@ -442,6 +445,110 @@ impl Memory {
     }
 }
 
+/// The rules of the database are tested with the database: no progress, nor teams taken in.
+#[async_trait]
+impl ProjectStore for Memory {
+    async fn projects(&self, _: WorkspaceId, teams: &[TeamId]) -> Result<Vec<Project>> {
+        let data = self.data();
+        let seen = data.projects.iter().filter(|(p, _)| p.details.teams.iter().any(|team| teams.contains(team)));
+        Ok(seen.map(|(p, _)| p.clone()).collect())
+    }
+    async fn project(&self, _: WorkspaceId, id: ProjectId) -> Result<(Project, Description, Vec<Milestone>)> {
+        let data = self.data();
+        let (project, text) = data.projects.iter().find(|(p, _)| p.id == id).ok_or(StoreError::NotFound)?;
+        let milestones = data.milestones.iter().filter(|m| m.project == id).cloned().collect();
+        Ok((project.clone(), Description { text: text.clone(), version: 0 }, milestones))
+    }
+    async fn create_project(&self, _: WorkspaceId, by: MemberId, d: &ProjectDetails, text: &str) -> Result<ProjectId> {
+        let project = Project {
+            id: ProjectId::new(),
+            details: d.clone(),
+            creator: Some(by),
+            progress: Progress::default(),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            started_at: None,
+            completed_at: None,
+            canceled_at: None,
+        };
+        let id = project.id;
+        self.data().projects.push((project, text.into()));
+        Ok(id)
+    }
+    async fn change_project(&self, _: WorkspaceId, _: MemberId, id: ProjectId, change: &ProjectChange) -> Result<()> {
+        let mut data = self.data();
+        let (project, _) = data.projects.iter_mut().find(|(p, _)| p.id == id).ok_or(StoreError::NotFound)?;
+        project.details = project.details.changed(change);
+        Ok(())
+    }
+    async fn delete_project(&self, _: WorkspaceId, _: MemberId, id: ProjectId) -> Result<()> {
+        let mut data = self.data();
+        data.projects.retain(|(p, _)| p.id != id);
+        data.milestones.retain(|m| m.project != id);
+        for (_, issue, _) in data.issues.iter_mut().filter(|(_, i, _)| i.project == Some(id)) {
+            (issue.project, issue.milestone) = (None, None);
+        }
+        Ok(())
+    }
+    async fn create_milestone(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        project: ProjectId,
+        name: &str,
+        target_date: Option<chrono::NaiveDate>,
+    ) -> Result<MilestoneId> {
+        let mut data = self.data();
+        let position = u32::try_from(data.milestones.iter().filter(|m| m.project == project).count()).unwrap();
+        let id = MilestoneId::new();
+        let progress = Progress::default();
+        data.milestones.push(Milestone { id, project, name: name.into(), target_date, position, progress });
+        Ok(id)
+    }
+    async fn change_milestone(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        id: MilestoneId,
+        change: &MilestoneChange,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let milestone = data.milestones.iter_mut().find(|m| m.id == id).ok_or(StoreError::NotFound)?;
+        milestone.name = change.name.clone().unwrap_or(milestone.name.clone());
+        milestone.target_date = change.target_date.unwrap_or(milestone.target_date);
+        Ok(())
+    }
+    async fn delete_milestone(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        id: MilestoneId,
+        to: Option<MilestoneId>,
+    ) -> Result<()> {
+        let mut data = self.data();
+        if to.is_some_and(|to| to == id || data.milestones.iter().all(|m| m.id != to)) {
+            return Err(StoreError::Invalid("move_to".into()));
+        }
+        data.milestones.retain(|m| m.id != id);
+        for (_, issue, _) in data.issues.iter_mut().filter(|(_, i, _)| i.milestone == Some(id)) {
+            issue.milestone = to;
+        }
+        Ok(())
+    }
+    async fn project_of(&self, _: WorkspaceId, milestone: MilestoneId) -> Result<ProjectId> {
+        self.data().milestones.iter().find(|m| m.id == milestone).map(|m| m.project).ok_or(StoreError::NotFound)
+    }
+    async fn document(&self, _: WorkspaceId, id: ProjectId) -> Result<DocumentId> {
+        Ok(DocumentId(id.0))
+    }
+    async fn edit(&self, _: WorkspaceId, _: MemberId, _: ProjectId, _: &[u8]) -> Result<()> {
+        Ok(())
+    }
+    async fn settle(&self, _: WorkspaceId, _: ProjectId) -> Result<()> {
+        Ok(())
+    }
+}
+
 /// The rules of the database are tested with the database.
 #[async_trait]
 impl IssueStore for Memory {
@@ -464,6 +571,8 @@ impl IssueStore for Memory {
             assignee: new.assignee,
             labels: new.labels.clone(),
             parent: new.parent,
+            project: new.project,
+            milestone: new.milestone,
             created_at: Utc::now(),
             updated_at: Utc::now(),
             started_at: None,
@@ -494,6 +603,7 @@ impl IssueStore for Memory {
                 && i.trashed_at.is_some() == f.trashed
                 && (f.assignee.is_none() || i.assignee == f.assignee)
                 && f.creator.is_none_or(|member| i.creator == member)
+                && f.project.is_none_or(|project| i.project == Some(project))
                 && before.is_none_or(|before| i.id.0 < before.0)
                 && f.parent.is_none_or(|parent| i.parent == Some(parent))
         });
@@ -517,6 +627,8 @@ impl IssueStore for Memory {
             i.assignee = change.assignee.unwrap_or(i.assignee);
             i.labels = change.labels.clone().unwrap_or(i.labels.clone());
             i.parent = change.parent.unwrap_or(i.parent);
+            i.project = change.project.unwrap_or(i.project);
+            i.milestone = change.milestone.unwrap_or(if change.project.is_some() { None } else { i.milestone });
         })
     }
     async fn relations(&self, _: WorkspaceId, issue: IssueId) -> Result<Vec<Relation>> {
@@ -746,6 +858,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         issues: memory.clone(),
         comments: memory.clone(),
         labels: memory.clone(),
+        projects: memory.clone(),
         events: memory.clone(),
         changes: memory.clone(),
         documents: memory.clone(),
@@ -1863,4 +1976,85 @@ async fn each_person_reads_and_clears_their_own_inbox() {
     assert_eq!(bob.json(Method::PUT, &subscription, json!({ "subscribed": true })).await.1["subscribed"], true);
     assert_eq!(bob.send(TestRequest::with_uri(&subscription)).await.1, json!({ "subscribed": true }));
     assert_eq!(bob.send(TestRequest::with_uri(&format!("{ws}/issues/NOPE-9/subscription"))).await.0, 404);
+}
+
+#[actix_web::test]
+async fn projects_are_seen_through_their_teams_and_guests_only_read_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let hidden = json!({ "key": "HID", "name": "Hidden", "private": true });
+    let (_, teams) = ann.json(Method::POST, &format!("{ws}/teams"), hidden).await;
+    let team = |n: usize| teams[n]["id"].as_str().unwrap().to_owned();
+    let projects = format!("{ws}/projects");
+
+    for wrong in [
+        json!({ "name": "Launch", "teams": [] }),
+        json!({ "name": "", "teams": [team(0)] }),
+        json!({ "name": "Launch", "teams": ["nope"] }),
+        json!({ "name": "Launch", "teams": [team(0)], "color": "red" }),
+        json!({ "name": "Launch", "teams": [team(0)], "start_date": "2027-02-01", "target_date": "31/01/2027" }),
+    ] {
+        assert_eq!(ann.json(Method::POST, &projects, wrong).await.0, 422);
+    }
+    let new = json!({ "name": " Launch ", "summary": "The big one", "teams": [team(0)], "status": "started",
+                      "description": "# Plan", "target_date": "2027-03-31" });
+    let (status, launch) = ann.json(Method::POST, &projects, new).await;
+    assert_eq!(
+        (status, &launch["name"], &launch["status"], &launch["description"], &launch["color"]),
+        (200, &json!("Launch"), &json!("started"), &json!("# Plan"), &json!("#5e6ad2"))
+    );
+    let secret = json!({ "name": "Secret", "teams": [team(1)] });
+    let (_, secret) = ann.json(Method::POST, &projects, secret).await;
+    let path = format!("{projects}/{}", launch["id"].as_str().unwrap());
+
+    // Milestones, in order; one goes and hands its issues to the other.
+    let milestones = format!("{path}/milestones");
+    ann.json(Method::POST, &milestones, json!({ "name": "Beta" })).await;
+    let (status, read) =
+        ann.json(Method::POST, &milestones, json!({ "name": "GA", "target_date": "2027-03-01" })).await;
+    let names: Vec<&Value> = read["milestones"].as_array().unwrap().iter().map(|m| &m["name"]).collect();
+    assert_eq!((status, names), (200, vec![&json!("Beta"), &json!("GA")]));
+    let [beta, ga] = [0, 1].map(|n| read["milestones"][n]["id"].as_str().unwrap().to_owned());
+    let issues = format!("{ws}/teams/{}/issues", team(0));
+    let (status, issue) =
+        ann.json(Method::POST, &issues, json!({ "title": "Ship", "project": launch["id"], "milestone": beta })).await;
+    assert_eq!((status, &issue["project"], &issue["milestone"]), (200, &launch["id"], &json!(beta)));
+    let gone = format!("{ws}/milestones/{beta}");
+    assert_eq!(ann.bytes(Method::DELETE, &format!("{gone}?move_to={beta}"), b"").await.0, 422);
+    let (status, read) = ann.bytes(Method::DELETE, &format!("{gone}?move_to={ga}"), b"").await;
+    assert_eq!((status, read["milestones"].as_array().unwrap().len()), (200, 1));
+    let (_, page) = ann.send(TestRequest::with_uri(&format!("{path}/issues"))).await;
+    assert_eq!(page["issues"][0]["milestone"], json!(ga));
+
+    // A member sees what their teams see, and changes it; a guest only reads.
+    let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
+    memory.data().workspaces[0].1.push((bob_id, Role::Member));
+    let (status, seen) = bob.send(TestRequest::with_uri(&projects)).await;
+    assert_eq!((status, seen.as_array().unwrap().len(), &seen[0]["name"]), (200, 1, &json!("Launch")));
+    let secret_path = format!("{projects}/{}", secret["id"].as_str().unwrap());
+    assert_eq!(bob.send(TestRequest::with_uri(&secret_path)).await.0, 404);
+    assert_eq!(bob.json(Method::PATCH, &secret_path, json!({ "name": "Seen" })).await.0, 404);
+    let wrong = json!({ "title": "Spy", "project": secret["id"] });
+    assert_eq!(ann.json(Method::POST, &issues, wrong.clone()).await.0, 200, "the admin sees it");
+    let (status, changed) = bob.json(Method::PATCH, &path, json!({ "status": "paused", "lead": null })).await;
+    assert_eq!((status, &changed["status"]), (200, &json!("paused")));
+    memory.data().workspaces[0].1.retain(|(user, _)| *user != bob_id);
+    memory.data().workspaces[0].1.push((bob_id, Role::Guest));
+    assert_eq!(bob.send(TestRequest::with_uri(&path)).await.0, 404, "a guest sees only the teams they are in");
+    memory.data().teams[0].3.push(MemberId(bob_id.0));
+    assert_eq!(bob.send(TestRequest::with_uri(&path)).await.0, 200);
+    assert_eq!(bob.json(Method::PATCH, &path, json!({ "status": "started" })).await.0, 403);
+    assert_eq!(bob.json(Method::POST, &projects, json!({ "name": "Mine", "teams": [team(0)] })).await.0, 403);
+
+    // Deleted: its issues stay, out of it.
+    let (status, left) = ann.bytes(Method::DELETE, &path, b"").await;
+    assert_eq!((status, left.as_array().unwrap().len()), (200, 1));
+    assert_eq!(ann.send(TestRequest::with_uri(&path)).await.0, 404);
+    let (_, issue) = ann.send(TestRequest::with_uri(&format!("{ws}/issues/COR-1"))).await;
+    assert_eq!((&issue["project"], &issue["milestone"]), (&Value::Null, &Value::Null));
 }

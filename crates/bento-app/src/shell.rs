@@ -30,6 +30,10 @@ pub fn view(
     let sidebar = sidebar(s, t, account, workspace, layer);
     let main = if s.route == Route::Inbox {
         crate::inbox::view(s, t, narrow, layer)
+    } else if s.route == Route::Projects {
+        crate::projects::list(s, t, narrow, layer)
+    } else if matches!(s.route, Route::Project { issues: false, .. }) {
+        crate::projects::page(s, t, window, narrow, layer)
     } else if s.route.is_issue() {
         issue::view(s, t, window, narrow, layer)
     } else {
@@ -62,6 +66,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         match text.as_str() {
             "s" => s.go(Route::Preferences, tx),
             "i" => s.go(Route::Inbox, tx),
+            "p" => s.go(Route::Projects, tx),
             _ => {}
         }
         return true;
@@ -86,7 +91,10 @@ fn step(s: &mut State, down: bool, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if !matches!(s.route, Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. }) {
+    if !matches!(
+        s.route,
+        Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. } | Route::Project { issues: true, .. }
+    ) {
         return false;
     }
     s.issues.key(event);
@@ -107,7 +115,16 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
         .child(inbox_item(s, t))
         .child(link(nav_item(t, nav_icon(&icons::ISSUES), "My issues", mine), Route::Issues))
         .child(nav_section(t, "Workspace"))
-        .child(nothing_yet(&icons::PROJECTS, "Projects"))
+        .child(link(
+            nav_item(
+                t,
+                nav_icon(&icons::PROJECTS),
+                "Projects",
+                matches!(s.route, Route::Projects | Route::Project { .. }),
+            )
+            .key("nav-projects"),
+            Route::Projects,
+        ))
         .child(nothing_yet(&icons::VIEWS, "Views"))
         .child(nav_section(t, "Your teams"))
         .children(teams)
