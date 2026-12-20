@@ -164,6 +164,8 @@ async fn dashboard(req: HttpRequest, stores: web::Data<Stores>) -> HttpResponse 
         ("email", &user.email),
         ("initial", &initials(&user.name)),
         ("ws_name", &current.name),
+        ("ws_role", if current.is_admin() { "Admin" } else { "Member" }),
+        ("avatar_html", &avatar_html(user.id, &user.name, user.avatar_key.as_deref(), "md")),
         ("ws_icon_html", &workspace::icon_html(current, "sm")),
         ("ws_switch_html", &workspace::switch_menu_html(&list, current)),
         ("ws_admin_html", &if current.is_admin() {
