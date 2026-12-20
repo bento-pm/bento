@@ -63,6 +63,7 @@ impl Compose {
             estimate: estimate(&self.estimate.text)?,
             due_date: filled(&self.due_date),
             assignee: self.assignee.clone(),
+            labels: Vec::new(),
         })
     }
 }

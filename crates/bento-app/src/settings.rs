@@ -48,6 +48,7 @@ impl Page<'_> {
             Route::NewWorkspace | Route::Workspace(_) => self.workspace_form(),
             Route::Teams => self.teams(),
             Route::NewTeam | Route::Team(_) => self.team_form(),
+            Route::Labels => self.labels_page(),
             Route::Storage => self.storage(),
             Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
             _ => self.preferences(),
@@ -136,8 +137,11 @@ impl Page<'_> {
         }
         if self.account.current().is_some() {
             let active = matches!(route, Route::Teams | Route::NewTeam | Route::Team(_));
-            sidebar =
-                sidebar.child(nav_section(t, "Workspace")).child(item(&icons::TEAMS, "Teams", Route::Teams, active));
+            let labels = item(&icons::LABEL, "Labels", Route::Labels, *route == Route::Labels);
+            sidebar = sidebar
+                .child(nav_section(t, "Workspace"))
+                .child(item(&icons::TEAMS, "Teams", Route::Teams, active))
+                .child(labels);
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;
@@ -163,7 +167,7 @@ impl Page<'_> {
         col().child(section(self.t, "Interface", true)).child(card(self.t, [row]))
     }
 
-    fn select(&self, key: &str, name: &str, options: &[SelectOption], current: &str, locked: bool) -> Select {
+    pub fn select(&self, key: &str, name: &str, options: &[SelectOption], current: &str, locked: bool) -> Select {
         Select::options(key, options.iter().cloned())
             .label(name)
             .current(Some(current))

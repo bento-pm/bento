@@ -1401,6 +1401,548 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/label-groups": {
+      "post": {
+        "tags": [
+          "labels"
+        ],
+        "summary": "Create a group of labels",
+        "description": "An issue holds one label of a group at most.",
+        "operationId": "create_label_group",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLabelGroup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelGroup"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the team, or not an admin for a shared one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/label-groups/{group}": {
+      "delete": {
+        "tags": [
+          "labels"
+        ],
+        "summary": "Delete a group of labels",
+        "description": "Its labels stay, out of any group.",
+        "operationId": "delete_label_group",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "path",
+            "description": "Id of the group",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: the labels left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Labels"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team, or not an admin for a shared one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "labels"
+        ],
+        "summary": "Rename a group of labels",
+        "operationId": "rename_label_group",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "path",
+            "description": "Id of the group",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelGroupChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Renamed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelGroup"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team, or not an admin for a shared one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/labels": {
+      "get": {
+        "tags": [
+          "labels"
+        ],
+        "summary": "Read the labels and their groups",
+        "operationId": "read_labels",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The shared ones and those of the teams one sees",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Labels"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "labels"
+        ],
+        "summary": "Create a label",
+        "operationId": "create_label",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLabel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Label"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the team, or not an admin for a shared one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/labels/{label}": {
+      "delete": {
+        "tags": [
+          "labels"
+        ],
+        "summary": "Delete a label",
+        "description": "It is taken off its issues too.",
+        "operationId": "delete_label",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "path",
+            "description": "Id of the label",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: the labels left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Labels"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team, or not an admin for a shared one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such label",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "labels"
+        ],
+        "summary": "Change a label",
+        "operationId": "change_label",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "path",
+            "description": "Id of the label",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Label"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team, or not an admin for a shared one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such label",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken there, or an issue holds another label of the group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/live": {
       "get": {
         "tags": [
@@ -1804,6 +2346,15 @@
             "name": "before",
             "in": "query",
             "description": "The `next` of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "Only those with this label",
             "required": false,
             "schema": {
               "type": "string"
@@ -2378,6 +2929,13 @@
                 "description": "A comment was written, edited or deleted."
               }
             }
+          },
+          {
+            "type": "string",
+            "description": "Labels or their groups changed: read them again.",
+            "enum": [
+              "labels"
+            ]
           }
         ]
       },
@@ -2601,6 +3159,13 @@
             "type": "string",
             "description": "Such as `ENG-123`. It changes with the issue's team and the team's key; the old ones still find the issue."
           },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of its labels."
+          },
           "priority": {
             "$ref": "#/components/schemas/Priority"
           },
@@ -2679,6 +3244,17 @@
             "default": null,
             "minimum": 0
           },
+          "labels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "All its labels: those left out are taken off.",
+            "default": null
+          },
           "priority": {
             "oneOf": [
               {
@@ -2728,7 +3304,8 @@
           "estimate",
           "due_date",
           "assignee",
-          "description"
+          "description",
+          "labels"
         ]
       },
       "IssuePage": {
@@ -2750,6 +3327,127 @@
               "null"
             ],
             "description": "Send it as `before` to get the following ones. None on the last page."
+          }
+        }
+      },
+      "Label": {
+        "type": "object",
+        "description": "A tag on issues.",
+        "required": [
+          "id",
+          "name",
+          "color"
+        ],
+        "properties": {
+          "color": {
+            "type": "string",
+            "description": "Such as `#5e6ad2`."
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of its group: an issue holds one label of a group at most."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of its team. None: the whole workspace shares it."
+          }
+        }
+      },
+      "LabelChange": {
+        "type": "object",
+        "description": "Fields left out keep their value. `\"group\": null` takes it out of its group.",
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelGroup": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of its team. None: the whole workspace shares it."
+          }
+        }
+      },
+      "LabelGroupChange": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Labels": {
+        "type": "object",
+        "description": "The labels one may see: those shared by the workspace, and those of the teams one sees.",
+        "required": [
+          "groups",
+          "labels"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelGroup"
+            },
+            "description": "By name."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "description": "By name."
           }
         }
       },
@@ -3077,6 +3775,13 @@
             "format": "int32",
             "minimum": 0
           },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of labels shared by the workspace or of the team, one of each group at most."
+          },
           "priority": {
             "$ref": "#/components/schemas/Priority"
           },
@@ -3090,6 +3795,58 @@
           "title": {
             "type": "string",
             "description": "1 to 255 characters, on one line."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewLabel": {
+        "type": "object",
+        "required": [
+          "name",
+          "color"
+        ],
+        "properties": {
+          "color": {
+            "type": "string",
+            "description": "Such as `#5e6ad2`."
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a group of the same team, or a shared one for a shared label."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 64 characters, unique among those of the team, or among the shared ones."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of its team. None: shared by the workspace, which only its admins do."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewLabelGroup": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 64 characters, unique among the groups of the team, or among the shared ones."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of its team. None: shared by the workspace, which only its admins do."
           }
         },
         "additionalProperties": false
@@ -3555,6 +4312,10 @@
     {
       "name": "comments",
       "description": "What people say about an issue"
+    },
+    {
+      "name": "labels",
+      "description": "Labels of issues, and their groups"
     }
   ]
 }

@@ -5,11 +5,16 @@ pub const IMAGE_MAX: usize = 512 * 1024;
 /// Names of `--color-*` tokens, so both themes stay in charge of the hex.
 pub const COLORS: [&str; 8] = ["indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink"];
 
+/// What the clients offer for a label. The server takes any `#rrggbb`.
+pub const LABEL_COLORS: [&str; 9] =
+    ["#95a2b3", "#5e6ad2", "#26b5ce", "#4cb782", "#f2c94c", "#f2994a", "#eb5757", "#f7c8c1", "#bb87fc"];
+
 pub const NAME_INVALID: &str = "Name must be between 1 and 64 characters.";
 pub const TITLE_INVALID: &str = "Title must be between 1 and 255 characters, on one line.";
 pub const URL_KEY_INVALID: &str =
     "URL can use 2 to 32 lowercase letters, digits and dashes, and must start with a letter or digit.";
 pub const TEAM_KEY_INVALID: &str = "Key can use 1 to 7 letters and digits, and must start with a letter.";
+pub const COLOR_INVALID: &str = "A color must look like #5e6ad2.";
 pub const COMMENT_INVALID: &str = "A comment must be between 1 and 10,000 characters.";
 pub const IMAGE_TOO_BIG: &str = "The image must be 512 KB or smaller.";
 pub const IMAGE_UNKNOWN: &str = "The image must be a PNG, JPEG, WebP or GIF file.";
@@ -27,6 +32,13 @@ pub fn valid_title(title: &str) -> bool {
 /// `body` is already trimmed.
 pub fn valid_comment(body: &str) -> bool {
     !body.is_empty() && body.chars().count() <= 10_000
+}
+
+pub fn valid_hex_color(color: &str) -> bool {
+    let b = color.as_bytes();
+    b.len() == 7
+        && b.first() == Some(&b'#')
+        && b.iter().skip(1).all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c))
 }
 
 pub fn valid_url_key(key: &str) -> bool {

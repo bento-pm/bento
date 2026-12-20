@@ -108,6 +108,8 @@ impl State {
             }
             match teams {
                 Ok(teams) => {
+                    // The teams they see say which labels they see.
+                    s.load_labels();
                     s.issues.keep_teams(&teams);
                     s.follow_key(&teams, tx);
                     let first = s.teams.list.replace(teams).is_none();

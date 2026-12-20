@@ -10,14 +10,14 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InstanceStore, IssueStore, Result, TeamStore,
-    WorkspaceStore,
+    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InstanceStore, IssueStore, LabelStore, Result,
+    TeamStore, WorkspaceStore,
 };
 use bento_domain::{
     Change, ChangeOp, Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, EventSubject,
-    Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId, NewIssue, Notice, Presence, PurgedIssues, Role, Sign,
-    StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId,
-    Workspace, WorkspaceDetails, WorkspaceId,
+    Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId,
+    MemberId, NewIssue, Notice, Presence, PurgedIssues, Role, Sign, StateCategory, StoredImage, Team, TeamDetails,
+    TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -46,6 +46,8 @@ struct Rows {
     /// Who said where they are.
     told: Vec<Presence>,
     comments: Vec<Comment>,
+    labels: Vec<Label>,
+    groups: Vec<LabelGroup>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
 }
@@ -275,6 +277,7 @@ impl IssueStore for Memory {
             due_date: new.due_date,
             creator: by,
             assignee: new.assignee,
+            labels: new.labels.clone(),
             created_at: Utc::now(),
             updated_at: Utc::now(),
             started_at: None,
@@ -325,6 +328,7 @@ impl IssueStore for Memory {
             i.estimate = change.estimate.unwrap_or(i.estimate);
             i.due_date = change.due_date.unwrap_or(i.due_date);
             i.assignee = change.assignee.unwrap_or(i.assignee);
+            i.labels = change.labels.clone().unwrap_or(i.labels.clone());
         })
     }
     async fn document(&self, _: WorkspaceId, issue: IssueId) -> Result<DocumentId> {
@@ -398,6 +402,67 @@ impl ChangeLog for Memory {
     }
     async fn purge_before(&self, _: DateTime<Utc>) -> Result<u64> {
         Ok(0)
+    }
+}
+
+#[async_trait]
+impl LabelStore for Memory {
+    async fn labels(&self, _: WorkspaceId, teams: &[TeamId]) -> Result<(Vec<LabelGroup>, Vec<Label>)> {
+        let data = self.data();
+        let seen = |team: &Option<TeamId>| team.is_none_or(|team| teams.contains(&team));
+        let groups = data.groups.iter().filter(|g| seen(&g.team)).cloned().collect();
+        Ok((groups, data.labels.iter().filter(|l| seen(&l.team)).cloned().collect()))
+    }
+    async fn label(&self, _: WorkspaceId, id: LabelId) -> Result<Label> {
+        self.data().labels.iter().find(|l| l.id == id).cloned().ok_or(StoreError::NotFound)
+    }
+    async fn group(&self, _: WorkspaceId, id: LabelGroupId) -> Result<LabelGroup> {
+        self.data().groups.iter().find(|g| g.id == id).cloned().ok_or(StoreError::NotFound)
+    }
+    async fn create_label(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        team: Option<TeamId>,
+        details: &LabelDetails,
+    ) -> Result<LabelId> {
+        let mut data = self.data();
+        if data.labels.iter().any(|l| l.team == team && l.details.name == details.name) {
+            return Err(StoreError::Conflict("name".into()));
+        }
+        let label = Label { id: LabelId::new(), team, details: details.clone() };
+        data.labels.push(label.clone());
+        Ok(label.id)
+    }
+    async fn change_label(&self, _: WorkspaceId, _: MemberId, id: LabelId, details: &LabelDetails) -> Result<()> {
+        let mut data = self.data();
+        let label = data.labels.iter_mut().find(|l| l.id == id).ok_or(StoreError::NotFound)?;
+        label.details = details.clone();
+        Ok(())
+    }
+    async fn delete_label(&self, _: WorkspaceId, _: MemberId, id: LabelId) -> Result<()> {
+        self.data().labels.retain(|l| l.id != id);
+        Ok(())
+    }
+    async fn create_group(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        team: Option<TeamId>,
+        name: &str,
+    ) -> Result<LabelGroupId> {
+        let group = LabelGroup { id: LabelGroupId::new(), team, name: name.into() };
+        self.data().groups.push(group.clone());
+        Ok(group.id)
+    }
+    async fn rename_group(&self, _: WorkspaceId, _: MemberId, id: LabelGroupId, name: &str) -> Result<()> {
+        let mut data = self.data();
+        data.groups.iter_mut().find(|g| g.id == id).ok_or(StoreError::NotFound)?.name = name.into();
+        Ok(())
+    }
+    async fn delete_group(&self, _: WorkspaceId, _: MemberId, id: LabelGroupId) -> Result<()> {
+        self.data().groups.retain(|g| g.id != id);
+        Ok(())
     }
 }
 
@@ -476,6 +541,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         teams: memory.clone(),
         issues: memory.clone(),
         comments: memory.clone(),
+        labels: memory.clone(),
         events: memory.clone(),
         changes: memory.clone(),
         documents: memory.clone(),
@@ -818,6 +884,80 @@ async fn comments_are_written_by_the_team_and_changed_by_their_author() {
     assert_eq!(bob.send(TestRequest::with_uri(&comments)).await.0, 200);
     assert_eq!(bob.json(Method::POST, &comments, json!({ "body": "Late" })).await.0, 403);
     assert_eq!(bob.json(Method::PATCH, &theirs, json!({ "body": "Late" })).await.0, 403);
+}
+
+#[actix_web::test]
+async fn shared_labels_are_the_admins_and_a_teams_labels_its_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let hidden = json!({ "key": "HID", "name": "Hidden", "private": true });
+    let (_, teams) = ann.json(Method::POST, &format!("{ws}/teams"), hidden).await;
+    let team = |n: usize| teams[n]["id"].as_str().unwrap().to_owned();
+    let labels = format!("{ws}/labels");
+
+    let (status, kind) = ann.json(Method::POST, &format!("{ws}/label-groups"), json!({ "name": " Kind " })).await;
+    assert_eq!((status, &kind["name"], &kind["team"]), (200, &json!("Kind"), &Value::Null));
+    let bug = json!({ "name": "Bug", "color": "#EB5757", "group": kind["id"] });
+    let (status, bug) = ann.json(Method::POST, &labels, bug).await;
+    assert_eq!((status, &bug["color"], &bug["group"]), (200, &json!("#eb5757"), &kind["id"]));
+    for wrong in [
+        json!({ "name": "", "color": "#eb5757" }),
+        json!({ "name": "Red", "color": "red" }),
+        json!({ "name": "Red", "color": "#eb5757", "group": "nope" }),
+    ] {
+        assert_eq!(ann.json(Method::POST, &labels, wrong).await.0, 422);
+    }
+    assert_eq!(ann.json(Method::POST, &labels, json!({ "name": "Bug", "color": "#eb5757" })).await.0, 409);
+    let secret = json!({ "name": "Secret", "color": "#26b5ce", "team": team(1) });
+    let (_, secret) = ann.json(Method::POST, &labels, secret).await;
+
+    // A plain member: reads what they see, manages only the labels of the teams they are in.
+    let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
+    assert_eq!(bob.send(TestRequest::with_uri(&labels)).await.0, 404);
+    memory.data().workspaces[0].1.push((bob_id, Role::Member));
+    let (status, seen) = bob.send(TestRequest::with_uri(&labels)).await;
+    assert_eq!(
+        (status, seen["labels"].as_array().unwrap().len(), seen["groups"].as_array().unwrap().len()),
+        (200, 1, 1)
+    );
+    let bug_path = format!("{labels}/{}", bug["id"].as_str().unwrap());
+    assert_eq!(bob.json(Method::POST, &labels, json!({ "name": "Mine", "color": "#eb5757" })).await.0, 403);
+    assert_eq!(bob.json(Method::PATCH, &bug_path, json!({ "name": "Defect" })).await.0, 403);
+    assert_eq!(bob.bytes(Method::DELETE, &bug_path, b"").await.0, 403);
+    let secret_path = format!("{labels}/{}", secret["id"].as_str().unwrap());
+    assert_eq!(bob.json(Method::PATCH, &secret_path, json!({ "name": "Seen" })).await.0, 404);
+    let ours = json!({ "name": "Backend", "color": "#4cb782", "team": team(0) });
+    assert_eq!(bob.json(Method::POST, &labels, ours.clone()).await.0, 403, "not in the team yet");
+    assert_eq!(bob.bytes(Method::PUT, &format!("{ws}/teams/{}/members/{bob_id}", team(0)), b"").await.0, 200);
+    let (status, ours) = bob.json(Method::POST, &labels, ours).await;
+    assert_eq!((status, &ours["team"]), (200, &json!(team(0))));
+    assert_eq!(memory.data().labels.len(), 3);
+
+    // The admin renames and regroups; an issue takes the labels it may.
+    let (status, changed) = ann.json(Method::PATCH, &bug_path, json!({ "name": "Defect", "group": null })).await;
+    assert_eq!(
+        (status, &changed["name"], &changed["group"], &changed["color"]),
+        (200, &json!("Defect"), &Value::Null, &json!("#eb5757"))
+    );
+    let issues = format!("{ws}/teams/{}/issues", team(0));
+    let both = json!({ "title": "Ship", "labels": [bug["id"], ours["id"]] });
+    let (status, issue) = bob.json(Method::POST, &issues, both).await;
+    assert_eq!((status, issue["labels"].as_array().unwrap().len()), (200, 2));
+    let wrong = json!({ "labels": ["not-an-id"] });
+    assert_eq!(bob.json(Method::PATCH, &format!("{ws}/issues/COR-1"), wrong).await.0, 422);
+    let (status, issue) = bob.json(Method::PATCH, &format!("{ws}/issues/COR-1"), json!({ "labels": [] })).await;
+    assert_eq!((status, &issue["labels"]), (200, &json!([])));
+    let group_path = format!("{ws}/label-groups/{}", kind["id"].as_str().unwrap());
+    assert_eq!(bob.json(Method::PATCH, &group_path, json!({ "name": "Type" })).await.0, 403);
+    assert_eq!(ann.json(Method::PATCH, &group_path, json!({ "name": "Type" })).await.0, 200);
+    assert_eq!(bob.bytes(Method::DELETE, &format!("{labels}/{}", ours["id"].as_str().unwrap()), b"").await.0, 200);
+    assert_eq!(ann.bytes(Method::DELETE, &group_path, b"").await.0, 200);
+    assert_eq!(ann.bytes(Method::DELETE, &group_path, b"").await.0, 404);
 }
 
 #[test]
@@ -1240,6 +1380,11 @@ async fn each_one_is_told_what_they_may_see() {
     assert_eq!((&a[0]["comment"]["id"], &a[0]["comment"]["body"]), (&json!(said), &json!("Ready?")));
     let (a, b) = told("comment", said, Upsert, comment(hidden)).await;
     assert_eq!((a[0]["comment"].is_object(), b), (true, json!([])));
+    let label = uuid::Uuid::now_v7();
+    let (a, b) = told("label", label, Upsert, json!({ "team": null })).await;
+    assert_eq!((&a, &b), (&json!(["labels"]), &json!(["labels"])), "a shared label");
+    let (a, b) = told("label_group", label, Delete, json!({ "team": hidden })).await;
+    assert_eq!((a, b), (json!(["labels"]), json!([])), "one of a team unseen");
     assert_eq!(told("issue", issue, Delete, json!({ "team": open })).await, (gone.clone(), gone));
     let (a, b) = told("issue", issue, Upsert, payload(open, Some(hidden))).await;
     assert_eq!((a[0]["issue"].is_object(), b[0]["issue"].is_object()), (true, true));

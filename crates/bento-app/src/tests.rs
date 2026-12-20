@@ -1,8 +1,8 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
 use bento_api::{
-    Account, Action, Activity, ActivityPage, Bytes, Change, Comment, Issue, IssuePage, LiveMessage, LiveRequest,
-    Priority, Role, Storage, StorageSetting, Team, TeamPerson, Workspace,
+    Account, Action, Activity, ActivityPage, Bytes, Change, Comment, Issue, IssuePage, Label, Labels, LiveMessage,
+    LiveRequest, Priority, Role, Storage, StorageSetting, Team, TeamPerson, Workspace,
 };
 use bento_collab::Document;
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
@@ -63,8 +63,19 @@ impl App {
         app.frame();
         if let Some(path) = path {
             app.answer(&path, Ok(&json(&vec![team("eng", false, true), team("ops", false, false)])));
+            app.skip_labels();
         }
         app
+    }
+
+    /// The labels are read again with the teams, whenever: those tests that do not look at them skip them.
+    fn skip_labels(&mut self) {
+        while self.0.state.client.sent.first().is_some_and(|(r, _)| r.method == "GET" && r.path.ends_with("/labels")) {
+            let (_, then) = self.0.state.client.sent.remove(0);
+            let reply = json(&labels()).into_bytes();
+            self.0.update(move |s, tx| then(s, Ok(reply), tx));
+            self.frame();
+        }
     }
 
     fn frame(&mut self) {
@@ -80,6 +91,9 @@ impl App {
 
     /// Answers the oldest request, after checking it is the expected one; returns what it carried.
     fn answer(&mut self, expected: &str, reply: Result<&str, u16>) -> String {
+        if !expected.ends_with("/labels") {
+            self.skip_labels();
+        }
         let (request, then) = self.0.state.client.sent.remove(0);
         assert_eq!(format!("{} {}", request.method, request.path), expected);
         let reply = reply
@@ -95,6 +109,25 @@ impl App {
 
     fn route(&self) -> &Route {
         &self.0.state.route
+    }
+}
+
+/// A shared group of two, and one label of the team `eng`.
+fn labels() -> Labels {
+    let label = |id: &str, team: Option<&str>, group: Option<&str>| Label {
+        id: id.into(),
+        team: team.map(Into::into),
+        group: group.map(Into::into),
+        name: format!("{}{}", id[..1].to_uppercase(), &id[1..]),
+        color: "#eb5757".into(),
+    };
+    Labels {
+        groups: vec![bento_api::LabelGroup { id: "kind".into(), team: None, name: "Kind".into() }],
+        labels: vec![
+            label("bug", None, Some("kind")),
+            label("feature", None, Some("kind")),
+            label("backend", Some("eng"), None),
+        ],
     }
 }
 
@@ -818,6 +851,83 @@ fn a_thread_is_written_answered_and_changed_by_its_authors() {
     let elsewhere = Issue { team: "ops".into(), ..issue("1", "ops-todo", Priority::None) };
     let app = App::with_issue("ENG-1", &elsewhere);
     assert!(app.0.find("comment-new").is_none() && app.0.find("comments").is_some());
+}
+
+#[test]
+fn a_label_is_added_in_place_of_the_other_one_of_its_group_and_taken_off() {
+    let held = Issue { labels: vec!["feature".into()], ..issue("1", "eng-todo", Priority::None) };
+    let mut app = App::with_issue("ENG-1", &held);
+    assert!(app.0.find("issue-label-feature").is_some());
+    for _ in 0..30 {
+        if app.focused().contains("issue-label-add") {
+            break;
+        }
+        app.press(Key::Tab);
+    }
+    // The menu opens on its first label, Bug.
+    for key in [Key::Enter, Key::Enter] {
+        app.press(key);
+    }
+    let bugged = Issue { labels: vec!["bug".into()], ..held.clone() };
+    assert_eq!(app.answer(&format!("PATCH {ISSUE}"), Ok(&json(&bugged))), r#"{"labels":["bug"]}"#, "one of Kind");
+    app.answer(&format!("GET {ISSUE}/activity?after=e1"), Ok(&happened("e2", Action::Restored)));
+    assert!(app.0.find("issue-label-bug").is_some() && app.0.find("issue-label-feature").is_none());
+    app.click("issue-label-bug");
+    assert_eq!(app.answer(&format!("PATCH {ISSUE}"), Ok(&json(&held))), r#"{"labels":[]}"#);
+
+    // The activity names them.
+    let change = bento_api::FieldChange {
+        field: bento_api::IssueField::Labels,
+        before: Some(r#"["feature"]"#.into()),
+        after: Some(r#"["bug","gone"]"#.into()),
+    };
+    let page = ActivityPage {
+        activity: vec![Activity {
+            changes: vec![change],
+            ..serde_json::from_str::<ActivityPage>(&happened("e3", Action::Updated)).unwrap().activity.remove(0)
+        }],
+        next: None,
+    };
+    app.answer(&format!("GET {ISSUE}/activity?after=e2"), Ok(&json(&page)));
+    // Added, added a deleted one, removed.
+    assert!((0..3).all(|at| app.0.find(&format!("activity-e3-{at}")).is_some()));
+}
+
+#[test]
+fn the_list_is_filtered_by_label() {
+    let tagged = |id: &str, labels: &[&str]| Issue {
+        labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+        ..issue(id, "eng-todo", Priority::None)
+    };
+    let mut app = App::with_issues(vec![tagged("2", &["bug"]), tagged("1", &["backend"])]);
+    app.click("filter-menu-trigger");
+    app.click("filter-labels");
+    assert!(app.0.find("filter-label-feature").is_none(), "only those the issues hold");
+    app.click("filter-label-bug");
+    assert!(app.0.find("issue-2").is_some() && app.0.find("issue-1").is_none());
+}
+
+#[test]
+fn a_label_is_made_in_a_team_and_shared_ones_are_for_the_admins() {
+    let member = Account { workspaces: vec![workspace("a", Role::Member)], ..account(false) };
+    let mut app = App::signed_in(Route::Labels, member);
+    app.skip_labels();
+    assert!(app.0.find("label-bug").is_some() && app.0.find("label-edit-bug").is_none(), "shared: an admin's");
+    assert!(app.0.find("label-edit-backend").is_some(), "of a team they are in");
+    app.type_in("label-name", "Frontend");
+    app.click("label-save");
+    let sent = app.answer("POST /api/v1/workspaces/a/labels", Ok(&json(&labels().labels[2])));
+    assert!(
+        sent.starts_with(r##"{"name":"Frontend","color":"#"##) && sent.ends_with(r#","team":"eng","group":null}"#),
+        "{sent}"
+    );
+    app.answer("GET /api/v1/workspaces/a/labels", Ok(&json(&labels())));
+    assert!(matches!(&app.0.state.notice, Some(Notice::Done(_))));
+
+    app.click("label-delete-backend");
+    let left = Labels { labels: labels().labels.into_iter().take(2).collect(), ..labels() };
+    app.answer("DELETE /api/v1/workspaces/a/labels/backend", Ok(&json(&left)));
+    assert!(app.0.find("label-backend").is_none());
 }
 
 /// The server's side of one description.

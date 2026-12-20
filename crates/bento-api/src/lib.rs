@@ -223,6 +223,9 @@ pub struct Issue {
     pub canceled_at: Option<String>,
     /// When it went to the trash. It is deleted for good 30 days later.
     pub trashed_at: Option<String>,
+    /// Ids of its labels.
+    #[serde(default)]
+    pub labels: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +255,9 @@ pub struct NewIssue {
     pub due_date: Option<String>,
     /// Id of a membership in the workspace, of a member of the team.
     pub assignee: Option<String>,
+    /// Ids of labels shared by the workspace or of the team, one of each group at most.
+    #[serde(default)]
+    pub labels: Vec<String>,
 }
 
 /// Fields left out keep their value. `null` empties an estimate, a due date or an assignee.
@@ -281,6 +287,9 @@ pub struct IssueChange {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     pub assignee: Option<Option<String>>,
+    /// All its labels: those left out are taken off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<String>>,
     /// Markdown, the whole text. It is merged with what others changed since `description_version`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -342,6 +351,89 @@ pub enum IssueField {
     Assignee,
     /// Without its texts.
     Description,
+    /// Values are JSON lists of ids, such as `["…","…"]`.
+    Labels,
+}
+
+/// A tag on issues.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Label {
+    pub id: String,
+    /// Id of its team. None: the whole workspace shares it.
+    pub team: Option<String>,
+    /// Id of its group: an issue holds one label of a group at most.
+    pub group: Option<String>,
+    pub name: String,
+    /// Such as `#5e6ad2`.
+    pub color: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LabelGroup {
+    pub id: String,
+    /// Id of its team. None: the whole workspace shares it.
+    pub team: Option<String>,
+    pub name: String,
+}
+
+/// The labels one may see: those shared by the workspace, and those of the teams one sees.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Labels {
+    /// By name.
+    pub groups: Vec<LabelGroup>,
+    /// By name.
+    pub labels: Vec<Label>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewLabel {
+    /// 1 to 64 characters, unique among those of the team, or among the shared ones.
+    pub name: String,
+    /// Such as `#5e6ad2`.
+    pub color: String,
+    /// Id of its team. None: shared by the workspace, which only its admins do.
+    #[serde(default)]
+    pub team: Option<String>,
+    /// Id of a group of the same team, or a shared one for a shared label.
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
+/// Fields left out keep their value. `"group": null` takes it out of its group.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct LabelChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub group: Option<Option<String>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewLabelGroup {
+    /// 1 to 64 characters, unique among the groups of the team, or among the shared ones.
+    pub name: String,
+    /// Id of its team. None: shared by the workspace, which only its admins do.
+    #[serde(default)]
+    pub team: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LabelGroupChange {
+    pub name: String,
 }
 
 /// What someone said about an issue, in Markdown. A reply answers a comment that is not itself a reply.
@@ -491,6 +583,8 @@ pub enum Change {
     Team(Team),
     /// A comment was written, edited or deleted.
     Comment(Box<Comment>),
+    /// Labels or their groups changed: read them again.
+    Labels,
 }
 
 /// Where uploaded files are kept.

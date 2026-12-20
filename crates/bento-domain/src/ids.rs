@@ -25,4 +25,16 @@ macro_rules! ids {
     )+};
 }
 
-ids!(CommentId, DocumentId, EventId, IssueId, MemberId, TeamId, UserId, WorkflowStateId, WorkspaceId);
+ids!(
+    CommentId,
+    DocumentId,
+    EventId,
+    IssueId,
+    LabelGroupId,
+    LabelId,
+    MemberId,
+    TeamId,
+    UserId,
+    WorkflowStateId,
+    WorkspaceId
+);

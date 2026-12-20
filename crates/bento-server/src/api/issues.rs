@@ -9,7 +9,7 @@ use bento_api::{
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    Description, Event, EventId, IssueFilter, IssueId, IssueRef, MemberId, TeamId, WorkflowStateId, Workspace,
+    Description, Event, EventId, IssueFilter, IssueId, IssueRef, LabelId, MemberId, TeamId, WorkflowStateId, Workspace,
     WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
@@ -25,12 +25,14 @@ const PAGE: u16 = 100;
 const STATE_INVALID: &str = "This state is not one of the team's.";
 const VERSION_OLD: &str = "The description changed too much since this version: read the issue again.";
 const ASSIGNEE_INVALID: &str = "The assignee is not a member of this team.";
+const LABELS_INVALID: &str = "A label is not shared nor one of this team's, or two are of the same group.";
 
 fn refusal(e: &StoreError) -> Refusal {
     match e {
         StoreError::NotFound => not_found(),
         StoreError::Invalid(what) if what == "state" => Refusal::invalid(STATE_INVALID),
         StoreError::Invalid(what) if what == "assignee" => Refusal::invalid(ASSIGNEE_INVALID),
+        StoreError::Invalid(what) if what == "labels" => Refusal::invalid(LABELS_INVALID),
         StoreError::Invalid(what) if what == "version" => Refusal::new(StatusCode::CONFLICT, VERSION_OLD),
         e => Refusal::failed(e),
     }
@@ -105,6 +107,7 @@ fn body(issue: bento_domain::Issue) -> Issue {
         completed_at: issue.completed_at.map(date),
         canceled_at: issue.canceled_at.map(date),
         trashed_at: issue.trashed_at.map(date),
+        labels: issue.labels.iter().map(ToString::to_string).collect(),
     }
 }
 
@@ -154,6 +157,11 @@ fn state(id: &str) -> Result<WorkflowStateId, Refusal> {
     Uuid::try_parse(id).map(WorkflowStateId).map_err(|_| Refusal::invalid(STATE_INVALID))
 }
 
+fn labels(ids: &[String]) -> Result<Vec<LabelId>, Refusal> {
+    let label = |id: &String| Uuid::try_parse(id).map(LabelId).map_err(|_| Refusal::invalid(LABELS_INVALID));
+    ids.iter().map(label).collect()
+}
+
 fn member(id: &str) -> Result<MemberId, Refusal> {
     Uuid::try_parse(id).map(MemberId).map_err(|_| Refusal::invalid(ASSIGNEE_INVALID))
 }
@@ -174,6 +182,7 @@ pub struct ListQuery {
     #[serde(default)]
     trashed: bool,
     before: Option<IssueId>,
+    label: Option<LabelId>,
 }
 
 /// List the issues of a team, or its trash
@@ -182,6 +191,7 @@ pub struct ListQuery {
     ("team" = String, Path, description = "Id of the team"),
     ("trashed" = Option<bool>, Query, description = "The trash instead of the issues"),
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
+    ("label" = Option<String>, Query, description = "Only those with this label"),
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "No such team", body = Problem),
@@ -196,7 +206,8 @@ pub async fn read_issues(
     let (id, team) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
     seen(&stores, &workspace, team).await?;
-    let filter = IssueFilter { teams: vec![team], trashed: query.trashed, ..IssueFilter::default() };
+    let filter =
+        IssueFilter { teams: vec![team], trashed: query.trashed, label: query.label, ..IssueFilter::default() };
     page(&stores, &workspace, &filter, query.before).await
 }
 
@@ -238,7 +249,8 @@ pub async fn read_my_issues(
         MyRole::Assignee => (me, None),
         MyRole::Creator => (None, me),
     };
-    let filter = IssueFilter { teams: teams.iter().map(|team| team.id).collect(), assignee, creator, trashed: false };
+    let filter =
+        IssueFilter { teams: teams.iter().map(|team| team.id).collect(), assignee, creator, ..IssueFilter::default() };
     page(&stores, &workspace, &filter, query.before).await
 }
 
@@ -271,6 +283,7 @@ pub async fn create_issue(
         estimate: body.estimate,
         due_date: body.due_date.as_deref().map(day).transpose()?,
         assignee: body.assignee.as_deref().map(member).transpose()?,
+        labels: labels(&body.labels)?,
     };
     let issue = stores.issues.create(id, workspace.member, team, &new).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue).await
@@ -339,6 +352,7 @@ pub async fn change_issue(
         estimate: body.estimate,
         due_date: body.due_date.as_ref().map(|new| new.as_deref().map(day).transpose()).transpose()?,
         assignee: body.assignee.as_ref().map(|new| new.as_deref().map(member).transpose()).transpose()?,
+        labels: body.labels.as_deref().map(labels).transpose()?,
     };
     stores.issues.change(id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, issue.id).await

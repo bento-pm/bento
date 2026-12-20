@@ -180,7 +180,21 @@ fn filter_menu(s: &State, t: &Theme) -> Menu {
     };
     // Typed: the values that match, of every kind. Otherwise the kinds, each with its values.
     let query = list.filter_query.text.trim().to_lowercase();
-    let items: Vec<(String, MenuItem)> = if query.is_empty() {
+    // The labels the issues hold.
+    let held = list.labels_held();
+    let labels = s.labels.list.iter().filter(|label| held.contains(label.id.as_str()));
+    let label_value = |label: &bento_api::Label| {
+        let id = label.id.clone();
+        let key = format!("filter-label-{id}");
+        let dot = el().size(8.0, 8.0).radius(4.0).fill(crate::labels::color(&label.color)).a11y_hidden();
+        let item = MenuItem::new(label.name.clone())
+            .key(key.clone())
+            .lead(row().size(16.0, 16.0).center().child(dot))
+            .checked(list.labels_wanted.contains(&id))
+            .close_on_select(false);
+        (key, item.on_select(move |s: &mut State| s.issues.toggle_label(&id)))
+    };
+    let mut items: Vec<(String, MenuItem)> = if query.is_empty() {
         kinds
             .map(|(by, name, glyph)| {
                 let entries = list.choices(by).into_iter().map(|of| MenuEntry::item(value(of).1)).collect();
@@ -196,6 +210,18 @@ fn filter_menu(s: &State, t: &Theme) -> Menu {
             .map(value)
             .collect()
     };
+    if query.is_empty() {
+        let entries: Vec<MenuEntry> = labels.map(|label| MenuEntry::item(label_value(label).1)).collect();
+        if !entries.is_empty() {
+            let kind = MenuItem::new("Labels").key("filter-labels").icon(&icons::LABEL);
+            items.push((
+                "filter-labels".to_owned(),
+                kind.submenu_entries(entries).submenu_gutter(5.0).submenu_min_width(200.0),
+            ));
+        }
+    } else {
+        items.extend(labels.filter(|label| label.name.to_lowercase().contains(&query)).map(label_value));
+    }
     let first = items.first().map(|(key, _)| key.clone());
     let field = text_input(&list.filter_query, UI)
         .single_line()
@@ -273,7 +299,7 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
         };
         chip.on_press(move |s: &mut State| s.issues.toggle_column(column))
     };
-    let [a, b, c, d, e, f] = Column::ALL;
+    let [a, b, c, d, e, f, g] = Column::ALL;
     let chips = col()
         .px(8.0)
         .pt(2.0)
@@ -282,7 +308,7 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
         .role("group")
         .label("Display properties")
         .child(row().gap(6.0).children([a, b, c].map(chip)))
-        .child(row().gap(6.0).children([d, e, f].map(chip)));
+        .child(row().gap(6.0).children([d, e, f, g].map(chip)));
     opens_on(Menu::new("display-menu"), "grouping")
         .label("Display")
         .gutter(4.0)
@@ -425,6 +451,8 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
     name.push(list.name_of(&assignee));
     let due = issue.due_date.as_deref().map(day);
     name.extend(due.iter().map(|due| format!("due {due}")));
+    let held: Vec<_> = issue.labels.iter().filter_map(|id| s.labels.get(id)).collect();
+    name.extend(held.iter().map(|label| format!("label {}", label.name)));
 
     let is_selected = list.selected_row() == Some(crate::issues::row_key(&issue.id));
     let is_checked = list.checked.contains(&issue.id);
@@ -450,6 +478,15 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
         line = line.child(state_icon(state.category, &state.color));
     }
     line = line.child(label(issue.title.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0));
+    if !narrow && shows(Column::Labels) {
+        // Three at most: the title keeps the room.
+        for label in held.iter().take(3) {
+            line = line.child(crate::labels::chip(t, label).max_w(140.0).a11y_hidden());
+        }
+        if held.len() > 3 {
+            line = line.child(label(format!("+{}", held.len().saturating_sub(3)), MINI, t.text_secondary));
+        }
+    }
     if let Some(due) = due.filter(|_| !narrow && shows(Column::DueDate)) {
         line = line.child(label(due, MINI, t.text_secondary));
     }
