@@ -8,7 +8,7 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
-use crate::api::{self, Refusal, comments, issues, live, teams};
+use crate::api::{self, Refusal, comments, issues, labels, live, teams};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -20,6 +20,7 @@ use crate::api::{self, Refusal, comments, issues, live, teams};
         (name = "teams", description = "Teams of a workspace, and who is in them"),
         (name = "issues", description = "Issues of a team, and its trash"),
         (name = "comments", description = "What people say about an issue"),
+        (name = "labels", description = "Labels of issues, and their groups"),
     ),
     components(schemas(bento_api::LiveRequest)),
     modifiers(&Security),
@@ -79,7 +80,14 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(comments::read_comments)
         .service(comments::create_comment)
         .service(comments::change_comment)
-        .service(comments::delete_comment);
+        .service(comments::delete_comment)
+        .service(labels::read_labels)
+        .service(labels::create_label)
+        .service(labels::change_label)
+        .service(labels::delete_label)
+        .service(labels::create_label_group)
+        .service(labels::rename_label_group)
+        .service(labels::delete_label_group);
 }
 
 pub fn document() -> utoipa::openapi::OpenApi {

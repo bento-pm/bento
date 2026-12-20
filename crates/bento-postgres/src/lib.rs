@@ -5,6 +5,7 @@ mod comments;
 mod documents;
 mod instance;
 mod issues;
+mod labels;
 mod log;
 mod teams;
 mod workspaces;

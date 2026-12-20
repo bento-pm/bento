@@ -13,6 +13,7 @@ use crate::documents::Documents;
 use crate::forms::{LoginForm, ProfileForm, StorageForm, WorkspaceForm};
 use crate::issue::Detail;
 use crate::issues::Issues;
+use crate::labels::LabelBook;
 use crate::list::LIST;
 use crate::live::Live;
 use crate::preference::{self, ThemeChoice};
@@ -54,6 +55,7 @@ pub struct State {
     pub live: Live,
     pub documents: Documents,
     pub issues: Issues,
+    pub labels: LabelBook,
     /// The issue that is open.
     pub detail: Detail,
     pub compose: Compose,
@@ -82,6 +84,7 @@ impl Default for State {
             live: Live::default(),
             documents: Documents::default(),
             issues: Issues::default(),
+            labels: LabelBook::default(),
             detail: Detail::default(),
             compose: Compose::default(),
             storage: StorageForm::default(),
@@ -187,7 +190,9 @@ impl State {
             }
             _ if route.in_shell() && account.current().is_none() => Route::Workspaces,
             Route::Workspace(id) if !administers(id) => Route::Workspaces,
-            Route::Teams | Route::NewTeam | Route::Team(_) if account.current().is_none() => Route::Workspaces,
+            Route::Teams | Route::NewTeam | Route::Team(_) | Route::Labels if account.current().is_none() => {
+                Route::Workspaces
+            }
             Route::Storage if !account.is_admin => Route::NotFound,
             _ => route,
         }
@@ -217,6 +222,7 @@ impl State {
                 self.load_storage();
             }
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
+            Route::Labels => self.open_labels(),
             Route::Issues | Route::CreatedIssues | Route::TeamIssues { .. } | Route::Issue { .. } => {
                 self.open_issues(tx);
                 // Back to the line of the issue they were reading.

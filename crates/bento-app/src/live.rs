@@ -144,6 +144,7 @@ impl State {
                     self.issues.remove(&id);
                 }
                 Change::Comment(comment) => self.hear_comment(*comment),
+                Change::Labels => self.load_labels(),
                 Change::Team(team) => {
                     teams.push(team.id.clone());
                     self.put_team(team);

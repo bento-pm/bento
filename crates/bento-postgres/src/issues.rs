@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use bento_domain::ports::{IssueStore, Result, StoreError};
 use bento_domain::{
-    ChangeOp, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, MemberId, NewIssue,
+    ChangeOp, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, LabelId, MemberId, NewIssue,
     Priority, PurgedIssues, TeamId, TeamKey, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
@@ -26,6 +26,7 @@ struct Row {
     due_date: Option<NaiveDate>,
     creator_id: Uuid,
     assignee_id: Option<Uuid>,
+    labels: Vec<Uuid>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     started_at: Option<DateTime<Utc>>,
@@ -40,7 +41,8 @@ macro_rules! select {
         concat!(
             "SELECT i.id, i.team_id, t.key, i.number, i.title, i.state_id, i.priority, i.estimate, i.due_date,
                     i.creator_id, i.assignee_id, i.created_at, i.updated_at, i.started_at, i.completed_at,
-                    i.canceled_at, i.deleted_at
+                    i.canceled_at, i.deleted_at,
+                    ARRAY(SELECT x.label_id FROM issue_labels x WHERE x.issue_id = i.id ORDER BY x.label_id) AS labels
              FROM issues i JOIN teams t ON t.id = i.team_id ",
             $rest
         )
@@ -70,6 +72,7 @@ impl TryFrom<Row> for Issue {
             due_date: row.due_date,
             creator: MemberId(row.creator_id),
             assignee: row.assignee_id.map(MemberId),
+            labels: row.labels.into_iter().map(LabelId).collect(),
             created_at: row.created_at,
             updated_at: row.updated_at,
             started_at: row.started_at,
@@ -101,6 +104,7 @@ fn fields(issue: &Issue) -> Map<String, Value> {
         ("estimate".into(), json!(issue.estimate)),
         ("due_date".into(), json!(issue.due_date)),
         ("assignee".into(), json!(issue.assignee)),
+        ("labels".into(), json!(issue.labels)),
     ])
 }
 
@@ -142,6 +146,66 @@ async fn next_number(tx: &mut PgConnection, workspace: WorkspaceId, team: TeamId
     .fetch_one(tx)
     .await
     .map_err(error)
+}
+
+/// Sorted, without twice the same.
+fn sorted(labels: &[LabelId]) -> Vec<LabelId> {
+    let mut labels = labels.to_vec();
+    labels.sort_by_key(|label| label.0);
+    labels.dedup();
+    labels
+}
+
+/// Gives the issue these labels. `Invalid`: one is not shared nor of the team, or two are of one group.
+async fn set_labels(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    team: TeamId,
+    id: IssueId,
+    labels: &[LabelId],
+) -> Result<()> {
+    let ids: Vec<Uuid> = labels.iter().map(|label| label.0).collect();
+    let fit: bool = sqlx::query_scalar(
+        "SELECT count(*) = cardinality($3::uuid[]) AND count(DISTINCT group_id) = count(group_id)
+         FROM labels WHERE workspace_id = $1 AND id = ANY($3) AND (team_id IS NULL OR team_id = $2)",
+    )
+    .bind(workspace.0)
+    .bind(team.0)
+    .bind(&ids)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(error)?;
+    if !fit {
+        return Err(StoreError::Invalid("labels".into()));
+    }
+    sqlx::query("DELETE FROM issue_labels WHERE issue_id = $1 AND label_id <> ALL($2)")
+        .bind(id.0)
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    sqlx::query(
+        "INSERT INTO issue_labels (workspace_id, issue_id, label_id) SELECT $1, $2, unnest($3::uuid[])
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(workspace.0)
+    .bind(id.0)
+    .bind(&ids)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    Ok(())
+}
+
+/// Tells the clients about an issue that lost a label, deleted. The caller holds the lock on it.
+pub(crate) async fn relabeled(tx: &mut PgConnection, workspace: WorkspaceId, id: IssueId) -> Result<()> {
+    sqlx::query("UPDATE issues SET updated_at = clock_timestamp() WHERE id = $1")
+        .bind(id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    let issue = lock(tx, workspace, id).await?;
+    log_change(tx, workspace, &issue, None).await
 }
 
 async fn check_assignee(tx: &mut PgConnection, team: TeamId, assignee: Option<MemberId>) -> Result<()> {
@@ -243,6 +307,9 @@ impl IssueStore for Postgres {
         if added.rows_affected() == 0 {
             return Err(StoreError::Invalid("state".into()));
         }
+        if !new.labels.is_empty() {
+            set_labels(&mut tx, workspace, team, id, &sorted(&new.labels)).await?;
+        }
         let issue = lock(&mut tx, workspace, id).await?;
         log::event(&mut tx, workspace, by, "issue.created", ("issue", id.0), &fields(&issue).into()).await?;
         log_change(&mut tx, workspace, &issue, None).await?;
@@ -296,6 +363,7 @@ impl IssueStore for Postgres {
             "WHERE i.workspace_id = $1 AND i.team_id = ANY($2) AND (i.deleted_at IS NOT NULL) = $3
                AND ($4 IS NULL OR i.assignee_id = $4) AND ($5 IS NULL OR i.creator_id = $5)
                AND ($6 IS NULL OR i.id < $6)
+               AND ($8 IS NULL OR EXISTS (SELECT 1 FROM issue_labels x WHERE x.issue_id = i.id AND x.label_id = $8))
              ORDER BY i.id DESC LIMIT $7"
         ))
         .bind(workspace.0)
@@ -305,6 +373,7 @@ impl IssueStore for Postgres {
         .bind(filter.creator.map(|member| member.0))
         .bind(before.map(|issue| issue.0))
         .bind(i64::from(limit))
+        .bind(filter.label.map(|label| label.0))
         .fetch_all(&self.0)
         .await
         .map_err(error)?
@@ -340,6 +409,7 @@ impl IssueStore for Postgres {
             estimate: change.estimate.unwrap_or(old.estimate),
             due_date: change.due_date.unwrap_or(old.due_date),
             assignee: change.assignee.unwrap_or(old.assignee),
+            labels: change.labels.as_deref().map_or_else(|| old.labels.clone(), sorted),
             ..old.clone()
         };
         let rewritten = match &change.description {
@@ -388,6 +458,10 @@ impl IssueStore for Postgres {
         }
         if (new.team, new.assignee) != (old.team, old.assignee) {
             check_assignee(&mut tx, new.team, new.assignee).await?;
+        }
+        // Moved without new labels: those of the old team were taken off above.
+        if change.labels.is_some() && (new.labels != old.labels || new.team != old.team) {
+            set_labels(&mut tx, workspace, new.team, id, &new.labels).await?;
         }
         // On the right, `i` is the issue as it was. Not now(), the start of the transaction: of two changes at
         // once, the last one must have the last date.
@@ -616,6 +690,69 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn labels_fit_the_team_and_one_of_each_group(pool: PgPool) {
+        use bento_domain::LabelDetails;
+        use bento_domain::ports::LabelStore;
+        let f = Fixture::new(pool).await;
+        let other = f.team("OPS", false).await;
+        let kind = f.pg.create_group(f.ws, f.root, None, "Kind").await.unwrap();
+        let label = |name: &str, group| LabelDetails { name: name.into(), color: "#eb5757".into(), group };
+        let [bug, feature] = [("Bug", Some(kind)), ("Feature", Some(kind))].map(|(name, group)| label(name, group));
+        let bug = f.pg.create_label(f.ws, f.root, None, &bug).await.unwrap();
+        let feature = f.pg.create_label(f.ws, f.root, None, &feature).await.unwrap();
+        let ours = f.pg.create_label(f.ws, f.root, Some(f.team), &label("Backend", None)).await.unwrap();
+        let theirs = f.pg.create_label(f.ws, f.root, Some(other), &label("Backend", None)).await.unwrap();
+        let taken = f.pg.create_label(f.ws, f.root, Some(f.team), &label("Backend", None)).await;
+        assert!(matches!(taken, Err(StoreError::Conflict(_))), "{taken:?}");
+        let wrong = f.pg.create_label(f.ws, f.root, Some(f.team), &label("Chore", Some(kind))).await;
+        assert!(matches!(&wrong, Err(StoreError::Invalid(w)) if w == "group"), "{wrong:?}");
+
+        let new = NewIssue { title: "Ship".into(), labels: vec![ours, bug, ours], ..NewIssue::default() };
+        let id = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
+        let mut both = vec![ours, bug];
+        both.sort_by_key(|label| label.0);
+        assert_eq!(f.get(&id.to_string()).await.unwrap().labels, both);
+        for labels in [vec![bug, feature], vec![theirs], vec![LabelId::new()]] {
+            let refused = f.change(id, IssueChange { labels: Some(labels), ..IssueChange::default() }).await;
+            assert!(matches!(&refused, Err(StoreError::Invalid(w)) if w == "labels"), "{refused:?}");
+        }
+        let issue = f.change(id, IssueChange { labels: Some(vec![feature, ours]), ..IssueChange::default() }).await;
+        assert!(issue.unwrap().labels.contains(&feature));
+        let filter = |label| IssueFilter { teams: vec![f.team], label: Some(label), ..IssueFilter::default() };
+        assert_eq!(IssueStore::list(&f.pg, f.ws, &filter(feature), None, 10).await.unwrap().len(), 1);
+        assert!(IssueStore::list(&f.pg, f.ws, &filter(bug), None, 10).await.unwrap().is_empty());
+
+        // A group that would hold two of its labels on one issue is refused.
+        let chore = f.pg.create_label(f.ws, f.root, None, &label("Chore", None)).await.unwrap();
+        f.change(id, IssueChange { labels: Some(vec![feature, chore]), ..IssueChange::default() }).await.unwrap();
+        let refused = f.pg.change_label(f.ws, f.root, chore, &label("Chore", Some(kind))).await;
+        assert!(matches!(&refused, Err(StoreError::Invalid(w)) if w == "group_taken"), "{refused:?}");
+        f.pg.change_label(f.ws, f.root, ours, &label("Server", None)).await.unwrap();
+
+        // Moving keeps the shared labels only; deleting one takes it off and tells the clients.
+        let moved = f.change(id, IssueChange { team: Some(other), ..IssueChange::default() }).await.unwrap();
+        let mut shared = vec![feature, chore];
+        shared.sort_by_key(|label| label.0);
+        assert_eq!(moved.labels, shared);
+        let before: i64 = sqlx::query_scalar("SELECT count(*) FROM change_log WHERE entity = 'issue'")
+            .fetch_one(&f.pg.0)
+            .await
+            .unwrap();
+        f.pg.delete_label(f.ws, f.root, feature).await.unwrap();
+        assert_eq!(f.get(&id.to_string()).await.unwrap().labels, [chore]);
+        let after: i64 = sqlx::query_scalar("SELECT count(*) FROM change_log WHERE entity = 'issue'")
+            .fetch_one(&f.pg.0)
+            .await
+            .unwrap();
+        assert_eq!(after.checked_sub(before), Some(1));
+        f.pg.delete_group(f.ws, f.root, kind).await.unwrap();
+        let (groups, labels) = f.pg.labels(f.ws, &[f.team]).await.unwrap();
+        let names: Vec<_> = labels.iter().map(|label| label.details.name.as_str()).collect();
+        assert_eq!((groups.len(), names), (0, vec!["Bug", "Chore", "Server"]), "not those of a team unseen");
+        assert!(labels.iter().all(|label| label.details.group.is_none()));
+    }
+
+    #[sqlx::test]
     async fn an_issue_is_created_and_read_by_its_identifier(pool: PgPool) {
         let f = Fixture::new(pool).await;
         let states = f.states(f.team).await;
@@ -627,6 +764,7 @@ mod tests {
             estimate: Some(3),
             due_date: NaiveDate::from_ymd_opt(2027, 1, 31),
             assignee: Some(f.root),
+            labels: Vec::new(),
         };
         let id = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
         let (issue, description) = f.pg.read(f.ws, &IssueRef::parse("BEN-1").unwrap()).await.unwrap();
@@ -679,7 +817,7 @@ mod tests {
         IssueStore::create(&f.pg, f.ws, bob, ops, &new).await.unwrap();
 
         let titles = async |teams: &[TeamId], assignee, creator| -> Vec<String> {
-            let filter = IssueFilter { teams: teams.to_vec(), assignee, creator, trashed: false };
+            let filter = IssueFilter { teams: teams.to_vec(), assignee, creator, ..IssueFilter::default() };
             let list = IssueStore::list(&f.pg, f.ws, &filter, None, 10).await.unwrap();
             list.into_iter().map(|i| i.title).collect()
         };

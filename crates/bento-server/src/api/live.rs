@@ -487,7 +487,7 @@ impl Connection {
             LiveMessage::Changes { changes, .. } => changes.iter().any(|change| match change {
                 Change::Issue(changed) => changed.id == issue.to_string(),
                 Change::IssueGone { id } => *id == issue.to_string(),
-                Change::Team(_) | Change::Comment(_) => false,
+                Change::Team(_) | Change::Comment(_) | Change::Labels => false,
             }),
             _ => true,
         };
@@ -561,6 +561,14 @@ pub(super) async fn next(
                 changes.push(Change::Comment(Box::new(comment)));
             }
             ("comment", _) => {}
+            ("label" | "label_group", _) => {
+                let team = named("team");
+                if (payload.get("team").is_some_and(serde_json::Value::is_null) || seen(team).is_some())
+                    && !changes.contains(&Change::Labels)
+                {
+                    changes.push(Change::Labels);
+                }
+            }
             ("team", _) => {
                 let was = |name: &str| payload.get("before").is_some_and(|old| old.get(name) != payload.get(name));
                 let team = seen(Some(TeamId(change.entity_id)));

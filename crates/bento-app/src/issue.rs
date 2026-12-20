@@ -12,6 +12,7 @@ use crate::comments::{self, Thread};
 use crate::compose::{NOBODY, PRIORITIES, estimate};
 use crate::icons;
 use crate::issues::{Issues, priority_name};
+use crate::labels::{self, LabelBook};
 use crate::list::{day, priority_icon, state_icon};
 use crate::preference;
 use crate::presence::{people, viewers};
@@ -53,6 +54,7 @@ pub struct Detail {
     priority_menu: MenuState,
     assignee_menu: MenuState,
     more_menu: MenuState,
+    label_menu: MenuState,
 }
 
 impl Detail {
@@ -501,6 +503,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let team_name = team.map(|team| team.name.clone()).unwrap_or_default();
     let team_mark = || team_mark().size(14.0, 14.0).radius(4.0);
     let priority = (priority_icon(t, issue.priority), priority_name(issue.priority), issue.priority != Priority::None);
+    let held: Vec<&bento_api::Label> = issue.labels.iter().filter_map(|id| s.labels.get(id)).collect();
     if !editable {
         let due = issue.due_date.as_deref().map_or_else(|| "No due date".to_owned(), day);
         let estimate = issue.estimate.map_or_else(|| "No estimate".to_owned(), |estimate| format!("{estimate} points"));
@@ -514,6 +517,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         ]
         .into_iter()
         .map(|line| line.hover_fill(rune::Color::TRANSPARENT))
+        .chain([labels_line(t, &held, None).key("issue-labels")])
         .collect();
     }
     let change = |change: IssueChange| move |s: &mut State| s.save(&change);
@@ -596,6 +600,29 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let (estimate, estimate_row) =
         typed(&icons::ESTIMATE, "issue-estimate", "Set estimate", &page.estimate, IssueField::Estimate);
     let estimate = estimate.max_len(3).on_edit(|s: &mut State| &mut s.detail.estimate);
+    let label_key = |id: &str| format!("issue-labels-{id}");
+    let first =
+        s.labels.for_team(&issue.team).next().map_or_else(|| "issue-labels-none".to_owned(), |l| label_key(&l.id));
+    let choices = menu("issue-labels-menu", "Labels", first, &page.label_menu, |s| &mut s.detail.label_menu);
+    let choices = s.labels.for_team(&issue.team).fold(choices, |menu, label_| {
+        let id = label_.id.clone();
+        let dot = row().size(16.0, 16.0).center().child(labels::dot(&label_.color));
+        let item = MenuItem::new(label_.name.clone()).key(label_key(&id)).lead(dot);
+        let item = item.checked(issue.labels.contains(&id)).close_on_select(false);
+        menu.item(item.on_select(move |s: &mut State| {
+            let Some(issue) = s.detail.issue() else { return };
+            let labels = if issue.labels.contains(&id) {
+                issue.labels.iter().filter(|held| **held != id).cloned().collect()
+            } else {
+                labels::add(&s.labels, &issue.labels, &id)
+            };
+            s.save(&IssueChange { labels: Some(labels), ..IssueChange::default() });
+        }))
+    });
+    let trigger = property(t, glyph(t, &icons::LABEL), if held.is_empty() { "Add label" } else { "Labels" }, false);
+    let labels = col().w_full().gap(4.0).child(choices.trigger(trigger.key("issue-label-add")).build(&t.kit, layer));
+    let labels =
+        if held.is_empty() { labels } else { labels.child(labels_line(t, &held, Some(&issue.labels)).px(8.0)) };
     vec![
         states.trigger(property(t, state_mark, state_name, true)).build(&t.kit, layer),
         priorities.trigger(property(t, priority.0, priority.1, priority.2)).build(&t.kit, layer),
@@ -603,7 +630,36 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         teams.trigger(property(t, team_mark(), team_name, true)).build(&t.kit, layer),
         due_row.focus_within_ring(1.0, -1.0, t.accent).child(due),
         estimate_row.focus_within_ring(1.0, -1.0, t.accent).child(estimate),
+        labels.key("issue-labels"),
     ]
+}
+
+/// The labels of an issue. With what it holds, each one is a button that takes it off.
+fn labels_line(t: &Theme, held: &[&bento_api::Label], removable: Option<&[String]>) -> El {
+    let mut line = row().w_full().flex_wrap().gap(6.0).role("list").label("Labels");
+    if held.is_empty() {
+        return property(t, glyph(t, &icons::LABEL), "No labels", false).hover_fill(rune::Color::TRANSPARENT);
+    }
+    for label_ in held {
+        let chip = labels::chip(t, label_).role("listitem");
+        let Some(all) = removable else {
+            line = line.child(chip);
+            continue;
+        };
+        let left: Vec<String> = all.iter().filter(|id| **id != label_.id).cloned().collect();
+        let chip = chip
+            .key(format!("issue-label-{}", label_.id))
+            .role("button")
+            .label(format!("Remove label {}", label_.name))
+            .focusable(true)
+            .hover_border(t.border_solid_hover)
+            .focus_ring(1.0, 0.0, t.accent)
+            .on_press(move |s: &mut State| {
+                s.save(&IssueChange { labels: Some(left.clone()), ..IssueChange::default() })
+            });
+        line = line.child(chip);
+    }
+    line
 }
 
 /// What happened to it and what people said, in the order it came, then the box to comment.
@@ -616,7 +672,7 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
             None => "Bento".to_owned(),
         };
         let photo = person.and_then(|person| s.images.get(person.avatar.as_deref()?));
-        for (at, words) in sentences(&s.issues, activity).into_iter().enumerate() {
+        for (at, words) in sentences(&s.issues, &s.labels, activity).into_iter().enumerate() {
             let line = row()
                 .key(format!("activity-{}-{at}", activity.id))
                 .gap(8.0)
@@ -670,12 +726,19 @@ pub fn moment(at: &str) -> String {
 }
 
 /// What the person did, to read after their name.
-fn sentences(list: &Issues, activity: &Activity) -> Vec<String> {
+fn sentences(list: &Issues, book: &LabelBook, activity: &Activity) -> Vec<String> {
     match activity.action {
         Action::Created => vec!["created the issue".to_owned()],
         Action::Trashed => vec!["moved the issue to the trash".to_owned()],
         Action::Restored => vec!["took the issue out of the trash".to_owned()],
-        Action::Updated => activity.changes.iter().filter_map(|change| sentence(list, change)).collect(),
+        Action::Updated => activity
+            .changes
+            .iter()
+            .flat_map(|change| match change.field {
+                IssueField::Labels => labeled(book, change),
+                _ => sentence(list, change).into_iter().collect(),
+            })
+            .collect(),
     }
 }
 
@@ -687,6 +750,7 @@ fn sentence(list: &Issues, change: &FieldChange) -> Option<String> {
             return Some(format!("moved the issue from {} to {}", change.before.as_ref()?, change.after.as_ref()?));
         }
         IssueField::Description => return Some("changed the description".to_owned()),
+        IssueField::Labels => return None,
         IssueField::Title => "title",
         IssueField::State => "status",
         IssueField::Priority => "priority",
@@ -716,6 +780,19 @@ fn sentence(list: &Issues, change: &FieldChange) -> Option<String> {
         (None, Some(after)) => Some(format!("set the {name} to {after}")),
         (_, None) => Some(format!("removed the {name}")),
     }
+}
+
+/// What was added and taken off, one sentence each. A label deleted since is not named.
+fn labeled(book: &LabelBook, change: &FieldChange) -> Vec<String> {
+    let ids = |value: &Option<String>| -> Vec<String> {
+        value.as_deref().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default()
+    };
+    let (before, after) = (ids(&change.before), ids(&change.after));
+    let name =
+        |id: &String| book.get(id).map_or_else(|| "a deleted label".to_owned(), |label| format!("“{}”", label.name));
+    let added = after.iter().filter(|id| !before.contains(id)).map(|id| format!("added the label {}", name(id)));
+    let removed = before.iter().filter(|id| !after.contains(id)).map(|id| format!("removed the label {}", name(id)));
+    added.chain(removed).collect()
 }
 
 #[cfg(test)]

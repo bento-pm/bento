@@ -10,8 +10,9 @@ use chrono::{DateTime, Utc};
 
 use crate::{
     Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, Issue, IssueChange, IssueFilter,
-    IssueId, IssueRef, MemberId, NewIssue, Notice, Presence, PurgedIssues, StoredImage, Team, TeamDetails, TeamId,
-    TeamPerson, User, UserId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    IssueId, IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, NewIssue, Notice, Presence,
+    PurgedIssues, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace,
+    WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -163,6 +164,45 @@ pub trait ChangeLog: Send + Sync {
     async fn watch(&self, heard: &(dyn Fn(Notice) + Send + Sync)) -> Result<()>;
     /// Returns how many changes were deleted.
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64>;
+}
+
+/// Labels and their groups. Changes to those of a team are the business of its members; the shared ones, of the
+/// admins: callers check it.
+#[async_trait]
+pub trait LabelStore: Send + Sync {
+    /// The shared ones and those of `teams`, by name.
+    async fn labels(&self, workspace: WorkspaceId, teams: &[TeamId]) -> Result<(Vec<LabelGroup>, Vec<Label>)>;
+    async fn label(&self, workspace: WorkspaceId, id: LabelId) -> Result<Label>;
+    async fn group(&self, workspace: WorkspaceId, id: LabelGroupId) -> Result<LabelGroup>;
+    /// `Conflict`: the name is taken there. `Invalid("group")`: the group is not of the same team.
+    async fn create_label(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: Option<TeamId>,
+        details: &LabelDetails,
+    ) -> Result<LabelId>;
+    /// As `create_label`; `Invalid("group_taken")`: an issue would hold two labels of the group.
+    async fn change_label(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: LabelId,
+        details: &LabelDetails,
+    ) -> Result<()>;
+    /// Takes it off its issues too.
+    async fn delete_label(&self, workspace: WorkspaceId, by: MemberId, id: LabelId) -> Result<()>;
+    /// `Conflict`: the name is taken there.
+    async fn create_group(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: Option<TeamId>,
+        name: &str,
+    ) -> Result<LabelGroupId>;
+    async fn rename_group(&self, workspace: WorkspaceId, by: MemberId, id: LabelGroupId, name: &str) -> Result<()>;
+    /// Its labels stay, out of any group.
+    async fn delete_group(&self, workspace: WorkspaceId, by: MemberId, id: LabelGroupId) -> Result<()>;
 }
 
 /// What people say about an issue.

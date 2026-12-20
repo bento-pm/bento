@@ -1,7 +1,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
-use crate::{IssueId, MemberId, TeamId, TeamKey, WorkflowStateId};
+use crate::{IssueId, LabelId, MemberId, TeamId, TeamKey, WorkflowStateId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Priority {
@@ -29,6 +29,8 @@ pub struct Issue {
     pub due_date: Option<NaiveDate>,
     pub creator: MemberId,
     pub assignee: Option<MemberId>,
+    /// Sorted.
+    pub labels: Vec<LabelId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
@@ -54,6 +56,8 @@ pub struct NewIssue {
     pub estimate: Option<u8>,
     pub due_date: Option<NaiveDate>,
     pub assignee: Option<MemberId>,
+    /// Shared ones, or of the team; one of each group at most.
+    pub labels: Vec<LabelId>,
 }
 
 /// The description of an issue, and which version of it this is.
@@ -73,6 +77,8 @@ pub struct IssueChange {
     pub estimate: Option<Option<u8>>,
     pub due_date: Option<Option<NaiveDate>>,
     pub assignee: Option<Option<MemberId>>,
+    /// All of them: those left out are taken off.
+    pub labels: Option<Vec<LabelId>>,
     /// The new text, with the version it was written from: what others changed since is kept.
     pub description: Option<Description>,
 }
@@ -84,6 +90,7 @@ pub struct IssueFilter {
     pub teams: Vec<TeamId>,
     pub assignee: Option<MemberId>,
     pub creator: Option<MemberId>,
+    pub label: Option<LabelId>,
     /// The trash instead of the issues.
     pub trashed: bool,
 }

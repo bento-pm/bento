@@ -91,15 +91,17 @@ pub enum Column {
     Assignee,
     DueDate,
     Created,
+    Labels,
 }
 
 impl Column {
-    pub const ALL: [(Self, &'static str); 6] = [
+    pub const ALL: [(Self, &'static str); 7] = [
         (Self::Id, "ID"),
         (Self::Status, "Status"),
         (Self::Priority, "Priority"),
         (Self::Assignee, "Assignee"),
         (Self::DueDate, "Due date"),
+        (Self::Labels, "Labels"),
         (Self::Created, "Created"),
     ];
 }
@@ -215,6 +217,8 @@ pub struct Issues {
     pub bulk_assignee_menu: MenuState,
     /// The keys of the traits to keep, by kind. An issue must have one of each kind named.
     wanted: BTreeMap<&'static str, BTreeSet<String>>,
+    /// Ids of labels: an issue must hold one of them, if any.
+    pub labels_wanted: BTreeSet<String>,
     pub rows: Vec<Row>,
     /// Goes up when `rows` change.
     pub revision: u64,
@@ -394,7 +398,19 @@ impl Issues {
     }
 
     pub fn filtered(&self) -> bool {
-        !self.wanted.is_empty()
+        !self.wanted.is_empty() || !self.labels_wanted.is_empty()
+    }
+
+    /// The labels the issues hold, for the filter menu.
+    pub fn labels_held(&self) -> BTreeSet<&str> {
+        self.all.iter().flat_map(|issue| issue.labels.iter().map(String::as_str)).collect()
+    }
+
+    pub fn toggle_label(&mut self, id: &str) {
+        if !self.labels_wanted.remove(id) {
+            self.labels_wanted.insert(id.to_owned());
+        }
+        self.arrange();
     }
 
     fn keeps(&self, issue: &Issue) -> bool {
@@ -402,6 +418,9 @@ impl Issues {
         let shown =
             |state: &WorkflowState| self.view.shows(state.category) && !(self.hide_closed && closed(state.category));
         if !self.state(issue).is_none_or(shown) {
+            return false;
+        }
+        if !self.labels_wanted.is_empty() && !issue.labels.iter().any(|id| self.labels_wanted.contains(id)) {
             return false;
         }
         [GroupBy::State, GroupBy::Priority, GroupBy::Assignee].into_iter().all(|by| {
@@ -421,6 +440,7 @@ impl Issues {
 
     pub fn clear_filters(&mut self) {
         self.wanted.clear();
+        self.labels_wanted.clear();
         self.arrange();
     }
 
@@ -843,6 +863,7 @@ pub mod tests {
             completed_at: None,
             canceled_at: None,
             trashed_at: None,
+            labels: Vec::new(),
         }
     }
 

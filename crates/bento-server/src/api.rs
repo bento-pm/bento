@@ -21,6 +21,7 @@ use crate::workspace;
 
 pub mod comments;
 pub mod issues;
+pub mod labels;
 pub mod live;
 pub mod teams;
 

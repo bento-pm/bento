@@ -21,7 +21,7 @@ use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
-    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InstanceStore, IssueStore, TeamStore,
+    AccountStore, ChangeLog, CommentStore, DocumentStore, EventStore, InstanceStore, IssueStore, LabelStore, TeamStore,
     WorkspaceStore,
 };
 use bento_postgres::Postgres;
@@ -37,6 +37,7 @@ pub struct Stores {
     pub teams: Arc<dyn TeamStore>,
     pub issues: Arc<dyn IssueStore>,
     pub comments: Arc<dyn CommentStore>,
+    pub labels: Arc<dyn LabelStore>,
     pub events: Arc<dyn EventStore>,
     pub changes: Arc<dyn ChangeLog>,
     pub documents: Arc<dyn DocumentStore>,
@@ -101,6 +102,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         teams: postgres.clone(),
         issues: postgres.clone(),
         comments: postgres.clone(),
+        labels: postgres.clone(),
         events: postgres.clone(),
         changes: postgres.clone(),
         documents: postgres.clone(),

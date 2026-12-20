@@ -12,6 +12,7 @@ mod forms;
 mod icons;
 mod issue;
 mod issues;
+mod labels;
 mod list;
 mod live;
 mod login;
