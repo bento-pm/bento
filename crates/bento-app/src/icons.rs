@@ -41,6 +41,9 @@ icons! {
     PRIORITY_HIGH = r#"<path d="M4 10.500v2M8 7v5.500M12 3.500v9" stroke-width="2.200"/>"#;
     PRIORITY_MEDIUM = r#"<path d="M4 10.500v2M8 7v5.500" stroke-width="2.200"/><path d="M12 3.500v9" stroke-width="2.200" opacity=".3"/>"#;
     PRIORITY_LOW = r#"<path d="M4 10.500v2" stroke-width="2.200"/><path d="M8 7v5.500M12 3.500v9" stroke-width="2.200" opacity=".3"/>"#;
+    CLOSE = r#"<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>"#;
+    CALENDAR = r#"<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3"/>"#;
+    ESTIMATE = r#"<path d="M8 2.5 13.5 12.5h-11z"/>"#;
     STORAGE = r#"<ellipse cx="8" cy="4" rx="5.5" ry="2"/><path d="M2.5 4v8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V4M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/>"#;
     // "No issues": the same target as `ISSUES`, with the thinner stroke of its 48px drawing.
     EMPTY = r#"<g stroke-width=".5"><circle cx="8" cy="8" r="5.67"/><circle cx="8" cy="8" r="2"/></g>"#;

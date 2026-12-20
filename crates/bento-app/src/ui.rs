@@ -167,10 +167,11 @@ pub fn photo(name: &str, image: Option<&rune::Image>) -> El {
 
 /// Opens the menu on the item keyed `first`. With `Cx::web_focus` a menu keeps the focus to itself, where the
 /// arrows do nothing.
-pub fn opens_on(menu: rune_kit::Menu, first: &'static str) -> rune_kit::Menu {
+pub fn opens_on(menu: rune_kit::Menu, first: impl Into<String>) -> rune_kit::Menu {
+    let first = first.into();
     menu.on_toggle_tx(move |_: &mut State, tx: &mut Tx| {
         let ring = tx.focus_visible();
-        tx.focus_when_shown(first, ring);
+        tx.focus_when_shown(&first, ring);
     })
 }
 

@@ -336,7 +336,7 @@ fn mark(t: &Theme, list: &Issues, images: &Images, of: &Trait) -> El {
     }
 }
 
-fn state_icon(category: StateCategory, color: &str) -> El {
+pub fn state_icon(category: StateCategory, color: &str) -> El {
     let glyph: &'static Icon = match category {
         StateCategory::Backlog => &icons::STATE_BACKLOG,
         StateCategory::Unstarted => &icons::STATE_UNSTARTED,
@@ -348,7 +348,7 @@ fn state_icon(category: StateCategory, color: &str) -> El {
     icon(glyph, 16.0).color(Color::srgb(color.unwrap_or(0x95_a2b3))).a11y_hidden()
 }
 
-fn priority_icon(t: &Theme, priority: Priority) -> El {
+pub fn priority_icon(t: &Theme, priority: Priority) -> El {
     let (glyph, color): (&'static Icon, Color) = match priority {
         Priority::None => (&icons::PRIORITY_NONE, t.text_secondary),
         Priority::Urgent => (&icons::PRIORITY_URGENT, Color::srgb(0xfc7840)),

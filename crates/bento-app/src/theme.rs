@@ -16,6 +16,7 @@ pub const UI_MEDIUM: TextStyle = style(13.0, 500.0, 19.5, -0.01);
 pub const UI_SEMIBOLD: TextStyle = style(13.0, 600.0, 19.5, -0.01);
 pub const MINI: TextStyle = style(12.0, 450.0, 18.0, -0.01);
 pub const MINI_MEDIUM: TextStyle = style(12.0, 500.0, 18.0, -0.01);
+pub const BODY: TextStyle = style(14.0, 450.0, 22.0, -0.01);
 pub const SECTION: TextStyle = style(15.0, 500.0, 22.5, -0.011);
 pub const LARGE: TextStyle = style(18.0, 500.0, 27.0, -0.012);
 pub const TITLE: TextStyle = style(24.0, 500.0, 28.8, -0.012);

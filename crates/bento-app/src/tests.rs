@@ -572,6 +572,25 @@ fn closing_keeps_the_draft_and_canceling_drops_it() {
 }
 
 #[test]
+fn create_more_keeps_the_dialog_and_its_properties() {
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    app.click("new-issue");
+    app.answer(PEOPLE, Ok(&people()));
+    app.press(Key::Text("First".into()));
+    app.click("compose-priority-trigger");
+    app.click("compose-priority-high");
+    app.click("compose-more");
+    app.click("compose-create");
+    let sent = app.answer(CREATE, Ok(&json(&issue("2", "eng-todo", Priority::High))));
+    let form = &app.0.state.compose;
+    assert!(form.open && form.title.text.is_empty(), "the dialog stays, empty");
+    let sent: bento_api::NewIssue = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent.priority, Priority::High);
+    assert!(app.0.find("compose-priority-trigger").is_some_and(|_| app.0.state.compose.open));
+    assert!(app.focused().contains("compose-title"), "{}", app.focused());
+}
+
+#[test]
 fn someone_in_no_team_cannot_create() {
     let mut app = App::open(Route::Issues);
     app.0.update(|s, tx| s.sign_in(account(false), tx));
