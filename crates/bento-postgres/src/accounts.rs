@@ -1,0 +1,181 @@
+use async_trait::async_trait;
+use bento_domain::ports::{AccountStore, Result};
+use bento_domain::{Credentials, StoredImage, User, UserId, WorkspaceId};
+use chrono::{DateTime, Utc};
+use uuid::Uuid;
+
+use crate::{Postgres, error};
+
+type UserRow = (Uuid, String, String, Option<Uuid>, bool, Option<String>);
+
+#[async_trait]
+impl AccountStore for Postgres {
+    async fn has_users(&self) -> Result<bool> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users)").fetch_one(&self.0).await.map_err(error)
+    }
+
+    async fn create_first_admin(&self, email: &str, password_hash: &str) -> Result<()> {
+        sqlx::query(
+            "WITH w AS (INSERT INTO workspaces (name, url_key) VALUES ('Bento', 'bento') RETURNING id),
+                  u AS (INSERT INTO users (email, name, password_hash, is_admin, current_workspace_id)
+                        SELECT $1, 'Admin', $2, TRUE, w.id FROM w RETURNING id)
+             INSERT INTO workspace_members (workspace_id, user_id, role) SELECT w.id, u.id, 'admin' FROM w, u",
+        )
+        .bind(email)
+        .bind(password_hash)
+        .execute(&self.0)
+        .await
+        .map_err(error)?;
+        Ok(())
+    }
+
+    async fn credentials(&self, email: &str) -> Result<Option<Credentials>> {
+        let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, password_hash FROM users WHERE email = $1")
+            .bind(email)
+            .fetch_optional(&self.0)
+            .await
+            .map_err(error)?;
+        Ok(row.map(|(id, password_hash)| Credentials { user: UserId(id), password_hash }))
+    }
+
+    async fn open_session(&self, token_hash: &str, user: UserId, expires_at: DateTime<Utc>) -> Result<()> {
+        sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)")
+            .bind(token_hash)
+            .bind(user.0)
+            .bind(expires_at)
+            .execute(&self.0)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+
+    async fn session_user(&self, token_hash: &str) -> Result<Option<User>> {
+        let row: Option<UserRow> = sqlx::query_as(
+            "SELECT u.id, u.email, u.name, u.current_workspace_id, u.is_admin, u.avatar_key
+             FROM sessions s JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = $1 AND s.expires_at > now()",
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)?;
+        Ok(row.map(|(id, email, name, workspace, is_admin, avatar_key)| User {
+            id: UserId(id),
+            email,
+            name,
+            current_workspace_id: workspace.map(WorkspaceId),
+            is_admin,
+            avatar_key,
+        }))
+    }
+
+    async fn close_session(&self, token_hash: &str) -> Result<()> {
+        sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
+            .bind(token_hash)
+            .execute(&self.0)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+
+    async fn rename(&self, user: UserId, name: &str) -> Result<()> {
+        sqlx::query("UPDATE users SET name = $1 WHERE id = $2")
+            .bind(name)
+            .bind(user.0)
+            .execute(&self.0)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+
+    async fn set_avatar(&self, user: UserId, image: Option<&StoredImage>) -> Result<Option<String>> {
+        sqlx::query_scalar(
+            "WITH old AS (SELECT avatar_key FROM users WHERE id = $3 FOR UPDATE)
+             UPDATE users SET avatar_key = $1, avatar_type = $2 FROM old WHERE users.id = $3 RETURNING old.avatar_key",
+        )
+        .bind(image.map(|i| &i.key))
+        .bind(image.map(|i| &i.content_type))
+        .bind(user.0)
+        .fetch_one(&self.0)
+        .await
+        .map_err(error)
+    }
+
+    async fn avatar(&self, user: UserId, viewer: UserId) -> Result<Option<StoredImage>> {
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT u.avatar_key, u.avatar_type FROM users u
+             WHERE u.id = $1 AND u.avatar_key IS NOT NULL
+               AND (u.id = $2 OR EXISTS (
+                    SELECT 1 FROM workspace_members a JOIN workspace_members b ON a.workspace_id = b.workspace_id
+                    WHERE a.user_id = $1 AND b.user_id = $2))",
+        )
+        .bind(user.0)
+        .bind(viewer.0)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)?;
+        Ok(row.map(|(key, content_type)| StoredImage { key, content_type }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bento_domain::WorkspaceDetails;
+    use bento_domain::ports::WorkspaceStore;
+    use chrono::TimeDelta;
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::schema_tests::{first_workspace, new_user};
+
+    #[sqlx::test]
+    async fn the_first_admin_lands_in_a_workspace(pool: PgPool) {
+        let pg = Postgres(pool);
+        assert!(!pg.has_users().await.unwrap());
+        pg.create_first_admin("a@b.c", "hash").await.unwrap();
+        assert!(pg.has_users().await.unwrap());
+        let found = pg.credentials("a@b.c").await.unwrap().unwrap();
+        assert_eq!(found.password_hash, "hash");
+        assert!(pg.credentials("x@b.c").await.unwrap().is_none());
+        let list = pg.of(found.user).await.unwrap();
+        assert_eq!((list.len(), list[0].url_key.as_str(), list[0].is_admin()), (1, "bento", true));
+    }
+
+    #[sqlx::test]
+    async fn a_session_ends_when_closed_or_expired(pool: PgPool) {
+        let pg = Postgres(pool);
+        let user = new_user(&pg, "a@b.c").await;
+        let at = |hours| Utc::now().checked_add_signed(TimeDelta::hours(hours)).unwrap();
+        pg.open_session("live", user, at(1)).await.unwrap();
+        pg.open_session("old", user, at(-1)).await.unwrap();
+        assert_eq!(pg.session_user("live").await.unwrap().unwrap().id, user);
+        assert_eq!(pg.session_user("old").await.unwrap(), None);
+        pg.close_session("live").await.unwrap();
+        assert_eq!(pg.session_user("live").await.unwrap(), None);
+    }
+
+    #[sqlx::test]
+    async fn a_photo_is_seen_by_people_of_the_same_workspace(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let owner = pg.credentials("a@b.c").await.unwrap().unwrap().user;
+        let [mate, stranger] = [new_user(&pg, "mate@b.c").await, new_user(&pg, "stranger@b.c").await];
+        sqlx::query("INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')")
+            .bind(ws.0)
+            .bind(mate.0)
+            .execute(&pg.0)
+            .await
+            .unwrap();
+        let details = WorkspaceDetails { name: "Else".into(), url_key: "else".into(), color: "red".into() };
+        WorkspaceStore::create(&pg, &details, stranger).await.unwrap();
+
+        let photo = |key: &str| StoredImage { key: key.into(), content_type: "image/png".into() };
+        assert_eq!(pg.set_avatar(owner, Some(&photo("1"))).await.unwrap(), None);
+        assert_eq!(pg.set_avatar(owner, Some(&photo("2"))).await.unwrap(), Some("1".into()));
+        assert_eq!(pg.avatar(owner, owner).await.unwrap(), Some(photo("2")));
+        assert_eq!(pg.avatar(owner, mate).await.unwrap(), Some(photo("2")));
+        assert_eq!(pg.avatar(owner, stranger).await.unwrap(), None);
+        assert_eq!(pg.set_avatar(owner, None).await.unwrap(), Some("2".into()));
+        assert_eq!(pg.avatar(owner, owner).await.unwrap(), None);
+    }
+}

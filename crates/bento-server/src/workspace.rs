@@ -2,10 +2,11 @@ use actix_multipart::form::{MultipartForm, bytes::Bytes, text::Text};
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse, get, post, web};
 use serde::Deserialize;
-use sqlx::PgPool;
-use uuid::Uuid;
+use bento_domain::ports::StoreError;
+use bento_domain::{User, UserId, Workspace, WorkspaceDetails, WorkspaceId};
 
-use crate::auth::{User, current_user};
+use crate::Stores;
+use crate::auth::current_user;
 use crate::storage::{self, ImageChange, Storage};
 use crate::web::{escape, initials, redirect, settings_page};
 
@@ -19,53 +20,22 @@ const ICON_CHECK: &str = r#"<svg class="menu-check" viewBox="0 0 16 16"><path d=
 const ICON_CHEVRON: &str = r#"<svg class="settings-chevron" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg>"#;
 const CRUMB: &str = r#"<a class="crumb" href="/settings/workspaces"><svg viewBox="0 0 16 16"><path d="M10 4 6 8l4 4"/></svg>Workspaces</a>"#;
 
-pub struct Workspace {
-    pub id: Uuid,
-    pub name: String,
-    pub url_key: String,
-    pub color: String,
-    pub has_icon: bool,
-    /// updated_at as epoch seconds: busts the icon cache after an edit.
-    pub version: i64,
-    pub role: String,
-    pub members: i64,
-}
-
-impl Workspace {
-    pub fn is_admin(&self) -> bool {
-        self.role == "admin"
-    }
-
-    /// Uploaded logo, or initials on the workspace colour. `size` is a `.ws-icon-*` modifier.
-    pub fn icon_html(&self, size: &str) -> String {
-        if self.has_icon {
-            format!(r#"<img class="ws-icon ws-icon-{size}" src="/workspaces/{}/icon?v={}" alt="">"#, self.id, self.version)
-        } else {
-            format!(
-                r#"<span class="ws-icon ws-icon-{size}" style="--ws-color: var(--color-{})" aria-hidden="true">{}</span>"#,
-                self.color, escape(&initials(&self.name)),
-            )
-        }
+/// Uploaded logo, or initials on the workspace colour. `size` is a `.ws-icon-*` modifier.
+pub fn icon_html(ws: &Workspace, size: &str) -> String {
+    if ws.has_icon {
+        format!(r#"<img class="ws-icon ws-icon-{size}" src="/workspaces/{}/icon?v={}" alt="">"#, ws.id, ws.version)
+    } else {
+        format!(
+            r#"<span class="ws-icon ws-icon-{size}" style="--ws-color: var(--color-{})" aria-hidden="true">{}</span>"#,
+            ws.color, escape(&initials(&ws.name)),
+        )
     }
 }
 
 /// Workspaces the user belongs to, with their role and the member count, by name.
-pub async fn list_for(pool: &PgPool, user_id: Uuid) -> Vec<Workspace> {
-    sqlx::query_as::<_, (Uuid, String, String, String, bool, i64, String, i64)>(
-        "SELECT w.id, w.name, w.url_key, w.color, w.icon_key IS NOT NULL,
-                extract(epoch FROM w.updated_at)::bigint, m.role,
-                (SELECT count(*) FROM workspace_members x WHERE x.workspace_id = w.id)
-         FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $1
-         ORDER BY lower(w.name)",
-    )
-    .bind(user_id)
-    .fetch_all(pool).await
-    .unwrap_or_default()
-    .into_iter()
-    .map(|(id, name, url_key, color, has_icon, version, role, members)| Workspace {
-        id, name, url_key, color, has_icon, version, role, members,
-    })
-    .collect()
+pub async fn list_for(stores: &Stores, user: UserId) -> Vec<Workspace> {
+    stores.workspaces.of(user).await
+        .inspect_err(|e| tracing::error!(error = ?e, "cannot list the workspaces")).unwrap_or_default()
 }
 
 /// The workspace picked last, or the first one if that one is gone.
@@ -76,7 +46,7 @@ pub fn current<'a>(list: &'a [Workspace], user: &User) -> Option<&'a Workspace> 
 /// "Switch workspace" submenu entries: 18px icon, name, check on the current one.
 pub fn switch_menu_html(list: &[Workspace], current: &Workspace) -> String {
     list.iter().map(|ws| {
-        let label = format!(r#"{}<span class="menu-label">{}</span>"#, ws.icon_html("menu"), escape(&ws.name));
+        let label = format!(r#"{}<span class="menu-label">{}</span>"#, icon_html(ws, "menu"), escape(&ws.name));
         if ws.id == current.id {
             format!(r#"<div class="menu-item" role="menuitemradio" aria-checked="true">{label}{ICON_CHECK}</div>"#)
         } else {
@@ -89,7 +59,7 @@ pub fn switch_menu_html(list: &[Workspace], current: &Workspace) -> String {
 }
 
 fn public_host() -> String {
-    let url = std::env::var("PUBLIC_URL").unwrap_or_else(|_| "http://localhost:8080".into());
+    let url = crate::config::PUBLIC_URL.get().cloned().unwrap_or_else(|| "http://localhost:8080".into());
     let host = url.split("://").nth(1).unwrap_or(&url).trim_end_matches('/').to_string();
     format!("{host}/")
 }
@@ -97,11 +67,11 @@ fn public_host() -> String {
 // ───────────────────────── List ─────────────────────────
 
 #[get("/settings/workspaces")]
-async fn list_page(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+async fn list_page(req: HttpRequest, stores: web::Data<Stores>) -> HttpResponse {
+    let Some(user) = current_user(&req, &stores).await else {
         return redirect("/login");
     };
-    let list = list_for(&pool, user.id).await;
+    let list = list_for(&stores, user.id).await;
     let current = current(&list, &user);
     let host = public_host();
     // Admins open the workspace settings from the row; members see it read-only.
@@ -114,7 +84,7 @@ async fn list_page(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
         <span class="settings-text"><span class="settings-label">{dot}{name}</span><span class="settings-desc">{host}{key}</span></span>
         <span class="settings-meta">{members}</span>
         <span class="role-pill">{role}</span>"#,
-            icon = ws.icon_html("md"), name = escape(&ws.name), host = escape(&host), key = escape(&ws.url_key),
+            icon = icon_html(ws, "md"), name = escape(&ws.name), host = escape(&host), key = escape(&ws.url_key),
             dot = if is_current { r#"<span class="current-dot" title="Current workspace"></span>"# } else { "" },
             role = if ws.is_admin() { "Admin" } else { "Member" },
         );
@@ -141,16 +111,9 @@ async fn list_page(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
 
 // ───────────────────────── Create / edit form ─────────────────────────
 
-/// What the form shows: the stored workspace, or what the user just typed when it was refused.
-struct Values {
-    name: String,
-    url_key: String,
-    color: String,
-}
-
 fn form_page(
     req: &HttpRequest, user: &User, list: &[Workspace], editing: Option<&Workspace>,
-    values: &Values, error: &str, status: StatusCode,
+    values: &WorkspaceDetails, error: &str, status: StatusCode,
 ) -> HttpResponse {
     let colors: String = COLORS.iter().map(|c| format!(
         r#"<label class="swatch" title="{c}"><input type="radio" name="color" value="{c}" {checked} data-color><span style="--ws-color: var(--color-{c})"></span></label>"#,
@@ -158,7 +121,7 @@ fn form_page(
     )).collect();
     // Live preview; the uploaded logo wins over initials when there is one.
     let preview = match editing {
-        Some(ws) if ws.has_icon => ws.icon_html("md"),
+        Some(ws) if ws.has_icon => icon_html(ws, "md"),
         _ => format!(
             r#"<span class="ws-icon ws-icon-md" style="--ws-color: var(--color-{})" aria-hidden="true">{}</span>"#,
             values.color, escape(&initials(&values.name)),
@@ -221,25 +184,25 @@ fn form_page(
 }
 
 #[get("/settings/workspaces/new")]
-async fn new_page(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+async fn new_page(req: HttpRequest, stores: web::Data<Stores>) -> HttpResponse {
+    let Some(user) = current_user(&req, &stores).await else {
         return redirect("/login");
     };
-    let list = list_for(&pool, user.id).await;
-    let values = Values { name: String::new(), url_key: String::new(), color: "indigo".into() };
+    let list = list_for(&stores, user.id).await;
+    let values = WorkspaceDetails { name: String::new(), url_key: String::new(), color: "indigo".into() };
     form_page(&req, &user, &list, None, &values, "", StatusCode::OK)
 }
 
 #[get("/settings/workspaces/{id}")]
-async fn edit_page(req: HttpRequest, pool: web::Data<PgPool>, id: web::Path<Uuid>) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+async fn edit_page(req: HttpRequest, stores: web::Data<Stores>, id: web::Path<WorkspaceId>) -> HttpResponse {
+    let Some(user) = current_user(&req, &stores).await else {
         return redirect("/login");
     };
-    let list = list_for(&pool, user.id).await;
+    let list = list_for(&stores, user.id).await;
     let Some(ws) = list.iter().find(|w| w.id == *id && w.is_admin()) else {
         return redirect("/settings/workspaces");
     };
-    let values = Values { name: ws.name.clone(), url_key: ws.url_key.clone(), color: ws.color.clone() };
+    let values = WorkspaceDetails { name: ws.name.clone(), url_key: ws.url_key.clone(), color: ws.color.clone() };
     form_page(&req, &user, &list, Some(ws), &values, "", StatusCode::OK)
 }
 
@@ -283,18 +246,18 @@ fn slugify(name: &str) -> String {
 fn valid_url_key(key: &str) -> bool {
     let b = key.as_bytes();
     (2..=32).contains(&b.len())
-        && b[0].is_ascii_alphanumeric()
+        && b.first().is_some_and(u8::is_ascii_alphanumeric)
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
 /// Checks the form; on refusal returns the message and what to show back in the form.
-fn validate(form: WorkspaceForm) -> Result<(Values, ImageChange), (String, Values)> {
+fn validate(form: WorkspaceForm) -> Result<(WorkspaceDetails, ImageChange), (String, WorkspaceDetails)> {
     let name = form.name.trim().to_string();
     let typed_key = form.url_key.map(|k| k.trim().to_lowercase()).unwrap_or_default();
     let url_key = if typed_key.is_empty() { slugify(&name) } else { typed_key };
     let color = form.color.map(|c| c.into_inner()).filter(|c| COLORS.contains(&c.as_str()))
         .unwrap_or_else(|| "indigo".into());
-    let values = Values { name, url_key, color };
+    let values = WorkspaceDetails { name, url_key, color };
 
     if values.name.is_empty() || values.name.chars().count() > 64 {
         return Err(("Name must be between 1 and 64 characters.".into(), values));
@@ -308,45 +271,41 @@ fn validate(form: WorkspaceForm) -> Result<(Values, ImageChange), (String, Value
     }
 }
 
-fn is_unique_violation(e: &sqlx::Error) -> bool {
-    matches!(e, sqlx::Error::Database(d) if d.code().as_deref() == Some("23505"))
-}
-
 const URL_TAKEN: &str = "This URL is already used by another workspace.";
 const SAVE_FAILED: &str = "Something went wrong, nothing was saved. Try again.";
 
-/// Sets a workspace's logo from $1 key / $2 type; returns the key it replaces (see storage::apply_image).
-const SET_ICON: &str = "WITH old AS (SELECT icon_key FROM workspaces WHERE id = $3)
-     UPDATE workspaces SET icon_key = $1, icon_type = $2, updated_at = now() FROM old
-     WHERE workspaces.id = $3 RETURNING old.icon_key";
+fn save_error(e: &StoreError) -> &'static str {
+    if matches!(e, StoreError::Conflict(_)) {
+        return URL_TAKEN;
+    }
+    tracing::error!(error = ?e, "cannot save the workspace");
+    SAVE_FAILED
+}
+
+async fn apply_icon(stores: &Stores, files: &Storage, icon: ImageChange, id: WorkspaceId) -> Result<(), String> {
+    storage::apply_image(files, icon, &format!("workspaces/{id}"), async |image| {
+        stores.workspaces.set_icon(id, image.as_ref()).await
+    }).await
+}
 
 #[post("/api/v1/workspaces")]
 async fn create(
-    req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, MultipartForm(form): MultipartForm<WorkspaceForm>,
+    req: HttpRequest, stores: web::Data<Stores>, files: web::Data<Storage>, MultipartForm(form): MultipartForm<WorkspaceForm>,
 ) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+    let Some(user) = current_user(&req, &stores).await else {
         return redirect("/login");
     };
-    let list = list_for(&pool, user.id).await;
+    let list = list_for(&stores, user.id).await;
     let (values, icon) = match validate(form) {
         Ok(v) => v,
         Err((msg, values)) => return form_page(&req, &user, &list, None, &values, &msg, StatusCode::UNPROCESSABLE_ENTITY),
     };
-    // One statement: the workspace, the creator as admin, and it becomes their current one.
-    let id = Uuid::new_v4();
-    let created = sqlx::query(
-        "WITH w AS (INSERT INTO workspaces (id, name, url_key, color) VALUES ($1, $2, $3, $4) RETURNING id),
-              m AS (INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $5, 'admin' FROM w)
-         UPDATE users SET current_workspace_id = (SELECT id FROM w) WHERE id = $5",
-    )
-    .bind(id).bind(&values.name).bind(&values.url_key).bind(&values.color).bind(user.id)
-    .execute(pool.get_ref()).await;
-    if let Err(e) = created {
-        let msg = if is_unique_violation(&e) { URL_TAKEN } else { SAVE_FAILED };
-        return form_page(&req, &user, &list, None, &values, msg, StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    let id = match stores.workspaces.create(&values, user.id).await {
+        Ok(id) => id,
+        Err(e) => return form_page(&req, &user, &list, None, &values, save_error(&e), StatusCode::UNPROCESSABLE_ENTITY),
+    };
     // The workspace exists now; a logo that fails to store is reported on its settings page.
-    match storage::apply_image(&files, &pool, icon, &format!("workspaces/{id}"), SET_ICON, id).await {
+    match apply_icon(&stores, &files, icon, id).await {
         Ok(()) => redirect("/settings/workspaces?created=1"),
         Err(_) => redirect(&format!("/settings/workspaces/{id}?image_error=1")),
     }
@@ -354,13 +313,13 @@ async fn create(
 
 #[post("/api/v1/workspaces/{id}")]
 async fn update(
-    req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, id: web::Path<Uuid>,
+    req: HttpRequest, stores: web::Data<Stores>, files: web::Data<Storage>, id: web::Path<WorkspaceId>,
     MultipartForm(form): MultipartForm<WorkspaceForm>,
 ) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+    let Some(user) = current_user(&req, &stores).await else {
         return redirect("/login");
     };
-    let list = list_for(&pool, user.id).await;
+    let list = list_for(&stores, user.id).await;
     let Some(ws) = list.iter().find(|w| w.id == *id && w.is_admin()) else {
         return HttpResponse::Forbidden().finish();
     };
@@ -368,14 +327,10 @@ async fn update(
         Ok(v) => v,
         Err((msg, values)) => return form_page(&req, &user, &list, Some(ws), &values, &msg, StatusCode::UNPROCESSABLE_ENTITY),
     };
-    let saved = sqlx::query("UPDATE workspaces SET name = $1, url_key = $2, color = $3, updated_at = now() WHERE id = $4")
-        .bind(&values.name).bind(&values.url_key).bind(&values.color).bind(ws.id)
-        .execute(pool.get_ref()).await;
-    if let Err(e) = saved {
-        let msg = if is_unique_violation(&e) { URL_TAKEN } else { SAVE_FAILED };
-        return form_page(&req, &user, &list, Some(ws), &values, msg, StatusCode::UNPROCESSABLE_ENTITY);
+    if let Err(e) = stores.workspaces.update(ws.id, &values).await {
+        return form_page(&req, &user, &list, Some(ws), &values, save_error(&e), StatusCode::UNPROCESSABLE_ENTITY);
     }
-    match storage::apply_image(&files, &pool, icon, &format!("workspaces/{}", ws.id), SET_ICON, ws.id).await {
+    match apply_icon(&stores, &files, icon, ws.id).await {
         Ok(()) => redirect(&format!("/settings/workspaces/{}?saved=1", ws.id)),
         Err(e) => {
             tracing::warn!("workspace {} logo: {e}", ws.id);
@@ -391,21 +346,19 @@ struct DeleteForm {
 
 #[post("/api/v1/workspaces/{id}/delete")]
 async fn delete(
-    req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, id: web::Path<Uuid>, form: web::Form<DeleteForm>,
+    req: HttpRequest, stores: web::Data<Stores>, files: web::Data<Storage>, id: web::Path<WorkspaceId>, form: web::Form<DeleteForm>,
 ) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+    let Some(user) = current_user(&req, &stores).await else {
         return redirect("/login");
     };
-    let list = list_for(&pool, user.id).await;
+    let list = list_for(&stores, user.id).await;
     let Some(ws) = list.iter().find(|w| w.id == *id && w.is_admin()) else {
         return HttpResponse::Forbidden().finish();
     };
     if form.confirm.trim() != ws.name {
         return redirect(&format!("/settings/workspaces/{}?delete_error=1", ws.id));
     }
-    let deleted: Result<Option<String>, _> = sqlx::query_scalar("DELETE FROM workspaces WHERE id = $1 RETURNING icon_key")
-        .bind(ws.id).fetch_one(pool.get_ref()).await;
-    match deleted {
+    match stores.workspaces.delete(ws.id).await {
         Ok(icon_key) => {
             if let Some(key) = icon_key { files.delete(&key).await }
             redirect("/settings/workspaces?deleted=1")
@@ -415,37 +368,27 @@ async fn delete(
 }
 
 #[post("/api/v1/workspaces/{id}/switch")]
-async fn switch(req: HttpRequest, pool: web::Data<PgPool>, id: web::Path<Uuid>) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+async fn switch(req: HttpRequest, stores: web::Data<Stores>, id: web::Path<WorkspaceId>) -> HttpResponse {
+    let Some(user) = current_user(&req, &stores).await else {
         return redirect("/login");
     };
-    // The membership check is in the WHERE: switching to someone else's workspace changes nothing.
-    let _ = sqlx::query(
-        "UPDATE users SET current_workspace_id = $1
-         WHERE id = $2 AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2)",
-    )
-    .bind(*id).bind(user.id)
-    .execute(pool.get_ref()).await;
+    // Switching to someone else's workspace changes nothing.
+    if let Err(e) = stores.workspaces.switch(user.id, *id).await {
+        tracing::error!(error = ?e, "cannot switch workspace");
+    }
     redirect("/")
 }
 
 #[get("/workspaces/{id}/icon")]
-async fn icon_file(req: HttpRequest, pool: web::Data<PgPool>, files: web::Data<Storage>, id: web::Path<Uuid>) -> HttpResponse {
-    let Some(user) = current_user(&req, &pool).await else {
+async fn icon_file(req: HttpRequest, stores: web::Data<Stores>, files: web::Data<Storage>, id: web::Path<WorkspaceId>) -> HttpResponse {
+    let Some(user) = current_user(&req, &stores).await else {
         return HttpResponse::NotFound().finish();
     };
     // Members only: someone else's workspace is a plain 404.
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT w.icon_key, w.icon_type FROM workspaces w
-         JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2
-         WHERE w.id = $1 AND w.icon_key IS NOT NULL",
-    )
-    .bind(*id).bind(user.id)
-    .fetch_optional(pool.get_ref()).await.ok().flatten();
-    let Some((key, kind)) = row else {
+    let Some(image) = stores.workspaces.icon(*id, user.id).await.ok().flatten() else {
         return HttpResponse::NotFound().finish();
     };
-    crate::web::image_response(files.get(&key).await, &kind)
+    crate::web::image_response(files.get(&image.key).await, &image.content_type)
 }
 
 #[cfg(test)]

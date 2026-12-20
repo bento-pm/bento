@@ -1,0 +1,21 @@
+version: "3"
+
+tasks:
+  app:
+    desc: Run the native client
+    cmds:
+      - cargo run -p bento-app
+
+  app:web:
+    desc: "Compile the client for the browser into target/web (usage: task app:web [-- --dev])"
+    cmds:
+      - scripts/app-web {{.CLI_ARGS}}
+
+  app:web:size:
+    desc: Compile the smallest client and fail when it is over 5 MB compressed
+    cmds:
+      - scripts/app-web --size
+      - |
+        size=$(brotli -c -q 11 target/web/app_bg.wasm | wc -c)
+        echo "app_bg.wasm: $size bytes with brotli"
+        test "$size" -le 5000000

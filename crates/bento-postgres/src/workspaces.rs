@@ -1,0 +1,155 @@
+use async_trait::async_trait;
+use bento_domain::ports::{Result, StoreError, WorkspaceStore};
+use bento_domain::{Role, StoredImage, UserId, Workspace, WorkspaceDetails, WorkspaceId};
+use uuid::Uuid;
+
+use crate::{Postgres, error};
+
+type WorkspaceRow = (Uuid, String, String, String, bool, i64, String, i64);
+
+#[async_trait]
+impl WorkspaceStore for Postgres {
+    async fn of(&self, user: UserId) -> Result<Vec<Workspace>> {
+        let rows: Vec<WorkspaceRow> = sqlx::query_as(
+            "SELECT w.id, w.name, w.url_key, w.color, w.icon_key IS NOT NULL,
+                    extract(epoch FROM w.updated_at)::bigint, m.role,
+                    (SELECT count(*) FROM workspace_members x WHERE x.workspace_id = w.id AND x.kind = 'user')
+             FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $1
+             ORDER BY lower(w.name)",
+        )
+        .bind(user.0)
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?;
+        rows.into_iter()
+            .map(|(id, name, url_key, color, has_icon, version, role, members)| {
+                let role = match role.as_str() {
+                    "admin" => Role::Admin,
+                    "member" => Role::Member,
+                    other => return Err(StoreError::backend(format!("unknown role {other}"))),
+                };
+                Ok(Workspace { id: WorkspaceId(id), name, url_key, color, has_icon, version, role, members })
+            })
+            .collect()
+    }
+
+    async fn create(&self, details: &WorkspaceDetails, admin: UserId) -> Result<WorkspaceId> {
+        let id = WorkspaceId::new();
+        sqlx::query(
+            "WITH w AS (INSERT INTO workspaces (id, name, url_key, color) VALUES ($1, $2, $3, $4) RETURNING id),
+                  m AS (INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $5, 'admin' FROM w)
+             UPDATE users SET current_workspace_id = (SELECT id FROM w) WHERE id = $5",
+        )
+        .bind(id.0)
+        .bind(&details.name)
+        .bind(&details.url_key)
+        .bind(&details.color)
+        .bind(admin.0)
+        .execute(&self.0)
+        .await
+        .map_err(error)?;
+        Ok(id)
+    }
+
+    async fn update(&self, id: WorkspaceId, details: &WorkspaceDetails) -> Result<()> {
+        sqlx::query("UPDATE workspaces SET name = $1, url_key = $2, color = $3, updated_at = now() WHERE id = $4")
+            .bind(&details.name)
+            .bind(&details.url_key)
+            .bind(&details.color)
+            .bind(id.0)
+            .execute(&self.0)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+
+    async fn delete(&self, id: WorkspaceId) -> Result<Option<String>> {
+        sqlx::query_scalar("DELETE FROM workspaces WHERE id = $1 RETURNING icon_key")
+            .bind(id.0)
+            .fetch_one(&self.0)
+            .await
+            .map_err(error)
+    }
+
+    async fn switch(&self, user: UserId, to: WorkspaceId) -> Result<()> {
+        sqlx::query(
+            "UPDATE users SET current_workspace_id = $1
+             WHERE id = $2 AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2)",
+        )
+        .bind(to.0)
+        .bind(user.0)
+        .execute(&self.0)
+        .await
+        .map_err(error)?;
+        Ok(())
+    }
+
+    async fn set_icon(&self, id: WorkspaceId, image: Option<&StoredImage>) -> Result<Option<String>> {
+        sqlx::query_scalar(
+            "WITH old AS (SELECT icon_key FROM workspaces WHERE id = $3 FOR UPDATE)
+             UPDATE workspaces SET icon_key = $1, icon_type = $2, updated_at = now() FROM old
+             WHERE workspaces.id = $3 RETURNING old.icon_key",
+        )
+        .bind(image.map(|i| &i.key))
+        .bind(image.map(|i| &i.content_type))
+        .bind(id.0)
+        .fetch_one(&self.0)
+        .await
+        .map_err(error)
+    }
+
+    async fn icon(&self, id: WorkspaceId, viewer: UserId) -> Result<Option<StoredImage>> {
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT w.icon_key, w.icon_type FROM workspaces w
+             JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2
+             WHERE w.id = $1 AND w.icon_key IS NOT NULL",
+        )
+        .bind(id.0)
+        .bind(viewer.0)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)?;
+        Ok(row.map(|(key, content_type)| StoredImage { key, content_type }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bento_domain::ports::{AccountStore, InstanceStore};
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::schema_tests::new_user;
+
+    fn details(url_key: &str) -> WorkspaceDetails {
+        WorkspaceDetails { name: url_key.to_uppercase(), url_key: url_key.into(), color: "teal".into() }
+    }
+
+    #[sqlx::test]
+    async fn a_workspace_belongs_to_its_members(pool: PgPool) {
+        let pg = Postgres(pool);
+        let [ann, bob] = [new_user(&pg, "ann@b.c").await, new_user(&pg, "bob@b.c").await];
+        let a = WorkspaceStore::create(&pg, &details("aa"), ann).await.unwrap();
+        let b = WorkspaceStore::create(&pg, &details("bb"), bob).await.unwrap();
+
+        let list = pg.of(ann).await.unwrap();
+        assert_eq!((list.len(), list[0].id, list[0].members, list[0].is_admin()), (1, a, 1, true));
+        let taken = WorkspaceStore::create(&pg, &details("aa"), bob).await;
+        assert!(matches!(taken, Err(StoreError::Conflict(_))));
+        assert!(matches!(pg.update(b, &details("aa")).await, Err(StoreError::Conflict(_))));
+
+        let logo = StoredImage { key: "k".into(), content_type: "image/png".into() };
+        assert_eq!(pg.set_icon(a, Some(&logo)).await.unwrap(), None);
+        assert_eq!(pg.icon(a, ann).await.unwrap(), Some(logo));
+        assert_eq!(pg.icon(a, bob).await.unwrap(), None);
+        assert_eq!(pg.files().await.unwrap(), ["k"]);
+
+        pg.open_session("s", ann, "2100-01-01T00:00:00Z".parse().unwrap()).await.unwrap();
+        pg.switch(ann, b).await.unwrap();
+        assert_eq!(pg.session_user("s").await.unwrap().unwrap().current_workspace_id, Some(a), "not a member of b");
+
+        assert_eq!(pg.delete(a).await.unwrap(), Some("k".into()));
+        assert!(matches!(pg.delete(a).await, Err(StoreError::NotFound)));
+        assert!(pg.of(ann).await.unwrap().is_empty());
+    }
+}

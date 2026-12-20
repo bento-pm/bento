@@ -1,0 +1,17 @@
+#!/bin/sh
+# Compiles the client to wasm into target/web, with the build script of the Rune version that
+# Cargo.lock pins. Arguments go to that script: --dev builds faster, --size builds smaller.
+set -eu
+cd "$(dirname "$0")/.."
+locked=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
+installed=$(wasm-bindgen --version | cut -d' ' -f2)
+if [ "$installed" != "$locked" ]; then
+    echo "wasm-bindgen is $installed but Cargo.lock has $locked: set it in mise.toml, then \`task mise:install\`" >&2
+    exit 1
+fi
+rune=$(cargo metadata --format-version 1 --locked | python3 -c '
+import json, pathlib, sys
+packages = json.load(sys.stdin)["packages"]
+print(next(pathlib.Path(p["manifest_path"]).parents[2] for p in packages if p["name"] == "rune"))')
+"$rune/scripts/web-build.sh" bento-app --out target/web --no-html "$@"
+cp crates/bento-app/web/index.html crates/bento-app/web/boot.js target/web/
