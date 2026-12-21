@@ -72,3 +72,9 @@ Why it is built this way: [docs/adr](docs/adr/README.md). Schema:
 [0004_core.sql](crates/bento-postgres/migrations/0004_core.sql). Design spec:
 [docs/design/linear-style.md](docs/design/linear-style.md), tokens in
 [theme.rs](crates/bento-app/src/theme.rs).
+
+## License
+
+- `crates/bento-api` (the API types, and the SDKs to come): [MIT](LICENSE-MIT). Integrating with Bento carries no obligation.
+- Everything else, the server and the client included: [AGPL-3.0-only](LICENSE). Whoever hosts a modified Bento publishes
+  the changes.
