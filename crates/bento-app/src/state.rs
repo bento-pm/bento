@@ -46,6 +46,8 @@ pub struct State {
     pub menu: MenuState,
     /// G was pressed: the next key says where to go, as in Linear.
     pub go_to: bool,
+    /// The list of shortcuts is open.
+    pub shortcuts: bool,
     pub palette: crate::palette::Palette,
     pub select: SelectState,
     pub login: LoginForm,
@@ -79,6 +81,7 @@ impl Default for State {
             busy: false,
             menu: MenuState::default(),
             go_to: false,
+            shortcuts: false,
             palette: crate::palette::Palette::default(),
             select: SelectState::default(),
             login: LoginForm::default(),

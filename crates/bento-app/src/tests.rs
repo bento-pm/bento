@@ -722,6 +722,15 @@ impl App {
         app
     }
 
+    /// A key no control takes, as the shell gets it.
+    fn shortcut(&mut self, text: &str, shift: bool) {
+        let event = KeyEvent { key: Key::Text(text.into()), mods: Mods { shift, ..Mods::default() } };
+        self.0.update(move |s, tx| {
+            crate::shell::on_key(s, &event, tx);
+        });
+        self.frame();
+    }
+
     fn type_in(&mut self, key: &str, text: &str) {
         self.click(key);
         self.0.key(KeyEvent { key: Key::Text("a".into()), mods: Mods { cmd: true, ..Mods::default() } });
@@ -1936,4 +1945,45 @@ fn the_palette_finds_issues_the_list_does_not_hold() {
     assert!(app.0.find("palette-issue-7").is_none());
     app.answer("GET /api/v1/workspaces/a/search?q=nothing", Ok(&page(vec![], None)));
     assert!(app.0.find("palette-empty").is_some());
+}
+
+#[test]
+fn s_p_a_open_the_menus_of_an_issue_and_of_the_list() {
+    // On its page, as Tab then Enter on the property would.
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    app.shortcut("s", false);
+    for key in [Key::Down, Key::Enter] {
+        app.press(key);
+    }
+    let done = issue("1", "eng-doing", Priority::None);
+    assert_eq!(app.answer(&format!("PATCH {ISSUE}"), Ok(&json(&done))), r#"{"state":"eng-doing"}"#);
+
+    // In a list, for the issue the keyboard is on.
+    let mut app =
+        App::with_issues(vec![issue("1", "eng-todo", Priority::None), issue("2", "eng-todo", Priority::None)]);
+    app.click("issue-list");
+    app.press(Key::Down);
+    app.shortcut("p", false);
+    let on: Vec<String> = app.0.state.issues.checked.iter().cloned().collect();
+    assert_eq!(on.len(), 1, "the issue the keyboard is on gets checked");
+    assert!(app.0.find("bulk-priority-high").is_some(), "the priority menu is open");
+    app.click("bulk-priority-high");
+    let high = assigned(issue(&on[0], "eng-todo", Priority::High));
+    let sent = app.answer(&format!("PATCH /api/v1/workspaces/a/issues/{}", on[0]), Ok(&json(&high)));
+    assert_eq!(sent, r#"{"priority":"high"}"#);
+    assert!(app.0.state.client.sent.is_empty(), "only the one the keyboard was on");
+}
+
+#[test]
+fn question_mark_lists_the_shortcuts_and_slash_searches() {
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    app.shortcut("?", true);
+    assert!(app.0.find("shortcuts").is_some() && app.focused().contains("shortcuts-close"), "{}", app.focused());
+    app.shortcut("c", false);
+    assert!(!app.0.state.compose.open, "keys wait while the list is open");
+    app.press(Key::Escape);
+    app.frame();
+    assert!(app.0.find("shortcuts").is_none());
+    app.shortcut("/", false);
+    assert!(app.0.find("palette").is_some() && app.focused().contains("palette-query"));
 }

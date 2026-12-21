@@ -28,6 +28,7 @@ mod projects;
 mod route;
 mod settings;
 mod shell;
+mod shortcuts;
 mod state;
 mod teams;
 #[cfg(test)]

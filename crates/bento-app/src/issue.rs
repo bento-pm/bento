@@ -229,6 +229,32 @@ impl State {
         });
     }
 
+    /// S, P, A and L on an issue's page open its status, priority, assignee or labels menu, as in Linear.
+    pub fn open_property(&mut self, key: &str, tx: &mut Tx) -> bool {
+        let Some(issue) = self.detail.issue().filter(|issue| self.may_edit(issue)) else { return false };
+        // The item the menu opens on, as `opens_on` gives it.
+        let first = match key {
+            "s" => format!("issue-state-{}", issue.state),
+            "p" => format!("issue-priority-{}", priority_name(issue.priority).to_lowercase().replace(' ', "-")),
+            "a" => format!("issue-assignee-{}", issue.assignee.as_deref().unwrap_or(NOBODY)),
+            "l" => self
+                .labels
+                .for_team(&issue.team)
+                .next()
+                .map_or_else(|| "issue-labels-none".to_owned(), |label| format!("issue-labels-{}", label.id)),
+            _ => return false,
+        };
+        let menu = match key {
+            "s" => &mut self.detail.state_menu,
+            "p" => &mut self.detail.priority_menu,
+            "a" => &mut self.detail.assignee_menu,
+            _ => &mut self.detail.label_menu,
+        };
+        menu.open();
+        tx.focus_when_shown(first, true);
+        true
+    }
+
     /// Only the members of its team change an issue, and not in the trash.
     fn may_edit(&self, issue: &Issue) -> bool {
         issue.trashed_at.is_none() && self.own_teams().any(|team| team.id == issue.team)
