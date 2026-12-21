@@ -9,6 +9,15 @@ client for the desktop and the browser.
 POSTGRES_PASSWORD=change-me docker compose up -d --build
 ```
 
+That builds the image from the source. CI publishes it too, as `ghcr.io/bento-pm/bento`: `edge` follows
+`main`, `X.Y.Z` and `X.Y` follow the version tags, each scanned for known flaws and signed. To check one:
+
+```bash
+cosign verify ghcr.io/bento-pm/bento:edge \
+  --certificate-identity-regexp '^https://github.com/bento-pm/bento/\.github/workflows/image\.yaml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL` / `ADMIN_PASSWORD`
 (empty password = a random one printed once in `docker compose logs app`). No sign-up yet.
 
