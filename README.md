@@ -105,3 +105,9 @@ Versions follow [SemVer](https://semver.org), from the conventional commits; the
 The [Image](.github/workflows/image.yaml) workflow then checks that the tag is the version in `Cargo.toml`, and
 publishes `ghcr.io/bento-pm/bento:0.1.0-beta.1`, scanned and signed: check it with the `cosign verify` above. A
 pre-release gets only its full version; `X.Y.Z` also moves `X.Y`.
+
+## License
+
+- `crates/bento-api` (the API types, and the SDKs to come): [MIT](LICENSE-MIT). Integrating with Bento carries no obligation.
+- Everything else, the server and the client included: [AGPL-3.0-only](LICENSE). Whoever hosts a modified Bento publishes
+  the changes.
