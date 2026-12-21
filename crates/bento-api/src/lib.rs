@@ -279,6 +279,56 @@ pub struct InvitationCreated {
     pub link: String,
 }
 
+/// What a key may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum KeyScope {
+    Read,
+    /// Reads too.
+    Write,
+}
+
+/// A key a program calls the API with. It acts as its member, in this workspace only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ApiKey {
+    pub id: String,
+    pub name: String,
+    pub scope: KeyScope,
+    /// Id of the membership it acts as.
+    pub member: String,
+    /// Their name.
+    pub owner: String,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    /// RFC 3339, in UTC. None: it works until it is revoked.
+    pub expires_at: Option<String>,
+    pub expired: bool,
+    /// RFC 3339, in UTC, to the minute.
+    pub last_used_at: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewApiKey {
+    /// What will use it.
+    pub name: String,
+    pub scope: KeyScope,
+    /// How many days it works, from 1 to 365. None: until it is revoked.
+    #[serde(default)]
+    pub days: Option<u16>,
+}
+
+/// A key just made. Its token is only given here.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ApiKeyCreated {
+    pub key: ApiKey,
+    /// To send as `Authorization: Bearer <token>`.
+    pub token: String,
+}
+
 /// What the link of an invitation shows to whoever opens it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

@@ -236,7 +236,7 @@ pub struct ListQuery {
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "No such team", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/teams/{team}/issues")]
 pub async fn read_issues(
     req: HttpRequest,
@@ -275,7 +275,7 @@ pub struct MineQuery {
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "Not a member of this workspace", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/my-issues")]
 pub async fn read_my_issues(
     req: HttpRequest,
@@ -307,7 +307,7 @@ pub async fn read_my_issues(
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "Not a member of this workspace, or not someone a guest meets", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/members/{member}/issues")]
 pub async fn read_member_issues(
     req: HttpRequest,
@@ -372,7 +372,7 @@ pub struct SearchQuery {
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "Not a member of this workspace", body = Problem),
     (status = 422, description = "Nothing or too much to look for", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/search")]
 pub async fn search_issues(
     req: HttpRequest,
@@ -403,7 +403,7 @@ pub async fn search_issues(
     (status = 403, description = "Not a member of this team", body = Problem),
     (status = 404, description = "No such team", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/teams/{team}/issues")]
 pub async fn create_issue(
     req: HttpRequest,
@@ -445,7 +445,7 @@ pub async fn create_issue(
 ), responses(
     (status = 200, description = "The issue, in the trash or not", body = Issue),
     (status = 404, description = "No such issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/issues/{issue}")]
 pub async fn read_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, String)>) -> Answer<Issue> {
     let (id, name) = path.into_inner();
@@ -465,7 +465,7 @@ pub async fn read_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(Work
     (status = 404, description = "No such issue or team, or the issue is in the trash", body = Problem),
     (status = 409, description = "The version of the description is too old to merge with", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/issues/{issue}")]
 pub async fn change_issue(
     req: HttpRequest,
@@ -526,7 +526,7 @@ pub async fn change_issue(
     (status = 200, description = "In the trash", body = Issue),
     (status = 403, description = "Not a member of this team", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/issues/{issue}")]
 pub async fn trash_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, String)>) -> Answer<Issue> {
     let (id, name) = path.into_inner();
@@ -544,7 +544,7 @@ pub async fn trash_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(Wor
     (status = 200, description = "Restored", body = Issue),
     (status = 403, description = "Not a member of this team", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[put("/api/v1/workspaces/{id}/issues/{issue}/restore")]
 pub async fn restore_issue(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, String)>) -> Answer<Issue> {
     let (id, name) = path.into_inner();
@@ -607,7 +607,7 @@ pub struct ActivityQuery {
 ), responses(
     (status = 200, description = "One page, the oldest first", body = ActivityPage),
     (status = 404, description = "No such issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/issues/{issue}/activity")]
 pub async fn read_activity(
     req: HttpRequest,
@@ -683,7 +683,7 @@ fn relation(this: IssueId, kind: RelationKind, other: IssueId) -> Relation {
 ), responses(
     (status = 200, description = "Those in teams they see, out of the trash", body = IssueLinks),
     (status = 404, description = "No such issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/issues/{issue}/links")]
 pub async fn read_links(
     req: HttpRequest,
@@ -707,7 +707,7 @@ pub async fn read_links(
     (status = 403, description = "Not a member of its team", body = Problem),
     (status = 404, description = "No such issue, or it is in the trash", body = Problem),
     (status = 422, description = "The other issue is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/issues/{issue}/relations")]
 pub async fn relate(
     req: HttpRequest,
@@ -737,7 +737,7 @@ pub async fn relate(
     (status = 200, description = "What the issue links to now", body = IssueLinks),
     (status = 403, description = "Not a member of its team", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/issues/{issue}/relations/{kind}/{other}")]
 pub async fn unrelate(
     req: HttpRequest,

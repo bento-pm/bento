@@ -71,6 +71,7 @@ pub struct State {
     pub cycles: crate::cycles::Cycles,
     pub storage: StorageForm,
     pub providers: crate::providers::Providers,
+    pub keys: crate::api_keys::Keys,
     pub images: Images,
 }
 
@@ -107,6 +108,7 @@ impl Default for State {
             cycles: crate::cycles::Cycles::default(),
             storage: StorageForm::default(),
             providers: crate::providers::Providers::default(),
+            keys: crate::api_keys::Keys::default(),
             images: Images::default(),
         }
     }
@@ -213,7 +215,9 @@ impl State {
             }
             _ if route.in_shell() && account.current().is_none() => Route::Workspaces,
             Route::Workspace(id) if !administers(id) => Route::Workspaces,
-            Route::Teams | Route::NewTeam | Route::Team(_) | Route::Labels if account.current().is_none() => {
+            Route::Teams | Route::NewTeam | Route::Team(_) | Route::Labels | Route::ApiKeys
+                if account.current().is_none() =>
+            {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
@@ -264,6 +268,7 @@ impl State {
                 self.load_storage();
             }
             Route::SignIn => self.open_providers(),
+            Route::ApiKeys => self.open_keys(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),
             Route::Members => {

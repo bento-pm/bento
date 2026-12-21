@@ -212,7 +212,7 @@ async fn answer(stores: &Stores, workspace: &Workspace, id: ProjectId) -> Answer
 #[utoipa::path(tag = "projects", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "Those of the teams one sees, by name", body = Vec<Project>),
     (status = 404, description = "Not a member of this workspace", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/projects")]
 pub async fn read_projects(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<Project>> {
     let workspace = own_workspace(&req, &stores, *id).await?;
@@ -227,7 +227,7 @@ pub async fn read_projects(req: HttpRequest, stores: Data<Stores>, id: Path<Work
     (status = 403, description = "A guest", body = Problem),
     (status = 404, description = "Not a member of this workspace", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/projects")]
 pub async fn create_project(
     req: HttpRequest,
@@ -264,7 +264,7 @@ pub async fn create_project(
 ), responses(
     (status = 200, description = "With its description and milestones", body = Project),
     (status = 404, description = "No such project", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/projects/{project}")]
 pub async fn read_project(
     req: HttpRequest,
@@ -287,7 +287,7 @@ pub async fn read_project(
     (status = 404, description = "No such project", body = Problem),
     (status = 409, description = "A team left still has issues in it, or the version is too old", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/projects/{project}")]
 pub async fn change_project(
     req: HttpRequest,
@@ -339,7 +339,7 @@ pub async fn change_project(
     (status = 200, description = "Deleted: the projects left", body = Vec<Project>),
     (status = 403, description = "A guest", body = Problem),
     (status = 404, description = "No such project", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/projects/{project}")]
 pub async fn delete_project(
     req: HttpRequest,
@@ -373,7 +373,7 @@ pub struct IssuesQuery {
 ), responses(
     (status = 200, description = "Those of the teams one sees, the last created first", body = IssuePage),
     (status = 404, description = "No such project", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/projects/{project}/issues")]
 pub async fn read_project_issues(
     req: HttpRequest,
@@ -398,7 +398,7 @@ pub async fn read_project_issues(
     (status = 403, description = "A guest", body = Problem),
     (status = 404, description = "No such project", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/projects/{project}/milestones")]
 pub async fn create_milestone(
     req: HttpRequest,
@@ -427,7 +427,7 @@ pub async fn create_milestone(
     (status = 403, description = "A guest", body = Problem),
     (status = 404, description = "No such milestone", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/milestones/{milestone}")]
 pub async fn change_milestone(
     req: HttpRequest,
@@ -459,7 +459,7 @@ pub async fn change_milestone(
     (status = 403, description = "A guest", body = Problem),
     (status = 404, description = "No such milestone", body = Problem),
     (status = 422, description = "`move_to` is not another milestone of the project", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/milestones/{milestone}")]
 pub async fn delete_milestone(
     req: HttpRequest,

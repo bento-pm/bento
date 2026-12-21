@@ -54,6 +54,8 @@ pub enum Route {
     Labels,
     /// The people of the current workspace.
     Members,
+    /// The keys programs use the current workspace with.
+    ApiKeys,
     Storage,
     /// The providers people of this server sign in with.
     SignIn,
@@ -105,6 +107,7 @@ impl Route {
             ["settings", "teams", id] => Self::Team((*id).to_owned()),
             ["settings", "labels"] => Self::Labels,
             ["settings", "members"] => Self::Members,
+            ["settings", "api-keys"] => Self::ApiKeys,
             ["settings", "storage"] => Self::Storage,
             ["settings", "sign-in"] => Self::SignIn,
             ["invite", token] => Self::Invite((*token).to_owned()),
@@ -207,6 +210,7 @@ impl Route {
             Self::Team(id) => return format!("/settings/teams/{id}"),
             Self::Labels => "/settings/labels",
             Self::Members => "/settings/members",
+            Self::ApiKeys => "/settings/api-keys",
             Self::Storage => "/settings/storage",
             Self::SignIn => "/settings/sign-in",
             Self::Invite(token) => return format!("/invite/{token}"),
@@ -237,6 +241,7 @@ impl Route {
             Self::Team(_) => "Team",
             Self::Labels => "Labels",
             Self::Members => "Members",
+            Self::ApiKeys => "API keys",
             Self::Storage => "Storage",
             Self::SignIn => "Sign-in",
             Self::Invite(_) => "Invitation",
@@ -297,6 +302,7 @@ mod tests {
             Route::Team("0199".into()),
             Route::Labels,
             Route::Members,
+            Route::ApiKeys,
             Route::Storage,
             Route::Invite("abc_DEF-123".into()),
         ] {

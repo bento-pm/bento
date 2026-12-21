@@ -4,12 +4,13 @@ use actix_web::http::StatusCode;
 use actix_web::web::{JsonConfig, PayloadConfig, QueryConfig};
 use bento_api::rules::IMAGE_MAX;
 use utoipa::OpenApi;
-use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
 use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
-    self, Refusal, attachments, comments, cycles, identity, inbox, issues, labels, live, members, projects, teams,
+    self, Refusal, api_keys, attachments, comments, cycles, identity, inbox, issues, labels, live, members, projects,
+    teams,
 };
 
 #[derive(OpenApi)]
@@ -20,6 +21,7 @@ use crate::api::{
         (name = "account", description = "The signed-in person"),
         (name = "workspaces", description = "Workspaces and their settings"),
         (name = "members", description = "Who is in a workspace, their roles, and invitations to join"),
+        (name = "api-keys", description = "Keys for programs to call this API with"),
         (name = "teams", description = "Teams of a workspace, and who is in them"),
         (name = "issues", description = "Issues of a team, and its trash"),
         (name = "comments", description = "What people say about an issue"),
@@ -38,9 +40,10 @@ struct Security;
 
 impl utoipa::Modify for Security {
     fn modify(&self, doc: &mut utoipa::openapi::OpenApi) {
-        doc.components
-            .get_or_insert_with(Default::default)
-            .add_security_scheme("session", SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new("bento_session"))));
+        let components = doc.components.get_or_insert_with(Default::default);
+        let session = ApiKey::Cookie(ApiKeyValue::new("bento_session"));
+        components.add_security_scheme("session", SecurityScheme::ApiKey(session));
+        components.add_security_scheme("api_key", SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)));
     }
 }
 
@@ -85,6 +88,9 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(members::read_invitation)
         .service(members::accept_invitation)
         .service(members::sign_up)
+        .service(api_keys::read_api_keys)
+        .service(api_keys::create_api_key)
+        .service(api_keys::revoke_api_key)
         .service(live::follow)
         .service(teams::read_teams)
         .service(teams::create_team)

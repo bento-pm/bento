@@ -90,7 +90,7 @@ fn page(doc: &Value) -> String {
 <title>{title} API reference</title><style>{STYLE}</style></head>
 <body><nav><strong>{title} API</strong> <span class="muted">{version}</span>{nav}
 <a href="/api/v1/openapi.json">openapi.json</a></nav><main><h1>{title} API reference</h1>
-<p class="muted">Every route of <code>/api/v1</code>. Signed-in calls send the <code>bento_session</code> cookie.</p>
+<p class="muted">Every route of <code>/api/v1</code>. A program sends an API key, made in Settings, as <code>Authorization: Bearer bento_…</code>. The routes marked “session only” need the <code>bento_session</code> cookie of someone signed in.</p>
 {body}</main></body></html>"#
     )
 }
@@ -106,6 +106,9 @@ fn operation(out: &mut String, method: &str, path: &str, op: &Value) {
     ).unwrap_or_default();
     if let Some(text) = op["description"].as_str() {
         write!(out, r#"<p class="muted">{}</p>"#, prose(text)).unwrap_or_default();
+    }
+    if session_only(op) {
+        out.push_str(r#"<p class="muted">Session only.</p>"#);
     }
     if let Some(parameters) = op["parameters"].as_array().filter(|p| !p.is_empty()) {
         out.push_str("<h4>Parameters</h4><table>");
@@ -144,6 +147,13 @@ fn operation(out: &mut String, method: &str, path: &str, op: &Value) {
         .unwrap_or_default();
     }
     out.push_str("</ul></div>");
+}
+
+/// Whether it takes someone signed in, and no API key.
+fn session_only(op: &Value) -> bool {
+    let ways = op["security"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let by = |name: &str| ways.iter().any(|way| way.get(name).is_some());
+    by("session") && !by("api_key")
 }
 
 fn with_description(schema: &Value, description: &Value) -> Value {
@@ -236,7 +246,7 @@ mod tests {
             "info": {"title": "Bento", "version": "1"},
             "tags": [{"name": "issues", "description": "Issues <of a team>, by `key`"}],
             "paths": {"/api/v1/issues/{id}": {"get": {
-                "tags": ["issues"], "operationId": "read_issue", "summary": "Read one",
+                "tags": ["issues"], "operationId": "read_issue", "summary": "Read one", "security": [{"session": []}],
                 "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
                 "responses": {"200": {"description": "It", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Issue"}}}}}
             }}},
@@ -248,6 +258,7 @@ mod tests {
         assert!(html.contains("Issues &lt;of a team&gt;, by <code>key</code>"), "never raw HTML from the document");
         assert!(html.contains(r##"<a href="#schema-Issue">Issue</a>"##));
         assert!(html.contains("array of string | null"));
+        assert!(html.contains("Session only."));
         assert!(html.contains(r#"<code>title</code> <span class="req">required</span>"#));
     }
 

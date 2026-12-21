@@ -21,9 +21,8 @@ use tokio::time::{Instant, interval, sleep, timeout};
 use uuid::Uuid;
 
 use super::teams::{self, own_workspace};
-use super::{Refusal, comments, issues, projects};
+use super::{Refusal, comments, issues, projects, signed_in};
 use crate::Stores;
-use crate::auth::current_user;
 use crate::config::PUBLIC_URL;
 
 /// Changes in one message.
@@ -112,8 +111,9 @@ pub async fn follow(
             return Err(Refusal::new(StatusCode::FORBIDDEN, "Another site cannot connect here.").into());
         }
     }
+    // A person: one that only reads could write in the documents.
+    let name = signed_in(&req, &stores).await?.name;
     let member = own_workspace(&req, &stores, *id).await?.member;
-    let name = current_user(&req, &stores).await.map(|user| user.name).unwrap_or_default();
     // Before the first read: a change made in between is not missed.
     let changed = live.0.subscribe();
     let (response, session, messages) = actix_ws::handle(&req, body)?;

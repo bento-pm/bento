@@ -52,6 +52,7 @@ impl Page<'_> {
             Route::Members => self.members(),
             Route::Storage => self.storage(),
             Route::SignIn => self.providers(),
+            Route::ApiKeys => self.api_keys(),
             Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
             _ => self.preferences(),
         };
@@ -151,6 +152,9 @@ impl Page<'_> {
         if self.account.current().is_some_and(|w| !w.is_guest()) {
             let active = *route == Route::Members;
             sidebar = sidebar.child(item(&icons::PROFILE, "Members", Route::Members, active));
+        }
+        if self.account.current().is_some() {
+            sidebar = sidebar.child(item(&icons::API, "API keys", Route::ApiKeys, *route == Route::ApiKeys));
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;

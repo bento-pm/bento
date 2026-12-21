@@ -97,7 +97,7 @@ async fn answer(stores: &Stores, workspace: WorkspaceId, id: CommentId) -> Answe
 ), responses(
     (status = 200, description = "The oldest first. A deleted comment that was answered is kept, without its text", body = Vec<Comment>),
     (status = 404, description = "No such issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/issues/{issue}/comments")]
 pub async fn read_comments(
     req: HttpRequest,
@@ -119,7 +119,7 @@ pub async fn read_comments(
     (status = 403, description = "Not a member of this team, or the issue is in the trash", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
     (status = 422, description = "Empty, too long, or an answer to a reply", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/issues/{issue}/comments")]
 pub async fn create_comment(
     req: HttpRequest,
@@ -152,7 +152,7 @@ pub async fn create_comment(
     (status = 403, description = "Someone else's, or the issue is in the trash", body = Problem),
     (status = 404, description = "No such comment", body = Problem),
     (status = 422, description = "Empty, or too long", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/issues/{issue}/comments/{comment}")]
 pub async fn change_comment(
     req: HttpRequest,
@@ -179,7 +179,7 @@ pub async fn change_comment(
     (status = 200, description = "Deleted", body = Comment),
     (status = 403, description = "Someone else's, or the issue is in the trash", body = Problem),
     (status = 404, description = "No such comment", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/issues/{issue}/comments/{comment}")]
 pub async fn delete_comment(
     req: HttpRequest,

@@ -7,7 +7,8 @@ use bento_api::{Problem, StateCategory, Team, TeamDetails, TeamPerson, WorkflowS
 use bento_domain::ports::StoreError;
 use bento_domain::{MemberId, TeamId, TeamKey, Workspace, WorkspaceId};
 
-use super::{Answer, Refusal, signed_in};
+use super::{Answer, Refusal, caller};
+use crate::auth::Caller;
 use crate::{Stores, auth};
 
 pub(super) fn not_found() -> Refusal {
@@ -23,9 +24,17 @@ fn refusal(e: &StoreError) -> Refusal {
     }
 }
 
-/// The workspace as the signed-in person sees it. Someone else's is a plain 404.
+/// The workspace as who asks sees it. Someone else's is a plain 404. The one way in for API keys: a route that gives
+/// more than the content of the workspace starts with `signed_in`.
 pub(super) async fn own_workspace(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
-    let user = signed_in(req, stores).await?;
+    let user = match caller(req, stores).await? {
+        Caller::Person(user) => user,
+        Caller::Key(key) if key.workspace != id => return Err(not_found()),
+        Caller::Key(key) if !key.writes && !req.method().is_safe() => {
+            return Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads."));
+        }
+        Caller::Key(key) => key.user,
+    };
     let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
     list.into_iter().find(|w| w.id == id).ok_or_else(not_found)
 }
@@ -80,7 +89,7 @@ pub fn details(key: &str, name: &str, private: bool) -> Result<bento_domain::Tea
 #[utoipa::path(tag = "teams", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "The teams, by name", body = Vec<Team>),
     (status = 404, description = "Not a member of this workspace", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/teams")]
 pub async fn read_teams(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<Team>> {
     list(&stores, &own_workspace(&req, &stores, *id).await?).await
@@ -95,7 +104,7 @@ pub async fn read_teams(req: HttpRequest, stores: Data<Stores>, id: Path<Workspa
     (status = 404, description = "Not a member of this workspace", body = Problem),
     (status = 409, description = "The key is taken", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/teams")]
 pub async fn create_team(
     req: HttpRequest,
@@ -124,7 +133,7 @@ pub async fn create_team(
     (status = 404, description = "No such team", body = Problem),
     (status = 409, description = "The key is taken", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/teams/{team}")]
 pub async fn change_team(
     req: HttpRequest,
@@ -147,7 +156,7 @@ pub async fn change_team(
 ), responses(
     (status = 200, description = "The states, in order", body = Vec<WorkflowState>),
     (status = 404, description = "No such team", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/teams/{team}/states")]
 pub async fn read_states(
     req: HttpRequest,
@@ -183,7 +192,7 @@ pub(super) fn category(category: bento_domain::StateCategory) -> StateCategory {
 ), responses(
     (status = 200, description = "Everyone in the workspace, by name; only the team's for a guest", body = Vec<TeamPerson>),
     (status = 404, description = "No such team", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/teams/{team}/members")]
 pub async fn read_people(
     req: HttpRequest,
@@ -214,7 +223,7 @@ pub async fn read_people(
     (status = 200, description = "Added: the teams of the workspace", body = Vec<Team>),
     (status = 403, description = "Not a member of this team", body = Problem),
     (status = 404, description = "No such team or person", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[put("/api/v1/workspaces/{id}/teams/{team}/members/{member}")]
 pub async fn add_to_team(
     req: HttpRequest,
@@ -240,7 +249,7 @@ pub async fn add_to_team(
     (status = 200, description = "Removed: the teams of the workspace", body = Vec<Team>),
     (status = 403, description = "Not a member of this team", body = Problem),
     (status = 404, description = "No such team", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/teams/{team}/members/{member}")]
 pub async fn remove_from_team(
     req: HttpRequest,

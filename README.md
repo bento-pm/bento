@@ -46,6 +46,15 @@ An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…)
 Put it behind a TLS reverse proxy for anything outside localhost. The proxy must let WebSockets through
 (`/api/v1/workspaces/*/live`), and either keep the `Host` header or have `PUBLIC_URL` set to the address people type.
 
+## API
+
+Bento's client uses the same REST API as everyone. Each server documents it at `/api`, and `openapi.json` describes it.
+Make a key in **Settings → API keys**. It acts as you, in one workspace, and only reads unless you say otherwise:
+
+```bash
+curl -H "Authorization: Bearer bento_…" https://bento.example.com/api/v1/me
+```
+
 ## Dev
 
 Needs [mise](https://mise.jdx.dev), rustup, and docker or podman.
