@@ -2100,3 +2100,17 @@ fn an_identifier_completes_from_the_search() {
     app.press(Key::Tab);
     assert_eq!(app.0.state.detail.thread.draft(&crate::comments::Draft::New).unwrap().text, "Fixed by ENG-2 ");
 }
+
+#[test]
+fn the_place_of_the_activity_is_kept_while_it_loads() {
+    let issue = issue("1", "eng-todo", Priority::None);
+    let mut app = App::signed_in(issue_route("ENG-1"), account(false));
+    app.answer("GET /api/v1/workspaces/a/issues/ENG-1", Ok(&json(&issue)));
+    assert!(app.0.find("activity-waiting").is_some(), "the comment box does not move when it comes");
+    let composer = app.0.find("comment-composer");
+    app.answer("GET /api/v1/workspaces/a/teams/eng/states", Ok(&json(&states("eng"))));
+    app.answer("GET /api/v1/workspaces/a/teams/eng/members", Ok(&people()));
+    app.answer(&format!("GET {ISSUE}/activity"), Ok(&happened("e1", Action::Created)));
+    assert!(app.0.find("activity-waiting").is_none());
+    assert_eq!(app.0.find("comment-composer"), composer, "same place");
+}
