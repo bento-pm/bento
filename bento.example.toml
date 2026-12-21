@@ -5,7 +5,7 @@
 # DATABASE_URL, PORT and PUBLIC_URL also work.
 #
 # Elsewhere: the first admin (ADMIN_EMAIL, ADMIN_PASSWORD) and the file storage (STORAGE_BACKEND,
-# STORAGE_FS_PATH, S3_*, or Settings > Storage). See .env.example.
+# STORAGE_FS_PATH, S3_*, or Settings > Storage), and email (SMTP_*, or Settings > Email). See .env.example.
 #
 # Values below are the defaults. Lines starting with "#:" show a setting that has none.
 

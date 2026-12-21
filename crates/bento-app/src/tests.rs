@@ -1,7 +1,7 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
 use bento_api::{
-    Account, Action, Activity, ActivityPage, ApiKey, ApiKeyCreated, Bytes, Change, Comment, IdentityProvider,
+    Account, Action, Activity, ActivityPage, ApiKey, ApiKeyCreated, Bytes, Change, Comment, Email, IdentityProvider,
     IdentityProviders, Instance, Issue, IssuePage, KeyScope, Label, Labels, LiveMessage, LiveRequest, Notification,
     NotificationActor, NotificationIssue, NotificationKind, Priority, Role, SignInProvider, StateCategory, Storage,
     StorageSetting, Team, TeamPerson, Workspace,
@@ -223,6 +223,8 @@ fn each_route_opens_only_for_who_may_see_it() {
     assert_eq!(open(Route::Workspace("b".into()), account(false)), Route::Workspaces);
     assert_eq!(open(Route::Storage, account(false)), Route::NotFound);
     assert_eq!(open(Route::Storage, account(true)), Route::Storage);
+    assert_eq!(open(Route::Email, account(false)), Route::NotFound);
+    assert_eq!(open(Route::ForgotPassword, account(false)), Route::Issues);
 }
 
 #[test]
@@ -2246,13 +2248,120 @@ fn bench_views() {
     time("and 100 comments", &mut page, 100, &|s, n| s.detail.subscribed = Some(n % 2 == 0));
 }
 
+/// The login screen of `https://b.c`, which sends email or not.
+fn login_at(password_reset: bool) -> App {
+    let mut app = App::open(Route::Login);
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.frame();
+    let instance = Instance { version: "1".into(), host: "b.c/".into(), providers: Vec::new(), password_reset };
+    app.answer("GET /api/v1/instance", Ok(&json(&instance)));
+    app.0.state.client.session.server = "https://b.c".into();
+    app.0.update(|s, _| s.login.server = rune::TextEdit::new("b.c"));
+    app.frame();
+    app
+}
+
+#[test]
+fn a_forgotten_password_is_asked_by_email_when_the_server_sends_it() {
+    assert!(login_at(false).0.find("forgot").is_none(), "no email, no link");
+    let mut app = login_at(true);
+    app.click("forgot");
+    assert_eq!(app.route(), &Route::ForgotPassword);
+    app.0.update(|s, _| s.login.email = rune::TextEdit::new("ada"));
+    app.frame();
+    app.click("send-link");
+    assert!(app.0.state.client.sent.is_empty(), "refused before it is sent");
+    assert_eq!(app.0.state.login.error.as_deref(), Some(bento_api::rules::EMAIL_INVALID));
+
+    app.0.update(|s, _| s.login.email = rune::TextEdit::new(" Ada@bento.local "));
+    app.frame();
+    app.click("send-link");
+    let sent = app.answer("POST /api/v1/password-resets", Err(429));
+    assert_eq!(sent, r#"{"email":"ada@bento.local"}"#);
+    assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 429"), "how long to wait, from the server");
+    app.click("send-link");
+    app.answer("POST /api/v1/password-resets", Ok(""));
+    assert!(app.0.find("sent").is_some() && app.0.find("email").is_none());
+    app.click("back-to-login");
+    assert_eq!(app.route(), &Route::Login);
+}
+
+#[test]
+fn a_reset_link_sets_a_new_password_and_signs_in() {
+    let open = |answer: Result<&str, u16>| {
+        let mut app = App::open(Route::ResetPassword("tok".into()));
+        app.0.update(|s, tx| s.sign_out(tx));
+        app.frame();
+        assert_eq!(app.route(), &Route::ResetPassword("tok".into()), "it opens signed out");
+        app.answer("GET /api/v1/password-resets/tok", answer);
+        app
+    };
+    let gone = open(Err(404));
+    assert!(gone.0.find("back-to-login").is_some() && gone.0.find("new-password").is_none());
+
+    let mut app = open(Ok(r#"{"email":"ada@bento.local"}"#));
+    assert!(app.0.find("reset-email").is_some());
+    app.0.update(|s, _| s.login.password = rune::SecretInput::new("short"));
+    app.frame();
+    app.click("set-password");
+    assert!(app.0.state.client.sent.is_empty());
+    assert_eq!(app.0.state.login.error.as_deref(), Some(bento_api::rules::PASSWORD_INVALID));
+    app.0.update(|s, _| s.login.password = rune::SecretInput::new("a new one"));
+    app.frame();
+    app.click("set-password");
+    let sent = app.answer("PUT /api/v1/password-resets/tok", Ok(&json(&account(false))));
+    assert_eq!(sent, r#"{"password":"a new one"}"#);
+    assert_eq!(app.route(), &Route::Issues);
+    assert!(app.0.state.account().is_some() && app.0.state.login.password.is_empty());
+}
+
+#[test]
+fn the_environment_and_an_untouched_password_stay_out_of_an_email_change() {
+    // Tall enough for the whole form: nothing to scroll to.
+    let mut app = App::open_sized(Route::Email, 1200.0);
+    app.0.update(|s, tx| s.sign_in(account(true), tx));
+    app.frame();
+    app.0.state.client.sent.retain(|(r, _)| r.path.ends_with("/email"));
+    let setting = |key: &str, value: &str, set_by: Option<&str>| StorageSetting {
+        key: key.into(),
+        value: value.into(),
+        is_set: !value.is_empty() || set_by.is_some(),
+        set_by: set_by.map(Into::into),
+    };
+    let email = Email {
+        configured: true,
+        error: None,
+        settings: vec![
+            setting("smtp_host", "smtp.b.c", None),
+            setting("smtp_port", "587", None),
+            setting("smtp_security", "starttls", None),
+            setting("smtp_username", "bento", None),
+            setting("smtp_password", "", Some("SMTP_PASSWORD")),
+            setting("smtp_from", "", None),
+        ],
+    };
+    app.answer("GET /api/v1/admin/email", Ok(&json(&email)));
+    app.0.update(|s, _| s.email.fields[3] = rune::TextEdit::new("Bento <bento@b.c>"));
+    app.frame();
+    app.click("save");
+    let sent: serde_json::Value =
+        serde_json::from_str(&app.answer("PUT /api/v1/admin/email", Ok(&json(&email)))).unwrap();
+    assert_eq!(sent["smtp_from"], "Bento <bento@b.c>");
+    assert_eq!(
+        (&sent["smtp_host"], &sent["smtp_password"]),
+        (&serde_json::json!("smtp.b.c"), &serde_json::Value::Null)
+    );
+    assert_eq!(app.0.state.notice, Some(Notice::Done("Email saved and tested.".into())));
+}
+
 #[test]
 fn the_login_screen_offers_the_providers_of_the_server() {
     let mut app = App::open(Route::Login);
     app.0.update(|s, tx| s.sign_out(tx));
     app.frame();
     let provider = SignInProvider { id: "p1".into(), name: "Keycloak".into() };
-    let instance = Instance { version: "1".into(), host: "b.c/".into(), providers: vec![provider] };
+    let instance =
+        Instance { version: "1".into(), host: "b.c/".into(), providers: vec![provider], password_reset: false };
     app.answer("GET /api/v1/instance", Ok(&json(&instance)));
     app.0.state.client.session.server = "https://b.c".into();
     app.0.update(|s, _| s.login.server = rune::TextEdit::new("b.c"));
@@ -2307,7 +2416,7 @@ fn the_providers_follow_the_server_typed_and_the_token_does_not() {
     app.0.state.client.session = crate::client::Session { server: "https://one.b.c".into(), token: Some("t".into()) };
     let of = |id: &str| {
         let provider = SignInProvider { id: id.into(), name: id.into() };
-        json(&Instance { version: "1".into(), host: "b.c/".into(), providers: vec![provider] })
+        json(&Instance { version: "1".into(), host: "b.c/".into(), providers: vec![provider], password_reset: false })
     };
     app.0.update(|s, _| s.login.server = rune::TextEdit::new("one.b.c"));
     app.0.update(|s, _| s.find_server());
@@ -2444,4 +2553,15 @@ fn a_key_is_made_shown_once_and_revoked() {
     app.click("revoke-key-k2");
     app.answer(&format!("DELETE {path}/k2"), Ok(&json(&[key("k1", "Bot", "someone")])));
     assert!(app.0.find("revoke-key-k2").is_none() && app.0.find("revoke-key-k1").is_some());
+}
+
+#[test]
+fn a_newer_desktop_app_is_offered_above_who_is_signed_in() {
+    let mut app = App::signed_in(Route::Issues, account(false));
+    assert!(app.0.find("update").is_none());
+    app.0.update(|s, _| s.update = Some(crate::update::offered("0.2.0")));
+    app.frame();
+    // Not signed with a key this copy knows: the button opens the release page, and the offer stays.
+    app.click("update");
+    assert_eq!(app.0.state.update.as_ref().map(|update| update.step.clone()), Some(crate::update::Step::Offered));
 }

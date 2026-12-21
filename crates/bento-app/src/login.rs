@@ -1,10 +1,11 @@
 //! The login screen. On the web its fields are real fields of one form, so password managers fill them.
 
-use rune::{Align, Autofill, El, EnterKeyHint, InputMode, LiveRegion, Tx, col, el, secret_input, text_input};
+use rune::{Align, Autofill, El, EnterKeyHint, InputMode, LiveRegion, Tx, col, el, row, secret_input, text_input};
 
+use crate::route::Route;
 use crate::state::State;
 use crate::theme::{HAIRLINE, LARGE, Theme, UI, UI_MEDIUM, radius};
-use crate::ui::{Tone, button_box, label};
+use crate::ui::{Tone, button_box, label, link, locked_field};
 
 pub fn view(s: &State, t: &Theme) -> El {
     let logo = el().size(48.0, 48.0).radius(10.0).role("img").label("Bento").self_center();
@@ -56,6 +57,9 @@ pub fn view(s: &State, t: &Theme) -> El {
                 .on_submit(State::submit_login),
         )
         .child(submit);
+    if can_reset(s) {
+        form = form.child(text_link(t, "forgot", "Forgot password?", Route::ForgotPassword));
+    }
     if s.login.away.is_some() {
         let words = label("Finish signing in in your browser, then come back here.", UI, t.text_secondary);
         let cancel = button_box(t, Tone::Secondary, true).key("away-cancel").h(44.0).w_full().radius(radius::PILL);
@@ -82,6 +86,131 @@ pub fn view(s: &State, t: &Theme) -> El {
         .child(form)
         .child(foot);
     col().w_full().h_full().items_center().pt(48.0).pb(88.0).fill(t.base).role("main").child(card)
+}
+
+/// Whether the server sends email, so a forgotten password can be reset.
+fn can_reset(s: &State) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if !s.at_typed_server() {
+        return false;
+    }
+    s.instance.as_ref().is_some_and(|instance| instance.password_reset)
+}
+
+/// Small words that open another screen.
+fn text_link(t: &Theme, key: &str, words: &str, to: Route) -> El {
+    let words = row()
+        .key(key.to_owned())
+        .h(28.0)
+        .px(8.0)
+        .center_y()
+        .self_center()
+        .radius(radius::CONTROL)
+        .hover_group()
+        .label(words)
+        .child(label(words, UI, t.text_secondary).group_color(t.text));
+    link(words, to)
+}
+
+/// The logo, a heading and what goes under it, in the middle of the screen, as the login.
+fn screen(s: &State, t: &Theme, heading: &str, body: impl IntoIterator<Item = El>) -> El {
+    let logo = el().size(48.0, 48.0).radius(10.0).role("img").label("Bento").self_center();
+    let logo = match if t.dark { &s.images.symbol } else { &s.images.symbol_dark } {
+        Some(symbol) => logo.pixels(symbol.pixels()),
+        None => logo,
+    };
+    let card = col()
+        .w(288.0)
+        .mt(144.0)
+        .gap(16.0)
+        .child(logo)
+        .child(label(heading, LARGE, t.text).role("heading").level(1).self_center().mt(16.0))
+        .children(body);
+    col().w_full().h_full().items_center().pt(48.0).pb(88.0).fill(t.base).role("main").child(card)
+}
+
+fn words(t: &Theme, words: impl Into<String>) -> El {
+    label(words.into(), UI, t.text_secondary).wrap().align(Align::Center)
+}
+
+fn alert(t: &Theme, error: Option<&String>) -> Option<El> {
+    let error = label(error?.clone(), UI, t.danger_text).wrap().align(Align::Center);
+    Some(error.key("login-error").role("alert").live_region(LiveRegion::Assertive))
+}
+
+fn primary(s: &State, t: &Theme, key: &str, name: &str, then: fn(&mut State, &mut Tx)) -> El {
+    let button = button_box(t, Tone::Primary, !s.busy)
+        .key(key.to_owned())
+        .h(44.0)
+        .w_full()
+        .radius(radius::PILL)
+        .label(name)
+        .child(label(name, UI_MEDIUM, t.accent_text));
+    if s.busy { button } else { button.on_press(then) }
+}
+
+/// `/forgot-password`: an email to send a link to. What comes back says nothing of whether it has an account.
+pub fn forgot_view(s: &State, t: &Theme) -> El {
+    let back = text_link(t, "back-to-login", "Back to log in", Route::Login);
+    if let Some(email) = &s.login.sent {
+        let sent = words(
+            t,
+            format!(
+                "If an account uses {email}, a link to choose a new password is on its way. It works for 30 minutes."
+            ),
+        );
+        return screen(
+            s,
+            t,
+            "Check your email",
+            [sent.key("sent").role("status").live_region(LiveRegion::Polite), back],
+        );
+    }
+    let email = text_input(&s.login.email, UI).on_edit(|s: &mut State| &mut s.login.email);
+    let email = pill_field(t, email, "email", "Email", "Enter your email address…")
+        .on_submit(State::submit_forgot)
+        .input_mode(InputMode::Email)
+        .autofill(Autofill::Email)
+        .enter_key_hint(EnterKeyHint::Send);
+    let form = col()
+        .w_full()
+        .gap(16.0)
+        .role("form")
+        .label("Reset your password")
+        .children(alert(t, s.login.error.as_ref()))
+        .child(email)
+        .child(primary(s, t, "send-link", "Send reset link", State::submit_forgot));
+    let help = words(t, "Enter the email of your account, and we will send you a link to choose a new password.");
+    screen(s, t, "Reset your password", [help, form, back])
+}
+
+/// `/reset-password/{token}`: the link sent by email.
+pub fn reset_view(s: &State, t: &Theme) -> El {
+    let email = match &s.login.reset {
+        None => return screen(s, t, "Choose a new password", [words(t, "Opening the link…").role("status")]),
+        Some(Err(problem)) => {
+            let back = text_link(t, "back-to-login", "Back to log in", Route::Login);
+            return screen(s, t, "This link does not work", [words(t, problem.clone()), back]);
+        }
+        Some(Ok(email)) => email,
+    };
+    // The email too, for password managers to save the new password with it.
+    let account = locked_field(t, "reset-email", "Email", email).w_full().h(44.0).px(18.0).radius(radius::PILL);
+    let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
+    let password = pill_field(t, password, "new-password", "New password", "New password, 8 characters or more")
+        .autofill(Autofill::NewPassword)
+        .on_submit(State::submit_reset);
+    let form = col()
+        .w_full()
+        .gap(16.0)
+        .role("form")
+        .label("Choose a new password")
+        .children(alert(t, s.login.error.as_ref()))
+        .child(account)
+        .child(password)
+        .child(primary(s, t, "set-password", "Set password and log in", State::submit_reset));
+    let help = words(t, "You are signed out everywhere else once it is set.");
+    screen(s, t, "Choose a new password", [help, form])
 }
 
 /// A button for each provider of the server.

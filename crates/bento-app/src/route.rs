@@ -3,6 +3,10 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Login,
+    /// Asks for a link to choose a new password.
+    ForgotPassword,
+    /// The link sent by email, with its token: it opens signed out too.
+    ResetPassword(String),
     /// What the signed-in person is told about, in the current workspace.
     Inbox,
     /// The issues assigned to the signed-in person.
@@ -57,6 +61,8 @@ pub enum Route {
     /// The keys programs use the current workspace with.
     ApiKeys,
     Storage,
+    /// How the server sends email.
+    Email,
     /// The providers people of this server sign in with.
     SignIn,
     /// The link of an invitation, with its token: it opens signed out too.
@@ -95,6 +101,8 @@ impl Route {
         match parts.as_slice() {
             [] => Self::Issues,
             ["login"] => Self::Login,
+            ["forgot-password"] => Self::ForgotPassword,
+            ["reset-password", token] => Self::ResetPassword((*token).to_owned()),
             ["inbox"] => Self::Inbox,
             ["projects"] => Self::Projects,
             ["settings"] | ["settings", "preferences"] => Self::Preferences,
@@ -109,6 +117,7 @@ impl Route {
             ["settings", "members"] => Self::Members,
             ["settings", "api-keys"] => Self::ApiKeys,
             ["settings", "storage"] => Self::Storage,
+            ["settings", "email"] => Self::Email,
             ["settings", "sign-in"] => Self::SignIn,
             ["invite", token] => Self::Invite((*token).to_owned()),
             ["my-issues", "created"] => Self::CreatedIssues,
@@ -181,6 +190,8 @@ impl Route {
     pub fn url(&self) -> String {
         let path = match self {
             Self::Login => "/login",
+            Self::ForgotPassword => "/forgot-password",
+            Self::ResetPassword(token) => return format!("/reset-password/{token}"),
             Self::Inbox => "/inbox",
             Self::Projects => "/projects",
             Self::Project { workspace, id, issues } => {
@@ -212,6 +223,7 @@ impl Route {
             Self::Members => "/settings/members",
             Self::ApiKeys => "/settings/api-keys",
             Self::Storage => "/settings/storage",
+            Self::Email => "/settings/email",
             Self::SignIn => "/settings/sign-in",
             Self::Invite(token) => return format!("/invite/{token}"),
         };
@@ -222,6 +234,8 @@ impl Route {
     pub fn title(&self) -> &'static str {
         match self {
             Self::Login => "Log in",
+            Self::ForgotPassword => "Reset your password",
+            Self::ResetPassword(_) => "Choose a new password",
             Self::Inbox => "Inbox",
             Self::Projects => "Projects",
             Self::Project { .. } => "Project",
@@ -243,6 +257,7 @@ impl Route {
             Self::Members => "Members",
             Self::ApiKeys => "API keys",
             Self::Storage => "Storage",
+            Self::Email => "Email",
             Self::SignIn => "Sign-in",
             Self::Invite(_) => "Invitation",
             Self::NotFound => "Page not found",
@@ -256,6 +271,8 @@ impl Route {
             Self::Cycle { key, number, .. } => format!("{key} · Cycle {number} · Bento"),
             Self::Issue { identifier, .. } => format!("{identifier} · Bento"),
             Self::Login
+            | Self::ForgotPassword
+            | Self::ResetPassword(_)
             | Self::Inbox
             | Self::Projects
             | Self::Project { .. }
@@ -279,6 +296,8 @@ mod tests {
     fn every_screen_has_its_url() {
         for route in [
             Route::Login,
+            Route::ForgotPassword,
+            Route::ResetPassword("abc123".into()),
             Route::Inbox,
             Route::Projects,
             Route::Project { workspace: "acme".into(), id: "0199".into(), issues: false },
@@ -304,6 +323,7 @@ mod tests {
             Route::Members,
             Route::ApiKeys,
             Route::Storage,
+            Route::Email,
             Route::Invite("abc_DEF-123".into()),
         ] {
             assert_eq!(Route::parse(&route.url()), route);

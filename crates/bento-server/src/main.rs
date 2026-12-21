@@ -4,6 +4,9 @@ mod api;
 mod auth;
 mod config;
 mod jobs;
+mod limits;
+#[rustfmt::skip]
+mod mail;
 mod openapi;
 mod reference;
 #[rustfmt::skip]
@@ -128,10 +131,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         openid: Arc::new(OpenId::new()?),
     });
     auth::ensure_admin(&stores).await?;
+    if std::env::args().nth(1).as_deref() == Some("reset-password") {
+        return reset_password(&stores, std::env::args().nth(2)).await;
+    }
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
     tokio::spawn(jobs::purge(postgres.clone(), postgres, config.retention));
     tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
     tokio::spawn(jobs::roll_cycles(stores.clone()));
+    let mail = Data::new(mail::Mail::start(stores.instance.as_ref()).await?);
+    let limiter = Data::new(limits::Limiter::default());
     let live = Data::new(Live::new());
     tokio::spawn({
         let (live, changes) = (live.clone(), stores.changes.clone());
@@ -153,6 +161,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .into_app()
             .app_data(stores.clone())
             .app_data(files.clone())
+            .app_data(mail.clone())
+            .app_data(limiter.clone())
             .app_data(live.clone())
             .app_data(reference.clone())
             .configure(reference::routes)
@@ -167,6 +177,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/", get().to(client_page))
             .route("/login", get().to(client_page))
             .route("/invite/{token}", get().to(client_page))
+            .route("/forgot-password", get().to(client_page))
+            .route("/reset-password/{token}", get().to(client_page))
             .route("/my-issues/created", get().to(client_page))
             .route("/{workspace}/team/{key}", get().to(client_page))
             .route("/inbox", get().to(client_page))
@@ -185,6 +197,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .bind(("0.0.0.0", config.server.port))?
     .run()
     .await?;
+    Ok(())
+}
+
+/// `bento reset-password <email>`: prints a link to choose a new password, for a server that sends no email.
+async fn reset_password(stores: &Stores, email: Option<String>) -> Result<(), Box<dyn Error>> {
+    let email = email.ok_or("usage: bento reset-password <email>")?.trim().to_lowercase();
+    let token = auth::random_token();
+    if stores.accounts.ask_reset(&email, &auth::sha256(&token)).await?.is_none() {
+        return Err(format!("no account signs in with a password as {email}").into());
+    }
+    println!("{}\nOpen it within 30 minutes to choose a new password. It works once.", api::mail::reset_link(&token));
     Ok(())
 }
 

@@ -4,7 +4,7 @@ use bento_api::{Account, Workspace, rules};
 use rune::{Autofill, El, HasPopup, ScrollSpec, Tx, col, el, icon, row, spacer, text_input};
 use rune_kit::{ControlSize, Select, SelectAppearance, SelectOption};
 
-use crate::forms::{ImageChange, ImageField, Picture, STORAGE_FIELDS};
+use crate::forms::{EMAIL_FIELDS, ImageChange, ImageField, Picture, STORAGE_FIELDS};
 use crate::icons;
 use crate::preference::ThemeChoice;
 use crate::route::Route;
@@ -51,6 +51,7 @@ impl Page<'_> {
             Route::Labels => self.labels_page(),
             Route::Members => self.members(),
             Route::Storage => self.storage(),
+            Route::Email => self.email(),
             Route::SignIn => self.providers(),
             Route::ApiKeys => self.api_keys(),
             Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
@@ -164,6 +165,7 @@ impl Page<'_> {
                 Route::Storage,
                 active,
             ));
+            sidebar = sidebar.child(item(&icons::EMAIL, "Email", Route::Email, *route == Route::Email));
             sidebar = sidebar.child(item(&icons::SIGN_IN, "Sign-in", Route::SignIn, *route == Route::SignIn));
         }
         sidebar
@@ -541,6 +543,111 @@ impl Page<'_> {
             .description(help)
             .on_secret_edit(|s: &mut State| &mut s.storage.secret)
             .on_submit(State::save_storage);
+        setting(t, name, help, field, self.narrow())
+    }
+}
+
+impl Page<'_> {
+    /// How the server sends email: the links to reset a password.
+    fn email(&mut self) -> El {
+        let (t, form, narrow) = (self.t, &self.s.email, self.narrow());
+        let Some(email) = &form.loaded else {
+            return col().child(label("Testing the email server…", UI, t.text_secondary).role("status"));
+        };
+        let (dot, status, detail) = match (&email.error, email.configured) {
+            (Some(error), _) => (t.danger, "Not reachable", error.clone()),
+            (None, true) => {
+                (t.success, "Connected", "People who forget their password get a link to reset it.".to_owned())
+            }
+            (None, false) => (
+                t.text_tertiary,
+                "Off",
+                "Without email, an instance admin resets a password on the server: bento reset-password <email>."
+                    .to_owned(),
+            ),
+        };
+        let status = col()
+            .gap(2.0)
+            .child(
+                row()
+                    .center_y()
+                    .gap(8.0)
+                    .child(el().size(8.0, 8.0).radius(4.0).fill(dot))
+                    .child(label(status, UI_MEDIUM, t.text)),
+            )
+            .child(label(detail, UI, t.text_secondary).wrap());
+
+        let options = [
+            SelectOption::new("starttls", "STARTTLS"),
+            SelectOption::new("tls", "TLS"),
+            SelectOption::new("none", "None"),
+        ];
+        let (key, name) = ("smtp_security", "Security");
+        let locked = form.set_by(key);
+        let select = self
+            .select(key, name, &options, &form.security, locked.is_some())
+            .on_choose(|s: &mut State, id, _: &mut Tx| id.clone_into(&mut s.email.security))
+            .build(&t.kit, self.layer);
+        let mut words = name_and_help(t, name, "STARTTLS on port 587, TLS on 465. None only on a network you trust.");
+        if let Some(variable) = locked {
+            words = words.child(set_by(t, variable));
+        }
+        let security = setting_with(words, select_look(t, select), narrow);
+        let server: Vec<El> = [0, 1].into_iter().filter_map(|at| self.email_field(at)).chain([security]).collect();
+        let mut account: Vec<El> = self.email_field(2).into_iter().collect();
+        account.push(self.email_password());
+        col()
+            .child(card(t, [setting_with(status, el(), false)]))
+            .child(section(t, "SMTP server", false))
+            .child(card(t, server))
+            .child(section(t, "Account", false))
+            .child(card(t, account))
+            .child(section(t, "Sender", false))
+            .child(card(t, self.email_field(3)))
+            .child(actions().child(self.submit("Test and save", State::save_email)))
+    }
+
+    fn email_field(&self, at: usize) -> Option<El> {
+        let (t, form) = (self.t, &self.s.email);
+        let key = EMAIL_FIELDS.get(at)?;
+        let value = form.fields.get(at)?;
+        let (name, help) = match *key {
+            "smtp_host" => ("Host", "Such as smtp.example.com. Leave empty to turn email off."),
+            "smtp_port" => ("Port", "587 for STARTTLS, 465 for TLS."),
+            "smtp_username" => ("Username", "Leave empty when the server asks for none."),
+            _ => ("From", "Who the email is from, such as Bento <bento@example.com>."),
+        };
+        if let Some(variable) = form.set_by(key) {
+            let field = locked_field(t, key, name, &value.text).w(self.control_width());
+            return Some(setting_with(name_and_help(t, name, "").child(set_by(t, variable)), field, self.narrow()));
+        }
+        let field = field(t, key, name, value)
+            .w(self.control_width())
+            .autofill(Autofill::Off)
+            .description(help)
+            .on_edit_opt(move |s: &mut State| s.email.fields.get_mut(at))
+            .on_submit(State::save_email);
+        Some(setting(t, name, help, field, self.narrow()))
+    }
+
+    /// The password never comes back from the server: dots say that there is one.
+    fn email_password(&self) -> El {
+        let (t, form) = (self.t, &self.s.email);
+        let (key, name) = ("smtp_password", "Password");
+        let is_set = form.loaded.as_ref().and_then(|email| email.setting(key)).is_some_and(|s| s.is_set);
+        let dots = if is_set { "••••••••••••" } else { "" };
+        if let Some(variable) = form.set_by(key) {
+            let field = locked_field(t, key, name, dots).w(self.control_width());
+            return setting_with(name_and_help(t, name, "").child(set_by(t, variable)), field, self.narrow());
+        }
+        let help = "Stored in the database. Leave empty to keep the current one.";
+        let field = secret_field(t, key, name, &form.password)
+            .w(self.control_width())
+            .placeholder(dots, t.text_tertiary)
+            .autofill(Autofill::Off)
+            .description(help)
+            .on_secret_edit(|s: &mut State| &mut s.email.password)
+            .on_submit(State::save_email);
         setting(t, name, help, field, self.narrow())
     }
 }

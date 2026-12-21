@@ -16,6 +16,8 @@ use bento_domain::{User, WorkspaceId};
 
 use crate::Stores;
 use crate::auth::{self, Caller, SignInError};
+use crate::limits::{self, Limiter};
+use crate::mail::Mail;
 use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
 use crate::workspace;
 
@@ -28,6 +30,7 @@ pub mod inbox;
 pub mod issues;
 pub mod labels;
 pub mod live;
+pub mod mail;
 pub mod members;
 pub mod projects;
 pub mod teams;
@@ -68,6 +71,11 @@ impl ResponseError for Refusal {
 }
 
 type Answer<T> = Result<Json<T>, Refusal>;
+
+/// Over a limit of `limits`: `left` is how long until the next try.
+fn too_many(left: std::time::Duration) -> Refusal {
+    Refusal::new(StatusCode::TOO_MANY_REQUESTS, limits::wait(left))
+}
 
 async fn caller(req: &HttpRequest, stores: &Stores) -> Result<Caller, Refusal> {
     auth::caller(req, stores).await.ok_or_else(|| Refusal::new(StatusCode::UNAUTHORIZED, "Sign in first."))
@@ -134,25 +142,41 @@ async fn account_body(user: &User, stores: &Stores) -> Answer<Account> {
 /// Describe this server
 #[utoipa::path(tag = "instance", responses((status = 200, description = "This server", body = Instance)), security(()))]
 #[get("/api/v1/instance")]
-pub async fn instance(stores: Data<Stores>) -> Answer<Instance> {
+pub async fn instance(stores: Data<Stores>, mail: Data<Mail>) -> Answer<Instance> {
     let providers = stores.identities.providers().await.map_err(|e| Refusal::failed(&e))?;
     let providers = providers.into_iter().map(|p| SignInProvider { id: p.id.to_string(), name: p.details.name });
     Ok(Json(Instance {
         version: env!("CARGO_PKG_VERSION").into(),
         host: workspace::public_host(),
         providers: providers.collect(),
+        password_reset: mail.mailer().is_some(),
     }))
 }
 
 /// Sign in
 ///
-/// The session comes back as an HttpOnly cookie, never in the body: a script in the page cannot read it.
+/// The session comes back as an HttpOnly cookie, never in the body: a script in the page cannot read it. Wrong
+/// passwords are limited, per account and per address.
 #[utoipa::path(tag = "account", responses(
     (status = 200, description = "Signed in", body = Account),
     (status = 401, description = "Wrong email or password", body = Problem),
+    (status = 429, description = "Too many wrong passwords: the message says how long to wait", body = Problem),
 ), security(()))]
 #[post("/api/v1/session")]
-pub async fn sign_in(stores: Data<Stores>, body: Json<Credentials>) -> Result<HttpResponse, Refusal> {
+pub async fn sign_in(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    limiter: Data<Limiter>,
+    body: Json<Credentials>,
+) -> Result<HttpResponse, Refusal> {
+    let tries = [
+        (format!("sign-in:{}", body.email.trim().to_lowercase()), limits::SIGN_IN_ACCOUNT),
+        (format!("sign-in@{}", limits::address(&req)), limits::SIGN_IN_ADDRESS),
+    ];
+    // Counted before the password is checked, so tries sent all at once count too; a right one is given back.
+    for (key, limit) in &tries {
+        limiter.hit(key, *limit).map_err(too_many)?;
+    }
     let (user, cookie) = auth::sign_in(&stores, &body.email, &body.password).await.map_err(|e| {
         let status = match e {
             SignInError::Refused => StatusCode::UNAUTHORIZED,
@@ -160,6 +184,9 @@ pub async fn sign_in(stores: Data<Stores>, body: Json<Credentials>) -> Result<Ht
         };
         Refusal::new(status, e.to_string())
     })?;
+    for (key, _) in &tries {
+        limiter.forgive(key);
+    }
     let Json(account) = account_body(&user, &stores).await?;
     Ok(HttpResponse::Ok().cookie(cookie).json(account))
 }

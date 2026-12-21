@@ -6,6 +6,12 @@ tasks:
     cmds:
       - cargo run -p bento-app
 
+  app:package:
+    desc: "Package the native client into target/release, for this system (usage: task app:package -- dmg)"
+    cmds:
+      - cargo build --release -p bento-app
+      - cargo packager --release -p bento-app --formats {{.CLI_ARGS | default "dmg"}}
+
   app:web:
     desc: "Compile the client for the browser into target/web (usage: task app:web [-- --dev])"
     cmds:

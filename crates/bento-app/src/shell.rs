@@ -174,7 +174,43 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
         .child(nav_section(t, "Your teams"))
         .children(teams)
         .child(el().grow(1.0))
+        .children(update_card(s, t))
         .child(signed_in(s, t, account, workspace))
+}
+
+/// A newer version of the desktop app, above who is signed in, as in Linear.
+#[cfg(not(target_arch = "wasm32"))]
+fn update_card(s: &State, t: &Theme) -> Option<El> {
+    use crate::ui::{Tone, small_button};
+    use crate::update::Step;
+    let update = s.update.as_ref()?;
+    let (words, color, action) = match &update.step {
+        Step::Offered => (format!("Bento {} is ready to install.", update.version), t.text_secondary, Some("Update")),
+        Step::Downloading => (format!("Downloading Bento {}…", update.version), t.text_secondary, None),
+        Step::Opened => ("Finish in the installer that opened.".to_owned(), t.text_secondary, None),
+        Step::Restart => (format!("Restart Bento to use {}.", update.version), t.text_secondary, None),
+        Step::Failed(why) => (why.clone(), t.danger_text, Some("Open the release page")),
+    };
+    let button =
+        action.map(|name| small_button(t, name, Tone::Secondary).key("update").on_press(State::install_update));
+    let card = col()
+        .mx(4.0)
+        .mb(8.0)
+        .px(12.0)
+        .py(12.0)
+        .gap(4.0)
+        .radius(radius::CARD)
+        .fill(t.shade_hover)
+        .border(HAIRLINE, t.border_solid)
+        .role("status")
+        .child(label("Update available", UI_MEDIUM, t.text))
+        .child(label(words, MINI, color));
+    Some(card.children(button.map(|button| row().pt(4.0).child(button))))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn update_card(_: &State, _: &Theme) -> Option<El> {
+    None
 }
 
 /// Inbox, with how many are unread.

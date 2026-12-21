@@ -349,6 +349,7 @@ mod tests {
         pg.sign_in_with(id, &who("1", Some("ann@b.c"))).await.unwrap();
         pg.sign_in_with(id, &who("2", Some("a@b.c"))).await.unwrap();
         assert!(pg.credentials("ann@b.c").await.unwrap().is_none());
+        assert_eq!(pg.ask_reset("ann@b.c", "link").await.unwrap(), None, "no password to reset either");
         assert!(pg.credentials("bob@b.c").await.unwrap().is_some());
         sqlx::query("UPDATE users SET is_admin = (id = $1)").bind(admin.0).execute(&pg.0).await.unwrap();
         assert!(pg.credentials("a@b.c").await.unwrap().is_some(), "an instance admin keeps a way in");

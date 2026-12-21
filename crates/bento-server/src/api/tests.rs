@@ -11,8 +11,8 @@ use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore,
-    IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, MemberStore, OpenIdClient, ProjectStore, Result,
-    TeamStore, WorkspaceStore,
+    IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore, OpenIdClient, ProjectStore,
+    Result, TeamStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -70,6 +70,8 @@ struct Rows {
     links: Vec<(String, String, UserId)>,
     codes: Vec<(String, UserId, String)>,
     keys: Vec<(WorkspaceId, bento_domain::ApiKey, String)>,
+    /// The links to choose a new password, by the hash of their token.
+    resets: Vec<(String, UserId)>,
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
 }
@@ -125,6 +127,29 @@ impl AccountStore for Memory {
     async fn close_session(&self, token_hash: &str) -> Result<()> {
         self.data().sessions.remove(token_hash);
         Ok(())
+    }
+    async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<String>> {
+        let mut data = self.data();
+        let Some((user, name)) = data.users.iter().find(|(u, _)| u.email == email).map(|(u, _)| (u.id, u.name.clone()))
+        else {
+            return Ok(None);
+        };
+        data.resets.retain(|(_, of)| *of != user);
+        data.resets.push((token_hash.into(), user));
+        Ok(Some(name))
+    }
+    async fn reset_email(&self, token_hash: &str) -> Result<Option<String>> {
+        let data = self.data();
+        let user = data.resets.iter().find(|(hash, _)| hash == token_hash).map(|(_, user)| *user);
+        Ok(data.users.iter().find(|(u, _)| Some(u.id) == user).map(|(u, _)| u.email.clone()))
+    }
+    async fn reset_password(&self, token_hash: &str, password_hash: &str) -> Result<UserId> {
+        let mut data = self.data();
+        let at = data.resets.iter().position(|(hash, _)| hash == token_hash).ok_or(StoreError::NotFound)?;
+        let (_, user) = data.resets.remove(at);
+        data.users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(_, hash)| *hash = password_hash.into());
+        data.sessions.retain(|_, of| *of != user);
+        Ok(user)
     }
     async fn rename(&self, user: UserId, name: &str) -> Result<()> {
         self.data().users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.name = name.into());
@@ -979,8 +1004,27 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
     (memory, stores, files)
 }
 
+/// What the server sent by email: to whom, and what it said.
+#[derive(Default)]
+struct Outbox(Mutex<Vec<(String, String)>>);
+
+#[async_trait]
+impl Mailer for Outbox {
+    async fn check(&self) -> Result<()> {
+        Ok(())
+    }
+    async fn send(&self, to: &str, _: &str, text: &str) -> Result<()> {
+        self.0.lock().unwrap().push((to.into(), text.into()));
+        Ok(())
+    }
+}
+
+/// A server that sends no email, or that sends it to `$mail`.
 macro_rules! app {
     ($stores:expr, $files:expr) => {
+        app!($stores, $files, crate::mail::Mail::with(None))
+    };
+    ($stores:expr, $files:expr, $mail:expr) => {
         init_service(
             App::new()
                 .into_utoipa_app()
@@ -988,6 +1032,8 @@ macro_rules! app {
                 .into_app()
                 .app_data($stores.clone())
                 .app_data($files.clone())
+                .app_data(Data::new($mail))
+                .app_data(Data::new(crate::limits::Limiter::default()))
                 .app_data(Data::new(live::Live::new())),
         )
         .await
@@ -1055,6 +1101,110 @@ async fn signing_in_and_out() {
 
     assert_eq!(ann.send(TestRequest::delete().uri("/api/v1/session")).await.0, 204);
     assert_eq!(ann.send(TestRequest::with_uri("/api/v1/me")).await.0, 401);
+}
+
+#[actix_web::test]
+async fn wrong_passwords_and_reset_requests_are_limited() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files, crate::mail::Mail::with(Some(Arc::new(Outbox::default()))));
+    let nobody = Client { app: &app, cookie: Cookie::new("none", "") };
+    let wrong = json!({ "email": "Ann@b.c", "password": "wrong" });
+    for _ in 0..5 {
+        sign_in_as(&app, "ann@b.c").await;
+    }
+    for _ in 0..10 {
+        assert_eq!(nobody.json(Method::POST, "/api/v1/session", wrong.clone()).await.0, 401);
+    }
+    let right = json!({ "email": "ann@b.c", "password": "right" });
+    let (status, problem) = nobody.json(Method::POST, "/api/v1/session", right).await;
+    assert_eq!((status, &problem["message"]), (429, &json!("Too many attempts. Try again in 15 minutes.")));
+    sign_in_as(&app, "bob@b.c").await;
+
+    let ask = json!({ "email": "who@b.c" });
+    for _ in 0..3 {
+        assert_eq!(nobody.json(Method::POST, "/api/v1/password-resets", ask.clone()).await.0, 202);
+    }
+    let (status, problem) = nobody.json(Method::POST, "/api/v1/password-resets", ask).await;
+    assert_eq!((status, &problem["message"]), (429, &json!("Too many attempts. Try again in 60 minutes.")));
+}
+
+#[actix_web::test]
+async fn a_forgotten_password_is_reset_by_email() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let outbox = Arc::new(Outbox::default());
+    let app = app!(stores, files, crate::mail::Mail::with(Some(outbox.clone())));
+    let nobody = Client { app: &app, cookie: Cookie::new("none", "") };
+    let (_, server) = nobody.send(TestRequest::with_uri("/api/v1/instance")).await;
+    assert_eq!(server["password_reset"], json!(true));
+    let phone = sign_in_as(&app, "ann@b.c").await;
+
+    let (status, problem) = nobody.json(Method::POST, "/api/v1/password-resets", json!({ "email": "ann" })).await;
+    assert_eq!((status, &problem["message"]), (422, &json!(rules::EMAIL_INVALID)));
+    for email in ["who@b.c", " ANN@b.c "] {
+        let (status, body) = nobody.json(Method::POST, "/api/v1/password-resets", json!({ "email": email })).await;
+        assert_eq!((status, body), (202, Value::Null), "the same for both");
+    }
+    // Sent after the answer.
+    for _ in 0..100 {
+        if !outbox.0.lock().unwrap().is_empty() {
+            break;
+        }
+        actix_web::rt::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let (to, text) = outbox.0.lock().unwrap().pop().unwrap();
+    assert_eq!(to, "ann@b.c");
+    assert!(text.starts_with("Hi Ann,"), "{text}");
+    let token = text.split("/reset-password/").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
+    let path = format!("/api/v1/password-resets/{token}");
+
+    let (status, reset) = nobody.send(TestRequest::with_uri(&path)).await;
+    assert_eq!((status, &reset["email"]), (200, &json!("ann@b.c")));
+    let (status, problem) = nobody.json(Method::PUT, &path, json!({ "password": "short" })).await;
+    assert_eq!((status, &problem["message"]), (422, &json!(rules::PASSWORD_INVALID)));
+    let response = app
+        .call(TestRequest::put().uri(&path).set_json(json!({ "password": "a new one" })).to_request())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let cookie = response.response().cookies().next().unwrap().into_owned();
+    let ann = Client { app: &app, cookie };
+    assert_eq!(ann.send(TestRequest::with_uri("/api/v1/me")).await.0, 200, "signed in here");
+    assert_eq!(phone.send(TestRequest::with_uri("/api/v1/me")).await.0, 401, "and nowhere else");
+
+    let (status, problem) = nobody.send(TestRequest::with_uri(&path)).await;
+    assert_eq!((status, &problem["message"]), (404, &json!(mail::LINK_GONE)));
+    assert_eq!(nobody.json(Method::PUT, &path, json!({ "password": "and again" })).await.0, 404, "once");
+    let body = json!({ "email": "ann@b.c", "password": "a new one" });
+    assert_eq!(nobody.json(Method::POST, "/api/v1/session", body).await.0, 200);
+}
+
+#[actix_web::test]
+async fn email_is_set_by_an_instance_admin_and_tested_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let (_, server) = bob.send(TestRequest::with_uri("/api/v1/instance")).await;
+    assert_eq!(server["password_reset"], json!(false));
+    let (status, problem) = bob.json(Method::POST, "/api/v1/password-resets", json!({ "email": "bob@b.c" })).await;
+    assert_eq!((status, &problem["message"]), (503, &json!(mail::NO_EMAIL)));
+
+    assert_eq!(bob.send(TestRequest::with_uri("/api/v1/admin/email")).await.0, 404);
+    let (status, email) = ann.send(TestRequest::with_uri("/api/v1/admin/email")).await;
+    assert_eq!((status, &email["configured"], &email["error"]), (200, &json!(false), &Value::Null));
+    assert_eq!(email["settings"][1], json!({ "key": "smtp_port", "value": "587", "is_set": true, "set_by": null }));
+
+    let (status, problem) = ann.json(Method::PUT, "/api/v1/admin/email", json!({ "smtp_host": "smtp.b.c" })).await;
+    assert_eq!(status, 422);
+    assert!(problem["message"].as_str().unwrap().contains("address to send from"), "{problem}");
+    let closed =
+        json!({ "smtp_host": "127.0.0.1", "smtp_port": "1", "smtp_security": "none", "smtp_from": "bento@b.c" });
+    let (status, problem) = ann.json(Method::PUT, "/api/v1/admin/email", closed).await;
+    assert_eq!(status, 422);
+    assert!(problem["message"].as_str().unwrap().contains("nothing was changed"), "{problem}");
+    assert!(memory.data().settings.keys().all(|key| !key.starts_with("smtp")), "nothing saved");
 }
 
 /// What a page of another site can send without asking: these content types, with GET or POST.
