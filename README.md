@@ -9,6 +9,15 @@ client for the desktop and the browser.
 POSTGRES_PASSWORD=change-me docker compose up -d --build
 ```
 
+That builds the image from the source. CI publishes it too, as `ghcr.io/bento-pm/bento`: `edge` follows
+`main`, `X.Y.Z` and `X.Y` follow the version tags, each scanned for known flaws and signed. To check one:
+
+```bash
+cosign verify ghcr.io/bento-pm/bento:edge \
+  --certificate-identity-regexp '^https://github.com/bento-pm/bento/\.github/workflows/image\.yaml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL` / `ADMIN_PASSWORD`
 (empty password = a random one printed once in `docker compose logs app`). No sign-up yet.
 
@@ -28,6 +37,8 @@ Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL`
 | `S3_DIRECT_DOWNLOADS` | `off` | `s3` only. `on`: attachments are downloaded straight from the bucket, by a link signed for 5 minutes, so their bytes skip Bento. The endpoint must be reachable from people's browsers, not only from the server. |
 
 Storage can also be set by an instance admin in **Settings → Storage**; a variable set in the environment wins and is locked there. Saving tests the storage first and copies the files already uploaded, so switching never loses a logo or photo. For a local S3 to try it: `docker compose --profile s3 up -d silo silo-bucket` (endpoint `http://localhost:9000`, bucket `bento`, keys `bento` / `bento-secret`).
+
+An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…) in **Settings → Sign-in**. Register Bento at the provider with the redirect URI shown there, `<PUBLIC_URL>/auth/callback`: `PUBLIC_URL` must be the address people type. By default a provider only signs in accounts it already knows; linking by verified email and creating accounts are turned on there. The desktop app still needs a password.
 
 [bento.example.toml](bento.example.toml) lists the other settings: use it as `bento.toml`, or set
 `BENTO__<SECTION>__<NAME>` variables.
@@ -59,4 +70,5 @@ task test lint     # what CI runs; `task --list` has the rest
 
 Why it is built this way: [docs/adr](docs/adr/README.md). Schema:
 [0004_core.sql](crates/bento-postgres/migrations/0004_core.sql). Design spec:
-[docs/design/linear-style.md](docs/design/linear-style.md), tokens in `assets/css/tokens.css`.
+[docs/design/linear-style.md](docs/design/linear-style.md), tokens in
+[theme.rs](crates/bento-app/src/theme.rs).

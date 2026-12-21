@@ -21,7 +21,7 @@ use crate::presence::{people, viewers};
 use crate::projects::Projects;
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM};
+use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{
     Tone, icon_button, label, link, notice, opens_on, sidebar_width, small_button, small_photo, team_mark,
 };
@@ -456,7 +456,7 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
     let team = s.teams.list.iter().flatten().find(|team| team.id == issue.team);
     if let (Some(team), Route::Issue { workspace, .. }) = (team, &s.route) {
         let to = Route::TeamIssues { workspace: workspace.clone(), key: team.key.clone() };
-        let name = row().gap(8.0).center_y().min_w(0.0).label(team.name.clone()).key("issue-team");
+        let name = row().h(24.0).gap(8.0).center_y().min_w(0.0).label(team.name.clone()).key("issue-team");
         let name = name.child(team_mark()).child(label(team.name.clone(), UI_MEDIUM, t.text_secondary).truncate());
         header = header.child(link(name, to)).child(crate::ui::chevron(t));
     }
@@ -525,7 +525,7 @@ fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
         .py(4.0)
         .color(t.title)
         .caret_color(t.title)
-        .radius(4.0)
+        .radius(radius::SMALL)
         .max_len(255)
         .autofill(Autofill::Off)
         .on_edit(|s: &mut State| &mut s.detail.title)
@@ -545,11 +545,18 @@ fn property(t: &Theme, mark: El, value: impl Into<String>, set: bool) -> El {
         .px(8.0)
         .gap(10.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .hover_fill(t.tertiary_hover)
         .focus_ring(1.0, -1.0, t.accent)
         .child(mark)
         .child(label(value, UI, if set { t.text } else { t.text_secondary }).truncate().grow(1.0).min_w(0.0))
+}
+
+/// A property which opens its menu. Out of sight of the icon, "Ada" does not say what it is of the issue.
+fn choice(t: &Theme, what: &str, mark: El, value: impl Into<String>, set: bool) -> El {
+    let value = value.into();
+    let name = format!("{what}: {value}");
+    property(t, mark, value, set).label(name)
 }
 
 fn glyph(t: &Theme, glyph: &'static rune::Icon) -> El {
@@ -574,7 +581,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let assignee = s.issues.person_name(issue.assignee.as_deref());
     let team = s.teams.list.iter().flatten().find(|team| team.id == issue.team);
     let team_name = team.map(|team| team.name.clone()).unwrap_or_default();
-    let team_mark = || team_mark().size(14.0, 14.0).radius(4.0);
+    let team_mark = || team_mark().size(14.0, 14.0).radius(radius::SMALL);
     let priority = (priority_icon(t, issue.priority), priority_name(issue.priority), issue.priority != Priority::None);
     let held: Vec<&bento_api::Label> = issue.labels.iter().filter_map(|id| s.labels.get(id)).collect();
     if !editable {
@@ -644,6 +651,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
             .key(key.to_owned())
             .label(name)
             .w_full()
+            .py(4.0)
             .autofill(Autofill::Off)
             .color(t.text)
             .caret_color(t.text)
@@ -662,7 +670,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
                 .px(8.0)
                 .gap(10.0)
                 .center_y()
-                .radius(6.0)
+                .radius(radius::CONTROL)
                 .hover_fill(t.tertiary_hover)
                 .child(glyph(t, glyph_of)),
         )
@@ -699,10 +707,10 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let labels =
         if held.is_empty() { labels } else { labels.child(labels_line(t, &held, Some(&issue.labels)).px(8.0)) };
     vec![
-        states.trigger(property(t, state_mark, state_name, true)).build(&t.kit, layer),
-        priorities.trigger(property(t, priority.0, priority.1, priority.2)).build(&t.kit, layer),
-        people.trigger(property(t, assignee_mark, assignee, issue.assignee.is_some())).build(&t.kit, layer),
-        teams.trigger(property(t, team_mark(), team_name, true)).build(&t.kit, layer),
+        states.trigger(choice(t, "Status", state_mark, state_name, true)).build(&t.kit, layer),
+        priorities.trigger(choice(t, "Priority", priority.0, priority.1, priority.2)).build(&t.kit, layer),
+        people.trigger(choice(t, "Assignee", assignee_mark, assignee, issue.assignee.is_some())).build(&t.kit, layer),
+        teams.trigger(choice(t, "Team", team_mark(), team_name, true)).build(&t.kit, layer),
         due_row.focus_within_ring(1.0, -1.0, t.accent).child(due),
         estimate_row.focus_within_ring(1.0, -1.0, t.accent).child(estimate),
         labels.key("issue-labels"),
@@ -747,7 +755,7 @@ fn open_cycle(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
         .pl(34.0)
         .gap(4.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .label(format!("Open {}", cycle.title()))
         .hover_fill(t.tertiary_hover)
         .focus_ring(1.0, -1.0, t.accent)
@@ -794,7 +802,7 @@ fn cycle_menu(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Vec<E
         menu.item(item.on_select(change(IssueChange { cycle: Some(Some(cycle.id.clone())), ..IssueChange::default() })))
     });
     let (mark, name, set) = cycle_shown(s, t, issue);
-    let mut lines = vec![menu.trigger(property(t, mark, name, set).key("issue-cycle")).build(&t.kit, layer)];
+    let mut lines = vec![menu.trigger(choice(t, "Cycle", mark, name, set).key("issue-cycle")).build(&t.kit, layer)];
     lines.extend(open_cycle(s, t, issue));
     lines
 }
@@ -821,7 +829,7 @@ fn open_project(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
         .pl(34.0)
         .gap(4.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .label("Open project")
         .hover_fill(t.tertiary_hover)
         .focus_ring(1.0, -1.0, t.accent)
@@ -863,7 +871,8 @@ fn project_menus(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Ve
         menu.item(item.on_select(change(to)))
     });
     let (mark, name, set) = project_mark(s, t, issue);
-    let mut lines = vec![projects.trigger(property(t, mark, name, set).key("issue-project")).build(&t.kit, layer)];
+    let mut lines =
+        vec![projects.trigger(choice(t, "Project", mark, name, set).key("issue-project")).build(&t.kit, layer)];
     lines.extend(open_project(s, t, issue));
     let Some(project) = issue.project.as_deref() else { return lines };
     let current = issue.milestone.as_deref().unwrap_or(NOBODY);
@@ -883,8 +892,13 @@ fn project_menus(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Ve
         menu.item(item.on_select(change(IssueChange { milestone: Some(Some(m.id.clone())), ..IssueChange::default() })))
     });
     let name = milestone_name(s, issue);
-    let trigger =
-        property(t, glyph(t, &icons::MILESTONE), name.clone().unwrap_or("Add to milestone".into()), name.is_some());
+    let trigger = choice(
+        t,
+        "Milestone",
+        glyph(t, &icons::MILESTONE),
+        name.clone().unwrap_or("Add to milestone".into()),
+        name.is_some(),
+    );
     lines.push(milestones.trigger(trigger.key("issue-milestone")).build(&t.kit, layer));
     lines
 }
@@ -906,6 +920,7 @@ fn labels_line(t: &Theme, held: &[&bento_api::Label], removable: Option<&[String
             .key(format!("issue-label-{}", label_.id))
             .role("button")
             .label(format!("Remove label {}", label_.name))
+            .h(24.0)
             .focusable(true)
             .hover_border(t.border_solid_hover)
             .focus_ring(1.0, 0.0, t.accent)

@@ -35,11 +35,17 @@ impl AccountStore for Postgres {
     }
 
     async fn credentials(&self, email: &str) -> Result<Option<Credentials>> {
-        let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, password_hash FROM users WHERE email = $1")
-            .bind(email)
-            .fetch_optional(&self.0)
-            .await
-            .map_err(error)?;
+        let row: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, password_hash FROM users u
+             WHERE email = $1 AND password_hash IS NOT NULL
+               AND (is_admin OR NOT EXISTS (
+                    SELECT 1 FROM linked_identities l JOIN identity_providers p ON p.issuer = l.issuer
+                    WHERE l.user_id = u.id AND p.password_off))",
+        )
+        .bind(email)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)?;
         Ok(row.map(|(id, password_hash)| Credentials { user: UserId(id), password_hash }))
     }
 

@@ -13,9 +13,10 @@ use crate::login::pill_field;
 use crate::route::Route;
 use crate::settings::{Page, actions};
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, LARGE, MINI, SECTION, Theme, UI, UI_MEDIUM};
+use crate::theme::{HAIRLINE, LARGE, MINI, SECTION, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{
     Tone, button, button_box, card, field, label, link, locked_field, photo, pill, section, select_look, small_button,
+    tick,
 };
 
 #[derive(Default)]
@@ -306,7 +307,7 @@ impl Page<'_> {
             .key("invite")
             .h(28.0)
             .px(12.0)
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .has_popup(HasPopup::Dialog)
             .child(icon(&icons::PLUS, 16.0).color(t.accent_text))
             .child(label("Invite people", UI_MEDIUM, t.accent_text))
@@ -414,7 +415,7 @@ impl Page<'_> {
             .w(460.0_f32.min(self.window.0 - 32.0))
             .padding(20.0)
             .gap(16.0)
-            .radius(12.0)
+            .radius(radius::DIALOG)
             .fill(t.raised)
             .border(HAIRLINE, t.border_solid)
             .role("dialog")
@@ -457,12 +458,12 @@ impl Page<'_> {
                 .flex_basis(0.0)
                 .gap(2.0)
                 .padding(10.0)
-                .radius(8.0)
+                .radius(radius::FLOATING)
                 .border(HAIRLINE, if chosen { t.accent } else { t.border_solid })
                 .hover_border(if chosen { t.accent } else { t.border_solid_hover })
                 .role("radio")
                 .checked(chosen)
-                .label(role.name())
+                .label(format!("{}: {}", role.name(), role_help(role)))
                 .child(label(role.name(), UI_MEDIUM, t.text))
                 .child(label(role_help(role), MINI, t.text_secondary).wrap());
             choice.on_press(move |s: &mut State| {
@@ -477,28 +478,18 @@ impl Page<'_> {
             let teams = self.s.teams.list.iter().flatten().map(|team| {
                 let on = form.teams.contains(&team.id);
                 let id = team.id.clone();
-                let tick = el()
-                    .size(14.0, 14.0)
-                    .radius(4.0)
-                    .center()
-                    .border(HAIRLINE, if on { t.accent } else { t.border_solid_hover });
-                let tick = if on {
-                    tick.fill(t.accent).child(el().size(6.0, 6.0).radius(2.0).fill(t.accent_text))
-                } else {
-                    tick
-                };
                 row()
                     .key(format!("invite-team-{}", team.id))
                     .h(32.0)
                     .px(8.0)
                     .gap(8.0)
                     .center_y()
-                    .radius(6.0)
+                    .radius(radius::CONTROL)
                     .hover_fill(t.translucent)
                     .role("checkbox")
                     .checked(on)
                     .label(team.name.clone())
-                    .child(tick)
+                    .child(tick(t, on))
                     .child(label(team.name.clone(), UI, t.text))
                     .child(label(team.key.clone(), MINI, t.text_secondary))
                     .on_press(move |s: &mut State| {
@@ -570,12 +561,13 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
         card = card.child(alert.key("invite-error").role("alert").live_region(LiveRegion::Assertive));
     }
     let submit = |name: &str, then: fn(&mut State, &mut Tx)| {
-        let button =
-            button_box(t, Tone::Primary, !s.busy).key("join").h(44.0).w_full().radius(22.0).label(name).child(label(
-                name,
-                UI_MEDIUM,
-                t.accent_text,
-            ));
+        let button = button_box(t, Tone::Primary, !s.busy)
+            .key("join")
+            .h(44.0)
+            .w_full()
+            .radius(radius::PILL)
+            .label(name)
+            .child(label(name, UI_MEDIUM, t.accent_text));
         if s.busy { button } else { button.on_press(then) }
     };
     if let Some(account) = s.account() {
@@ -589,7 +581,7 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
         }
         return center(t, card.child(submit(&format!("Join {}", preview.workspace_name), State::accept_invitation)));
     }
-    let email = locked_field(t, "invite-email", "Email", &preview.email).w_full().h(44.0).px(18.0).radius(22.0);
+    let email = locked_field(t, "invite-email", "Email", &preview.email).w_full().h(44.0).px(18.0).radius(radius::PILL);
     card = card.child(email);
     if !preview.has_account {
         let name = rune::text_input(&page.name, UI).on_edit(|s: &mut State| &mut s.members.page.name);

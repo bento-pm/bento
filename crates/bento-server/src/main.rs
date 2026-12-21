@@ -5,6 +5,7 @@ mod auth;
 mod config;
 mod jobs;
 mod openapi;
+mod reference;
 #[rustfmt::skip]
 mod storage;
 #[rustfmt::skip]
@@ -21,16 +22,18 @@ use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
-    AccountStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, InboxStore,
-    InstanceStore, IssueStore, LabelStore, MemberStore, ProjectStore, TeamStore, WorkspaceStore,
+    AccountStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, IdentityStore,
+    InboxStore, InstanceStore, IssueStore, LabelStore, MemberStore, OpenIdClient, ProjectStore, TeamStore,
+    WorkspaceStore,
 };
+use bento_oidc::OpenId;
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
 
 use crate::api::live::Live;
 use crate::config::{Config, PUBLIC_URL};
 
-/// What the handlers need from the database.
+/// What the handlers need from the database, and from the identity providers.
 pub struct Stores {
     pub accounts: Arc<dyn AccountStore>,
     pub workspaces: Arc<dyn WorkspaceStore>,
@@ -47,6 +50,8 @@ pub struct Stores {
     pub changes: Arc<dyn ChangeLog>,
     pub documents: Arc<dyn DocumentStore>,
     pub instance: Arc<dyn InstanceStore>,
+    pub identities: Arc<dyn IdentityStore>,
+    pub openid: Arc<dyn OpenIdClient>,
 }
 
 /// Where the client compiled for the browser is.
@@ -117,6 +122,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         changes: postgres.clone(),
         documents: postgres.clone(),
         instance: postgres.clone(),
+        identities: postgres.clone(),
+        openid: Arc::new(OpenId::new()?),
     });
     auth::ensure_admin(&stores).await?;
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
@@ -129,6 +136,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         async move { live.follow(changes).await }
     });
 
+    let reference = Data::new(reference::Reference::new(&openapi::document()));
     let (assets_dir, web_dir) = (config.server.assets_dir, config.server.web_dir);
     tracing::info!("bento listening on 0.0.0.0:{}", config.server.port);
     HttpServer::new(move || {
@@ -144,6 +152,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(stores.clone())
             .app_data(files.clone())
             .app_data(live.clone())
+            .app_data(reference.clone())
+            .configure(reference::routes)
             .app_data(Data::new(WebDir(web_dir.clone())))
             .wrap(headers)
             .wrap(Compress::default())

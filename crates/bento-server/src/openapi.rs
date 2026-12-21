@@ -8,7 +8,9 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
-use crate::api::{self, Refusal, attachments, comments, cycles, inbox, issues, labels, live, members, projects, teams};
+use crate::api::{
+    self, Refusal, attachments, comments, cycles, identity, inbox, issues, labels, live, members, projects, teams,
+};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -21,6 +23,7 @@ use crate::api::{self, Refusal, attachments, comments, cycles, inbox, issues, la
         (name = "teams", description = "Teams of a workspace, and who is in them"),
         (name = "issues", description = "Issues of a team, and its trash"),
         (name = "comments", description = "What people say about an issue"),
+        (name = "attachments", description = "Files added to an issue or a comment"),
         (name = "labels", description = "Labels of issues, and their groups"),
         (name = "projects", description = "Projects across teams, and their milestones"),
         (name = "cycles", description = "The weeks a team works in, one after the other"),
@@ -53,6 +56,12 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(api::instance)
         .service(api::read_storage)
         .service(api::change_storage)
+        .service(identity::read_providers)
+        .service(identity::add_provider)
+        .service(identity::change_provider)
+        .service(identity::remove_provider)
+        .service(identity::start)
+        .service(identity::come_back)
         .service(api::sign_in)
         .service(api::sign_out)
         .service(api::read_account)

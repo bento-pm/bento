@@ -10,15 +10,17 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, InboxStore,
-    InstanceStore, IssueStore, LabelStore, MemberStore, ProjectStore, Result, TeamStore, WorkspaceStore,
+    AccountStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, IdentityStore,
+    InboxStore, InstanceStore, IssueStore, LabelStore, MemberStore, OpenIdClient, ProjectStore, Result, TeamStore,
+    WorkspaceStore,
 };
 use bento_domain::{
     Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
-    CycleSettings, Description, DocumentId, Event, EventId, EventSubject, Invitation, InvitationId, InvitationPreview,
-    Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId,
-    MemberId, Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange,
-    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Sign, StateCategory, StoredImage, Team, TeamDetails,
+    CycleSettings, Description, DocumentId, Event, EventId, EventSubject, ExternalIdentity, IdentityProvider,
+    IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
+    IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, Milestone,
+    MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange, ProjectDetails,
+    ProjectId, PurgedIssues, Relation, Role, Sign, SignInAttempt, StateCategory, StoredImage, Team, TeamDetails,
     TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
     attachment_key,
 };
@@ -63,6 +65,11 @@ struct Rows {
     milestones: Vec<Milestone>,
     cycle_settings: HashMap<TeamId, CycleSettings>,
     cycles: Vec<Cycle>,
+    providers: Vec<IdentityProvider>,
+    /// Who signs in at the provider: the issuer and subject, once they are linked to an account.
+    links: Vec<(String, String, UserId)>,
+    /// Who the provider says came back.
+    coming: Option<ExternalIdentity>,
 }
 
 #[derive(Default)]
@@ -962,6 +969,8 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         changes: memory.clone(),
         documents: memory.clone(),
         instance: memory.clone(),
+        identities: memory.clone(),
+        openid: memory.clone(),
     });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
     (memory, stores, files)
@@ -2340,4 +2349,192 @@ async fn cycles_are_scheduled_by_the_team_and_named_by_anyone_but_guests() {
     assert_eq!(bob.json(Method::GET, &path, Value::Null).await.0, 404);
     assert_eq!(ann.json(Method::PUT, &path, Value::Null).await.0, 200);
     assert!(memory.data().cycle_settings.is_empty(), "turned off");
+}
+
+#[async_trait]
+impl IdentityStore for Memory {
+    async fn providers(&self) -> Result<Vec<IdentityProvider>> {
+        Ok(self.data().providers.clone())
+    }
+    async fn add_provider(&self, _: UserId, details: &IdentityProviderDetails) -> Result<IdentityProviderId> {
+        let id = IdentityProviderId::new();
+        self.data().providers.push(IdentityProvider { id, workspace_name: None, details: details.clone() });
+        Ok(id)
+    }
+    async fn change_provider(
+        &self,
+        _: UserId,
+        id: IdentityProviderId,
+        details: &IdentityProviderDetails,
+    ) -> Result<()> {
+        let mut data = self.data();
+        data.providers.iter_mut().find(|p| p.id == id).ok_or(StoreError::NotFound)?.details = details.clone();
+        Ok(())
+    }
+    async fn remove_provider(&self, _: UserId, id: IdentityProviderId) -> Result<()> {
+        self.data().providers.retain(|p| p.id != id);
+        Ok(())
+    }
+    /// Links by email, or refuses: the other rules are tested with the database.
+    async fn sign_in_with(&self, provider: IdentityProviderId, who: &ExternalIdentity) -> Result<UserId> {
+        let mut data = self.data();
+        let details = data.providers.iter().find(|p| p.id == provider).ok_or(StoreError::NotFound)?.details.clone();
+        if let Some(link) = data.links.iter().find(|l| l.0 == details.issuer && l.1 == who.subject) {
+            return Ok(link.2);
+        }
+        let email = who.email.clone().ok_or_else(|| StoreError::Invalid("email".into()))?;
+        let user = data.users.iter().find(|(u, _)| u.email == email).map(|(u, _)| u.id).ok_or(StoreError::NotFound)?;
+        if !details.link_by_email {
+            return Err(StoreError::Conflict("email".into()));
+        }
+        data.links.push((details.issuer, who.subject.clone(), user));
+        Ok(user)
+    }
+}
+
+#[async_trait]
+impl OpenIdClient for Memory {
+    async fn check(&self, issuer: &str) -> Result<()> {
+        if issuer.contains("nobody") { Err(StoreError::Invalid("No answer.".into())) } else { Ok(()) }
+    }
+    async fn begin(&self, provider: &IdentityProviderDetails, _: &str) -> Result<SignInAttempt> {
+        Ok(SignInAttempt {
+            url: format!("{}/authorize", provider.issuer),
+            state: "s".into(),
+            nonce: "n".into(),
+            verifier: "v".into(),
+        })
+    }
+    async fn finish(
+        &self,
+        _: &IdentityProviderDetails,
+        _: &str,
+        code: &str,
+        attempt: &SignInAttempt,
+    ) -> Result<ExternalIdentity> {
+        assert_eq!((attempt.nonce.as_str(), attempt.verifier.as_str()), ("n", "v"));
+        self.data().coming.clone().filter(|_| code == "good").ok_or_else(|| StoreError::backend("a bad code"))
+    }
+}
+
+#[actix_web::test]
+async fn instance_admins_manage_the_providers_and_never_read_their_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let path = "/api/v1/admin/identity-providers";
+    let typed = json!({
+        "name": " Keycloak ", "issuer": "https://id.b.c", "client_id": "bento", "client_secret": "hush", "role": "member",
+    });
+    let with = |key: &str, value: Value| {
+        let mut typed = typed.clone();
+        typed[key] = value;
+        typed
+    };
+    assert_eq!(bob.send(TestRequest::with_uri(path)).await.0, 404);
+    assert_eq!(bob.json(Method::POST, path, typed.clone()).await.0, 404);
+    let workspace =
+        bob.json(Method::POST, "/api/v1/workspaces", json!({ "name": "Bobs", "url_key": "bobs", "color": "red" }));
+    let theirs = workspace.await.1["workspaces"][0]["id"].clone();
+    for (key, value) in [
+        ("name", json!(" ")),
+        ("issuer", json!("http://id.b.c")),
+        ("issuer", json!("https://nobody.b.c")),
+        ("client_id", json!("")),
+        ("client_secret", json!(" ")),
+        ("role", json!("owner")),
+        ("workspace", json!("nope")),
+        ("workspace", theirs),
+    ] {
+        assert_eq!(ann.json(Method::POST, path, with(key, value.clone())).await.0, 422, "{key}: {value}");
+    }
+    let (status, made) = ann.json(Method::POST, path, typed.clone()).await;
+    assert_eq!((status, &made["providers"][0]["name"]), (200, &json!("Keycloak")));
+    assert!(made["redirect_uri"].as_str().unwrap().ends_with("/auth/callback"));
+    assert!(!made.to_string().contains("hush"));
+    let id = made["providers"][0]["id"].as_str().unwrap().to_owned();
+    let about = bob.send(TestRequest::with_uri("/api/v1/instance")).await.1;
+    assert_eq!(about["providers"], json!([{ "id": id, "name": "Keycloak" }]), "everyone sees the name only");
+
+    // An empty secret keeps the saved one, but never follows to another issuer.
+    let one = format!("{path}/{id}");
+    assert_eq!(bob.json(Method::PUT, &one, typed.clone()).await.0, 404);
+    assert_eq!(ann.json(Method::PUT, &one, with("client_secret", json!(""))).await.0, 200);
+    assert_eq!(memory.data().providers[0].details.client_secret, "hush");
+    let mut moved = with("client_secret", json!(""));
+    moved["issuer"] = json!("https://evil.b.c");
+    assert_eq!(ann.json(Method::PUT, &one, moved).await.0, 422);
+    assert_eq!(bob.json(Method::DELETE, &one, Value::Null).await.0, 404);
+    let (status, left) = ann.json(Method::DELETE, &one, Value::Null).await;
+    assert_eq!((status, &left["providers"]), (200, &json!([])));
+}
+
+#[actix_web::test]
+async fn a_provider_signs_in_who_started_in_this_browser() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let typed =
+        json!({ "name": "K", "issuer": "https://id.b.c", "client_id": "b", "client_secret": "h", "role": "member" });
+    let path = "/api/v1/admin/identity-providers";
+    let made = ann.json(Method::POST, path, typed.clone()).await.1;
+    let id = made["providers"][0]["id"].as_str().unwrap().to_owned();
+
+    // Where it leads, and the cookies it sets.
+    let open = async |uri: &str, cookie: Option<&Cookie<'static>>| {
+        let mut request = TestRequest::with_uri(uri);
+        if let Some(cookie) = cookie {
+            request = request.cookie(cookie.clone());
+        }
+        let response = app.call(request.to_request()).await.unwrap();
+        assert_eq!(response.status().as_u16(), 303, "{uri}");
+        let to = response.headers().get("location").unwrap().to_str().unwrap().to_owned();
+        let cookies: Vec<Cookie<'static>> = response.response().cookies().map(|c| c.into_owned()).collect();
+        (to, cookies)
+    };
+    let (to, cookies) = open(&format!("/auth/start/{id}"), None).await;
+    assert_eq!(to, "https://id.b.c/authorize");
+    let attempt = cookies[0].clone();
+    assert!(attempt.http_only().unwrap() && attempt.path() == Some("/auth"));
+    assert_eq!(open(&format!("/auth/start/{}", IdentityProviderId::new()), None).await.0, "/login?problem=failed");
+
+    let who = |email: Option<&str>| {
+        Some(ExternalIdentity { subject: "1".into(), email: email.map(Into::into), name: String::new() })
+    };
+    memory.data().coming = who(Some("BOB@b.c "));
+    let good = "/auth/callback?code=good&state=s";
+    for (uri, cookie, problem) in [
+        (good, None, "expired"),
+        ("/auth/callback?code=good&state=other", Some(&attempt), "expired"),
+        ("/auth/callback?code=good", Some(&attempt), "expired"),
+        ("/auth/callback?state=s&error=access_denied", Some(&attempt), "cancelled"),
+        ("/auth/callback?state=s&error=server_error", Some(&attempt), "failed"),
+        ("/auth/callback?state=s", Some(&attempt), "failed"),
+        ("/auth/callback?code=bad&state=s", Some(&attempt), "failed"),
+        ("/auth/callback?code=good&state=s&iss=https://evil.b.c", Some(&attempt), "failed"),
+        (good, Some(&attempt), "taken"),
+    ] {
+        let (to, cookies) = open(uri, cookie).await;
+        assert_eq!(to, format!("/login?problem={problem}"), "{uri}");
+        assert!(rules::SIGN_IN_PROBLEMS.iter().any(|(code, _)| *code == problem));
+        assert!(cookies.iter().all(|c| c.name() == "bento_sign_in" && c.value().is_empty()), "no session");
+    }
+    let mut linking = typed;
+    linking["link_by_email"] = json!(true);
+    ann.json(Method::PUT, &format!("{path}/{id}"), linking).await;
+    for (email, problem) in [(None, "unverified"), (Some("new@b.c"), "no_account")] {
+        memory.data().coming = who(email);
+        assert_eq!(open(good, Some(&attempt)).await.0, format!("/login?problem={problem}"));
+    }
+
+    memory.data().coming = who(Some("BOB@b.c "));
+    let (to, cookies) = open(good, Some(&attempt)).await;
+    assert_eq!(to, "/");
+    let session = cookies.iter().find(|c| c.name() == "bento_session").unwrap().clone();
+    assert!(session.http_only().unwrap());
+    assert!(cookies.iter().any(|c| c.name() == "bento_sign_in" && c.value().is_empty()), "used up");
+    let bob = Client { app: &app, cookie: session };
+    assert_eq!(bob.send(TestRequest::with_uri("/api/v1/me")).await.1["email"], "bob@b.c");
 }

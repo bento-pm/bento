@@ -8,7 +8,7 @@ use crate::client::{Body, Failure};
 use crate::icons;
 use crate::list::state_icon;
 use crate::state::{State, request};
-use crate::theme::{MINI, SECTION, Theme, UI, UI_MEDIUM};
+use crate::theme::{MINI, SECTION, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{icon_button, label, link};
 
 /// What the form links the open issue to.
@@ -137,6 +137,7 @@ fn line(s: &State, t: &Theme, issue: &Issue, key: String, off: Option<El>) -> El
         .center_y()
         .grow(1.0)
         .min_w(0.0)
+        .h(24.0)
         .label(format!("{} {}", issue.identifier, issue.title))
         .child(mark)
         .child(label(issue.identifier.clone(), UI, t.text_secondary))
@@ -145,7 +146,7 @@ fn line(s: &State, t: &Theme, issue: &Issue, key: String, off: Option<El>) -> El
         Some(route) => link(words, route),
         None => words,
     };
-    let line = row().key(key).h(32.0).px(8.0).gap(8.0).center_y().radius(6.0).hover_fill(t.tertiary_hover);
+    let line = row().key(key).h(32.0).px(8.0).gap(8.0).center_y().radius(radius::CONTROL).hover_fill(t.tertiary_hover);
     line.role("listitem").child(words).children(off)
 }
 
@@ -232,6 +233,7 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut Vec
             .key("link-issue")
             .label(format!("{}: identifier of the issue", linking.name()))
             .w_full()
+            .py(2.5)
             .autofill(Autofill::Off)
             .color(t.text)
             .caret_color(t.accent)
@@ -245,7 +247,8 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut Vec
                 }
                 escape
             });
-        let boxed = row().h(32.0).px(8.0).radius(6.0).border(1.0, t.border).focus_within_ring(1.0, -1.0, t.accent);
+        let boxed =
+            row().h(32.0).px(8.0).radius(radius::CONTROL).border(1.0, t.border).focus_within_ring(1.0, -1.0, t.accent);
         section = section.child(boxed.center_y().child(field));
     }
     section

@@ -9,7 +9,7 @@ use crate::icons;
 use crate::preference::ThemeChoice;
 use crate::route::Route;
 use crate::state::State;
-use crate::theme::{CODE, HAIRLINE, MINI, NARROW, TITLE, Theme, UI, UI_MEDIUM, vivid};
+use crate::theme::{CODE, HAIRLINE, MINI, NARROW, TITLE, Theme, UI, UI_MEDIUM, radius, vivid};
 use crate::ui::{
     LogoSize, Tone, button, button_box, card, chevron, field, frame, label, link, locked_field, logo, name_and_help,
     nav_icon, nav_item, nav_section, notice, photo, pill, secret_field, section, select_look, setting, setting_with,
@@ -51,6 +51,7 @@ impl Page<'_> {
             Route::Labels => self.labels_page(),
             Route::Members => self.members(),
             Route::Storage => self.storage(),
+            Route::SignIn => self.providers(),
             Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
             _ => self.preferences(),
         };
@@ -69,7 +70,7 @@ impl Page<'_> {
             let create = button_box(t, Tone::Primary, true)
                 .h(28.0)
                 .px(12.0)
-                .radius(6.0)
+                .radius(radius::CONTROL)
                 .child(icon(&icons::PLUS, 16.0).color(t.accent_text))
                 .child(label(name, UI_MEDIUM, t.accent_text))
                 .label(name);
@@ -120,7 +121,7 @@ impl Page<'_> {
             .px(8.0)
             .gap(8.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .hover_group()
             .hover_fill(t.translucent)
             .label("Back to app")
@@ -159,6 +160,7 @@ impl Page<'_> {
                 Route::Storage,
                 active,
             ));
+            sidebar = sidebar.child(item(&icons::SIGN_IN, "Sign-in", Route::SignIn, *route == Route::SignIn));
         }
         sidebar
     }
@@ -176,6 +178,7 @@ impl Page<'_> {
     }
 
     pub fn select(&self, key: &str, name: &str, options: &[SelectOption], current: &str, locked: bool) -> Select {
+        let (state, id) = (self.s.selects.get(key).cloned().unwrap_or_default(), key.to_owned());
         Select::options(key, options.iter().cloned())
             .label(name)
             .current(Some(current))
@@ -184,7 +187,7 @@ impl Page<'_> {
             // With `Cx::web_focus` the list would keep the focus to itself, where the arrows do nothing.
             .popup_autofocus(true)
             .width(self.control_width())
-            .open_state(&self.s.select, |s: &mut State| &mut s.select)
+            .open_state(&state, move |s: &mut State| s.selects.entry(id.clone()).or_default())
             .disabled(locked)
     }
 
@@ -333,7 +336,7 @@ impl Page<'_> {
             .w(width)
             .h(32.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .fill(t.base)
             .border(HAIRLINE, t.border_solid)
             .hover_border(t.border_solid_hover)
@@ -390,7 +393,7 @@ impl Page<'_> {
         let panel = col()
             .w(440.0_f32.min(self.window.0 - 32.0))
             .padding(20.0)
-            .radius(12.0)
+            .radius(radius::DIALOG)
             .fill(t.raised)
             .border(HAIRLINE, t.border_solid)
             .role("dialog")
@@ -565,21 +568,22 @@ fn image_field(t: &Theme, field: &ImageField, preview: El, picture: Picture, nam
 }
 
 fn swatches(t: &Theme, current: &str) -> El {
-    let group = row().gap(6.0).role("radiogroup").label("Color").focus_group().focus_follows();
+    let group = row().gap(2.0).role("radiogroup").label("Color").focus_group().focus_follows();
     rules::COLORS.iter().fold(group, |group, &name| {
         let chosen = name == current;
         let color = vivid(name);
-        let dot = el()
+        let dot = el().size(20.0, 20.0).radius(10.0).fill(color);
+        let choice = el()
             .key(format!("color-{name}"))
-            .size(20.0, 20.0)
-            .radius(10.0)
-            .fill(color)
+            .size(24.0, 24.0)
+            .center()
+            .radius(12.0)
             .role("radio")
             .label(name)
             .help(name)
             .checked(chosen)
-            .focus_ring(1.0, 5.0, t.accent)
+            .focus_ring(1.0, 3.0, t.accent)
             .on_press(move |s: &mut State| name.clone_into(&mut s.workspace.color));
-        group.child(if chosen { dot.outline(1.5, 2.0, color) } else { dot })
+        group.child(choice.child(if chosen { dot.outline(1.5, 2.0, color) } else { dot }))
     })
 }

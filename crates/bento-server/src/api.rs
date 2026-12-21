@@ -8,8 +8,8 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Bytes, Data, Json, Path};
 use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, patch, post, put};
 use bento_api::{
-    Account, Credentials, CurrentWorkspace, DeleteWorkspace, Instance, Problem, Profile, Storage as StorageBody,
-    StorageChange, StorageSaved, StorageSetting, Workspace, WorkspaceDetails, rules,
+    Account, Credentials, CurrentWorkspace, DeleteWorkspace, Instance, Problem, Profile, SignInProvider,
+    Storage as StorageBody, StorageChange, StorageSaved, StorageSetting, Workspace, WorkspaceDetails, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{User, WorkspaceId};
@@ -22,6 +22,7 @@ use crate::workspace;
 pub mod attachments;
 pub mod comments;
 pub mod cycles;
+pub mod identity;
 pub mod inbox;
 pub mod issues;
 pub mod labels;
@@ -124,8 +125,14 @@ async fn account_body(user: &User, stores: &Stores) -> Answer<Account> {
 /// Describe this server
 #[utoipa::path(tag = "instance", responses((status = 200, description = "This server", body = Instance)), security(()))]
 #[get("/api/v1/instance")]
-pub async fn instance() -> Json<Instance> {
-    Json(Instance { version: env!("CARGO_PKG_VERSION").into(), host: workspace::public_host() })
+pub async fn instance(stores: Data<Stores>) -> Answer<Instance> {
+    let providers = stores.identities.providers().await.map_err(|e| Refusal::failed(&e))?;
+    let providers = providers.into_iter().map(|p| SignInProvider { id: p.id.to_string(), name: p.details.name });
+    Ok(Json(Instance {
+        version: env!("CARGO_PKG_VERSION").into(),
+        host: workspace::public_host(),
+        providers: providers.collect(),
+    }))
 }
 
 /// Sign in
