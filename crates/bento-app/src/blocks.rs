@@ -1,7 +1,6 @@
-//! The description of an issue, edited one block at a time: what one types goes at once to
+//! The description of an issue or a project, edited one block at a time: what one types goes at once to
 //! the others, and what they type shows there (ADR-0005).
 
-use bento_api::Issue;
 use bento_collab::{Document, Passage, Place, blocks};
 use rune::time::UNIX_EPOCH;
 use rune::{Cursor, El, KeyEvent, TextEdit, Tx, col, row};
@@ -61,7 +60,7 @@ impl State {
     /// Opens a block, in place of the one that is open. No text: a new one at the end.
     fn edit_block(&mut self, at: usize, text: &str, tx: &mut Tx) {
         self.close_block(false, tx);
-        let shared = self.detail.issue().and_then(|issue| self.documents.get(&issue.id));
+        let shared = self.described().and_then(|(name, _)| self.documents.get(&name));
         let Some(shared) = shared.filter(|shared| shared.ready) else {
             return self.fail("The description cannot be changed until the connection is back.");
         };
@@ -115,7 +114,7 @@ impl State {
         open.passage.close();
         self.wrote(open.passage.take_updates());
         if by_key {
-            let text = self.detail.issue().and_then(|issue| issue.description.as_deref()).unwrap_or_default();
+            let text = self.described().map(|(_, text)| text).unwrap_or_default();
             let at = blocks(text.get(..open.passage.range().start).unwrap_or_default()).len();
             let left = !open.passage.text().trim().is_empty();
             tx.focus_when_shown(if left { format!("edit-{at}") } else { NEW.to_owned() }, true);
@@ -135,8 +134,8 @@ pub fn markdown(t: &Theme, key: &str, text: &str) -> El {
         .build(&t.kit)
 }
 
-pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
-    let text = issue.description.as_deref().unwrap_or_default();
+/// The description of an issue or a project; `name` is the one the live connection gives it.
+pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El {
     let page = col().key("issue-description").gap(12.0);
     if !editable {
         return page.child(if text.trim().is_empty() {
@@ -145,7 +144,7 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
             markdown(t, "description", text)
         });
     }
-    let shared = s.documents.get(&issue.id);
+    let shared = s.documents.get(name);
     // `from` blocks and `start` bytes come before this part.
     let shown = |part: &str, from: usize, mut start: usize| -> Vec<El> {
         let mut rows = Vec::new();

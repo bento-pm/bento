@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{Postgres, error, log};
 
-type TeamRow = (Uuid, String, String, bool, i64, bool);
+type TeamRow = (Uuid, String, String, bool, i64, bool, bool);
 type PersonRow = (Uuid, Option<Uuid>, String, Option<String>, bool);
 
 fn payload(details: &TeamDetails) -> Value {
@@ -89,7 +89,8 @@ impl TeamStore for Postgres {
     async fn list(&self, workspace: WorkspaceId, viewer: MemberId) -> Result<Vec<Team>> {
         let rows: Vec<TeamRow> = sqlx::query_as(
             "SELECT t.id, t.key, t.name, t.private,
-                    (SELECT count(*) FROM team_members x WHERE x.team_id = t.id), m.team_id IS NOT NULL
+                    (SELECT count(*) FROM team_members x WHERE x.team_id = t.id), m.team_id IS NOT NULL,
+                    EXISTS (SELECT 1 FROM team_cycles c WHERE c.team_id = t.id)
              FROM teams t
              JOIN workspace_members v ON v.workspace_id = t.workspace_id AND v.id = $2 AND v.deactivated_at IS NULL
              LEFT JOIN team_members m ON m.team_id = t.id AND m.member_id = v.id
@@ -104,8 +105,8 @@ impl TeamStore for Postgres {
         .await
         .map_err(error)?;
         rows.into_iter()
-            .map(|(id, key, name, private, members, joined)| {
-                Ok(Team { id: TeamId(id), details: details((key, name, private))?, members, joined })
+            .map(|(id, key, name, private, members, joined, cycles)| {
+                Ok(Team { id: TeamId(id), details: details((key, name, private))?, members, joined, cycles })
             })
             .collect()
     }

@@ -131,9 +131,22 @@ impl State {
     fn take(&mut self, changes: Vec<Change>, tx: &mut Tx) {
         let (mut open_changed, mut open_gone, mut teams) = (false, false, Vec::new());
         let mut links_changed = false;
+        let mut projects = false;
+        let mut cycles: Vec<String> = Vec::new();
         for change in changes {
             match change {
                 Change::Issue(issue) => {
+                    // Its project, before or now, counts it.
+                    projects |= issue.project.is_some()
+                        || self.issues.read(&issue.id).is_some_and(|known| known.project.is_some());
+                    // Its cycle, before or now, counts it.
+                    let before = self.issues.read(&issue.id).map(|known| (known.team.clone(), known.cycle.is_some()));
+                    if issue.cycle.is_some() {
+                        cycles.push(issue.team.clone());
+                    }
+                    if let Some((team, true)) = before {
+                        cycles.push(team);
+                    }
                     open_changed |= self.detail.issue().is_some_and(|open| {
                         let open = bento_api::Issue { description: None, description_version: None, ..open.clone() };
                         // Not what this page has just saved itself.
@@ -153,6 +166,8 @@ impl State {
                 }
                 Change::Comment(comment) => self.hear_comment(*comment),
                 Change::Labels => self.load_labels(),
+                Change::Projects => projects = true,
+                Change::Cycles { team } => cycles.push(team),
                 Change::Inbox => self.load_inbox(),
                 Change::Team(team) => {
                     teams.push(team.id.clone());
@@ -161,6 +176,14 @@ impl State {
             }
         }
         self.refresh_issues();
+        cycles.sort();
+        cycles.dedup();
+        for team in cycles {
+            self.hear_cycles(&team);
+        }
+        if projects {
+            self.hear_projects();
+        }
         if open_gone {
             self.show(Route::NotFound, tx);
         } else if open_changed {

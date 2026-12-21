@@ -2,6 +2,7 @@
 
 mod accounts;
 mod comments;
+mod cycles;
 mod ids;
 mod inbox;
 mod issues;
@@ -10,14 +11,16 @@ mod log;
 mod members;
 mod names;
 pub mod ports;
+mod projects;
 mod teams;
 mod workflow;
 
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
 pub use comments::Comment;
+pub use cycles::{Cycle, CycleSettings};
 pub use ids::{
-    CommentId, DocumentId, EventId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, NotificationId, TeamId,
-    UserId, WorkflowStateId, WorkspaceId,
+    CommentId, CycleId, DocumentId, EventId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MilestoneId,
+    NotificationId, ProjectId, TeamId, UserId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
 pub use issues::{
@@ -27,5 +30,6 @@ pub use labels::{Label, LabelDetails, LabelGroup};
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
 pub use members::{Invitation, InvitationPreview, Member, NewInvitation};
 pub use names::{InvalidTeamKey, TeamKey};
+pub use projects::{Milestone, MilestoneChange, Progress, Project, ProjectChange, ProjectDetails, ProjectStatus};
 pub use teams::{Team, TeamDetails, TeamPerson};
 pub use workflow::{DEFAULT_STATES, DefaultState, StateCategory, WorkflowState};

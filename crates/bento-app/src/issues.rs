@@ -21,6 +21,10 @@ enum Scope {
     Team(String),
     Assigned,
     Created,
+    /// The issues of a project, of the teams they see.
+    Project(String),
+    /// The issues of a cycle, by its id.
+    Cycle(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -179,6 +183,8 @@ pub enum Content {
 #[derive(Default)]
 pub struct Issues {
     scope: Option<Scope>,
+    /// In a project, only the issues of this milestone.
+    pub milestone: Option<String>,
     /// Goes up each time a list is asked for: the pages of an older one are ignored.
     asked: u64,
     /// Every issue read in this workspace, by id, without its description.
@@ -235,6 +241,11 @@ impl Issues {
         self.all.get(at).map(Rc::as_ref)
     }
 
+    /// The last version read of an issue.
+    pub fn read(&self, id: &str) -> Option<&Issue> {
+        self.known.get(id).map(Rc::as_ref)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.all.is_empty()
     }
@@ -254,6 +265,11 @@ impl Issues {
             Some(Scope::Team(team)) => *team == issue.team,
             Some(Scope::Assigned) => issue.assignee.as_ref() == Some(&self.me),
             Some(Scope::Created) => issue.creator == self.me,
+            Some(Scope::Project(project)) => {
+                issue.project.as_ref() == Some(project)
+                    && self.milestone.as_ref().is_none_or(|only| issue.milestone.as_ref() == Some(only))
+            }
+            Some(Scope::Cycle(cycle)) => issue.cycle.as_ref() == Some(cycle),
             None => false,
         };
         here && issue.trashed_at.is_none()
@@ -295,6 +311,14 @@ impl Issues {
     pub fn keep_teams(&mut self, teams: &[Team]) {
         self.known.retain(|_, issue| teams.iter().any(|team| team.id == issue.team));
         self.gather_all();
+    }
+
+    /// Shows the issues of one milestone of the project, or all of them again.
+    pub fn only_milestone(&mut self, milestone: Option<String>) {
+        if self.milestone != milestone {
+            self.milestone = milestone;
+            self.gather_all();
+        }
     }
 
     /// Makes the list again from what is known.
@@ -634,7 +658,9 @@ impl State {
     pub fn listed_team(&self) -> Option<&Team> {
         let mut teams = self.teams.list.as_ref()?.iter();
         match &self.route {
-            Route::TeamIssues { key, .. } => teams.find(|team| team.key == *key),
+            Route::TeamIssues { key, .. } | Route::Cycles { key, .. } | Route::Cycle { key, .. } => {
+                teams.find(|team| team.key == *key)
+            }
             Route::Issue { .. } => teams.find(|team| self.detail.issue().is_some_and(|issue| issue.team == team.id)),
             _ => None,
         }
@@ -663,6 +689,20 @@ impl State {
                 None => return self.show(Route::NotFound, tx),
             },
             Route::Issue { identifier, .. } => return self.open_issue(&identifier.clone(), tx),
+            Route::Project { id, issues: true, .. } => Scope::Project(id.clone()),
+            Route::Cycles { .. } | Route::Cycle { .. } => {
+                let Some(team) = self.listed_team().map(|team| team.id.clone()) else {
+                    return self.show(Route::NotFound, tx);
+                };
+                if matches!(self.route, Route::Cycles { .. }) || self.cycles.of(&team).is_none() {
+                    return self.load_cycles(&team);
+                }
+                self.fill_cycle_name();
+                match self.open_cycle() {
+                    Some(cycle) => Scope::Cycle(cycle.id.clone()),
+                    None => return self.show(Route::NotFound, tx),
+                }
+            }
             _ => return,
         };
         let Some(workspace) = self.workspace_path() else { return };
@@ -688,6 +728,8 @@ impl State {
             Scope::Team(team) => format!("{workspace}/teams/{team}/issues?"),
             Scope::Assigned => format!("{workspace}/my-issues?role=assignee&"),
             Scope::Created => format!("{workspace}/my-issues?role=creator&"),
+            Scope::Project(project) => format!("{workspace}/projects/{project}/issues?"),
+            Scope::Cycle(cycle) => format!("{workspace}/cycles/{cycle}/issues?"),
         };
         self.load_page(path, None);
         self.load_people();
@@ -865,6 +907,9 @@ pub mod tests {
             trashed_at: None,
             labels: Vec::new(),
             parent: None,
+            project: None,
+            milestone: None,
+            cycle: None,
         }
     }
 

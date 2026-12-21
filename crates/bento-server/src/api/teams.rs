@@ -37,7 +37,7 @@ pub(super) async fn seen(stores: &Stores, workspace: &Workspace, id: TeamId) -> 
 }
 
 /// Someone may always join or leave by themselves a team they see; the rest is for its people and the admins.
-fn may_change(workspace: &Workspace, team: &bento_domain::Team) -> Result<(), Refusal> {
+pub(super) fn may_change(workspace: &Workspace, team: &bento_domain::Team) -> Result<(), Refusal> {
     if team.joined || workspace.is_admin() {
         Ok(())
     } else {
@@ -59,6 +59,7 @@ pub(super) fn body(team: bento_domain::Team) -> Team {
         private: team.details.private,
         members: team.members,
         joined: team.joined,
+        cycles: team.cycles,
     }
 }
 

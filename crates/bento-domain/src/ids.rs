@@ -27,6 +27,7 @@ macro_rules! ids {
 
 ids!(
     CommentId,
+    CycleId,
     DocumentId,
     EventId,
     InvitationId,
@@ -34,7 +35,9 @@ ids!(
     LabelGroupId,
     LabelId,
     MemberId,
+    MilestoneId,
     NotificationId,
+    ProjectId,
     TeamId,
     UserId,
     WorkflowStateId,

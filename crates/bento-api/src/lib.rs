@@ -241,6 +241,9 @@ pub struct Team {
     pub members: i64,
     /// Whether the signed-in person is in it.
     pub joined: bool,
+    /// Whether it works in cycles.
+    #[serde(default)]
+    pub cycles: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,6 +342,15 @@ pub struct Issue {
     /// Id of the issue it is a sub-issue of.
     #[serde(default)]
     pub parent: Option<String>,
+    /// Id of its project.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Id of a milestone of its project.
+    #[serde(default)]
+    pub milestone: Option<String>,
+    /// Id of a cycle of its team.
+    #[serde(default)]
+    pub cycle: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -374,6 +386,15 @@ pub struct NewIssue {
     /// Id of the issue it is a sub-issue of, in any team they see.
     #[serde(default)]
     pub parent: Option<String>,
+    /// Id of a project they see. The team joins it.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Id of a milestone of that project.
+    #[serde(default)]
+    pub milestone: Option<String>,
+    /// Id of a cycle of its team, not over yet.
+    #[serde(default)]
+    pub cycle: Option<String>,
 }
 
 /// Fields left out keep their value. `null` empties an estimate, a due date or an assignee.
@@ -410,6 +431,18 @@ pub struct IssueChange {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     pub parent: Option<Option<String>>,
+    /// Id of a project they see; the team joins it. Another project takes it out of its milestone.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub project: Option<Option<String>>,
+    /// Id of a milestone of the project it has then.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<Option<String>>,
+    /// Id of a cycle of the team it has then, not over yet. Another team takes it out of its cycle.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<Option<String>>,
     /// Markdown, the whole text. It is merged with what others changed since `description_version`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -480,6 +513,12 @@ pub enum IssueField {
     Relates,
     Duplicates,
     DuplicatedBy,
+    /// Values are ids of projects.
+    Project,
+    /// Values are ids of milestones.
+    Milestone,
+    /// Values are ids of cycles.
+    Cycle,
 }
 
 /// How an issue stands to another, said from the first one.
@@ -766,8 +805,12 @@ pub enum Change {
     Comment(Box<Comment>),
     /// Labels or their groups changed: read them again.
     Labels,
+    /// Projects they see changed, or their milestones: read them again.
+    Projects,
     /// Their inbox changed: load it again.
     Inbox,
+    /// The cycles of a team changed, or how it schedules them: read them again.
+    Cycles { team: String },
 }
 
 /// Why someone is told.
@@ -891,4 +934,263 @@ pub struct StorageSaved {
     /// Files copied to the new storage.
     pub copied: u64,
     pub storage: Storage,
+}
+
+/// Where a project is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectStatus {
+    #[default]
+    Backlog,
+    Planned,
+    Started,
+    Paused,
+    Completed,
+    Canceled,
+}
+
+impl ProjectStatus {
+    /// In the order of the lists.
+    pub const ALL: [Self; 6] =
+        [Self::Backlog, Self::Planned, Self::Started, Self::Paused, Self::Completed, Self::Canceled];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Backlog => "Backlog",
+            Self::Planned => "Planned",
+            Self::Started => "In Progress",
+            Self::Paused => "Paused",
+            Self::Completed => "Completed",
+            Self::Canceled => "Canceled",
+        }
+    }
+}
+
+/// How far some issues went. Canceled ones are not counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Progress {
+    pub issues: u32,
+    /// Started and not completed.
+    pub started: u32,
+    pub completed: u32,
+}
+
+impl Progress {
+    /// From 0 to 100, rounded down.
+    pub fn percent(self) -> u32 {
+        self.completed.saturating_mul(100).checked_div(self.issues).unwrap_or(0)
+    }
+}
+
+/// How a team schedules its cycles. Cycles start at midnight UTC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CycleSettings {
+    /// How long one lasts, 1 to 8.
+    pub weeks: u8,
+    /// Weeks between two, 0 to 4.
+    pub cooldown: u8,
+    /// 0 is Monday, 6 Sunday.
+    pub start_day: u8,
+    /// How many are planned ahead, 1 to 8.
+    pub upcoming: u8,
+}
+
+impl Default for CycleSettings {
+    fn default() -> Self {
+        Self { weeks: 2, cooldown: 0, start_day: 0, upcoming: 2 }
+    }
+}
+
+/// Weeks a team works in. Its unfinished issues go to the next one when it ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Cycle {
+    pub id: String,
+    pub team: String,
+    /// 1 for the first of the team.
+    pub number: u32,
+    /// `None`: it goes by its number.
+    pub name: Option<String>,
+    pub starts_at: String,
+    /// The moment it ends, the next day at midnight.
+    pub ends_at: String,
+    /// Its first and last days, such as `2026-12-21` and `2027-01-03`.
+    pub starts_on: String,
+    pub ends_on: String,
+    /// Where it stands when it was read.
+    pub state: CycleState,
+    /// Days until it ends, today included, while it runs; 0 otherwise.
+    pub days_left: u32,
+    /// When its unfinished issues went to the next one.
+    pub closed_at: Option<String>,
+    /// How many went then.
+    pub moved: u32,
+    pub progress: Progress,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CycleState {
+    Past,
+    Current,
+    Upcoming,
+}
+
+impl Cycle {
+    /// Its name, or `Cycle 3`.
+    pub fn title(&self) -> String {
+        self.name.clone().unwrap_or_else(|| format!("Cycle {}", self.number))
+    }
+}
+
+/// The cycles of a team, first first, and how it schedules them: `None` when it has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TeamCycles {
+    pub settings: Option<CycleSettings>,
+    pub cycles: Vec<Cycle>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CycleChange {
+    /// Empty or `null`: it goes by its number again.
+    pub name: Option<String>,
+}
+
+/// Work across teams. Seen by whoever sees one of its teams.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    /// One line, under the name.
+    pub summary: String,
+    /// Such as `#5e6ad2`.
+    pub color: String,
+    pub status: ProjectStatus,
+    /// Id of a membership in the workspace.
+    pub lead: Option<String>,
+    /// Such as `2026-12-31`.
+    pub start_date: Option<String>,
+    pub target_date: Option<String>,
+    /// Ids of its teams, one at least.
+    pub teams: Vec<String>,
+    /// Id of the membership of who created it.
+    pub creator: Option<String>,
+    pub progress: Progress,
+    /// Markdown. Only with one project.
+    pub description: Option<String>,
+    pub description_version: Option<i64>,
+    /// In order. Only with one project.
+    pub milestones: Option<Vec<Milestone>>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    pub updated_at: String,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub canceled_at: Option<String>,
+}
+
+/// A step of a project. Its issues are those that name it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Milestone {
+    pub id: String,
+    pub name: String,
+    /// Such as `2026-12-31`.
+    pub target_date: Option<String>,
+    pub progress: Progress,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewProject {
+    /// 1 to 255 characters, on one line.
+    pub name: String,
+    /// Up to 255 characters, on one line.
+    #[serde(default)]
+    pub summary: String,
+    /// Such as `#5e6ad2`. None: the accent.
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub status: ProjectStatus,
+    /// Id of a membership in the workspace.
+    #[serde(default)]
+    pub lead: Option<String>,
+    /// Such as `2026-12-31`.
+    #[serde(default)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub target_date: Option<String>,
+    /// Ids of teams they are in; one at least.
+    pub teams: Vec<String>,
+    /// Markdown.
+    #[serde(default)]
+    pub description: String,
+}
+
+/// Fields left out keep their value. `null` empties a lead or a date.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct ProjectChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<ProjectStatus>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub lead: Option<Option<String>>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<Option<String>>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub target_date: Option<Option<String>>,
+    /// All its teams. A team that still has issues in the project stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub teams: Option<Vec<String>>,
+    /// Markdown, the whole text, merged with what others changed since `description_version`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description_version: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewMilestone {
+    /// 1 to 255 characters, on one line.
+    pub name: String,
+    #[serde(default)]
+    pub target_date: Option<String>,
+}
+
+/// Fields left out keep their value.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct MilestoneChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub target_date: Option<Option<String>>,
+    /// Where it goes, from 0. The others make room.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
 }

@@ -18,6 +18,25 @@ pub enum Route {
         workspace: String,
         identifier: String,
     },
+    /// The projects of the teams they see.
+    Projects,
+    /// The URL key of a workspace and the id of one of its projects: its overview, or its issues.
+    Project {
+        workspace: String,
+        id: String,
+        issues: bool,
+    },
+    /// The cycles of a team: the URL key of the workspace and the key of the team.
+    Cycles {
+        workspace: String,
+        key: String,
+    },
+    /// One cycle of a team and its issues, by its number.
+    Cycle {
+        workspace: String,
+        key: String,
+        number: u32,
+    },
     Profile,
     Preferences,
     Workspaces,
@@ -45,6 +64,7 @@ impl Route {
             [] => Self::Issues,
             ["login"] => Self::Login,
             ["inbox"] => Self::Inbox,
+            ["projects"] => Self::Projects,
             ["settings"] | ["settings", "preferences"] => Self::Preferences,
             ["settings", "profile"] => Self::Profile,
             ["settings", "workspaces"] => Self::Workspaces,
@@ -61,6 +81,19 @@ impl Route {
             [workspace, "team", key] => {
                 Self::TeamIssues { workspace: (*workspace).to_owned(), key: key.to_uppercase() }
             }
+            [workspace, "team", key, "cycles"] => {
+                Self::Cycles { workspace: (*workspace).to_owned(), key: key.to_uppercase() }
+            }
+            [workspace, "team", key, "cycle", number] => match number.parse() {
+                Ok(number) => Self::Cycle { workspace: (*workspace).to_owned(), key: key.to_uppercase(), number },
+                Err(_) => Self::NotFound,
+            },
+            [workspace, "project", id] => {
+                Self::Project { workspace: (*workspace).to_owned(), id: (*id).to_owned(), issues: false }
+            }
+            [workspace, "project", id, "issues"] => {
+                Self::Project { workspace: (*workspace).to_owned(), id: (*id).to_owned(), issues: true }
+            }
             [workspace, "issue", identifier] => {
                 Self::Issue { workspace: (*workspace).to_owned(), identifier: identifier.to_uppercase() }
             }
@@ -70,7 +103,18 @@ impl Route {
 
     /// Whether the screen goes beside the sidebar of the workspace.
     pub fn in_shell(&self) -> bool {
-        matches!(self, Self::Inbox | Self::Issues | Self::CreatedIssues | Self::TeamIssues { .. } | Self::Issue { .. })
+        matches!(
+            self,
+            Self::Inbox
+                | Self::Issues
+                | Self::CreatedIssues
+                | Self::TeamIssues { .. }
+                | Self::Issue { .. }
+                | Self::Projects
+                | Self::Project { .. }
+                | Self::Cycles { .. }
+                | Self::Cycle { .. }
+        )
     }
 
     pub fn is_issue(&self) -> bool {
@@ -80,7 +124,11 @@ impl Route {
     /// The URL key of the workspace the screen is in, when the URL says it.
     pub fn workspace(&self) -> Option<&str> {
         match self {
-            Self::TeamIssues { workspace, .. } | Self::Issue { workspace, .. } => Some(workspace),
+            Self::TeamIssues { workspace, .. }
+            | Self::Issue { workspace, .. }
+            | Self::Project { workspace, .. }
+            | Self::Cycles { workspace, .. }
+            | Self::Cycle { workspace, .. } => Some(workspace),
             _ => None,
         }
     }
@@ -89,6 +137,12 @@ impl Route {
         let path = match self {
             Self::Login => "/login",
             Self::Inbox => "/inbox",
+            Self::Projects => "/projects",
+            Self::Project { workspace, id, issues } => {
+                return format!("/{workspace}/project/{id}{}", if *issues { "/issues" } else { "" });
+            }
+            Self::Cycles { workspace, key } => return format!("/{workspace}/team/{key}/cycles"),
+            Self::Cycle { workspace, key, number } => return format!("/{workspace}/team/{key}/cycle/{number}"),
             Self::Issues | Self::NotFound => "/",
             Self::CreatedIssues => "/my-issues/created",
             Self::TeamIssues { workspace, key } => return format!("/{workspace}/team/{key}"),
@@ -114,6 +168,10 @@ impl Route {
         match self {
             Self::Login => "Log in",
             Self::Inbox => "Inbox",
+            Self::Projects => "Projects",
+            Self::Project { .. } => "Project",
+            Self::Cycles { .. } => "Cycles",
+            Self::Cycle { .. } => "Cycle",
             Self::Issues | Self::CreatedIssues => "My issues",
             Self::TeamIssues { .. } => "Issues",
             Self::Issue { .. } => "Issue",
@@ -136,9 +194,17 @@ impl Route {
     pub fn window_title(&self) -> String {
         let title = self.title();
         match self {
-            Self::TeamIssues { key, .. } => format!("{key} · {title} · Bento"),
+            Self::TeamIssues { key, .. } | Self::Cycles { key, .. } => format!("{key} · {title} · Bento"),
+            Self::Cycle { key, number, .. } => format!("{key} · Cycle {number} · Bento"),
             Self::Issue { identifier, .. } => format!("{identifier} · Bento"),
-            Self::Login | Self::Inbox | Self::Issues | Self::CreatedIssues | Self::Invite(_) | Self::NotFound => {
+            Self::Login
+            | Self::Inbox
+            | Self::Projects
+            | Self::Project { .. }
+            | Self::Issues
+            | Self::CreatedIssues
+            | Self::Invite(_)
+            | Self::NotFound => {
                 format!("{title} · Bento")
             }
             _ => format!("{title} · Settings · Bento"),
@@ -155,6 +221,11 @@ mod tests {
         for route in [
             Route::Login,
             Route::Inbox,
+            Route::Projects,
+            Route::Project { workspace: "acme".into(), id: "0199".into(), issues: false },
+            Route::Project { workspace: "acme".into(), id: "0199".into(), issues: true },
+            Route::Cycles { workspace: "acme".into(), key: "ENG".into() },
+            Route::Cycle { workspace: "acme".into(), key: "ENG".into(), number: 3 },
             Route::Issues,
             Route::CreatedIssues,
             Route::TeamIssues { workspace: "acme".into(), key: "ENG".into() },

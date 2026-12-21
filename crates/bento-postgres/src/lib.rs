@@ -2,6 +2,7 @@
 
 mod accounts;
 mod comments;
+mod cycles;
 mod documents;
 pub mod inbox;
 mod instance;
@@ -9,6 +10,7 @@ mod issues;
 mod labels;
 mod log;
 mod members;
+mod projects;
 mod teams;
 mod workspaces;
 

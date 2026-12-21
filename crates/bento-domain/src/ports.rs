@@ -6,14 +6,15 @@ use std::error::Error;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::{
-    Changes, Comment, CommentId, Credentials, Description, DocumentId, Event, EventId, Invitation, InvitationId,
-    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup,
-    LabelGroupId, LabelId, Member, MemberId, NewInvitation, NewIssue, Notice, Notification, NotificationId, Presence,
-    PurgedIssues, Relation, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState,
-    Workspace, WorkspaceDetails, WorkspaceId,
+    Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Description, DocumentId, Event, EventId,
+    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId,
+    NewInvitation, NewIssue, Notice, Notification, NotificationId, Presence, Project, ProjectChange, ProjectDetails,
+    ProjectId, PurgedIssues, Relation, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId,
+    WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -282,4 +283,89 @@ pub trait DocumentStore: Send + Sync {
     /// one. May hold older updates too.
     async fn updates(&self, workspace: WorkspaceId, id: DocumentId, after: i64) -> Result<(Vec<Vec<u8>>, i64)>;
     async fn markdown(&self, workspace: WorkspaceId, id: DocumentId) -> Result<String>;
+}
+
+/// Projects and their milestones. Who sees a project, and who may change it, is the caller's business: a project
+/// is seen by whoever sees one of its teams.
+#[async_trait]
+pub trait ProjectStore: Send + Sync {
+    /// Not deleted, with a team among `teams`, by name.
+    async fn projects(&self, workspace: WorkspaceId, teams: &[TeamId]) -> Result<Vec<Project>>;
+    /// With its description and its milestones in order. `NotFound` too once deleted.
+    async fn project(&self, workspace: WorkspaceId, id: ProjectId) -> Result<(Project, Description, Vec<Milestone>)>;
+    /// `Invalid`: no team, a team or a lead not of the workspace.
+    async fn create_project(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        details: &ProjectDetails,
+        description: &str,
+    ) -> Result<ProjectId>;
+    /// `Invalid` as for `create_project`, or a team still holds issues of the project.
+    async fn change_project(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: ProjectId,
+        change: &ProjectChange,
+    ) -> Result<()>;
+    /// Its issues stay, out of any project; its milestones go.
+    async fn delete_project(&self, workspace: WorkspaceId, by: MemberId, id: ProjectId) -> Result<()>;
+    /// Last in the project.
+    async fn create_milestone(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        project: ProjectId,
+        name: &str,
+        target_date: Option<NaiveDate>,
+    ) -> Result<MilestoneId>;
+    async fn change_milestone(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: MilestoneId,
+        change: &MilestoneChange,
+    ) -> Result<()>;
+    /// Its issues go to `move_to`, another milestone of the project, or out of any. `Invalid("move_to")`.
+    async fn delete_milestone(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: MilestoneId,
+        move_to: Option<MilestoneId>,
+    ) -> Result<()>;
+    /// The project of a milestone, deleted or not.
+    async fn project_of(&self, workspace: WorkspaceId, milestone: MilestoneId) -> Result<ProjectId>;
+    /// Where its description is.
+    async fn document(&self, workspace: WorkspaceId, id: ProjectId) -> Result<DocumentId>;
+    /// As `IssueStore::edit`, for the description of a project.
+    async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: ProjectId, update: &[u8]) -> Result<()>;
+    /// As `IssueStore::settle`.
+    async fn settle(&self, workspace: WorkspaceId, id: ProjectId) -> Result<()>;
+}
+
+/// The cycles of teams. Who sees a team, and who may change it, is the caller's business.
+#[async_trait]
+pub trait CycleStore: Send + Sync {
+    /// How the team schedules them, if it has cycles, and all its cycles, first first.
+    async fn cycles(&self, workspace: WorkspaceId, team: TeamId) -> Result<(Option<CycleSettings>, Vec<Cycle>)>;
+    /// Turns cycles on, changes how they are scheduled, or turns them off (`None`). The cycles to come move; the
+    /// one that runs stays as it is. Cycles past and their issues stay when they are turned off.
+    async fn set_cycles(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        settings: Option<&CycleSettings>,
+        now: DateTime<Utc>,
+    ) -> Result<()>;
+    /// `None`: the name is its number again.
+    async fn rename_cycle(&self, workspace: WorkspaceId, by: MemberId, id: CycleId, name: Option<&str>) -> Result<()>;
+    /// The team of a cycle.
+    async fn team_of(&self, workspace: WorkspaceId, id: CycleId) -> Result<TeamId>;
+    /// For every team with cycles: plans those ahead, and ends those that are over, their unfinished issues going
+    /// to the next one. Each team in a transaction of its own: ended once, even if the server stops. Returns how
+    /// many cycles ended.
+    async fn roll(&self, now: DateTime<Utc>) -> Result<u64>;
 }

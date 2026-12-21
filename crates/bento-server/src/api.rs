@@ -20,11 +20,13 @@ use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
 use crate::workspace;
 
 pub mod comments;
+pub mod cycles;
 pub mod inbox;
 pub mod issues;
 pub mod labels;
 pub mod live;
 pub mod members;
+pub mod projects;
 pub mod teams;
 
 const SAVE_FAILED: &str = "Something went wrong, nothing was saved. Try again.";
