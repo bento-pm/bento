@@ -1,9 +1,10 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
 use bento_api::{
-    Account, Action, Activity, ActivityPage, Bytes, Change, Comment, Issue, IssuePage, Label, Labels, LiveMessage,
-    LiveRequest, Notification, NotificationActor, NotificationIssue, NotificationKind, Priority, Role, StateCategory,
-    Storage, StorageSetting, Team, TeamPerson, Workspace,
+    Account, Action, Activity, ActivityPage, Bytes, Change, Comment, IdentityProvider, IdentityProviders, Instance,
+    Issue, IssuePage, Label, Labels, LiveMessage, LiveRequest, Notification, NotificationActor, NotificationIssue,
+    NotificationKind, Priority, Role, SignInProvider, StateCategory, Storage, StorageSetting, Team, TeamPerson,
+    Workspace,
 };
 use bento_collab::Document;
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
@@ -57,7 +58,11 @@ struct App(Runtime<State>, f64);
 
 impl App {
     fn open(route: Route) -> Self {
-        let mut rt = Runtime::new(State::default(), view, (1280.0, 800.0), Env { system_dark: true, scale: 1.0 });
+        Self::open_sized(route, 800.0)
+    }
+
+    fn open_sized(route: Route, height: f32) -> Self {
+        let mut rt = Runtime::new(State::default(), view, (1280.0, height), Env { system_dark: true, scale: 1.0 });
         rt.update(|s, _| {
             s.route = route;
             s.setup(std::sync::Arc::new(|| {}));
@@ -183,6 +188,7 @@ fn signing_in_opens_the_issues_and_a_refusal_stays_on_the_login() {
         s.login.password = rune::SecretInput::new("wrong");
     });
     app.frame();
+    app.answer("GET /api/v1/instance", Err(500));
     app.click("submit");
     let sent = app.answer("POST /api/v1/session", Err(401));
     assert!(sent.contains("ada@bento.local") && sent.contains("wrong"));
@@ -2212,4 +2218,80 @@ fn bench_views() {
         .collect();
     page.0.update(|s, _| s.detail.thread.put(comments));
     time("and 100 comments", &mut page, 100, &|s, n| s.detail.subscribed = Some(n % 2 == 0));
+}
+
+#[test]
+fn the_login_screen_offers_the_providers_of_the_server() {
+    let mut app = App::open(Route::Login);
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.frame();
+    let provider = SignInProvider { id: "p1".into(), name: "Keycloak".into() };
+    let instance = Instance { version: "1".into(), host: "b.c/".into(), providers: vec![provider] };
+    app.answer("GET /api/v1/instance", Ok(&json(&instance)));
+    app.click("provider-p1");
+    // Outside a browser there is no page to open its path from: the login screen says so.
+    let said = app.0.state.login.error.clone().unwrap_or_default();
+    assert!(app.0.take_url_requests().iter().any(|url| url == "/auth/start/p1") || said.contains("provider"), "{said}");
+}
+
+#[test]
+fn an_instance_admin_adds_changes_and_removes_a_provider() {
+    let path = "/api/v1/admin/identity-providers";
+    // Tall enough for the whole form: nothing to scroll to.
+    let mut app = App::open_sized(Route::SignIn, 1600.0);
+    app.0.update(|s, tx| s.sign_in(account(true), tx));
+    app.frame();
+    app.0.state.client.sent.retain(|(r, _)| r.path.ends_with("identity-providers"));
+    let none = IdentityProviders { redirect_uri: "https://b.c/auth/callback".into(), providers: vec![] };
+    app.answer(&format!("GET {path}"), Ok(&json(&none)));
+    app.type_in("provider-name", "Keycloak");
+    app.type_in("provider-issuer", "http://id.b.c");
+    app.type_in("provider-client-id", "bento");
+    app.click("save");
+    assert_eq!(app.0.state.notice, Some(Notice::Error(bento_api::rules::ISSUER_INVALID.into())));
+
+    app.0.update(|s, _| s.open_providers());
+    app.answer(&format!("GET {path}"), Ok(&json(&none)));
+    for (key, text) in [
+        ("provider-name", "Keycloak"),
+        ("provider-issuer", "https://id.b.c"),
+        ("provider-client-id", "bento"),
+        ("provider-secret", "hush"),
+    ] {
+        app.type_in(key, text);
+    }
+    assert!(app.0.find("provider-role-trigger").is_none(), "only when it creates accounts");
+    app.click("provider-create");
+    assert!(app.0.find("provider-role-trigger").is_some());
+    app.click("provider-role-trigger");
+    let open: Vec<_> = app.0.state.selects.iter().filter(|(_, s)| s.is_open()).map(|(key, _)| key.as_str()).collect();
+    assert_eq!(open, ["provider-role"], "one list opens at a time");
+    app.press(Key::Escape);
+    app.click("save");
+    let provider = IdentityProvider {
+        id: "p1".into(),
+        name: "Keycloak".into(),
+        issuer: "https://id.b.c".into(),
+        client_id: "bento".into(),
+        link_by_email: false,
+        create_accounts: true,
+        workspace: None,
+        workspace_name: None,
+        role: Role::Member,
+        password_off: false,
+    };
+    let one = IdentityProviders { providers: vec![provider], ..none.clone() };
+    let sent = app.answer(&format!("POST {path}"), Ok(&json(&one)));
+    let expected = r#"{"name":"Keycloak","issuer":"https://id.b.c","client_id":"bento","client_secret":"hush","link_by_email":false,"create_accounts":true,"workspace":null,"role":"member","password_off":false}"#;
+    assert_eq!(sent, expected);
+
+    // Changing it says nothing of the secret, which stays.
+    app.click("provider-edit-p1");
+    app.click("provider-password-off");
+    app.click("save");
+    let sent = app.answer(&format!("PUT {path}/p1"), Err(422));
+    assert!(sent.contains(r#""client_secret":"","#) && sent.contains(r#""password_off":true"#), "{sent}");
+    app.click("provider-remove-p1");
+    app.answer(&format!("DELETE {path}/p1"), Ok(&json(&none)));
+    assert!(app.0.find("provider-edit-p1").is_none());
 }

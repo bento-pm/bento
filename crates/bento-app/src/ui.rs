@@ -154,6 +154,13 @@ pub fn locked_field(t: &Theme, key: &str, name: &str, value: &str) -> El {
         .child(label(value, UI, t.text_secondary).truncate())
 }
 
+/// The box of a checkbox, which its row makes pressable.
+pub fn tick(t: &Theme, on: bool) -> El {
+    let border = if on { t.accent } else { t.border_solid_hover };
+    let tick = el().size(14.0, 14.0).radius(4.0).center().border(HAIRLINE, border);
+    if on { tick.fill(t.accent).child(el().size(6.0, 6.0).radius(2.0).fill(t.accent_text)) } else { tick }
+}
+
 /// The two-letter square or the round photo; `size` is its side.
 struct Badge<'a> {
     size: f32,

@@ -28,6 +28,8 @@ Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL`
 
 Storage can also be set by an instance admin in **Settings → Storage**; a variable set in the environment wins and is locked there. Saving tests the storage first and copies the files already uploaded, so switching never loses a logo or photo. For a local S3 to try it: `docker compose --profile s3 up -d silo silo-bucket` (endpoint `http://localhost:9000`, bucket `bento`, keys `bento` / `bento-secret`).
 
+An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…) in **Settings → Sign-in**. Register Bento at the provider with the redirect URI shown there, `<PUBLIC_URL>/auth/callback`: `PUBLIC_URL` must be the address people type. By default a provider only signs in accounts it already knows; linking by verified email and creating accounts are turned on there. The desktop app still needs a password.
+
 [bento.example.toml](bento.example.toml) lists the other settings: use it as `bento.toml`, or set
 `BENTO__<SECTION>__<NAME>` variables.
 

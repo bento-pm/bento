@@ -51,6 +51,7 @@ impl Page<'_> {
             Route::Labels => self.labels_page(),
             Route::Members => self.members(),
             Route::Storage => self.storage(),
+            Route::SignIn => self.providers(),
             Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
             _ => self.preferences(),
         };
@@ -159,6 +160,7 @@ impl Page<'_> {
                 Route::Storage,
                 active,
             ));
+            sidebar = sidebar.child(item(&icons::SIGN_IN, "Sign-in", Route::SignIn, *route == Route::SignIn));
         }
         sidebar
     }
@@ -176,6 +178,7 @@ impl Page<'_> {
     }
 
     pub fn select(&self, key: &str, name: &str, options: &[SelectOption], current: &str, locked: bool) -> Select {
+        let (state, id) = (self.s.selects.get(key).cloned().unwrap_or_default(), key.to_owned());
         Select::options(key, options.iter().cloned())
             .label(name)
             .current(Some(current))
@@ -184,7 +187,7 @@ impl Page<'_> {
             // With `Cx::web_focus` the list would keep the focus to itself, where the arrows do nothing.
             .popup_autofocus(true)
             .width(self.control_width())
-            .open_state(&self.s.select, |s: &mut State| &mut s.select)
+            .open_state(&state, move |s: &mut State| s.selects.entry(id.clone()).or_default())
             .disabled(locked)
     }
 

@@ -27,6 +27,7 @@ mod people;
 mod preference;
 mod presence;
 mod projects;
+mod providers;
 mod refs;
 mod route;
 mod settings;

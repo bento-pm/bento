@@ -53,7 +53,8 @@ pub struct State {
     /// The list of shortcuts is open.
     pub shortcuts: bool,
     pub palette: crate::palette::Palette,
-    pub select: SelectState,
+    /// The lists of the settings, by the key of their field.
+    pub selects: HashMap<String, SelectState>,
     pub login: LoginForm,
     pub profile: ProfileForm,
     pub workspace: WorkspaceForm,
@@ -72,6 +73,7 @@ pub struct State {
     pub projects: crate::projects::Projects,
     pub cycles: crate::cycles::Cycles,
     pub storage: StorageForm,
+    pub providers: crate::providers::Providers,
     pub images: Images,
 }
 
@@ -91,8 +93,8 @@ impl Default for State {
             go_to: false,
             shortcuts: false,
             palette: crate::palette::Palette::default(),
-            select: SelectState::default(),
-            login: LoginForm::default(),
+            selects: HashMap::new(),
+            login: LoginForm { error: preference::sign_in_problem(), ..LoginForm::default() },
             profile: ProfileForm::default(),
             workspace: WorkspaceForm::default(),
             teams: Teams::default(),
@@ -108,6 +110,7 @@ impl Default for State {
             projects: crate::projects::Projects::default(),
             cycles: crate::cycles::Cycles::default(),
             storage: StorageForm::default(),
+            providers: crate::providers::Providers::default(),
             images: Images::default(),
         }
     }
@@ -221,7 +224,7 @@ impl State {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
-            Route::Storage if !account.is_admin => Route::NotFound,
+            Route::Storage | Route::SignIn if !account.is_admin => Route::NotFound,
             _ => route,
         }
     }
@@ -247,7 +250,7 @@ impl State {
         self.route = route;
         self.notice = None;
         self.busy = false;
-        self.select = SelectState::default();
+        self.selects.clear();
         self.compose.open = false;
         self.projects.form.open = false;
         tx.set_title(self.route.window_title());
@@ -255,6 +258,10 @@ impl State {
             Route::Login => {
                 self.login.password.clear();
                 tx.focus_when_shown(self.login.first_field(), false);
+                // The desktop has no way back from a provider yet, and may not know its server.
+                if cfg!(any(test, target_arch = "wasm32")) {
+                    self.load_instance();
+                }
             }
             Route::Profile => self.fill_profile(),
             Route::NewWorkspace | Route::Workspace(_) => self.fill_workspace(),
@@ -262,6 +269,7 @@ impl State {
                 self.storage = StorageForm::default();
                 self.load_storage();
             }
+            Route::SignIn => self.open_providers(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),
             Route::Members => {
@@ -312,8 +320,12 @@ impl State {
         if matches!(self.route, Route::Workspaces | Route::NewWorkspace | Route::Workspace(_))
             && self.instance.is_none()
         {
-            self.get("/api/v1/instance", |s, instance: Result<Instance, Failure>, _| s.instance = instance.ok());
+            self.load_instance();
         }
+    }
+
+    fn load_instance(&mut self) {
+        self.get("/api/v1/instance", |s, instance: Result<Instance, Failure>, _| s.instance = instance.ok());
     }
 
     pub fn fill_profile(&mut self) {

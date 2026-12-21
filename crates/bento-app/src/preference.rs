@@ -80,6 +80,10 @@ mod platform {
         window().and_then(|w| w.location().origin().ok()).unwrap_or_default()
     }
 
+    pub fn query() -> String {
+        window().and_then(|w| w.location().search().ok()).unwrap_or_default()
+    }
+
     pub fn current_route() -> Route {
         let url = window().and_then(|w| w.location().href().ok()).unwrap_or_default();
         Route::parse(&url)
@@ -106,6 +110,10 @@ mod platform {
         }
     }
 
+    pub fn query() -> String {
+        String::new()
+    }
+
     pub fn current_route() -> Route {
         Route::Issues
     }
@@ -113,4 +121,12 @@ mod platform {
 
 #[cfg(target_arch = "wasm32")]
 pub use platform::origin;
+/// Why the provider someone chose did not sign them in, from the `problem` its way back left in the URL.
+pub fn sign_in_problem() -> Option<String> {
+    let query = platform::query();
+    let code = query.trim_start_matches('?').split('&').find_map(|part| part.strip_prefix("problem="))?;
+    let known = bento_api::rules::SIGN_IN_PROBLEMS.iter().find(|(problem, _)| *problem == code);
+    known.map(|(_, words)| (*words).to_owned())
+}
+
 pub use platform::{current_route, set_theme, theme};

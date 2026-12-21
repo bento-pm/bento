@@ -31,6 +31,7 @@ ids!(
     CycleId,
     DocumentId,
     EventId,
+    IdentityProviderId,
     InvitationId,
     IssueId,
     LabelGroupId,
