@@ -2100,3 +2100,61 @@ fn an_identifier_completes_from_the_search() {
     app.press(Key::Tab);
     assert_eq!(app.0.state.detail.thread.draft(&crate::comments::Draft::New).unwrap().text, "Fixed by ENG-2 ");
 }
+
+/// Not a check: how long a view takes to build and lay out. `cargo test --release -p bento-app bench -- --ignored --nocapture`
+#[test]
+#[ignore = "a measure, not a check"]
+fn bench_views() {
+    use std::time::Instant;
+    let time = |name: &str, app: &mut App, rounds: u32, change: &dyn Fn(&mut State, u32)| {
+        for n in 0..5 {
+            app.0.update(|s, _| change(s, n));
+            app.frame();
+        }
+        let start = Instant::now();
+        for n in 0..rounds {
+            app.0.update(|s, _| change(s, n));
+            app.frame();
+        }
+        let each = start.elapsed() / rounds;
+        println!("{name}: {:.2} ms a frame", each.as_secs_f64() * 1000.0);
+    };
+    for size in [200, 2000] {
+        let many: Vec<Issue> = (1..=size).map(|n| issue(&n.to_string(), "eng-todo", Priority::None)).collect();
+        let mut list = App::with_issues(many);
+        time(&format!("list of {size}"), &mut list, 200, &|s, n| s.issues.select(&(n % 200 + 1).to_string()));
+    }
+
+    let text: Vec<String> = (0..300)
+        .map(|n| match n % 4 {
+            0 => format!("## Part {n}"),
+            1 => format!("Some **text** with `code`, ENG-{n} and a [link](https://example.com/{n})."),
+            2 => format!("- one\n- two {n}\n- three"),
+            _ => format!("```rust\nfn f{n}() -> u32 {{ {n} }}\n```"),
+        })
+        .collect();
+    let (mut empty, _blank) = Room::with("");
+    time("issue page, empty", &mut empty, 100, &|s, n| s.detail.subscribed = Some(n % 2 == 0));
+    let names = [("m1", "Person m1"), ("m2", "Person m2")];
+    let keys = ["ENG".to_owned()];
+    let joined = text.join("\n\n");
+    let start = Instant::now();
+    for _ in 0..100 {
+        std::hint::black_box(crate::refs::linked(&joined, "/w/issue", &keys, &names));
+    }
+    println!("linked() on 300 blocks: {:.3} ms", start.elapsed().as_secs_f64() * 10.0);
+    let theme = crate::theme::Theme::new(true);
+    let start = Instant::now();
+    for block in text.iter().cycle().take(3000) {
+        std::hint::black_box(rune_kit::Markdown::new(block).build(&theme.kit));
+    }
+    println!("Markdown build, 300 blocks: {:.3} ms", start.elapsed().as_secs_f64() * 100.0);
+    let (mut page, _room) = Room::with(&joined);
+    time("description of 300 blocks", &mut page, 100, &|s, n| s.detail.subscribed = Some(n % 2 == 0));
+
+    let comments: Vec<Comment> = (0..100)
+        .map(|n| said(&format!("c{n:03}"), None, "m1", &format!("Comment {n}, about ENG-{n}, **done**.")))
+        .collect();
+    page.0.update(|s, _| s.detail.thread.put(comments));
+    time("and 100 comments", &mut page, 100, &|s, n| s.detail.subscribed = Some(n % 2 == 0));
+}

@@ -190,6 +190,20 @@ fn toolbar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
 
 fn filter_menu(s: &State, t: &Theme) -> Menu {
     let list = &s.issues;
+    let menu = Menu::new("filter-menu")
+        .label("Filter")
+        .gutter(4.0)
+        .min_width(224.0)
+        .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
+            s.issues.filter_query = TextEdit::default();
+            let ring = tx.focus_visible();
+            tx.focus_when_shown("filter-query", ring);
+        })
+        .open_state(&list.filter_menu, |s: &mut State| &mut s.issues.filter_menu);
+    // What it offers is gathered from every issue: only once it is open, not at each frame of the list.
+    if !list.filter_menu.is_open() {
+        return menu;
+    }
     let mine = s.route == Route::Issues;
     let kinds = [
         (GroupBy::State, "Status", &icons::STATE_STARTED),
@@ -271,18 +285,7 @@ fn filter_menu(s: &State, t: &Theme) -> Menu {
             }
             down
         });
-    let menu = Menu::new("filter-menu")
-        .label("Filter")
-        .gutter(4.0)
-        .min_width(224.0)
-        .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
-            s.issues.filter_query = TextEdit::default();
-            let ring = tx.focus_visible();
-            tx.focus_when_shown("filter-query", ring);
-        })
-        .open_state(&list.filter_menu, |s: &mut State| &mut s.issues.filter_menu)
-        .custom(row().h(32.0).px(8.0).center_y().child(field))
-        .separator();
+    let menu = menu.custom(row().h(32.0).px(8.0).center_y().child(field)).separator();
     if items.is_empty() {
         return menu.custom(row().h(32.0).px(8.0).center_y().child(label("No results", UI, t.text_secondary)));
     }
