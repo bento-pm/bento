@@ -40,6 +40,8 @@ mod teams;
 mod tests;
 mod theme;
 mod ui;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
 
 use std::rc::Rc;
 

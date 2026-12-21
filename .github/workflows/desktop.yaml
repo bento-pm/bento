@@ -1,0 +1,142 @@
+name: Desktop
+
+# The desktop app's packages (#54): built on each version tag and attached to its GitHub release, with their
+# checksums signed by cosign. By hand, they stay as the run's artifacts. A platform whose signing secrets are
+# missing still gets its package, unsigned: the README lists them.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-apple-darwin, formats: dmg }
+          - { os: macos-15, target: x86_64-apple-darwin, formats: dmg }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc, formats: nsis }
+          # The oldest Ubuntu GitHub runs: an AppImage needs a glibc at least as old as the one it was built on.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, formats: "deb,appimage" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      # The public half of the update key, built into the app (not a secret). Empty: the app sends people to
+      # the release page instead of installing the update itself.
+      BENTO_UPDATE_KEY: ${{ vars.BENTO_UPDATE_KEY }}
+      # linuxdeploy is an AppImage itself, and the runner has no FUSE.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      # Secrets cannot be read in `if:`: whether they are set can.
+      HAS_APPLE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      HAS_WINDOWS: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+      HAS_UPDATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # The packages carry the tag's version, whatever Cargo.toml says. Cargo.lock follows it.
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: VERSION="${GITHUB_REF_NAME#v}" perl -pi -e 's/^version = ".*"/version = "$ENV{VERSION}"/' Cargo.toml
+      - run: rustup toolchain install && rustup target add "$TARGET"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { key: "${{ matrix.target }}" }
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with: { install_args: "task python cargo:cargo-packager" }
+
+      # Each signature is turned on only when its secrets are there.
+      - name: Sign for macOS
+        if: runner.os == 'macOS' && env.HAS_APPLE == 'true'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          printf '\n[package.metadata.packager.macos]\nsigning-identity = "%s"\n' "$APPLE_SIGNING_IDENTITY" \
+            >> crates/bento-app/Cargo.toml
+      - name: Sign for Windows
+        if: runner.os == 'Windows' && env.HAS_WINDOWS == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP cert.pfx
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          Add-Content crates/bento-app/Cargo.toml "`n[package.metadata.packager.windows]"
+          Add-Content crates/bento-app/Cargo.toml "certificate-thumbprint = `"$($cert.Thumbprint)`""
+          Add-Content crates/bento-app/Cargo.toml "timestamp-url = `"http://timestamp.digicert.com`""
+          Add-Content crates/bento-app/Cargo.toml "tsp = true"
+      - name: Sign for updates
+        if: env.HAS_UPDATE_KEY == 'true'
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+          UPDATE_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_PRIVATE_KEY_PASSWORD }}
+        run: |
+          {
+            echo "CARGO_PACKAGER_SIGN_PRIVATE_KEY=$UPDATE_PRIVATE_KEY"
+            echo "CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD=$UPDATE_PRIVATE_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - run: cargo build --release -p bento-app --target "$TARGET"
+      - run: cargo packager --release -p bento-app --target "$TARGET" --formats "$FORMATS" --out-dir dist
+        env:
+          FORMATS: ${{ matrix.formats }}
+          # Read by cargo-packager when a signing identity is set: the certificate, then notarization.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.target }}
+          # The packages and their update signatures, not the folders they were made in.
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sig
+            dist/*-setup.exe
+            dist/*-setup.exe.sig
+            dist/*.deb
+            dist/*.deb.sig
+            dist/*.AppImage
+            dist/*.AppImage.sig
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release
+      id-token: write # sign without a key, with the workflow's identity
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, pattern: desktop-*, merge-multiple: true }
+      - run: cd dist && sha256sum -- * > SHA256SUMS
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      # A tag with a `-` (v0.2.0-beta.1) is a pre-release: the app offers it only to those already on one.
+      - run: |
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" --verify-tag --generate-notes "${flags[@]}" dist/*
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}

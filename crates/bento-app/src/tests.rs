@@ -2408,3 +2408,14 @@ fn the_pages_no_other_test_opens_are_accessible() {
         app.frame();
     }
 }
+
+#[test]
+fn a_newer_desktop_app_is_offered_above_who_is_signed_in() {
+    let mut app = App::signed_in(Route::Issues, account(false));
+    assert!(app.0.find("update").is_none());
+    app.0.update(|s, _| s.update = Some(crate::update::offered("0.2.0")));
+    app.frame();
+    // Not signed with a key this copy knows: the button opens the release page, and the offer stays.
+    app.click("update");
+    assert_eq!(app.0.state.update.as_ref().map(|update| update.step.clone()), Some(crate::update::Step::Offered));
+}

@@ -23,6 +23,9 @@ rustls = { version = "0.23", default-features = false }
 aws-lc-rs = { version = "1.20", default-features = false }
 rustls-platform-verifier = "0.7"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "__rustls-tls"] }
+# Updates: the signatures cargo-packager writes are minisign, in base64. No dependencies of its own.
+base64.workspace = true
+minisign-verify = "0.3"
 
 # Rune's defaults without what a browser has no use for: windowing systems, developer tools,
 # codecs the browser already has, video, PDF and terminal. Nor what the client does not use:
@@ -41,3 +44,18 @@ web-sys = { version = "0.3", features = [
     "Document", "Event", "Headers", "HtmlDocument", "Location", "MessageEvent", "RequestInit", "Response",
     "WebSocket", "Window",
 ] }
+
+# The desktop packages (`task app:package`, and the Desktop workflow). Signing is added there when its secrets are set.
+[package.metadata.packager]
+product-name = "Bento"
+identifier = "dev.bento.client"
+description = "Self-hosted issue tracker"
+publisher = "bento-pm"
+homepage = "https://github.com/bento-pm/bento"
+icons = ["../../assets/img/bento-symbol-256.png"]
+binaries = [{ path = "bento-app", main = true }]
+category = "DeveloperTool"
+
+# Loaded at run time by Rune, not linked.
+[package.metadata.packager.deb]
+depends = ["libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0"]
