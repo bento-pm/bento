@@ -387,7 +387,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         .child(crate::links::view(s, t, issue, editable, layer))
         .child(crate::attachments::view(s, t, editable))
         .child(activity(s, t, editable));
-    let text = col()
+    let mut text = col()
         .key(PAGE)
         .grow(1.0)
         .min_h(0.0)
@@ -399,6 +399,14 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         .role("region")
         .label(format!("{} {}", issue.identifier, issue.title))
         .child(row().w_full().justify_center().px(PADDING).pt(PADDING).pb(64.0).child(content));
+    if editable {
+        text = text
+            .on_drop_file_handles(|s: &mut State, files: &[rune::FileHandle], _: &mut Tx| {
+                s.detail.attachments.dropping = false;
+                s.attach(files.iter().cloned(), None);
+            })
+            .on_drop_hover_within(|s: &mut State, over: bool, _: &mut Tx| s.detail.attachments.dropping = over);
+    }
     let mut body = row().key("issue-body").grow(1.0).min_h(0.0).w_full().child(text);
     if wide {
         // The properties take the whole height on the right, behind a hairline, as in Linear.

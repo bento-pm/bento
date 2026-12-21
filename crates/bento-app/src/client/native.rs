@@ -1,7 +1,7 @@
 //! HTTP for the desktop. The session token is only ever in the `Set-Cookie` header: it is read
 //! there, sent back as a cookie, and kept in the system's keychain between launches.
 
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -21,7 +21,7 @@ use super::{Body, Client, Failure, Heard, Reply, Request};
 
 const SERVICE: &str = "dev.bento.client";
 const COOKIE: &str = "bento_session";
-/// The server takes images of 512 KB at most, so every answer is small.
+/// Every answer but a downloaded file, which goes straight to its file, is small.
 const BODY_MAX: u64 = 8 * 1024 * 1024;
 /// The server sends something every 30 seconds: past this, it is gone.
 const SILENCE_MAX: Duration = Duration::from_secs(75);
@@ -200,22 +200,29 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
     })
 }
 
-fn exchange(session: &Session, request: Request) -> Result<(HeaderMap, Vec<u8>), Failure> {
-    let mut builder =
-        http::Request::builder().method(request.method).uri(format!("{}{}", session.server, request.path));
-    if let Some(kind) = request.body.content_type() {
+/// A file goes up or down for as long as it takes: only the other requests have a time limit.
+fn run(
+    session: &Session,
+    method: &str,
+    path: &str,
+    kind: Option<&str>,
+    body: Vec<u8>,
+    file: bool,
+) -> Result<http::Response<ureq::Body>, Failure> {
+    let mut builder = http::Request::builder().method(method).uri(format!("{}{path}", session.server));
+    if let Some(kind) = kind {
         builder = builder.header(http::header::CONTENT_TYPE, kind);
     }
     if let Some(token) = &session.token {
         builder = builder.header(http::header::COOKIE, format!("{COOKIE}={token}"));
     }
-    let body = match request.body {
-        Body::None => Vec::new(),
-        Body::Json(json) => json.into_bytes(),
-        Body::Bytes(bytes) => bytes,
-    };
-    let response =
-        builder.body(body).map_err(ureq::Error::from).and_then(|r| AGENT.run(r)).map_err(Failure::unreachable)?;
+    let request = builder.body(body).map_err(|e| Failure::unreachable(ureq::Error::from(e)))?;
+    let request = if file { AGENT.configure_request(request).timeout_global(None).build() } else { request };
+    AGENT.run(request).map_err(Failure::unreachable)
+}
+
+/// The answer's body, up to `BODY_MAX`, or what was refused.
+fn answer(response: http::Response<ureq::Body>) -> Result<(HeaderMap, Vec<u8>), Failure> {
     let (parts, body) = response.into_parts();
     let mut data = Vec::new();
     body.into_reader().take(BODY_MAX).read_to_end(&mut data).map_err(Failure::unreachable)?;
@@ -224,6 +231,27 @@ fn exchange(session: &Session, request: Request) -> Result<(HeaderMap, Vec<u8>),
     } else {
         Err(Failure::refused(parts.status.as_u16(), &data))
     }
+}
+
+fn exchange(session: &Session, request: Request) -> Result<(HeaderMap, Vec<u8>), Failure> {
+    let kind = request.body.content_type();
+    let (body, file) = match request.body {
+        Body::None => (Vec::new(), false),
+        Body::Json(json) => (json.into_bytes(), false),
+        Body::Bytes(bytes) => (bytes, true),
+    };
+    answer(run(session, request.method, &request.path, kind, body, file)?)
+}
+
+/// Writes what `path` answers into `to`, as it comes. Blocks.
+pub fn download(session: &Session, path: &str, to: &FileHandle) -> Result<(), Failure> {
+    let response = run(session, "GET", path, None, Vec::new(), true)?;
+    if !response.status().is_success() {
+        return answer(response).map(drop);
+    }
+    let mut writer = to.writer().map_err(Failure::unreachable)?;
+    io::copy(&mut response.into_body().into_reader(), &mut writer).map_err(Failure::unreachable)?;
+    writer.flush().map_err(Failure::unreachable)
 }
 
 #[cfg(test)]

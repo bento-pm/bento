@@ -1,12 +1,14 @@
-//! The files attached to an issue, on its page. A download opens in the browser, which saves it.
+//! The files attached to an issue or to its comments, on its page. They come by the + button, the
+//! comment box's clip, or dropped on the page. A small image shows a preview; the web saves a download
+//! through the browser, the desktop through a Save dialog.
 
-use bento_api::Attachment;
-use rune::{El, FileDialogOptions, FileHandleResult, Tx, col, el, row};
+use bento_api::{Attachment, rules};
+use rune::{El, FileDialogOptions, FileHandle, FileHandlesResult, SurfaceFit, Tx, col, el, row};
 
 use crate::client::{Body, Failure};
 use crate::icons;
 use crate::state::{State, request};
-use crate::theme::{MINI, SECTION, Theme, UI_MEDIUM};
+use crate::theme::{HAIRLINE, MINI, SECTION, Theme, UI_MEDIUM};
 use crate::ui::{icon_button, label};
 
 /// Read in memory to be sent: past this, the client says no before the server does.
@@ -17,6 +19,10 @@ pub struct Attachments {
     pub list: Vec<Attachment>,
     /// Files on their way to the server.
     pub sending: usize,
+    /// Files for the comment being written, sent once it is.
+    pub held: Vec<FileHandle>,
+    /// A file drag is over the page.
+    pub dropping: bool,
 }
 
 /// `1.5 MB`, `12 KB`, `300 B`.
@@ -29,14 +35,14 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// Where the server is, for a URL the system opens.
-#[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
-fn origin(s: &State) -> String {
-    #[cfg(target_arch = "wasm32")]
-    let origin = crate::preference::origin();
-    #[cfg(not(target_arch = "wasm32"))]
-    let origin = crate::client::server_url(&s.client.session.server).unwrap_or_default();
-    origin
+fn preview(workspace: &str, file: &Attachment) -> Option<String> {
+    rules::has_preview(&file.content_type, file.size).then(|| format!("{workspace}/attachments/{}/preview", file.id))
+}
+
+/// Where the server is, for a URL the browser opens.
+#[cfg(target_arch = "wasm32")]
+fn origin() -> String {
+    crate::preference::origin()
 }
 
 impl State {
@@ -48,33 +54,61 @@ impl State {
                 return;
             }
             match list {
-                Ok(list) => s.detail.attachments.list = list,
+                Ok(list) => {
+                    s.detail.attachments.list = list;
+                    s.load_previews();
+                }
                 Err(failure) => s.fail(failure.message),
             }
         });
     }
 
-    fn pick_attachment(&mut self, tx: &mut Tx) {
-        let Some(issue) = self.detail.issue().map(|issue| issue.id.clone()) else { return };
-        tx.pick_file(
+    fn load_previews(&mut self) {
+        let Some(workspace) = self.workspace_path() else { return };
+        let paths = self.detail.attachments.list.iter().filter_map(|file| preview(&workspace, file)).collect();
+        self.load_images(paths);
+    }
+
+    fn pick_files(&mut self, tx: &mut Tx, then: impl FnOnce(&mut Self, Vec<FileHandle>) + 'static) {
+        tx.pick_files(
             FileDialogOptions::new().add_to_recent(false),
-            move |s: &mut Self, picked: FileHandleResult, _| {
-                let file = match picked {
-                    Ok(Some(file)) => file,
-                    Ok(None) => return,
-                    Err(e) => return s.fail(format!("The file could not be opened: {e}")),
-                };
-                if file.size().is_some_and(|size| size > READ_MAX) {
-                    return s.fail("A file must be 1 GB or smaller.");
-                }
-                let name = file.name().to_owned();
-                s.detail.attachments.sending = s.detail.attachments.sending.saturating_add(1);
-                s.client.read(file, move |s, data, _| s.send_attachment(&issue, &name, data));
+            move |s: &mut Self, picked: FileHandlesResult, _| match picked {
+                Ok(Some(files)) => then(s, files),
+                Ok(None) => {}
+                Err(e) => s.fail(format!("The file could not be opened: {e}")),
             },
         );
     }
 
-    pub(crate) fn send_attachment(&mut self, issue: &str, name: &str, data: std::io::Result<Vec<u8>>) {
+    fn pick_attachments(&mut self, tx: &mut Tx) {
+        self.pick_files(tx, |s, files| s.attach(files, None));
+    }
+
+    pub fn pick_for_comment(&mut self, tx: &mut Tx) {
+        self.pick_files(tx, |s, files| s.detail.attachments.held.extend(files));
+    }
+
+    /// Sends each file, to the issue or to one of its comments.
+    pub fn attach(&mut self, files: impl IntoIterator<Item = FileHandle>, comment: Option<String>) {
+        let Some(issue) = self.detail.issue().map(|issue| issue.id.clone()) else { return };
+        for file in files {
+            if file.size().is_some_and(|size| size > READ_MAX) {
+                self.fail(format!("{} is too big: a file must be 1 GB or smaller.", file.name()));
+                continue;
+            }
+            let (name, issue, comment) = (file.name().to_owned(), issue.clone(), comment.clone());
+            self.detail.attachments.sending = self.detail.attachments.sending.saturating_add(1);
+            self.client.read(file, move |s, data, _| s.send_attachment(&issue, &name, comment.as_deref(), data));
+        }
+    }
+
+    pub(crate) fn send_attachment(
+        &mut self,
+        issue: &str,
+        name: &str,
+        comment: Option<&str>,
+        data: std::io::Result<Vec<u8>>,
+    ) {
         let data = match data {
             Ok(data) => data,
             Err(e) => {
@@ -83,7 +117,10 @@ impl State {
             }
         };
         let Some(workspace) = self.workspace_path() else { return };
-        let path = format!("{workspace}/issues/{issue}/attachments?name={}", crate::palette::encode(name));
+        let mut path = format!("{workspace}/issues/{issue}/attachments?name={}", crate::palette::encode(name));
+        if let Some(comment) = comment {
+            path = format!("{path}&comment={comment}");
+        }
         let issue = issue.to_owned();
         self.change(request("POST", &path, Body::Bytes(data)), move |s, added: Result<Attachment, Failure>, _| {
             s.detail.attachments.sending = s.detail.attachments.sending.saturating_sub(1);
@@ -91,6 +128,7 @@ impl State {
                 Ok(added) if s.detail.issue().is_some_and(|open| open.id == issue) => {
                     s.detail.attachments.list.retain(|known| known.id != added.id);
                     s.detail.attachments.list.push(added);
+                    s.load_previews();
                 }
                 Ok(_) => {}
                 Err(failure) => s.fail(failure.message),
@@ -106,26 +144,45 @@ impl State {
             Err(failure) => s.fail(failure.message),
         });
     }
+
+    /// The system browser has no session: the desktop asks where, then fetches it itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_attachment(&mut self, file: &Attachment, tx: &mut Tx) {
+        let Some(workspace) = self.workspace_path() else { return };
+        let path = format!("{workspace}/attachments/{}", file.id);
+        let mut options = FileDialogOptions::new().add_to_recent(false).message(format!("Save {}", file.file_name));
+        if let Some((_, extension)) = file.file_name.rsplit_once('.') {
+            options = options.filter(extension.to_uppercase(), &[extension]);
+        }
+        tx.pick_save_file(options, move |s: &mut Self, picked: rune::FileHandleResult, _| {
+            let to = match picked {
+                Ok(Some(to)) => to,
+                Ok(None) => return,
+                Err(e) => return s.fail(format!("The file could not be saved: {e}")),
+            };
+            s.client.download(path, to, |s, done, _| {
+                if let Err(failure) = done {
+                    s.fail(failure.message);
+                }
+            });
+        });
+    }
 }
 
-pub fn view(s: &State, t: &Theme, editable: bool) -> El {
-    let page = &s.detail.attachments;
-    let mut heading = row().gap(8.0).center_y().child(label("Attachments", SECTION, t.title).role("heading").level(2));
-    if !page.list.is_empty() {
-        heading = heading.child(label(page.list.len().to_string(), MINI, t.text_secondary));
-    }
-    if page.sending > 0 {
-        heading = heading.child(label("Sending…", MINI, t.text_secondary).live_region(rune::LiveRegion::Polite));
-    }
-    if editable {
-        let attach = icon_button(t, &icons::PLUS, "Attach a file").key("attach-file").hover_fill(t.tertiary_hover);
-        heading = heading.child(el().grow(1.0)).child(attach.on_press(State::pick_attachment));
-    }
+/// Files, each a line to download it and, for whoever may, to delete it.
+pub fn files<'a>(
+    s: &State,
+    t: &Theme,
+    key: &str,
+    list: impl IntoIterator<Item = &'a Attachment>,
+    editable: bool,
+) -> El {
     let workspace = s.workspace_path().unwrap_or_default();
-    let server = origin(s);
-    let lines = page.list.iter().map(|file| {
-        let url = format!("{server}{workspace}/attachments/{}", file.id);
+    let lines = list.into_iter().map(|file| {
         let who = s.issues.person_name(Some(&file.uploaded_by));
+        let thumbnail = preview(&workspace, file)
+            .and_then(|path| s.images.get(&path))
+            .map(|image| el().size(40.0, 40.0).radius(4.0).a11y_hidden().pixels_fit(image.pixels(), SurfaceFit::Fill));
         let name = row()
             .gap(8.0)
             .center_y()
@@ -133,14 +190,22 @@ pub fn view(s: &State, t: &Theme, editable: bool) -> El {
             .min_w(0.0)
             .radius(6.0)
             .px(8.0)
-            .h(32.0)
+            .min_h(32.0)
+            .py(if thumbnail.is_some() { 4.0 } else { 0.0 })
             .hover_fill(t.tertiary_hover)
             .key(format!("attachment-{}", file.id))
-            .href(url)
             .label(format!("Download {}, {}", file.file_name, size(file.size)))
             .help(format!("Added by {who}"))
+            .children(thumbnail)
             .child(label(file.file_name.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0))
             .child(label(size(file.size), MINI, t.text_secondary));
+        #[cfg(target_arch = "wasm32")]
+        let name = name.href(format!("{}{workspace}/attachments/{}", origin(), file.id));
+        #[cfg(not(target_arch = "wasm32"))]
+        let name = {
+            let file = file.clone();
+            name.role("link").focusable(true).on_press(move |s: &mut State, tx: &mut Tx| s.save_attachment(&file, tx))
+        };
         let mut line = row().gap(4.0).center_y().role("listitem").child(name);
         if editable {
             let id = file.id.clone();
@@ -152,8 +217,56 @@ pub fn view(s: &State, t: &Theme, editable: bool) -> El {
         }
         line
     });
-    let list = col().key("attachments").gap(2.0).role("list").label("Attachments").children(lines);
-    col().w_full().gap(8.0).child(heading).child(list)
+    col().key(key.to_owned()).gap(2.0).role("list").label("Attachments").children(lines)
+}
+
+/// The files added to the issue itself. Dropping files anywhere on the page adds them here.
+pub fn view(s: &State, t: &Theme, editable: bool) -> El {
+    let page = &s.detail.attachments;
+    let own: Vec<&Attachment> = page.list.iter().filter(|file| file.comment.is_none()).collect();
+    let mut heading = row().gap(8.0).center_y().child(label("Attachments", SECTION, t.title).role("heading").level(2));
+    if !own.is_empty() {
+        heading = heading.child(label(own.len().to_string(), MINI, t.text_secondary));
+    }
+    if page.sending > 0 {
+        heading = heading.child(label("Sending…", MINI, t.text_secondary).live_region(rune::LiveRegion::Polite));
+    }
+    if editable {
+        let attach = icon_button(t, &icons::PLUS, "Attach files").key("attach-file").hover_fill(t.tertiary_hover);
+        heading = heading.child(el().grow(1.0)).child(attach.on_press(State::pick_attachments));
+    }
+    let mut section = col().w_full().gap(8.0).child(heading);
+    if page.dropping {
+        let hint = label("Drop to attach", UI_MEDIUM, t.text_secondary).live_region(rune::LiveRegion::Polite);
+        section = section
+            .child(row().key("attachments-drop").h(48.0).center().radius(8.0).border(HAIRLINE, t.accent).child(hint));
+    }
+    section.child(files(s, t, "attachments", own, editable))
+}
+
+/// The files held for the comment being written, each with a button to take it back.
+pub fn held(s: &State, t: &Theme) -> El {
+    let chips = s.detail.attachments.held.iter().enumerate().map(|(n, file)| {
+        let off = icon_button(t, &icons::CLOSE, &format!("Remove {}", file.name()))
+            .size(20.0, 20.0)
+            .key(format!("held-off-{n}"))
+            .on_press(move |s: &mut State| {
+                if n < s.detail.attachments.held.len() {
+                    s.detail.attachments.held.remove(n);
+                }
+            });
+        row()
+            .key(format!("held-{n}"))
+            .gap(4.0)
+            .center_y()
+            .pl(8.0)
+            .radius(6.0)
+            .border(HAIRLINE, t.border_solid)
+            .role("listitem")
+            .child(label(file.name().to_owned(), MINI, t.text).truncate().max_w(200.0))
+            .child(off)
+    });
+    row().key("comment-files").gap(6.0).wrap().role("list").label("Files to send with the comment").children(chips)
 }
 
 #[cfg(test)]

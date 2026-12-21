@@ -245,6 +245,18 @@ impl Client {
         transport::read(file, move |data| answer(Box::new(move |s, tx| then(s, data, tx))));
     }
 
+    /// Saves what `path` answers into `to`, a piece at a time.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn download(
+        &self,
+        path: String,
+        to: FileHandle,
+        then: impl FnOnce(&mut State, Result<(), Failure>, &mut Tx) + Send + 'static,
+    ) {
+        let session = self.session.clone();
+        self.run(move || transport::download(&session, &path, &to), then);
+    }
+
     /// Runs blocking work and hands its result to the state.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn run<T: Send + 'static>(

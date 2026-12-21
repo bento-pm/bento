@@ -1,15 +1,20 @@
 //! Attachments. Whoever sees an issue reads and downloads them; only the members of its team add or delete one.
-//! A download is always saved as a file: the browser never shows nor runs it.
+//! A download is always saved as a file: the browser never shows nor runs it. Only a small raster image
+//! is shown, at `…/preview`, once its bytes are checked to be one.
 
 use actix_web::http::StatusCode;
 use actix_web::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
-use actix_web::web::{Data, Json, Path, Payload, Query};
+use actix_web::web::{Bytes, Data, Json, Path, Payload, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post};
 use bento_api::{Attachment, Problem, rules};
-use bento_domain::ports::StoreError;
+use bento_domain::ports::{ByteStream, StoreError};
 use bento_domain::{AttachmentId, Workspace, WorkspaceId, attachment_key};
+use futures_util::StreamExt;
 use serde::Deserialize;
+use tokio::sync::mpsc;
+use uuid::Uuid;
 
+use super::comments::own;
 use super::issues::{date, find, members_only};
 use super::teams::{not_found, own_workspace};
 use super::{Answer, Refusal};
@@ -18,6 +23,7 @@ use crate::storage::Storage;
 
 const TRASHED: &str = "This issue is in the trash.";
 const STORE_FAILED: &str = "The file could not be stored, check Settings → Storage.";
+const READ_FAILED: &str = "The file could not be read from the storage.";
 
 fn refusal(e: &StoreError) -> Refusal {
     match e {
@@ -30,6 +36,7 @@ fn body(attachment: bento_domain::Attachment) -> Attachment {
     Attachment {
         id: attachment.id.to_string(),
         issue: attachment.issue.to_string(),
+        comment: attachment.comment.map(|c| c.to_string()),
         file_name: attachment.file_name,
         content_type: attachment.content_type,
         size: u64::try_from(attachment.size).unwrap_or_default(),
@@ -80,6 +87,46 @@ pub async fn read_attachments(
 #[derive(Deserialize)]
 pub struct Upload {
     name: String,
+    comment: Option<Uuid>,
+}
+
+/// Why the body stopped before its end.
+enum Cut {
+    TooBig,
+    Broken,
+}
+
+/// Passes the body on to `to` a piece at a time, and stops past `max` bytes. Returns its size.
+async fn feed(
+    mut payload: Payload,
+    max: usize,
+    to: mpsc::Sender<bento_domain::ports::Result<Bytes>>,
+) -> Result<usize, Cut> {
+    let mut size = 0_usize;
+    while let Some(piece) = payload.next().await {
+        let cut = match piece {
+            Ok(piece) => {
+                size = size.saturating_add(piece.len());
+                if size <= max {
+                    if to.send(Ok(piece)).await.is_err() {
+                        // The storage gave up: it says why.
+                        return Ok(size);
+                    }
+                    continue;
+                }
+                Cut::TooBig
+            }
+            Err(_) => Cut::Broken,
+        };
+        // Tells the storage to throw away what it has.
+        drop(to.send(Err(StoreError::Invalid("cut".into()))).await);
+        return Err(cut);
+    }
+    Ok(size)
+}
+
+fn pieces(from: mpsc::Receiver<bento_domain::ports::Result<Bytes>>) -> ByteStream {
+    futures_util::stream::unfold(from, |mut from| async { from.recv().await.map(|piece| (piece, from)) }).boxed()
 }
 
 /// Attach a file to an issue
@@ -89,10 +136,11 @@ pub struct Upload {
     ("id" = String, Path, description = "Id of the workspace"),
     ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
     ("name" = String, Query, description = "Its file name, without a folder"),
+    ("comment" = Option<String>, Query, description = "Id of a comment of theirs on this issue, to add it to"),
 ), request_body(content = Vec<u8>, description = "The file", content_type = "application/octet-stream"), responses(
     (status = 200, description = "Attached", body = Attachment),
-    (status = 403, description = "Not a member of this team, or the issue is in the trash", body = Problem),
-    (status = 404, description = "No such issue", body = Problem),
+    (status = 403, description = "Not a member of this team, not their comment, or the issue is in the trash", body = Problem),
+    (status = 404, description = "No such issue or comment", body = Problem),
     (status = 413, description = "Over the size limit", body = Problem),
     (status = 422, description = "The file name is not valid", body = Problem),
     (status = 502, description = "The file storage refused it", body = Problem),
@@ -117,30 +165,38 @@ pub async fn create_attachment(
     if !rules::valid_file_name(file_name) {
         return Err(Refusal::invalid(rules::FILE_NAME_INVALID));
     }
-    let max = files.config().attachment_max();
-    let too_big = || {
-        let mb = max / (1024 * 1024);
-        Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, format!("A file must be {mb} MB or smaller."))
+    let comment = match query.comment {
+        Some(comment) => Some(own(&stores, &workspace, &name, comment).await?),
+        None => None,
     };
-    let data = payload
-        .to_bytes_limited(max)
-        .await
-        .map_err(|_| too_big())?
-        .map_err(|_| Refusal::new(StatusCode::BAD_REQUEST, "The file could not be read."))?;
-    let attachment = bento_domain::Attachment {
+    let max = files.config().attachment_max();
+    let mut attachment = bento_domain::Attachment {
         id: AttachmentId::new(),
         issue: issue.id,
+        comment,
         file_name: file_name.to_owned(),
         content_type: rules::content_type(file_name).to_owned(),
-        size: i64::try_from(data.len()).unwrap_or(i64::MAX),
+        size: 0,
         uploaded_by: workspace.member,
         created_at: chrono::Utc::now(),
     };
     let key = attachment_key(id, attachment.id);
-    files.store().put(&key, data).await.map_err(|e| {
-        tracing::warn!("attachment {key}: {e}");
-        Refusal::new(StatusCode::BAD_GATEWAY, STORE_FAILED)
-    })?;
+    let (to, from) = mpsc::channel(4);
+    let store = files.store();
+    let (fed, stored) = tokio::join!(feed(payload, max, to), store.put_stream(&key, pieces(from)));
+    let size = match (fed, stored) {
+        (Err(Cut::TooBig), _) => {
+            let mb = max / (1024 * 1024);
+            return Err(Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, format!("A file must be {mb} MB or smaller.")));
+        }
+        (Err(Cut::Broken), _) => return Err(Refusal::new(StatusCode::BAD_REQUEST, "The file could not be read.")),
+        (Ok(_), Err(e)) => {
+            tracing::warn!("attachment {key}: {e}");
+            return Err(Refusal::new(StatusCode::BAD_GATEWAY, STORE_FAILED));
+        }
+        (Ok(size), Ok(())) => size,
+    };
+    attachment.size = i64::try_from(size).unwrap_or(i64::MAX);
     if let Err(e) = stores.attachments.create(id, workspace.member, &attachment).await {
         files.delete(&key).await;
         return Err(match e {
@@ -173,16 +229,56 @@ pub async fn download_attachment(
     let (id, attachment) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
     let attachment = seen(&stores, &workspace, attachment).await?;
-    let data = files
-        .get(&attachment_key(id, attachment.id))
-        .await
-        .ok_or_else(|| Refusal::new(StatusCode::BAD_GATEWAY, "The file could not be read from the storage."))?;
+    let key = attachment_key(id, attachment.id);
+    let data = files.store().get_stream(&key).await.map_err(|e| {
+        tracing::warn!("attachment {key}: {e}");
+        Refusal::new(StatusCode::BAD_GATEWAY, READ_FAILED)
+    })?;
     Ok(HttpResponse::Ok()
         // As bytes whatever it is, and in a sandbox should a browser open it anyway.
         .insert_header((CONTENT_TYPE, "application/octet-stream"))
         .insert_header((CONTENT_DISPOSITION, disposition(&attachment.file_name)))
         .insert_header(("Content-Security-Policy", "sandbox; default-src 'none'"))
         .insert_header(("Cache-Control", "private, no-store"))
+        .no_chunking(u64::try_from(attachment.size).unwrap_or_default())
+        .streaming(data))
+}
+
+/// Show an image attachment
+///
+/// Only a PNG, JPEG, GIF or WebP image of 4 MB at most (`rules::has_preview`), whose bytes are one.
+#[utoipa::path(tag = "attachments", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("attachment" = String, Path, description = "Id of the attachment"),
+), responses(
+    (status = 200, description = "The image", content_type = "image/*"),
+    (status = 404, description = "No such attachment, on an issue they cannot see, or not an image shown", body = Problem),
+    (status = 502, description = "The file storage did not give it", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/attachments/{attachment}/preview")]
+pub async fn preview_attachment(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    files: Data<Storage>,
+    path: Path<(WorkspaceId, AttachmentId)>,
+) -> Result<HttpResponse, Refusal> {
+    let (id, attachment) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let attachment = seen(&stores, &workspace, attachment).await?;
+    if !rules::has_preview(&attachment.content_type, u64::try_from(attachment.size).unwrap_or(u64::MAX)) {
+        return Err(not_found());
+    }
+    let data = files
+        .get(&attachment_key(id, attachment.id))
+        .await
+        .ok_or_else(|| Refusal::new(StatusCode::BAD_GATEWAY, READ_FAILED))?;
+    // Named `.png` is not enough: the bytes must be an image of a kind a browser draws and never runs.
+    let kind = rules::sniff_image(&data).ok_or_else(not_found)?;
+    Ok(HttpResponse::Ok()
+        .insert_header((CONTENT_TYPE, kind))
+        .insert_header(("Content-Security-Policy", "sandbox; default-src 'none'"))
+        // Its id never names other bytes.
+        .insert_header(("Cache-Control", "private, max-age=86400, immutable"))
         .body(data))
 }
 

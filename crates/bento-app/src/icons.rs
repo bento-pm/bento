@@ -17,6 +17,7 @@ icons! {
     CHEVRON_RIGHT = r#"<path d="m6 4 4 4-4 4"/>"#;
     CRUMB = r#"<path d="M10 4 6 8l4 4"/>"#;
     PLUS = r#"<path d="M8 3.5v9M3.5 8h9"/>"#;
+    ATTACH = r#"<path d="m13 7.5-5.2 5.2a3 3 0 0 1-4.3-4.3l5.6-5.6a2 2 0 0 1 2.9 2.9L6.4 11.3a1 1 0 0 1-1.4-1.4L10 4.9"/>"#;
     SEARCH = r#"<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>"#;
     COMPOSE = r#"<path d="M10 2.5H4.5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V6M12 1.5l2.5 2.5L9 9.5H6.5V7z"/>"#;
     EDIT = r#"<path d="m10.5 3 2.5 2.5L6 12.5l-3 .5.5-3z"/>"#;

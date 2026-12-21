@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use bento_domain::ports::{CommentStore, Result, StoreError};
-use bento_domain::{ChangeOp, Comment, CommentId, IssueId, Kind, MemberId, NewNotification, WorkspaceId};
+use bento_domain::{AttachmentId, ChangeOp, Comment, CommentId, IssueId, Kind, MemberId, NewNotification, WorkspaceId};
 use chrono::{DateTime, Utc};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -143,7 +143,7 @@ impl CommentStore for Postgres {
         tx.commit().await.map_err(error)
     }
 
-    async fn delete(&self, workspace: WorkspaceId, by: MemberId, id: CommentId) -> Result<()> {
+    async fn delete(&self, workspace: WorkspaceId, by: MemberId, id: CommentId) -> Result<Vec<AttachmentId>> {
         let mut tx = self.0.begin().await.map_err(error)?;
         let deleted = sqlx::query(
             "UPDATE comments SET body = '', deleted_at = now() WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL",
@@ -156,8 +156,16 @@ impl CommentStore for Postgres {
         if deleted.rows_affected() == 0 {
             return Err(StoreError::NotFound);
         }
+        let files: Vec<Uuid> =
+            sqlx::query_scalar("DELETE FROM attachments WHERE workspace_id = $1 AND comment_id = $2 RETURNING id")
+                .bind(workspace.0)
+                .bind(id.0)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(error)?;
         logged(&mut tx, workspace, by, "comment.deleted", id).await?;
-        tx.commit().await.map_err(error)
+        tx.commit().await.map_err(error)?;
+        Ok(files.into_iter().map(AttachmentId).collect())
     }
 }
 

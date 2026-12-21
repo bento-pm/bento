@@ -98,6 +98,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(attachments::read_attachments)
         .service(attachments::create_attachment)
         .service(attachments::download_attachment)
+        .service(attachments::preview_attachment)
         .service(attachments::delete_attachment)
         .service(comments::read_comments)
         .service(comments::create_comment)

@@ -3,10 +3,12 @@
 
 use std::collections::HashMap;
 use std::error::Error;
+use std::pin::Pin;
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::{DateTime, NaiveDate, Utc};
+use futures_core::Stream;
 
 use crate::{
     Attachment, AttachmentId, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Description,
@@ -107,11 +109,17 @@ pub trait InstanceStore: Send + Sync {
     async fn files(&self) -> Result<Vec<String>>;
 }
 
+/// The bytes of a file, a piece at a time.
+pub type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
+
 /// File contents. Who may read one is checked before coming here.
 #[async_trait]
 pub trait BlobStore: Send + Sync {
     async fn put(&self, key: &str, data: Bytes) -> Result<()>;
     async fn get(&self, key: &str) -> Result<Bytes>;
+    /// Stores the bytes as they come, never whole in memory. An error in `data` stores nothing.
+    async fn put_stream(&self, key: &str, data: ByteStream) -> Result<()>;
+    async fn get_stream(&self, key: &str) -> Result<ByteStream>;
     /// Deleting a missing file succeeds.
     async fn delete(&self, key: &str) -> Result<()>;
 }
@@ -283,8 +291,8 @@ pub trait CommentStore: Send + Sync {
     ) -> Result<CommentId>;
     /// `NotFound` too once deleted.
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: CommentId, body: &str) -> Result<()>;
-    /// Forgets its text. `NotFound` too once deleted.
-    async fn delete(&self, workspace: WorkspaceId, by: MemberId, id: CommentId) -> Result<()>;
+    /// Forgets its text and deletes its attachments, whose ids it returns. `NotFound` too once deleted.
+    async fn delete(&self, workspace: WorkspaceId, by: MemberId, id: CommentId) -> Result<Vec<AttachmentId>>;
 }
 
 /// Collaborative texts (ADR-0005). Updates are yrs updates, encoded as v1.
