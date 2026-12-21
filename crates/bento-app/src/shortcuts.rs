@@ -3,7 +3,7 @@
 use rune::{El, col, el, row};
 
 use crate::state::State;
-use crate::theme::{HAIRLINE, MINI_MEDIUM, SECTION, Theme, UI};
+use crate::theme::{HAIRLINE, MINI_MEDIUM, SECTION, Theme, UI, radius};
 use crate::ui::{Tone, button, label};
 
 /// What each key does, in the order they are shown.
@@ -32,8 +32,11 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         return;
     }
     let lines = SHORTCUTS.iter().map(|(keys, what)| {
-        let chip =
-            row().px(6.0).h(22.0).center_y().radius(4.0).fill(t.control).child(label(*keys, MINI_MEDIUM, t.text));
+        let chip = row().px(6.0).h(22.0).center_y().radius(radius::SMALL).fill(t.control).child(label(
+            *keys,
+            MINI_MEDIUM,
+            t.text,
+        ));
         row()
             .h(32.0)
             .gap(12.0)
@@ -50,7 +53,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .key("shortcuts")
         .w(420.0_f32.min(window.0 - 32.0))
         .max_h(window.1 - top - 16.0)
-        .radius(12.0)
+        .radius(radius::DIALOG)
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")

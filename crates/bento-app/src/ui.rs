@@ -10,7 +10,7 @@ use rune::{
 use crate::icons;
 use crate::route::Route;
 use crate::state::{Images, Notice, State};
-use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM, vivid};
+use crate::theme::{APPEAR, DISAPPEAR, HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM, hue, radius, vivid};
 
 pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
     text(content.into()).font(style).color(color)
@@ -31,11 +31,21 @@ pub enum Tone {
 
 /// A button 28px high, without its action. `on` is false while there is nothing to press.
 pub fn button(t: &Theme, name: &str, tone: Tone, on: bool) -> El {
-    button_box(t, tone, on).h(28.0).px(12.0).radius(6.0).child(label(name, UI_MEDIUM, ink(t, tone))).label(name)
+    button_box(t, tone, on)
+        .h(28.0)
+        .px(12.0)
+        .radius(radius::CONTROL)
+        .child(label(name, UI_MEDIUM, ink(t, tone)))
+        .label(name)
 }
 
 pub fn small_button(t: &Theme, name: &str, tone: Tone) -> El {
-    button_box(t, tone, true).h(28.0).px(8.0).radius(6.0).child(label(name, MINI_MEDIUM, ink(t, tone))).label(name)
+    button_box(t, tone, true)
+        .h(28.0)
+        .px(8.0)
+        .radius(radius::CONTROL)
+        .child(label(name, MINI_MEDIUM, ink(t, tone)))
+        .label(name)
 }
 
 /// A small button with an icon before its name.
@@ -45,7 +55,7 @@ pub fn icon_small_button(t: &Theme, glyph: &'static Icon, name: &str, tone: Tone
         .pl(6.0)
         .pr(8.0)
         .gap(6.0)
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .child(icon(glyph, 16.0).color(t.text_secondary))
         .child(label(name, MINI_MEDIUM, ink(t, tone)))
         .label(name)
@@ -83,7 +93,7 @@ pub fn button_box(t: &Theme, tone: Tone, on: bool) -> El {
 pub fn icon_button(t: &Theme, glyph: &'static Icon, name: &str) -> El {
     el().size(28.0, 28.0)
         .center()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .role("button")
         .label(name)
         .help(name)
@@ -93,7 +103,7 @@ pub fn icon_button(t: &Theme, glyph: &'static Icon, name: &str) -> El {
 fn field_look(t: &Theme, field: El) -> El {
     field
         .px(12.0)
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .fill(t.base)
         .color(t.text)
         .caret_color(t.text)
@@ -107,7 +117,7 @@ pub fn select_look(t: &Theme, select: El) -> El {
     select
         .h(32.0)
         .pl(12.0)
-        .radius(8.0)
+        .radius(radius::FLOATING)
         .fill(t.control)
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.control)
@@ -144,7 +154,7 @@ pub fn locked_field(t: &Theme, key: &str, name: &str, value: &str) -> El {
         .h(32.0)
         .px(12.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .fill(t.base)
         .border(HAIRLINE, t.border_solid)
         .role("textbox")
@@ -152,6 +162,13 @@ pub fn locked_field(t: &Theme, key: &str, name: &str, value: &str) -> El {
         .description(value.to_owned())
         .disabled(true)
         .child(label(value, UI, t.text_secondary).truncate())
+}
+
+/// The box of a checkbox, which its row makes pressable.
+pub fn tick(t: &Theme, on: bool) -> El {
+    let border = if on { t.accent } else { t.border_solid_hover };
+    let tick = el().size(14.0, 14.0).radius(radius::SMALL).center().border(HAIRLINE, border);
+    if on { tick.fill(t.accent).child(el().size(6.0, 6.0).radius(2.0).fill(t.accent_text)) } else { tick }
 }
 
 /// The two-letter square or the round photo; `size` is its side.
@@ -181,14 +198,14 @@ pub fn photo(name: &str, image: Option<&rune::Image>) -> El {
     badge(&Badge { size: 28.0, radius: 14.0, letters: 12.0, name, color: vivid("indigo") }, image)
 }
 
-/// Opens the menu on the item keyed `first`. With `Cx::web_focus` a menu keeps the focus to itself, where the
-/// arrows do nothing.
 /// Menus and dialogs come in as Linear's: a fade and a 4px rise in 80ms, out in 60ms.
 pub fn pop_in(overlay: El) -> El {
-    let springs = rune::SpringPair::new(rune::Spring::new(0.08, 0.0), rune::Spring::new(0.06, 0.0));
+    let springs = rune::SpringPair::new(rune::Spring::new(APPEAR, 0.0), rune::Spring::new(DISAPPEAR, 0.0));
     overlay.transition(rune::Transition::offset(0.0, 4.0).combined(rune::Transition::opacity()).springs(springs))
 }
 
+/// Opens the menu on the item keyed `first`. With `Cx::web_focus` a menu keeps the focus to itself, where the
+/// arrows do nothing.
 pub fn opens_on(menu: rune_kit::Menu, first: impl Into<String>) -> rune_kit::Menu {
     let first = first.into();
     menu.on_toggle_tx(move |_: &mut State, tx: &mut Tx| {
@@ -229,7 +246,12 @@ pub fn section(t: &Theme, name: &str, first: bool) -> El {
 
 /// Rows in a frame, with a line between them that stops 16px short of its edges.
 pub fn card(t: &Theme, rows: impl IntoIterator<Item = El>) -> El {
-    let card = col().w_full().radius(10.0).clip_rounded(10.0).fill(t.shade_hover).border(HAIRLINE, t.border_solid);
+    let card = col()
+        .w_full()
+        .radius(radius::CARD)
+        .clip_rounded(radius::CARD)
+        .fill(t.shade_hover)
+        .border(HAIRLINE, t.border_solid);
     rows.into_iter().enumerate().fold(card, |card, (at, row)| {
         let card = if at == 0 { card } else { card.child(el().h(HAIRLINE).mx(16.0).fill(t.border)) };
         card.child(row)
@@ -264,7 +286,7 @@ pub fn notice(t: &Theme, notice: &Notice) -> El {
         .mb(16.0)
         .py(8.0)
         .px(12.0)
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .fill(fill)
         .role(role)
         .live_region(live)
@@ -280,7 +302,7 @@ pub fn nav_item(t: &Theme, glyph: El, name: &str, active: bool) -> El {
         .px(8.0)
         .gap(8.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .hover_group()
         .label(name)
         .child(glyph.color(ink).group_color(t.text))
@@ -305,7 +327,7 @@ pub fn frame(t: &Theme, narrow: bool, sidebar: El, main: El) -> El {
         .min_w(0.0)
         .my(8.0)
         .mr(8.0)
-        .radius(12.0)
+        .radius(radius::DIALOG)
         .clip_rounded(12.0)
         .fill(t.base)
         .border(HAIRLINE, t.border)
@@ -327,7 +349,7 @@ pub fn pill(t: &Theme, name: &str) -> El {
 
 /// The square beside a team's name.
 pub fn team_mark() -> El {
-    el().size(16.0, 16.0).radius(4.0).fill(Color::srgb(0x26b5ce)).a11y_hidden()
+    el().size(16.0, 16.0).radius(radius::SMALL).fill(Color::srgb(hue::TEAM)).a11y_hidden()
 }
 
 pub fn chevron(t: &Theme) -> El {

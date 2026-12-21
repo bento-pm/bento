@@ -15,14 +15,12 @@ use crate::icons;
 use crate::list::day;
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM};
+use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM, hue, radius};
 use crate::ui::{Tone, button, chevron, empty_state, icon_button, label, link, notice, opens_on, small_button};
 
 pub const LIST: &str = "cycles-list";
 const NAME: &str = "cycle-name";
 const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const BLUE: u32 = 0x5e_6ad2;
-const YELLOW: u32 = 0xf2_c94c;
 
 #[derive(Default)]
 pub struct Cycles {
@@ -84,9 +82,9 @@ fn weeks(n: u8) -> String {
 /// The round mark of a cycle: full when over, half when it runs, empty when to come.
 pub fn mark(t: &Theme, state: CycleState) -> El {
     let ink = match state {
-        CycleState::Current => Color::srgb(YELLOW),
+        CycleState::Current => Color::srgb(hue::STARTED),
         CycleState::Upcoming => t.text_secondary,
-        CycleState::Past => Color::srgb(BLUE),
+        CycleState::Past => Color::srgb(hue::DONE),
     };
     icon(&icons::CYCLE, 16.0).color(ink).a11y_hidden()
 }
@@ -101,8 +99,8 @@ fn bar(t: &Theme, cycle: &Cycle, width: f32) -> El {
         .radius(2.0)
         .fill(t.translucent_strong)
         .clip_rounded(2.0)
-        .child(el().w(part(p.completed)).h(4.0).fill(Color::srgb(BLUE)))
-        .child(el().w(part(p.started)).h(4.0).fill(Color::srgb(YELLOW).alpha(0.35)))
+        .child(el().w(part(p.completed)).h(4.0).fill(Color::srgb(hue::DONE)))
+        .child(el().w(part(p.started)).h(4.0).fill(Color::srgb(hue::STARTED).alpha(0.35)))
         .a11y_hidden()
 }
 
@@ -277,7 +275,7 @@ fn crumbs(s: &State, t: &Theme, team: &Team, here: bool) -> El {
         .account()
         .and_then(|account| account.current())
         .map(|workspace| Route::TeamIssues { workspace: workspace.url_key.clone(), key: team.key.clone() });
-    let team_name = label(team.name.clone(), UI_MEDIUM, t.text_secondary).key("cycles-crumb-team");
+    let team_name = label(team.name.clone(), UI_MEDIUM, t.text_secondary).key("cycles-crumb-team").py(2.5);
     let team_name = match to {
         Some(to) => link(team_name, to),
         None => team_name,
@@ -285,7 +283,7 @@ fn crumbs(s: &State, t: &Theme, team: &Team, here: bool) -> El {
     let cycles = if here {
         label("Cycles", UI_MEDIUM, t.text).role("heading").level(1)
     } else {
-        let cycles = label("Cycles", UI_MEDIUM, t.text_secondary).key("cycles-crumb");
+        let cycles = label("Cycles", UI_MEDIUM, t.text_secondary).key("cycles-crumb").py(2.5);
         match s.cycles_route(team) {
             Some(to) => link(cycles, to),
             None => cycles,
@@ -346,7 +344,7 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
                     .gap(12.0)
                     .px(16.0)
                     .py(12.0)
-                    .radius(8.0)
+                    .radius(radius::FLOATING)
                     .center_y()
                     .fill(t.shade_hover)
                     .border(HAIRLINE, t.border_solid)
@@ -383,18 +381,16 @@ fn section(t: &Theme, name: &str, first: bool) -> El {
 /// What it holds, started and done, in numbers.
 fn counts(t: &Theme, cycle: &Cycle) -> El {
     let p = cycle.progress;
-    let figure = |name: &str, n: u32, ink: Color| {
-        col().gap(2.0).child(label(name.to_owned(), MINI, t.text_tertiary)).child(label(
-            n.to_string(),
-            SECTION.features("'tnum' 1"),
-            ink,
-        ))
+    let figure = |name: &str, n: u32, mark: Option<u32>| {
+        let mark = mark.map(|hue| el().size(8.0, 8.0).radius(4.0).fill(Color::srgb(hue)).a11y_hidden());
+        let name = row().gap(6.0).center_y().children(mark).child(label(name.to_owned(), MINI, t.text_tertiary));
+        col().gap(2.0).child(name).child(label(n.to_string(), SECTION.features("'tnum' 1"), t.text))
     };
     row()
         .gap(32.0)
-        .child(figure("Scope", p.issues, t.text))
-        .child(figure("Started", p.started, Color::srgb(YELLOW)))
-        .child(figure("Completed", p.completed, Color::srgb(BLUE)))
+        .child(figure("Scope", p.issues, None))
+        .child(figure("Started", p.started, Some(hue::STARTED)))
+        .child(figure("Completed", p.completed, Some(hue::DONE)))
 }
 
 /// The cycle that runs, larger: how far it is and how long it has left.
@@ -407,7 +403,7 @@ fn current_card(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         .child(label(cycle.title(), UI_MEDIUM, t.title))
         .child(label(dates(cycle), UI, t.text_secondary).truncate().shrink())
         .child(spacer())
-        .child(pill(t, &days_left(cycle.days_left), Color::srgb(YELLOW)).key("cycle-days-left"));
+        .child(pill(t, &days_left(cycle.days_left), Color::srgb(hue::STARTED)).key("cycle-days-left"));
     let progress = row().gap(12.0).center_y().child(bar(t, cycle, if narrow { 160.0 } else { 360.0 })).child(label(
         format!("{percent}% done"),
         MINI.features("'tnum' 1"),
@@ -426,7 +422,16 @@ fn current_card(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         .child(title)
         .child(progress)
         .child(counts(t, cycle));
-    let words = format!("{}, {}, {}, {percent}% done", cycle.title(), dates(cycle), days_left(cycle.days_left));
+    let p = cycle.progress;
+    let words = format!(
+        "{}, {}, {}, {percent}% done, Scope {}, Started {}, Completed {}",
+        cycle.title(),
+        dates(cycle),
+        days_left(cycle.days_left),
+        p.issues,
+        p.started,
+        p.completed
+    );
     match s.cycle_route(cycle) {
         Some(to) => link(card.label(words), to),
         None => card,
@@ -443,10 +448,11 @@ fn pill(t: &Theme, words: &str, ink: Color) -> El {
 
 /// Cycles to come or over, one line each, in a frame.
 fn rows(s: &State, t: &Theme, cycles: &[&Cycle], narrow: bool) -> El {
-    let frame = col().w_full().radius(10.0).clip_rounded(10.0).border(HAIRLINE, t.border_solid).role("list");
+    let frame =
+        col().w_full().radius(radius::CARD).clip_rounded(radius::CARD).border(HAIRLINE, t.border_solid).role("list");
     cycles.iter().enumerate().fold(frame, |frame, (at, cycle)| {
         let frame = if at == 0 { frame } else { frame.child(el().h(HAIRLINE).fill(t.border)) };
-        frame.child(cycle_row(s, t, cycle, narrow))
+        frame.child(col().w_full().role("listitem").child(cycle_row(s, t, cycle, narrow)))
     })
 }
 
@@ -479,8 +485,11 @@ fn cycle_row(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         MINI.features("'tnum' 1"),
         t.text_secondary,
     )));
-    let words = format!("{}, {}, {}, {percent}% done", cycle.title(), dates(cycle), scope(cycle.progress.issues));
-    let line = line.key(format!("cycle-{}", cycle.id)).role("listitem").label(words);
+    let mut words = format!("{}, {}, {}, {percent}% done", cycle.title(), dates(cycle), scope(cycle.progress.issues));
+    if cycle.moved > 0 && !narrow {
+        words = format!("{words}, {} moved", cycle.moved);
+    }
+    let line = line.key(format!("cycle-{}", cycle.id)).label(words);
     match s.cycle_route(cycle) {
         Some(to) => link(line, to),
         None => line,
@@ -502,7 +511,7 @@ pub fn issues_header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
             .w(width)
             .h(28.0)
             .px(6.0)
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .hover_fill(t.tertiary_hover)
             .max_len(255)
             .autofill(Autofill::Off)
@@ -534,12 +543,12 @@ pub fn issues_header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
     }
     header = header.child(spacer());
     match cycle.state {
-        CycleState::Current => header = header.child(pill(t, &days_left(cycle.days_left), Color::srgb(YELLOW))),
+        CycleState::Current => header = header.child(pill(t, &days_left(cycle.days_left), Color::srgb(hue::STARTED))),
         CycleState::Upcoming => header = header.child(pill(t, "Upcoming", t.text_secondary)),
         CycleState::Past if cycle.moved > 0 => {
-            header = header.child(pill(t, &format!("{} moved to the next cycle", cycle.moved), Color::srgb(BLUE)))
+            header = header.child(pill(t, &format!("{} moved to the next cycle", cycle.moved), Color::srgb(hue::DONE)))
         }
-        CycleState::Past => header = header.child(pill(t, "Completed", Color::srgb(BLUE))),
+        CycleState::Past => header = header.child(pill(t, "Completed", Color::srgb(hue::DONE))),
     }
     let percent = cycle.progress.percent();
     let progress = row().gap(8.0).center_y().child(bar(t, cycle, 64.0)).child(label(
@@ -567,7 +576,7 @@ fn choice(t: &Theme, words: String, key: &str) -> El {
         .px(10.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.tertiary_hover)
         .hover_border(t.border_solid_hover)
@@ -738,7 +747,7 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
     let footer = footer.child(spacer()).child(cancel).child(save);
     let panel = col()
         .w(520.0)
-        .radius(12.0)
+        .radius(radius::DIALOG)
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")

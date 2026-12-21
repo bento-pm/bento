@@ -12,6 +12,7 @@ bento-api = { path = "crates/bento-api" }
 bento-blob = { path = "crates/bento-blob" }
 bento-collab = { path = "crates/bento-collab" }
 bento-domain = { path = "crates/bento-domain" }
+bento-oidc = { path = "crates/bento-oidc" }
 bento-postgres = { path = "crates/bento-postgres" }
 
 async-trait = "0.1"

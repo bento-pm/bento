@@ -1,9 +1,9 @@
 //! The login screen. On the web its fields are real fields of one form, so password managers fill them.
 
-use rune::{Align, Autofill, El, EnterKeyHint, InputMode, LiveRegion, col, el, secret_input, text_input};
+use rune::{Align, Autofill, El, EnterKeyHint, InputMode, LiveRegion, Tx, col, el, secret_input, text_input};
 
 use crate::state::State;
-use crate::theme::{HAIRLINE, LARGE, Theme, UI, UI_MEDIUM};
+use crate::theme::{HAIRLINE, LARGE, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{Tone, button_box, label};
 
 pub fn view(s: &State, t: &Theme) -> El {
@@ -32,7 +32,7 @@ pub fn view(s: &State, t: &Theme) -> El {
         .key("submit")
         .h(44.0)
         .w_full()
-        .radius(22.0)
+        .radius(radius::PILL)
         .label("Continue with email")
         .child(label("Continue with email", UI_MEDIUM, t.accent_text));
     let submit = if s.busy { submit } else { submit.on_press(State::submit_login) };
@@ -49,6 +49,23 @@ pub fn view(s: &State, t: &Theme) -> El {
                 .on_submit(State::submit_login),
         )
         .child(submit);
+    for provider in s.instance.iter().flat_map(|instance| &instance.providers) {
+        let (name, url) = (format!("Continue with {}", provider.name), format!("/auth/start/{}", provider.id));
+        let button = button_box(t, Tone::Secondary, true)
+            .key(format!("provider-{}", provider.id))
+            .h(44.0)
+            .w_full()
+            .px(18.0)
+            .radius(radius::PILL)
+            .label(name.clone())
+            .child(label(name, UI_MEDIUM, t.text).truncate());
+        // A page of the server, not a screen: the browser leaves for it.
+        form = form.child(button.href(url.clone()).on_press(move |s: &mut State, tx: &mut Tx| {
+            if let Err(e) = tx.open_url_same_tab(&url) {
+                s.login.error = Some(format!("The provider could not be opened: {e}"));
+            }
+        }));
+    }
     let foot = label("Accounts are created by your workspace admin.", UI, t.text_secondary)
         .wrap()
         .align(Align::Center)
@@ -73,7 +90,7 @@ pub fn pill_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str
         .h(44.0)
         .px(18.0)
         .align_y(Align::Center)
-        .radius(22.0)
+        .radius(radius::PILL)
         .fill(t.base)
         .color(t.text)
         .caret_color(t.text)

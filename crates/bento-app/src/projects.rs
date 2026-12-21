@@ -20,7 +20,7 @@ use crate::list::day;
 use crate::presence::{people, viewers};
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, LARGE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM};
+use crate::theme::{HAIRLINE, LARGE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM, hue, radius};
 use crate::ui::{
     Tone, button, empty_state, icon_button, label, link, notice, opens_on, small_button, small_photo, team_mark,
 };
@@ -150,12 +150,12 @@ pub fn status_name(status: ProjectStatus) -> &'static str {
 /// As Linear draws them: the shape says how far, the color what kind.
 pub fn status_icon(status: ProjectStatus) -> El {
     let (glyph, color): (&'static rune::Icon, u32) = match status {
-        ProjectStatus::Backlog => (&icons::STATE_BACKLOG, 0x95_a2b3),
-        ProjectStatus::Planned => (&icons::STATE_UNSTARTED, 0x95_a2b3),
-        ProjectStatus::Started => (&icons::STATE_STARTED, 0xf2_c94c),
-        ProjectStatus::Paused => (&icons::PAUSED, 0xf2_994a),
-        ProjectStatus::Completed => (&icons::STATE_COMPLETED, 0x5e_6ad2),
-        ProjectStatus::Canceled => (&icons::STATE_CANCELED, 0x95_a2b3),
+        ProjectStatus::Backlog => (&icons::STATE_BACKLOG, hue::IDLE),
+        ProjectStatus::Planned => (&icons::STATE_UNSTARTED, hue::IDLE),
+        ProjectStatus::Started => (&icons::STATE_STARTED, hue::STARTED),
+        ProjectStatus::Paused => (&icons::PAUSED, hue::PAUSED),
+        ProjectStatus::Completed => (&icons::STATE_COMPLETED, hue::DONE),
+        ProjectStatus::Canceled => (&icons::STATE_CANCELED, hue::IDLE),
     };
     icon(glyph, 16.0).color(Color::srgb(color)).a11y_hidden()
 }
@@ -180,8 +180,8 @@ pub fn bar(t: &Theme, progress: Progress, width: f32) -> El {
         .radius(2.0)
         .fill(t.translucent_strong)
         .clip_rounded(2.0)
-        .child(el().w(part(progress.completed)).h(4.0).fill(Color::srgb(0x5e_6ad2)))
-        .child(el().w(part(progress.started)).h(4.0).fill(Color::srgb(0xf2_c94c).alpha(0.35)))
+        .child(el().w(part(progress.completed)).h(4.0).fill(Color::srgb(hue::DONE)))
+        .child(el().w(part(progress.started)).h(4.0).fill(Color::srgb(hue::STARTED).alpha(0.35)))
         .a11y_hidden()
 }
 
@@ -674,7 +674,14 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
                 columns = columns.child(head("Lead", 28.0)).child(head("Target date", 96.0)).child(head("Teams", 72.0));
             }
             let columns = columns.child(head("Progress", 92.0));
-            let rows = page.shown().map(|project| project_row(s, t, project, narrow));
+            let rows = page.shown().map(|project| {
+                // The row itself is a link: the line of the list is around it.
+                col()
+                    .w_full()
+                    .key(format!("line-{}", project.id))
+                    .role("listitem")
+                    .child(project_row(s, t, project, narrow))
+            });
             col().grow(1.0).min_h(0.0).child(columns).child(line(t, "projects-columns-line")).child(
                 col()
                     .key("projects-list")
@@ -697,7 +704,7 @@ fn lead_photo(s: &State, lead: Option<&str>) -> El {
     match person {
         Some(person) => small_photo(&person.name, person.avatar.as_deref().and_then(|path| s.images.get(path)))
             .help(person.name.clone()),
-        None => icon(&icons::NOBODY, 16.0).color(Color::srgb(0x95_a2b3)).a11y_hidden(),
+        None => icon(&icons::NOBODY, 16.0).color(Color::srgb(hue::IDLE)).a11y_hidden(),
     }
 }
 
@@ -720,14 +727,18 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
         .px(16.0)
         .gap(16.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .hover_fill(t.translucent)
         .child(status_icon(project.status).help(status_name(project.status)))
         .child(name);
+    let mut told: Vec<String> =
+        Some(project.summary.clone()).filter(|summary| !summary.is_empty()).into_iter().collect();
     if !narrow {
         let target = project.target_date.as_deref().map(short_day).unwrap_or_default();
         let teams = project.teams.iter().filter_map(|id| s.teams.list.iter().flatten().find(|team| team.id == *id));
         let names: Vec<String> = teams.map(|team| team.key.clone()).collect();
+        told.extend((!target.is_empty()).then(|| format!("target {target}")));
+        told.extend((!names.is_empty()).then(|| names.join(", ")));
         line = line
             .child(row().w(28.0).child(lead_photo(s, project.lead.as_deref())))
             .child(label(target, MINI, t.text_secondary).w(96.0))
@@ -740,7 +751,10 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
     ));
     let line = line.child(progress);
     let Some(to) = s.project_route(&project.id, false) else { return line };
-    let words = format!("{}, {}, {percent}% done", project.name, status_name(project.status));
+    let mut words = format!("{}, {}, {percent}% done", project.name, status_name(project.status));
+    for more in told {
+        words = format!("{words}, {more}");
+    }
     link(row().key(format!("project-{}", project.id)).h(ROW).px(8.0).center_y().label(words).child(line), to)
 }
 
@@ -751,7 +765,7 @@ fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
         .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.tertiary_hover)
         .hover_border(t.border_solid_hover)
@@ -760,12 +774,14 @@ fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
         .child(label(name, MINI_MEDIUM, if set { t.text } else { t.text_secondary }).truncate())
 }
 
-fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
+/// `wire` says where what is typed goes. It is for the input: on the box around it, a screen reader finds no field.
+fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit, wire: impl FnOnce(El) -> El) -> El {
     let input = text_input(value, MINI_MEDIUM)
         .single_line()
         .key(key.to_owned())
         .label(name)
         .w(76.0)
+        .py(3.0)
         .max_len(10)
         .autofill(Autofill::Off)
         .description("Year, month and day, such as 2026-12-31.")
@@ -777,12 +793,12 @@ fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
         .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .border(HAIRLINE, t.border_solid)
         .hover_border(t.border_solid_hover)
         .focus_within_ring(1.0, -1.0, t.accent)
         .child(icon(&icons::CALENDAR, 14.0).color(t.text_secondary).a11y_hidden())
-        .child(input)
+        .child(wire(input))
 }
 
 fn menu(key: &str, name: &str, current: String) -> Menu {
@@ -838,7 +854,7 @@ fn teams_menu(s: &State, c: &Choices, toggle: impl Fn(&mut State, String) + Clon
     s.teams.list.iter().flatten().fold(menu, |menu, team| {
         let (id, toggle) = (team.id.clone(), toggle.clone());
         let item = MenuItem::new(team.name.clone()).key(format!("{}-team-{id}", c.prefix));
-        let item = item.lead(team_mark().size(14.0, 14.0).radius(4.0)).checked(c.teams.contains(&id));
+        let item = item.lead(team_mark().size(14.0, 14.0).radius(radius::SMALL)).checked(c.teams.contains(&id));
         menu.item(item.close_on_select(false).on_select(move |s: &mut State| toggle(s, id.clone())))
     })
 }
@@ -939,6 +955,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .key("project-new-summary")
         .label("Summary")
         .w_full()
+        .py(2.5)
         .max_len(255)
         .autofill(Autofill::Off)
         .color(t.text)
@@ -976,7 +993,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
     })
     .open_state(&form.teams_menu, |s: &mut State| &mut s.projects.form.teams_menu)
     .trigger(
-        chip(t, team_mark().size(14.0, 14.0).radius(4.0), team_names(s, &form.teams), !form.teams.is_empty())
+        chip(t, team_mark().size(14.0, 14.0).radius(radius::SMALL), team_names(s, &form.teams), !form.teams.is_empty())
             .key("project-new-teams-button"),
     )
     .build(&t.kit, &mut menus);
@@ -984,10 +1001,12 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .open_state(&form.color_menu, |s: &mut State| &mut s.projects.form.color_menu)
         .trigger(chip(t, labels::dot(&form.color), color_name(&form.color), true).key("project-new-color-button"))
         .build(&t.kit, &mut menus);
-    let start = typed_chip(t, "project-new-start", "Start date", &form.start)
-        .on_edit(|s: &mut State| &mut s.projects.form.start);
-    let target = typed_chip(t, "project-new-target", "Target date", &form.target)
-        .on_edit(|s: &mut State| &mut s.projects.form.target);
+    let start = typed_chip(t, "project-new-start", "Start date", &form.start, |input| {
+        input.on_edit(|s: &mut State| &mut s.projects.form.start)
+    });
+    let target = typed_chip(t, "project-new-target", "Target date", &form.target, |input| {
+        input.on_edit(|s: &mut State| &mut s.projects.form.target)
+    });
     let chips =
         row().gap(6.0).flex_wrap().child(status).child(lead).child(teams).child(start).child(target).child(color);
     let description = text_input(&form.description, crate::theme::BODY)
@@ -1027,7 +1046,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
     let footer = footer.child(spacer()).child(cancel).child(create);
     let panel = col()
         .w(720.0)
-        .radius(12.0)
+        .radius(radius::DIALOG)
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")
@@ -1061,7 +1080,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
 
 /// The header of a project's pages: where it is, its tabs, who else is here, and its actions.
 fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, layer: &mut Vec<El>) -> El {
-    let crumb = link(label("Projects", UI_MEDIUM, t.text_secondary).key("project-crumb"), Route::Projects);
+    let crumb = link(label("Projects", UI_MEDIUM, t.text_secondary).key("project-crumb").py(2.5), Route::Projects);
     let name = row()
         .gap(8.0)
         .center_y()
@@ -1233,6 +1252,7 @@ fn identity(s: &State, t: &Theme, project: &Project, editable: bool) -> El {
         .key("project-summary")
         .label("Summary")
         .w_full()
+        .py(1.0)
         .max_len(255)
         .autofill(Autofill::Off)
         .color(t.text_secondary)
@@ -1258,7 +1278,7 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
         lead_name.is_some(),
     );
     let status_chip = chip(t, status_icon(project.status), status_name(project.status), true);
-    let teams_chip = chip(t, team_mark().size(14.0, 14.0).radius(4.0), team_names(s, &project.teams), true);
+    let teams_chip = chip(t, team_mark().size(14.0, 14.0).radius(radius::SMALL), team_names(s, &project.teams), true);
     let row_ = row().key("project-properties").role("group").label("Properties").gap(6.0).flex_wrap();
     if !editable {
         let date = |name: &str, value: &Option<String>| {
@@ -1301,22 +1321,26 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .open_state(&s.projects.color_menu, |s: &mut State| &mut s.projects.color_menu)
             .trigger(chip(t, labels::dot(&project.color), color_name(&project.color), true).key("project-color-button"))
             .build(&t.kit, layer);
-    let start = typed_chip(t, "project-start", "Start date", &s.projects.start)
-        .on_edit(|s: &mut State| &mut s.projects.start)
-        .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Start))
-        .on_focus_change(|s: &mut State, on, _: &mut Tx| {
-            if !on {
-                s.save_project_field(Field::Start);
-            }
-        });
-    let target = typed_chip(t, "project-target", "Target date", &s.projects.target)
-        .on_edit(|s: &mut State| &mut s.projects.target)
-        .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Target))
-        .on_focus_change(|s: &mut State, on, _: &mut Tx| {
-            if !on {
-                s.save_project_field(Field::Target);
-            }
-        });
+    let start = typed_chip(t, "project-start", "Start date", &s.projects.start, |input| {
+        input
+            .on_edit(|s: &mut State| &mut s.projects.start)
+            .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Start))
+            .on_focus_change(|s: &mut State, on, _: &mut Tx| {
+                if !on {
+                    s.save_project_field(Field::Start);
+                }
+            })
+    });
+    let target = typed_chip(t, "project-target", "Target date", &s.projects.target, |input| {
+        input
+            .on_edit(|s: &mut State| &mut s.projects.target)
+            .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Target))
+            .on_focus_change(|s: &mut State, on, _: &mut Tx| {
+                if !on {
+                    s.save_project_field(Field::Target);
+                }
+            })
+    });
     row_.child(status).child(lead).child(teams).child(start).child(target).child(color)
 }
 
@@ -1346,7 +1370,7 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
             .px(6.0)
             .gap(4.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .label("View issues")
             .hover_fill(t.tertiary_hover)
             .focus_ring(1.0, -1.0, t.accent)
@@ -1408,7 +1432,7 @@ fn milestones(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .px(8.0)
             .gap(10.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .border(HAIRLINE, t.border_solid)
             .child(icon(&icons::MILESTONE, 14.0).color(t.text_secondary).a11y_hidden())
             .child(
@@ -1439,7 +1463,7 @@ fn milestones(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .px(8.0)
             .gap(10.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .role("button")
             .label("Add milestone")
             .hover_fill(t.translucent)
@@ -1480,6 +1504,7 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
             let (only, project) = (m.id.clone(), s.projects.open.as_ref().map(|p| p.id.clone()).unwrap_or_default());
             label(m.name.clone(), UI_MEDIUM, t.text)
                 .truncate()
+                .py(2.5)
                 .key(format!("milestone-open-{}", m.id))
                 .role("link")
                 .label(format!("Issues of {}", m.name))
@@ -1503,6 +1528,7 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
             .label(format!("Target date of {}", m.name))
             .description("Year, month and day, such as 2026-12-31.")
             .w(76.0)
+            .py(3.0)
             .max_len(10)
             .autofill(Autofill::Off)
             .color(t.text_secondary)
@@ -1524,13 +1550,13 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
         .px(8.0)
         .gap(10.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .hover_fill(t.translucent)
         .role("listitem")
         .label(format!("{}, {} of {} done", m.name, p.completed, p.issues))
         .child(
             icon(&icons::MILESTONE, 14.0)
-                .color(if p.issues > 0 && p.completed == p.issues { Color::srgb(0x5e_6ad2) } else { t.text_secondary })
+                .color(if p.issues > 0 && p.completed == p.issues { Color::srgb(hue::DONE) } else { t.text_secondary })
                 .a11y_hidden(),
         )
         .child(name)
@@ -1622,7 +1648,7 @@ fn delete_dialog(s: &State, t: &Theme, project: &Project, deleting: &Deleting, w
                     .px(8.0)
                     .gap(10.0)
                     .center_y()
-                    .radius(6.0)
+                    .radius(radius::CONTROL)
                     .role("radio")
                     .checked(on)
                     .label(name.clone())
@@ -1666,7 +1692,7 @@ fn delete_dialog(s: &State, t: &Theme, project: &Project, deleting: &Deleting, w
     let panel = col()
         .w(460.0_f32.min(window.0 - 32.0))
         .padding(20.0)
-        .radius(12.0)
+        .radius(radius::DIALOG)
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("alertdialog")

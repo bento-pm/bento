@@ -8,7 +8,7 @@ use rune::{DragPayload, El, Key, KeyEvent, PayloadHover, PayloadHoverPhase, Poin
 use crate::issues::{GroupBy, Trait};
 use crate::list::{mark, priority_icon};
 use crate::state::State;
-use crate::theme::{MINI, Theme, UI, UI_MEDIUM};
+use crate::theme::{MINI, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{label, link};
 
 const COLUMN: f32 = 280.0;
@@ -93,7 +93,7 @@ fn card(s: &State, t: &Theme, issue: &Issue, column: &str) -> El {
         .px(12.0)
         .py(12.0)
         .gap(8.0)
-        .radius(8.0)
+        .radius(radius::FLOATING)
         .fill(t.raised)
         .border(1.0, t.border)
         .hover_border(t.border_solid_hover)

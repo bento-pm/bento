@@ -1,5 +1,5 @@
-//! The design tokens of `assets/css/tokens.css`, for a canvas that CSS does not reach.
-//! Names and values follow that file: change both together.
+//! The design tokens: colors, type, radii, shadows and motion, in dark and light. A screen names one of these, and
+//! never writes a color itself. Every text keeps a contrast of 4.5:1 with the surfaces it is written on. Where they come from is in `docs/design/linear-style.md`.
 
 use rune::{Color, El, Shadow, TextStyle};
 use rune_kit::{Kit, MenuMetrics, PaletteFocus, PaletteSeed, PopupRowMetrics};
@@ -25,6 +25,37 @@ pub const CODE: TextStyle = TextStyle::new(11.0, 450.0).lh(19.5).mono();
 /// Under this width the sidebar narrows and the settings rows stack.
 pub const NARROW: f32 = 760.0;
 pub const HAIRLINE: f32 = 0.5;
+
+/// How round a box is, by what it is. A circle or a pill is half its height instead.
+pub mod radius {
+    /// Checkboxes, keys, the mark of a team.
+    pub const SMALL: f32 = 4.0;
+    /// Buttons, fields, lines of a menu or of the sidebar.
+    pub const CONTROL: f32 = 6.0;
+    /// Menus, and what floats over a page without covering it.
+    pub const FLOATING: f32 = 8.0;
+    /// The frames around rows of settings and lists.
+    pub const CARD: f32 = 10.0;
+    pub const DIALOG: f32 = 12.0;
+    /// The 44px fields and buttons of the login screen.
+    pub const PILL: f32 = 22.0;
+}
+
+/// Seconds a menu or a dialog takes to come and to go.
+pub const APPEAR: f32 = 0.08;
+pub const DISAPPEAR: f32 = 0.06;
+
+/// What the colors of states and priorities say, the same in both themes. As 0xrrggbb, like those of the API.
+pub mod hue {
+    /// Not started, given up, or nobody.
+    pub const IDLE: u32 = 0x95a2b3;
+    pub const STARTED: u32 = 0xf2c94c;
+    pub const PAUSED: u32 = 0xf2994a;
+    pub const DONE: u32 = 0x5e6ad2;
+    pub const URGENT: u32 = 0xfc7840;
+    /// The mark of a team.
+    pub const TEAM: u32 = 0x26b5ce;
+}
 
 pub struct Theme {
     pub dark: bool,
@@ -92,12 +123,12 @@ impl Theme {
                 title: rgb(0xffffff),
                 text: rgb(0xe2e3e5),
                 text_secondary: rgb(0x949597),
-                text_tertiary: rgb(0x565658),
+                text_tertiary: rgb(0x8b8c8e),
                 accent: rgb(0x5e69d1),
-                accent_hover: rgb(0x6974e1),
+                accent_hover: rgb(0x525dc4),
                 accent_text: rgb(0xfefeff),
-                danger: rgb(0xf34e52),
-                danger_hover: rgb(0xff5b5d),
+                danger: rgb(0xcf3a40),
+                danger_hover: rgb(0xc62f39),
                 danger_text: rgb(0xff8583),
                 danger_tint: rgb(0x321617),
                 success_tint: rgb(0x122315),
@@ -135,13 +166,13 @@ impl Theme {
                 title: rgb(0x1b1b1b),
                 text: rgb(0x2f2f31),
                 text_secondary: rgb(0x5b5c5e),
-                text_tertiary: rgb(0x9c9c9e),
-                accent: rgb(0x6d78d5),
-                accent_hover: rgb(0x5e69c1),
+                text_tertiary: rgb(0x646568),
+                accent: rgb(0x5e69d1),
+                accent_hover: rgb(0x525dc4),
                 accent_text: rgb(0xfefeff),
                 danger: rgb(0xd9343f),
                 danger_hover: rgb(0xc62f39),
-                danger_text: rgb(0xd9343f),
+                danger_text: rgb(0xbf2c36),
                 danger_tint: rgb(0xfbe9e9),
                 success_tint: rgb(0xe6f4e9),
                 success: rgb(0x27a644),
@@ -170,11 +201,11 @@ impl Theme {
             *style = UI;
         }
         kit.ty.small_medium = UI;
-        kit.radius.md = 8.0;
-        kit.radius.sm = 6.0;
+        kit.radius.md = radius::FLOATING;
+        kit.radius.sm = radius::CONTROL;
         kit.ring = None;
         kit.elevation.floating = self.high();
-        kit.metrics.popup_row = Some(PopupRowMetrics { height: 32.0, radius: 6.0, selected_fill: None });
+        kit.metrics.popup_row = Some(PopupRowMetrics { height: 32.0, radius: radius::CONTROL, selected_fill: None });
         kit.metrics.menu = Some(MenuMetrics {
             padding: 4.0,
             separator_above: 4.0,
@@ -220,4 +251,52 @@ pub fn vivid(name: &str) -> Color {
         "pink" => 0xf671b4,
         _ => 0x5e6ad2,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG's, for `text` on `fill` painted over `under`: the browser mixes them as sRGB, not as light.
+    fn contrast(text: Color, fill: Color, under: Color) -> f32 {
+        let encode = |x: f32| if x <= 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+        let decode = |x: f32| if x <= 0.040_45 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
+        let mix = |top: f32, bottom: f32| decode(encode(top) * fill.a + encode(bottom) * (1.0 - fill.a));
+        let drawn = Color { r: mix(fill.r, under.r), g: mix(fill.g, under.g), b: mix(fill.b, under.b), ..under };
+        let (a, b) = (text.luminance(), drawn.luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn every_text_reads_on_every_surface() {
+        for t in [Theme::new(true), Theme::new(false)] {
+            let none = Color::srgba(0);
+            let mut pairs = vec![
+                ("button", t.accent_text, t.accent, t.base),
+                ("button under the pointer", t.accent_text, t.accent_hover, t.base),
+                ("danger", Color::WHITE, t.danger, t.base),
+                ("danger under the pointer", Color::WHITE, t.danger_hover, t.base),
+                ("error", t.danger_text, t.danger_tint, t.base),
+                ("success", t.text, t.success_tint, t.base),
+            ];
+            let texts = [
+                ("title", t.title),
+                ("text", t.text),
+                ("secondary", t.text_secondary),
+                ("tertiary", t.text_tertiary),
+                ("error", t.danger_text),
+            ];
+            for (name, text) in texts {
+                for surface in [t.chrome, t.base, t.sub, t.raised, t.control] {
+                    pairs.push((name, text, none, surface));
+                }
+                pairs.push((name, text, t.shade_hover, t.base));
+                pairs.push((name, text, t.translucent_strong, t.base));
+            }
+            for (name, text, fill, under) in pairs {
+                let ratio = contrast(text, fill, under);
+                assert!(ratio >= 4.5, "{name}, dark {}: {ratio:.2}:1 on {fill:?} over {under:?}", t.dark);
+            }
+        }
+    }
 }

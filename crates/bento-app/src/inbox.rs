@@ -12,7 +12,7 @@ use crate::issue::moment;
 use crate::list::{day, state_icon};
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI, TITLE, Theme, UI, UI_MEDIUM};
+use crate::theme::{HAIRLINE, MINI, TITLE, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{Tone, button, empty_state, icon_button, label, notice, small_button, small_photo};
 
 pub const LIST: &str = "inbox-list";
@@ -355,7 +355,7 @@ fn line(s: &State, t: &Theme, n: &Notification, narrow: bool) -> El {
         );
     let when = n.created_at.get(..10).map(day).unwrap_or_default();
     let when = when.rsplit_once(',').map_or(when.clone(), |(month_day, _)| month_day.to_owned());
-    let top = top.child(label(when, MINI, t.text_tertiary));
+    let top = top.child(label(when.clone(), MINI, t.text_tertiary));
     let mut bottom = row().gap(6.0).center_y().min_w(0.0);
     if !narrow && !identifier.is_empty() {
         bottom = bottom.child(label(identifier.clone(), MINI, t.text_tertiary));
@@ -371,7 +371,7 @@ fn line(s: &State, t: &Theme, n: &Notification, narrow: bool) -> El {
         .px(8.0)
         .gap(10.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .child(dot)
         .child(small_photo(actor_name(n), image))
         .child(col().grow(1.0).min_w(0.0).gap(4.0).child(top).child(bottom));
@@ -386,7 +386,7 @@ fn line(s: &State, t: &Theme, n: &Notification, narrow: bool) -> El {
         .center_y()
         .role("option")
         .checked(selected)
-        .label(format!("{identifier} {title}, {}, {read}", summary(n)))
+        .label(format!("{identifier} {title}, {}, {when}, {read}", summary(n)))
         .focusable(false)
         .child(inner)
         .on_press(move |s: &mut State, tx: &mut Tx| {
@@ -429,7 +429,7 @@ fn preview(s: &State, t: &Theme) -> El {
             .key("inbox-comment")
             .w_full()
             .padding(12.0)
-            .radius(8.0)
+            .radius(radius::FLOATING)
             .fill(t.shade_hover)
             .border(HAIRLINE, t.border_solid)
             .child(label(comment.clone(), UI, t.text).wrap());

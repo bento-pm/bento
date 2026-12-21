@@ -16,8 +16,12 @@ pub fn current<'a>(list: &'a [Workspace], user: &User) -> Option<&'a Workspace> 
     list.iter().find(|w| Some(w.id) == user.current_workspace_id).or(list.first())
 }
 
+pub fn public_url() -> String {
+    crate::config::PUBLIC_URL.get().cloned().unwrap_or_else(|| "http://localhost:8080".into())
+}
+
 pub fn public_host() -> String {
-    let url = crate::config::PUBLIC_URL.get().cloned().unwrap_or_else(|| "http://localhost:8080".into());
+    let url = public_url();
     let host = url.split("://").nth(1).unwrap_or(&url).trim_end_matches('/').to_string();
     format!("{host}/")
 }

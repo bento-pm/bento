@@ -14,6 +14,70 @@ pub struct Instance {
     pub version: String,
     /// Where workspaces live, such as `bento.example.com/`: goes before a workspace's URL key.
     pub host: String,
+    /// Where people may sign in with an account they have elsewhere.
+    #[serde(default)]
+    pub providers: Vec<SignInProvider>,
+}
+
+/// Opening `/auth/start/{id}` in a browser signs in with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SignInProvider {
+    pub id: String,
+    /// What the button says after "Continue with".
+    pub name: String,
+}
+
+/// The providers of this server, as an instance admin sees them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct IdentityProviders {
+    /// The address each provider must accept to send people back to.
+    pub redirect_uri: String,
+    pub providers: Vec<IdentityProvider>,
+}
+
+/// An OpenID Connect provider. Its secret is never sent back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct IdentityProvider {
+    pub id: String,
+    pub name: String,
+    pub issuer: String,
+    pub client_id: String,
+    pub link_by_email: bool,
+    pub create_accounts: bool,
+    /// Id of the workspace new accounts join.
+    pub workspace: Option<String>,
+    pub workspace_name: Option<String>,
+    pub role: Role,
+    pub password_off: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct IdentityProviderDetails {
+    pub name: String,
+    /// Such as `https://accounts.google.com`: the rest is read from its `/.well-known/openid-configuration`.
+    pub issuer: String,
+    pub client_id: String,
+    /// Empty keeps the current one, unless the issuer changes.
+    #[serde(default)]
+    pub client_secret: String,
+    /// Take the account that has the same email as theirs, when the provider verified it.
+    #[serde(default)]
+    pub link_by_email: bool,
+    /// Give an account to those who have none.
+    #[serde(default)]
+    pub create_accounts: bool,
+    /// Id of the workspace new accounts join.
+    #[serde(default)]
+    pub workspace: Option<String>,
+    /// What they are in it. Never `owner`.
+    pub role: Role,
+    /// Refuse the passwords of the accounts linked to it. Instance admins keep theirs.
+    #[serde(default)]
+    pub password_off: bool,
 }
 
 /// Every refusal has this body. The status says what kind of refusal it is.

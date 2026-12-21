@@ -33,7 +33,7 @@ pub fn role(role: bento_domain::Role) -> Role {
     }
 }
 
-fn domain_role(role: Role) -> bento_domain::Role {
+pub fn domain_role(role: Role) -> bento_domain::Role {
     match role {
         Role::Owner => bento_domain::Role::Owner,
         Role::Admin => bento_domain::Role::Admin,

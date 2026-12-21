@@ -19,10 +19,11 @@ const DOCUMENTS: &str = "bento_documents";
 const PRESENCE: &str = "bento_presence";
 const PURGE_BATCH: i64 = 10_000;
 
-/// Writes an event in the transaction of the operation it tells about. No actor: the server did it.
+/// Writes an event in the transaction of the operation it tells about. No actor: the server did it. No workspace: it is about the
+/// instance.
 pub async fn event(
     tx: &mut PgConnection,
-    workspace: WorkspaceId,
+    workspace: impl Into<Option<WorkspaceId>>,
     actor: impl Into<Option<MemberId>>,
     name: &str,
     (subject_kind, subject_id): (&str, Uuid),
@@ -33,7 +34,7 @@ pub async fn event(
          VALUES ($1, $2, now(), $3, $4, $5, $6, $7)",
     )
     .bind(EventId::new().0)
-    .bind(workspace.0)
+    .bind(workspace.into().map(|workspace| workspace.0))
     .bind(actor.into().map(|actor| actor.0))
     .bind(name)
     .bind(subject_kind)

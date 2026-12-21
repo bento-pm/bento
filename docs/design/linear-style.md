@@ -8,7 +8,7 @@ Relevé le 2026-12-20 dans le navigateur, sans compte, sur trois sources publiqu
 
 Je ne me suis connecté à aucun compte. Ce qui n'est visible qu'une fois connecté (vraie liste d'issues, Cmd+K, menus contextuels) est reconstitué à partir des tokens et de la maquette. Ces valeurs sont marquées **~** (estimation). Toute valeur sans ~ a été mesurée.
 
-Les variables prêtes à l'emploi sont dans [`tokens.css`](../../assets/css/tokens.css).
+Les tokens de l'app sont dans [`theme.rs`](../../crates/bento-app/src/theme.rs), qui fait foi : certaines valeurs ont changé depuis le relevé. Celles du relevé sont en tête de [`menu-and-settings.html`](menu-and-settings.html).
 
 ---
 
@@ -17,7 +17,7 @@ Les variables prêtes à l'emploi sont dans [`tokens.css`](../../assets/css/toke
 - **Deux systèmes cohabitent :**
   - **Le site marketing** a des tokens nommés : `--color-bg-primary`, `--color-text-tertiary`, `--font-weight-medium`, `--radius-8`, `--layer-dialog`… Le thème se pose avec `[data-theme="dark|light|glass"]` sur un ancêtre.
   - **L'app** compile ses styles en classes atomiques hachées (`.sx-xxxx`). Ses couleurs passent par environ 137 variables hachées (`--sx-1ubxoo9`…), recalculées par un **générateur de thème en LCH**. D'après les articles de Linear sur leur redesign, ce générateur part de trois entrées : *base*, *accent* et *contrast*. C'est pour ça que les thèmes custom restent cohérents.
-- J'ai rendu leur sens aux variables hachées en comptant leurs usages (`background-color`, `color`, `border-color`, `box-shadow`). Le résultat est la couche sémantique de `tokens.css`.
+- J'ai rendu leur sens aux variables hachées en comptant leurs usages (`background-color`, `color`, `border-color`, `box-shadow`). Le résultat est la couche sémantique des tokens de la maquette, reprise dans `theme.rs`.
 - **La cascade se fait en trois étages**, qu'on reproduit tel quel :
   1. **primitives** (typo, radius, z-index, motion, couleurs vives) : constantes ;
   2. **thème** (surfaces, bordures, textes, accent, ombres) : redéfini sous `[data-theme="light"]` ;
@@ -133,7 +133,7 @@ Statuts (couleurs par défaut des workflows Linear, ~) :
 
 - **Bordures de 0,5px** sur retina (`0.5px solid` ou `box-shadow: 0 0 0 .5px`).
   - En dark, on ajoute souvent un liseré intérieur clair (`inset 0 0 0 .5px #ffffff22`) au lieu d'une ombre portée.
-- **Ombres** (dark → light dans `tokens.css`) : `thin` (contour), `low` (bouton), `medium` (menu), `high` (modale ou Cmd+K, empilement de 5 couches).
+- **Ombres** (dark → light dans la maquette) : `thin` (contour), `low` (bouton), `medium` (menu), `high` (modale ou Cmd+K, empilement de 5 couches).
   - En dark, elles servent à décoller ; le relief vient du liseré.
 - **Motion :**
   - **le hover s'allume en 0s et s'éteint en 150ms** (`--speed-highlightFadeIn: 0s`, `--speed-highlightFadeOut: .15s`) : c'est la signature « instantanée » de Linear ;
@@ -337,7 +337,7 @@ Maquette de référence : [`menu-and-settings.html`](menu-and-settings.html).
 | S4 | CSS du site (`linear.app`) : composants menu `_0AH76q_*` et recherche `wOrUyW_*` | durées d'animation, hauteurs d'items, séparateurs |
 | S5 | CSS de l'app (`linear.app/login`) : variables `--settings-list-view-*` | radius, paddings et hauteurs des lignes de settings |
 
-Les mesures des captures ont été faites au pixel, sur l'image décodée dans un canvas, puis ramenées en px CSS (÷2 pour S1 et S2, ÷1,85 environ pour S3). Les couleurs des captures datent d'un thème un peu plus bleuté que le thème actuel. **Dans la maquette, on garde donc les tokens de `tokens.css`** (relevés sur l'app actuelle) et on ne reprend des captures que la géométrie.
+Les mesures des captures ont été faites au pixel, sur l'image décodée dans un canvas, puis ramenées en px CSS (÷2 pour S1 et S2, ÷1,85 environ pour S3). Les couleurs des captures datent d'un thème un peu plus bleuté que le thème actuel. **Dans la maquette, on garde donc les tokens du relevé** (relevés sur l'app actuelle) et on ne reprend des captures que la géométrie.
 
 ### Menu workspace (S1, S4)
 
@@ -443,32 +443,6 @@ Log out                              ⌥ ⇧ Q
 
 - **Menus :** séparateurs en pleine largeur et en 0,5px, raccourcis en secondaire (et non tertiaire), animation de 80ms par translation de 4px (et non `scale`).
 - **Cmd+K :** largeur 720px (et non 640px), champ de 46px (et non 56px), items de 46px (et non 40px).
-
-## 8. Mapping avec le CSS actuel de Bento
-
-`assets/css/app.css` a déjà un premier jet par tokens. Correspondances :
-
-| `app.css` | `tokens.css` |
-|---|---|
-| `--bg` / `--bg-sidebar` | `--bg-chrome` |
-| `--bg-panel` | `--bg-base` |
-| `--bg-hover` | `--bg-translucent` |
-| `--bg-active` | `--bg-translucent-strong` |
-| `--border` | `--border` |
-| `--border-strong` | `--border-solid` |
-| `--text`, `--text-2`, `--text-3`, `--text-4` | `--text-title`, `--text-primary`, `--text-secondary`, `--text-tertiary` |
-| `--accent` / `--accent-hover` | `--accent` / `--accent-hover` |
-| `--danger` | `--danger` |
-| `--radius` | `--radius-6` |
-
-Corrections à faire au passage :
-
-- le corps de texte passe en `font-weight: 450` ;
-- le focus passe à 1px ;
-- les boutons de login deviennent des pilules de 44px ;
-- le fond du contenu passe de `#0f1011` (marketing) à `#111212` (app).
-
----
 
 ## Les 10 décisions de style les plus structurantes
 

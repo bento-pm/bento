@@ -7,7 +7,7 @@ use rune_kit::SelectOption;
 use crate::client::{Body, Failure};
 use crate::settings::{Page, actions};
 use crate::state::{State, request};
-use crate::theme::{MINI, Theme, UI, UI_MEDIUM};
+use crate::theme::{MINI, Theme, UI, UI_MEDIUM, hue};
 use crate::ui::{Tone, button, card, field, label, section, select_look, small_button};
 
 /// What the scope select names the workspace by.
@@ -74,7 +74,7 @@ pub fn add(book: &LabelBook, held: &[String], id: &str) -> Vec<String> {
 
 pub fn color(hex: &str) -> Color {
     let rgb = hex.strip_prefix('#').and_then(|hex| u32::from_str_radix(hex, 16).ok());
-    Color::srgb(rgb.unwrap_or(0x95_a2b3))
+    Color::srgb(rgb.unwrap_or(hue::IDLE))
 }
 
 pub fn dot(hex: &str) -> El {

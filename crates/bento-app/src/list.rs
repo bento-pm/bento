@@ -13,7 +13,7 @@ use crate::icons;
 use crate::issues::{Column, Content, GroupBy, Issues, SortBy, Trait, View, priority_name};
 use crate::route::{PersonTab, Route};
 use crate::state::{Images, State};
-use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, Theme, UI, UI_MEDIUM};
+use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, Theme, UI, UI_MEDIUM, hue, radius};
 use crate::ui::{
     Tone, empty_state, icon_button, icon_small_button, label, link, notice, opens_on, small_button, small_photo,
 };
@@ -284,6 +284,7 @@ fn filter_menu(s: &State, t: &Theme) -> Menu {
         .key("filter-query")
         .label("Filter")
         .w_full()
+        .py(2.5)
         .autofill(Autofill::Off)
         .color(t.text)
         .caret_color(t.accent)
@@ -328,10 +329,11 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
         .flat()
         .track_on_color(t.accent)
         .on_toggle(|s: &mut State| s.issues.toggle_closed())
-        .build(&t.kit);
+        .build(&t.kit)
+        .min_h(24.0);
     let chip = |(column, name): (Column, &'static str)| {
         let on = !list.hidden.contains(&column);
-        let chip = row().h(24.0).px(8.0).center_y().radius(6.0).role("button").checked(on).label(name);
+        let chip = row().h(24.0).px(8.0).center_y().radius(radius::CONTROL).role("button").checked(on).label(name);
         let chip = chip.key(format!("column-{}", name.to_lowercase().replace(' ', "-")));
         let chip = if on {
             t.button_rim(chip.fill(t.tertiary_selected)).child(label(name, MINI_MEDIUM, t.title))
@@ -356,7 +358,7 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
         .child(row().gap(6.0).children([d, e, f, g].map(chip)));
     let layout = |board: bool, name: &'static str| {
         let on = list.board == board;
-        let chip = row().h(28.0).grow(1.0).center().radius(6.0).role("button").checked(on).label(name);
+        let chip = row().h(28.0).grow(1.0).center().radius(radius::CONTROL).role("button").checked(on).label(name);
         let chip = chip.key(format!("layout-{}", name.to_lowercase()));
         let chip = if on {
             t.button_rim(chip.fill(t.tertiary_selected)).child(label(name, MINI_MEDIUM, t.title))
@@ -516,16 +518,24 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
 
     let is_selected = list.selected_row() == Some(crate::issues::row_key(&issue.id));
     let is_checked = list.checked.contains(&issue.id);
+    name.extend(is_checked.then(|| "checked".to_owned()));
     let id = issue.id.clone();
+    // For the pointer. From the keyboard it is `x`, and the line itself says that it is checked: a line of a listbox
+    // holds no other control.
     let check = Checkbox::new(is_checked)
         .label(format!("Select {}", issue.identifier))
         .hide_label()
         .on_toggle(move |s: &mut State| s.issues.toggle_check(&id))
         .build(&t.kit)
+        .size(24.0, 24.0)
+        .center()
+        .mx(-4.0)
+        .focusable(false)
+        .a11y_hidden()
         .key(format!("check-{}", issue.id));
     // Shown on hover, and on every line once one is checked.
     let check = if list.checked.is_empty() { check.group_opacity(0.0, 1.0) } else { check };
-    let line = row().h(ROW).grow(1.0).min_w(0.0).px(8.0).gap(8.0).center_y().radius(6.0).child(check);
+    let line = row().h(ROW).grow(1.0).min_w(0.0).px(8.0).gap(8.0).center_y().radius(radius::CONTROL).child(check);
     let mut line = line;
     let shows = |column| !list.hidden.contains(&column);
     if shows(Column::Priority) {
@@ -598,7 +608,7 @@ fn bulk_bar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
         .pr(6.0)
         .gap(4.0)
         .center_y()
-        .radius(8.0)
+        .radius(radius::FLOATING)
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("toolbar")
@@ -686,13 +696,13 @@ pub fn state_icon(category: StateCategory, color: &str) -> El {
         StateCategory::Canceled => &icons::STATE_CANCELED,
     };
     let color = color.strip_prefix('#').and_then(|hex| u32::from_str_radix(hex, 16).ok());
-    icon(glyph, 16.0).color(Color::srgb(color.unwrap_or(0x95_a2b3))).a11y_hidden()
+    icon(glyph, 16.0).color(Color::srgb(color.unwrap_or(hue::IDLE))).a11y_hidden()
 }
 
 pub fn priority_icon(t: &Theme, priority: Priority) -> El {
     let (glyph, color): (&'static Icon, Color) = match priority {
         Priority::None => (&icons::PRIORITY_NONE, t.text_secondary),
-        Priority::Urgent => (&icons::PRIORITY_URGENT, Color::srgb(0xfc7840)),
+        Priority::Urgent => (&icons::PRIORITY_URGENT, Color::srgb(hue::URGENT)),
         Priority::High => (&icons::PRIORITY_HIGH, t.text_secondary),
         Priority::Medium => (&icons::PRIORITY_MEDIUM, t.text_secondary),
         Priority::Low => (&icons::PRIORITY_LOW, t.text_secondary),
