@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use crate::client::{Body, Client, Failure, Request};
 use crate::compose::Compose;
 use crate::documents::Documents;
-use crate::forms::{LoginForm, ProfileForm, StorageForm, WorkspaceForm};
+use crate::forms::{EmailForm, LoginForm, ProfileForm, StorageForm, WorkspaceForm};
 use crate::issue::Detail;
 use crate::issues::Issues;
 use crate::labels::LabelBook;
@@ -70,6 +70,7 @@ pub struct State {
     pub projects: crate::projects::Projects,
     pub cycles: crate::cycles::Cycles,
     pub storage: StorageForm,
+    pub email: EmailForm,
     pub providers: crate::providers::Providers,
     pub images: Images,
     /// A newer desktop app, once GitHub said so.
@@ -109,6 +110,7 @@ impl Default for State {
             projects: crate::projects::Projects::default(),
             cycles: crate::cycles::Cycles::default(),
             storage: StorageForm::default(),
+            email: EmailForm::default(),
             providers: crate::providers::Providers::default(),
             images: Images::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -208,13 +210,15 @@ impl State {
 
     /// Where this person may go, and where they land otherwise.
     fn allowed(&self, route: Route) -> Route {
-        if matches!(route, Route::Invite(_)) {
+        if matches!(route, Route::Invite(_) | Route::ResetPassword(_)) {
             return route;
         }
-        let Some(account) = self.account() else { return Route::Login };
+        let Some(account) = self.account() else {
+            return if route == Route::ForgotPassword { route } else { Route::Login };
+        };
         let administers = |id: &str| account.workspaces.iter().any(|w| w.id == id && w.is_admin());
         match &route {
-            Route::Login => self.allowed(Route::Issues),
+            Route::Login | Route::ForgotPassword => self.allowed(Route::Issues),
             _ if route.workspace().is_some_and(|key| !account.workspaces.iter().any(|w| w.url_key == key)) => {
                 Route::NotFound
             }
@@ -224,7 +228,7 @@ impl State {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
-            Route::Storage | Route::SignIn if !account.is_admin => Route::NotFound,
+            Route::Storage | Route::Email | Route::SignIn if !account.is_admin => Route::NotFound,
             _ => route,
         }
     }
@@ -263,6 +267,19 @@ impl State {
                 // Its server may not be known yet: then it is asked once typed.
                 #[cfg(not(any(test, target_arch = "wasm32")))]
                 self.find_server();
+            }
+            Route::ForgotPassword => {
+                self.login.sent = None;
+                self.login.error = None;
+                tx.focus_when_shown("email", false);
+                if self.instance.is_none() {
+                    self.load_instance();
+                }
+            }
+            Route::ResetPassword(_) => self.load_reset(),
+            Route::Email => {
+                self.email = crate::forms::EmailForm::default();
+                self.load_email();
             }
             Route::Profile => self.fill_profile(),
             Route::NewWorkspace | Route::Workspace(_) => self.fill_workspace(),
@@ -369,8 +386,9 @@ impl State {
         self.compose = Compose::default();
         self.members = crate::members::Members::default();
         self.projects = crate::projects::Projects::default();
-        // The link of an invitation is for those signed out too.
-        let route = if matches!(self.route, Route::Invite(_)) { self.route.clone() } else { Route::Login };
+        // These links are for those signed out too.
+        let keep = matches!(self.route, Route::Invite(_) | Route::ResetPassword(_) | Route::ForgotPassword);
+        let route = if keep { self.route.clone() } else { Route::Login };
         self.show(route, tx);
     }
 

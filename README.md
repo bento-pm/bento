@@ -34,9 +34,24 @@ Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL`
 | `S3_REGION` | `us-east-1` | `s3` only. |
 | `S3_BUCKET` | | `s3` only. The bucket must exist. |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | | `s3` only. |
+| `SMTP_HOST` | | Email, for password resets. Off while empty. |
+| `SMTP_PORT` | `587` | |
+| `SMTP_SECURITY` | `starttls` | `starttls`, `tls` (port 465), or `none` on a network you trust. |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | | When the server asks for an account. |
+| `SMTP_FROM` | | Who the email is from, such as `Bento <bento@example.com>`. |
 | `S3_DIRECT_DOWNLOADS` | `off` | `s3` only. `on`: attachments are downloaded straight from the bucket, by a link signed for 5 minutes, so their bytes skip Bento. The endpoint must be reachable from people's browsers, not only from the server. |
 
 Storage can also be set by an instance admin in **Settings → Storage**; a variable set in the environment wins and is locked there. Saving tests the storage first and copies the files already uploaded, so switching never loses a logo or photo. For a local S3 to try it: `docker compose --profile s3 up -d silo silo-bucket` (endpoint `http://localhost:9000`, bucket `bento`, keys `bento` / `bento-secret`).
+
+Email can also be set in **Settings → Email**, the same way: saving signs in to the server first. With email, the
+login screen offers **Forgot password?**, which sends a link that works once, for 30 minutes; the answer never says
+whether an email has an account. Wrong passwords are limited to 10 per account and 50 per address in 15 minutes, and
+reset links to 3 per account in an hour. Without email, an instance admin prints such a link on the server and
+hands it over:
+
+```bash
+docker compose exec app ./bento reset-password ann@example.com
+```
 
 An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…) in **Settings → Sign-in**. Register Bento at the provider with the redirect URI shown there, `<PUBLIC_URL>/auth/callback`: `PUBLIC_URL` must be the address people type. By default a provider only signs in accounts it already knows; linking by verified email and creating accounts are turned on there. The desktop app does the same through the system's browser.
 
@@ -108,6 +123,24 @@ Why it is built this way: [docs/adr](docs/adr/README.md). Schema:
 [0004_core.sql](crates/bento-postgres/migrations/0004_core.sql). Design spec:
 [docs/design/linear-style.md](docs/design/linear-style.md), tokens in
 [theme.rs](crates/bento-app/src/theme.rs).
+
+## Releasing
+
+Versions follow [SemVer](https://semver.org), from the conventional commits; the first is `0.1.0-beta.1`.
+
+1. In a pull request, set `version` in [Cargo.toml](Cargo.toml) (`cargo check` follows in `Cargo.lock`), then run
+   `task changelog`: it writes [CHANGELOG.md](CHANGELOG.md) with what is not tagged yet under that version.
+2. Once it is merged, tag that commit of `main` and push the tag:
+
+   ```bash
+   git switch main && git pull
+   git tag -a v0.1.0-beta.1 -m "v0.1.0-beta.1"
+   git push origin v0.1.0-beta.1
+   ```
+
+The [Image](.github/workflows/image.yaml) workflow then checks that the tag is the version in `Cargo.toml`, and
+publishes `ghcr.io/bento-pm/bento:0.1.0-beta.1`, scanned and signed: check it with the `cosign verify` above. A
+pre-release gets only its full version; `X.Y.Z` also moves `X.Y`.
 
 ## License
 

@@ -62,6 +62,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let page = match (&s.session, &s.route) {
         (Session::Unknown, _) => el(),
         (_, Route::Invite(_)) => members::invite_view(s, t).key("invite"),
+        (_, Route::ResetPassword(_)) => login::reset_view(s, t).key("reset"),
+        (Session::Out, Route::ForgotPassword) => login::forgot_view(s, t).key("forgot"),
         (Session::Out, _) => login::view(s, t).key("login"),
         (Session::In(account), route)
             if route.in_shell()
