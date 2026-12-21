@@ -783,6 +783,133 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/attachments/{attachment}": {
+      "get": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Download an attachment",
+        "description": "Always as a file to save, never shown in the browser.",
+        "operationId": "download_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attachment",
+            "in": "path",
+            "description": "Id of the attachment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "description": "No such attachment, or on an issue they cannot see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The file storage did not give it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Delete an attachment",
+        "operationId": "delete_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attachment",
+            "in": "path",
+            "description": "Id of the attachment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: what it was",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team, or the issue is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such attachment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/cycles/{cycle}": {
       "patch": {
         "tags": [
@@ -1533,6 +1660,185 @@
           },
           "404": {
             "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/attachments": {
+      "get": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "List the attachments of an issue",
+        "operationId": "read_attachments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Attachment"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Attach a file to an issue",
+        "description": "The body is the file itself. Its size limit is set by the instance admins, in Settings → Storage.",
+        "operationId": "create_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Its file name, without a folder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The file",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Attached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team, or the issue is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over the size limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The file name is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The file storage refused it",
             "content": {
               "application/json": {
                 "schema": {
@@ -5126,6 +5432,46 @@
           }
         }
       },
+      "Attachment": {
+        "type": "object",
+        "description": "A file added to an issue. Download it from `/api/v1/workspaces/{workspace}/attachments/{id}`.",
+        "required": [
+          "id",
+          "issue",
+          "file_name",
+          "content_type",
+          "size",
+          "uploaded_by",
+          "created_at"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "From the extension of its name; `application/octet-stream` when unknown."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In bytes.",
+            "minimum": 0
+          },
+          "uploaded_by": {
+            "type": "string"
+          }
+        }
+      },
       "Bytes": {
         "type": "string",
         "format": "byte",
@@ -5905,7 +6251,8 @@
           "duplicated_by",
           "project",
           "milestone",
-          "cycle"
+          "cycle",
+          "attachments"
         ]
       },
       "IssueLinks": {
@@ -7284,6 +7631,14 @@
         "type": "object",
         "description": "Settings left out keep their value.",
         "properties": {
+          "attachment_max_mb": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The size limit of an attachment, in MB, from 1 to 1024.",
+            "default": null
+          },
           "backend": {
             "type": [
               "string",
@@ -7368,7 +7723,7 @@
           },
           "key": {
             "type": "string",
-            "description": "`backend`, `fs_path`, `s3_endpoint`, `s3_region`, `s3_bucket`, `s3_access_key_id` or `s3_secret_access_key`."
+            "description": "`backend`, `fs_path`, `s3_endpoint`, `s3_region`, `s3_bucket`, `s3_access_key_id`, `s3_secret_access_key` or\n`attachment_max_mb`."
           },
           "set_by": {
             "type": [

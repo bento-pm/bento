@@ -64,6 +64,7 @@ pub struct Detail {
     /// Whether they hear of what happens to it; `None` until the server answers.
     pub subscribed: Option<bool>,
     pub links: crate::links::Links,
+    pub attachments: crate::attachments::Attachments,
 }
 
 impl Detail {
@@ -384,6 +385,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     let content = content
         .child(blocks::view(s, t, &issue.id, issue.description.as_deref().unwrap_or_default(), editable))
         .child(crate::links::view(s, t, issue, editable, layer))
+        .child(crate::attachments::view(s, t, editable))
         .child(activity(s, t, editable));
     let text = col()
         .key(PAGE)
@@ -997,6 +999,13 @@ fn sentence(list: &Issues, projects: &Projects, cycles: &Cycles, change: &FieldC
             return Some(format!("moved the issue from {} to {}", change.before.as_ref()?, change.after.as_ref()?));
         }
         IssueField::Description => return Some("changed the description".to_owned()),
+        IssueField::Attachments => {
+            return match (&change.before, &change.after) {
+                (_, Some(name)) => Some(format!("attached {name}")),
+                (Some(name), None) => Some(format!("deleted the attachment {name}")),
+                (None, None) => None,
+            };
+        }
         IssueField::Labels => return None,
         IssueField::Parent => "parent",
         IssueField::Blocks

@@ -21,8 +21,8 @@ use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
-    AccountStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, InboxStore, InstanceStore,
-    IssueStore, LabelStore, MemberStore, ProjectStore, TeamStore, WorkspaceStore,
+    AccountStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, InboxStore,
+    InstanceStore, IssueStore, LabelStore, MemberStore, ProjectStore, TeamStore, WorkspaceStore,
 };
 use bento_postgres::Postgres;
 use utoipa_actix_web::AppExt;
@@ -39,6 +39,7 @@ pub struct Stores {
     pub teams: Arc<dyn TeamStore>,
     pub issues: Arc<dyn IssueStore>,
     pub comments: Arc<dyn CommentStore>,
+    pub attachments: Arc<dyn AttachmentStore>,
     pub labels: Arc<dyn LabelStore>,
     pub projects: Arc<dyn ProjectStore>,
     pub cycles: Arc<dyn CycleStore>,
@@ -108,6 +109,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         teams: postgres.clone(),
         issues: postgres.clone(),
         comments: postgres.clone(),
+        attachments: postgres.clone(),
         labels: postgres.clone(),
         projects: postgres.clone(),
         cycles: postgres.clone(),

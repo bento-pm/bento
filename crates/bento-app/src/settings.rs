@@ -448,13 +448,13 @@ impl Page<'_> {
         let mut words = name_and_help(
             t,
             "Where uploads are kept",
-            "Profile photos and workspace logos. Switching copies existing files.",
+            "Profile photos, workspace logos and attachments. Switching copies existing files.",
         );
         if let Some(variable) = locked {
             words = words.child(set_by(t, variable));
         }
         let (heading, rows) = if form.backend == "s3" {
-            let mut rows: Vec<El> = (1..STORAGE_FIELDS.len()).filter_map(|at| self.storage_field(at)).collect();
+            let mut rows: Vec<El> = (1..=4).filter_map(|at| self.storage_field(at)).collect();
             rows.push(self.storage_secret());
             ("S3-compatible bucket", rows)
         } else {
@@ -466,6 +466,8 @@ impl Page<'_> {
             .child(card(t, [setting_with(words, select, narrow)]))
             .child(section(t, heading, false))
             .child(card(t, rows))
+            .child(section(t, "Attachments", false))
+            .child(card(t, self.storage_field(5)))
             .child(actions().child(self.submit("Test and save", State::save_storage)))
     }
 
@@ -478,6 +480,7 @@ impl Page<'_> {
             "s3_endpoint" => ("Endpoint", "Leave empty for AWS. Silo, MinIO, Garage, R2: their URL."),
             "s3_region" => ("Region", "us-east-1 suits most S3-compatible services."),
             "s3_bucket" => ("Bucket", "Must exist already."),
+            "attachment_max_mb" => ("Size limit, in MB", "The biggest file someone may attach, from 1 to 1024."),
             _ => ("Access key ID", ""),
         };
         if let Some(variable) = form.set_by(key) {

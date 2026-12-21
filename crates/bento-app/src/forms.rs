@@ -134,13 +134,14 @@ impl WorkspaceForm {
 }
 
 /// The storage settings that are typed, by their key in the API.
-pub const STORAGE_FIELDS: [&str; 5] = ["fs_path", "s3_endpoint", "s3_region", "s3_bucket", "s3_access_key_id"];
+pub const STORAGE_FIELDS: [&str; 6] =
+    ["fs_path", "s3_endpoint", "s3_region", "s3_bucket", "s3_access_key_id", "attachment_max_mb"];
 
 #[derive(Default)]
 pub struct StorageForm {
     pub loaded: Option<Storage>,
     pub backend: String,
-    pub fields: [TextEdit; 5],
+    pub fields: [TextEdit; 6],
     pub secret: SecretInput,
 }
 
@@ -164,13 +165,14 @@ impl StorageForm {
     fn change(&self) -> StorageChange {
         let mut change = StorageChange::default();
         let free = |key: &str, value: &str| self.set_by(key).is_none().then(|| value.to_owned());
-        let [path, endpoint, region, bucket, access_key] = &self.fields;
+        let [path, endpoint, region, bucket, access_key, attachment_max] = &self.fields;
         change.backend = free("backend", &self.backend);
         change.fs_path = free("fs_path", &path.text);
         change.s3_endpoint = free("s3_endpoint", &endpoint.text);
         change.s3_region = free("s3_region", &region.text);
         change.s3_bucket = free("s3_bucket", &bucket.text);
         change.s3_access_key_id = free("s3_access_key_id", &access_key.text);
+        change.attachment_max_mb = free("attachment_max_mb", &attachment_max.text);
         if !self.secret.is_empty() {
             change.s3_secret_access_key = self.secret.expose_secret(|secret| free("s3_secret_access_key", secret));
         }

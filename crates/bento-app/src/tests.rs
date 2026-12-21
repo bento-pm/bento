@@ -93,12 +93,19 @@ impl App {
         }
     }
 
-    /// Answers the links of an issue, wherever they are asked: none, unless the test says otherwise.
+    /// Answers the links and the attachments of an issue, wherever they are asked: none, unless the test says
+    /// otherwise.
     fn skip_links(&mut self) {
-        let asked = |sent: &(crate::client::Request, _)| sent.0.method == "GET" && sent.0.path.ends_with("/links");
+        let asked = |sent: &(crate::client::Request, _)| {
+            sent.0.method == "GET" && (sent.0.path.ends_with("/links") || sent.0.path.ends_with("/attachments"))
+        };
         while let Some(at) = self.0.state.client.sent.iter().position(asked) {
-            let (_, then) = self.0.state.client.sent.remove(at);
-            let reply = json(&bento_api::IssueLinks::default()).into_bytes();
+            let (request, then) = self.0.state.client.sent.remove(at);
+            let reply = if request.path.ends_with("/links") {
+                json(&bento_api::IssueLinks::default()).into_bytes()
+            } else {
+                b"[]".to_vec()
+            };
             self.0.update(move |s, tx| then(s, Ok(reply), tx));
             self.frame();
         }
@@ -120,7 +127,7 @@ impl App {
         if !expected.ends_with("/labels") {
             self.skip_labels();
         }
-        if !expected.ends_with("/links") {
+        if !expected.ends_with("/links") && !expected.ends_with("/attachments") {
             self.skip_links();
         }
         let (request, then) = self.0.state.client.sent.remove(0);
@@ -321,9 +328,10 @@ fn the_environment_and_an_untouched_secret_stay_out_of_a_storage_change() {
     let mut app = App::signed_in(Route::Storage, account(true));
     app.answer("GET /api/v1/admin/storage", Ok(&json(&storage)));
     assert_eq!(app.0.state.storage.set_by("s3_bucket"), Some("S3_BUCKET"));
-    app.click("save");
+    app.type_in("s3_region", "eu-west-1");
+    app.press(Key::Enter);
     let sent = app.answer("PUT /api/v1/admin/storage", Err(422));
-    assert!(sent.contains(r#""backend":"s3""#));
+    assert!(sent.contains(r#""backend":"s3""#) && sent.contains(r#""s3_region":"eu-west-1""#));
     assert!(sent.contains(r#""s3_bucket":null"#) && sent.contains(r#""s3_secret_access_key":null"#));
     let StorageForm { loaded, .. } = &app.0.state.storage;
     assert!(loaded.is_some(), "a refusal keeps the form");
@@ -1986,4 +1994,35 @@ fn question_mark_lists_the_shortcuts_and_slash_searches() {
     assert!(app.0.find("shortcuts").is_none());
     app.shortcut("/", false);
     assert!(app.0.find("palette").is_some() && app.focused().contains("palette-query"));
+}
+
+#[test]
+fn attachments_are_listed_sent_and_deleted() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    let file = |id: &str, name: &str| bento_api::Attachment {
+        id: id.into(),
+        issue: "1".into(),
+        file_name: name.into(),
+        content_type: "text/csv".into(),
+        size: 2048,
+        uploaded_by: "m1".into(),
+        created_at: "2026-12-21T08:00:00.000Z".into(),
+    };
+    // Read with the links: here again, with one file.
+    app.0.update(|s, _| s.load_attachments());
+    app.answer("GET /api/v1/workspaces/a/issues/1/attachments", Ok(&json(&vec![file("f1", "plan.csv")])));
+    assert!(app.0.find("attachment-f1").is_some() && app.0.find("attach-file").is_some());
+
+    app.0.update(|s, _| s.send_attachment("1", "a b&c.csv", Ok(b"x,y".to_vec())));
+    app.answer(
+        "POST /api/v1/workspaces/a/issues/1/attachments?name=a%20b%26c.csv",
+        Ok(&json(&file("f2", "a b&c.csv"))),
+    );
+    app.frame();
+    assert!(app.0.find("attachment-f2").is_some());
+
+    app.click("delete-attachment-f1");
+    app.answer("DELETE /api/v1/workspaces/a/attachments/f1", Ok(&json(&file("f1", "plan.csv"))));
+    app.frame();
+    assert!(app.0.find("attachment-f1").is_none() && app.0.find("attachment-f2").is_some());
 }

@@ -10,16 +10,17 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, InboxStore, InstanceStore,
-    IssueStore, LabelStore, MemberStore, ProjectStore, Result, TeamStore, WorkspaceStore,
+    AccountStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, InboxStore,
+    InstanceStore, IssueStore, LabelStore, MemberStore, ProjectStore, Result, TeamStore, WorkspaceStore,
 };
 use bento_domain::{
-    Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Description, DocumentId,
-    Event, EventId, EventSubject, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter,
-    IssueId, IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, Milestone, MilestoneChange,
-    MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues,
-    Relation, Role, Sign, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId,
-    WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
+    Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
+    CycleSettings, Description, DocumentId, Event, EventId, EventSubject, Invitation, InvitationId, InvitationPreview,
+    Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId,
+    MemberId, Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange,
+    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Sign, StateCategory, StoredImage, Team, TeamDetails,
+    TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
+    attachment_key,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -48,6 +49,7 @@ struct Rows {
     /// Who said where they are.
     told: Vec<Presence>,
     comments: Vec<Comment>,
+    attachments: Vec<(WorkspaceId, Attachment)>,
     labels: Vec<Label>,
     groups: Vec<LabelGroup>,
     relations: Vec<Relation>,
@@ -180,9 +182,12 @@ impl WorkspaceStore for Memory {
         }
         Ok(())
     }
-    async fn delete(&self, id: WorkspaceId) -> Result<Option<String>> {
-        self.data().workspaces.retain(|(w, _, _)| w.id != id);
-        Ok(None)
+    async fn delete(&self, id: WorkspaceId) -> Result<Vec<String>> {
+        let mut data = self.data();
+        data.workspaces.retain(|(w, _, _)| w.id != id);
+        let keys = data.attachments.iter().filter(|(w, _)| *w == id).map(|(w, a)| attachment_key(*w, a.id)).collect();
+        data.attachments.retain(|(w, _)| *w != id);
+        Ok(keys)
     }
     async fn switch(&self, user: UserId, to: WorkspaceId) -> Result<()> {
         if self.of(user).await?.iter().any(|w| w.id == to) {
@@ -906,7 +911,30 @@ impl InstanceStore for Memory {
         Ok(())
     }
     async fn files(&self) -> Result<Vec<String>> {
-        Ok(self.data().photos.values().map(|i| i.key.clone()).collect())
+        let data = self.data();
+        let attachments = data.attachments.iter().map(|(w, a)| attachment_key(*w, a.id));
+        Ok(data.photos.values().map(|i| i.key.clone()).chain(attachments).collect())
+    }
+}
+
+#[async_trait]
+impl AttachmentStore for Memory {
+    async fn list(&self, _: WorkspaceId, issue: IssueId) -> Result<Vec<Attachment>> {
+        Ok(self.data().attachments.iter().filter(|(_, a)| a.issue == issue).map(|(_, a)| a.clone()).collect())
+    }
+    async fn read(&self, workspace: WorkspaceId, id: AttachmentId) -> Result<Attachment> {
+        let data = self.data();
+        let found = data.attachments.iter().find(|(w, a)| *w == workspace && a.id == id);
+        found.map(|(_, a)| a.clone()).ok_or(StoreError::NotFound)
+    }
+    async fn create(&self, workspace: WorkspaceId, _: MemberId, attachment: &Attachment) -> Result<()> {
+        self.data().attachments.push((workspace, attachment.clone()));
+        Ok(())
+    }
+    async fn delete(&self, workspace: WorkspaceId, _: MemberId, id: AttachmentId) -> Result<Attachment> {
+        let gone = AttachmentStore::read(self, workspace, id).await?;
+        self.data().attachments.retain(|(_, a)| a.id != id);
+        Ok(gone)
     }
 }
 
@@ -924,6 +952,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         teams: memory.clone(),
         issues: memory.clone(),
         comments: memory.clone(),
+        attachments: memory.clone(),
         labels: memory.clone(),
         projects: memory.clone(),
         cycles: memory.clone(),
@@ -1398,6 +1427,60 @@ async fn sub_issues_and_relations_are_set_by_the_members_and_shown_where_seen() 
     assert_eq!(bob.send(TestRequest::with_uri(&format!("{child_path}/links"))).await.1["parent"], Value::Null);
     let (status, links) = ann.bytes(Method::DELETE, &unblock, b"").await;
     assert_eq!((status, links["relations"].as_array().unwrap().len()), (200, 1));
+}
+
+#[actix_web::test]
+async fn attachments_are_added_by_the_team_and_downloaded_as_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let (_, teams) = ann.json(Method::GET, &format!("{ws}/teams"), Value::Null).await;
+    let team = teams[0]["id"].as_str().unwrap().to_owned();
+    ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": "Ship" })).await;
+    let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
+    memory.data().workspaces[0].1.push((bob_id, Role::Member));
+    let of = format!("{ws}/issues/COR-1/attachments");
+
+    let (status, added) = ann.bytes(Method::POST, &format!("{of}?name=%20plan%20%C3%A9.html%20"), b"<script>").await;
+    assert_eq!((status, &added["file_name"], &added["size"]), (200, &json!("plan é.html"), &json!(8)));
+    assert_eq!(added["content_type"], "application/octet-stream");
+    for name in ["", "a%2Fb", ".."] {
+        assert_eq!(ann.bytes(Method::POST, &format!("{of}?name={name}"), b"x").await.0, 422, "{name}");
+    }
+    assert_eq!(bob.bytes(Method::POST, &format!("{of}?name=x.txt"), b"x").await.0, 403, "not in the team");
+
+    // Anyone who sees the issue reads them, and downloads them as files.
+    let (status, list) = bob.send(TestRequest::with_uri(&of)).await;
+    assert_eq!((status, list.as_array().map(Vec::len)), (200, Some(1)));
+    let file = format!("{ws}/attachments/{}", added["id"].as_str().unwrap());
+    let request = TestRequest::with_uri(&file).cookie(bob.cookie.clone()).to_request();
+    let response = app.call(request).await.unwrap();
+    let header = |name: &str| response.headers().get(name).map(|v| v.to_str().unwrap().to_owned());
+    assert_eq!(header("content-type").as_deref(), Some("application/octet-stream"));
+    assert_eq!(header("content-disposition").as_deref(), Some("attachment; filename*=UTF-8''plan%20%C3%A9.html"));
+    assert_eq!(header("content-security-policy").as_deref(), Some("sandbox; default-src 'none'"));
+    assert_eq!(read_body(response).await.as_ref(), b"<script>");
+    let key =
+        attachment_key(memory.data().workspaces[0].0.id, AttachmentId(added["id"].as_str().unwrap().parse().unwrap()));
+    assert!(memory.files().await.unwrap().contains(&key));
+
+    // The size limit is the admin's.
+    let limit = json!({ "attachment_max_mb": "1" });
+    assert_eq!(ann.json(Method::PUT, "/api/v1/admin/storage", limit).await.0, 200);
+    let big = vec![0u8; 1024 * 1024 + 1];
+    assert_eq!(ann.bytes(Method::POST, &format!("{of}?name=big.bin"), &big).await.0, 413);
+    assert_eq!(ann.json(Method::PUT, "/api/v1/admin/storage", json!({ "attachment_max_mb": "0" })).await.0, 422);
+
+    // Deleted by the team; then the file is gone from the storage too.
+    assert_eq!(bob.bytes(Method::DELETE, &file, b"").await.0, 403);
+    let (status, gone) = ann.bytes(Method::DELETE, &file, b"").await;
+    assert_eq!((status, &gone["file_name"]), (200, &json!("plan é.html")));
+    assert_eq!(ann.send(TestRequest::with_uri(&file)).await.0, 404);
+    assert!(files.get(&key).await.is_none());
 }
 
 #[actix_web::test]

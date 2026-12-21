@@ -18,8 +18,38 @@ pub const COLOR_INVALID: &str = "A color must look like #5e6ad2.";
 pub const COMMENT_INVALID: &str = "A comment must be between 1 and 10,000 characters.";
 pub const IMAGE_TOO_BIG: &str = "The image must be 512 KB or smaller.";
 pub const IMAGE_UNKNOWN: &str = "The image must be a PNG, JPEG, WebP or GIF file.";
+pub const FILE_NAME_INVALID: &str = "A file name must be between 1 and 255 characters, without a slash.";
+/// MB an attachment may hold when the instance admin says nothing.
+pub const ATTACHMENT_MAX_MB: u32 = 25;
+pub const ATTACHMENT_LIMIT_INVALID: &str = "The size limit of attachments must be between 1 and 1024 MB.";
 pub const EMAIL_INVALID: &str = "Enter an email address, such as ann@example.com.";
 pub const PASSWORD_INVALID: &str = "The password must be between 8 and 256 characters.";
+
+/// `name` is already trimmed: the last part of a path, as a browser or a file dialog gives it.
+pub fn valid_file_name(name: &str) -> bool {
+    (1..=255).contains(&name.chars().count())
+        && !name.chars().any(|c| c.is_control() || c == '/' || c == '\\')
+        && name != "."
+        && name != ".."
+}
+
+/// What the type of a file is, by its extension, for what the server says of it. Anything else is plain bytes.
+pub fn content_type(name: &str) -> &'static str {
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase()).unwrap_or_default();
+    match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        "txt" | "log" => "text/plain",
+        "md" => "text/markdown",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
 
 /// `email` is already trimmed and in lower case. Only its shape: whether it reaches someone is theirs to know.
 pub fn valid_email(email: &str) -> bool {
@@ -181,5 +211,17 @@ mod tests {
         assert_eq!(check_image(&big), Ok("image/png"));
         big.push(0);
         assert_eq!(check_image(&big), Err(IMAGE_TOO_BIG));
+    }
+
+    #[test]
+    fn a_file_name_is_one_part_of_a_path() {
+        assert!(valid_file_name("report 2026.pdf") && valid_file_name("é.txt"));
+        for bad in ["", "a/b", "a\\b", "..", "a\nb", &"x".repeat(256)] {
+            assert!(!valid_file_name(bad), "{bad:?}");
+        }
+        assert_eq!(
+            (content_type("A.PNG"), content_type("x.html"), content_type("noext")),
+            ("image/png", "application/octet-stream", "application/octet-stream")
+        );
     }
 }

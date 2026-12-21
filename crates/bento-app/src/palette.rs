@@ -21,7 +21,7 @@ const ISSUES: usize = 8;
 const SEARCH_MAX: usize = 200;
 
 /// For a URL's query: all but letters, digits and `-_.~` as `%` and two hex digits for each byte.
-fn encode(text: &str) -> String {
+pub fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => char::from(b).to_string(),

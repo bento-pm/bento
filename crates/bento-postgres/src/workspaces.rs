@@ -66,12 +66,25 @@ impl WorkspaceStore for Postgres {
         Ok(())
     }
 
-    async fn delete(&self, id: WorkspaceId) -> Result<Option<String>> {
-        sqlx::query_scalar("DELETE FROM workspaces WHERE id = $1 RETURNING icon_key")
+    async fn delete(&self, id: WorkspaceId) -> Result<Vec<String>> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        // Kept from new ones until the commit, so that none is left behind.
+        let mut keys: Vec<String> = sqlx::query_scalar(
+            "SELECT concat('workspaces/', a.workspace_id, '/attachments/', a.id) FROM attachments a
+             JOIN workspaces w ON w.id = a.workspace_id WHERE a.workspace_id = $1 FOR UPDATE OF w",
+        )
+        .bind(id.0)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(error)?;
+        let icon: Option<String> = sqlx::query_scalar("DELETE FROM workspaces WHERE id = $1 RETURNING icon_key")
             .bind(id.0)
-            .fetch_one(&self.0)
+            .fetch_one(&mut *tx)
             .await
-            .map_err(error)
+            .map_err(error)?;
+        tx.commit().await.map_err(error)?;
+        keys.extend(icon);
+        Ok(keys)
     }
 
     async fn switch(&self, user: UserId, to: WorkspaceId) -> Result<()> {
@@ -156,7 +169,7 @@ mod tests {
         pg.switch(ann, b).await.unwrap();
         assert_eq!(pg.session_user("s").await.unwrap().unwrap().current_workspace_id, Some(a), "not a member of b");
 
-        assert_eq!(pg.delete(a).await.unwrap(), Some("k".into()));
+        assert_eq!(pg.delete(a).await.unwrap(), ["k"]);
         assert!(matches!(pg.delete(a).await, Err(StoreError::NotFound)));
         assert!(pg.of(ann).await.unwrap().is_empty());
     }

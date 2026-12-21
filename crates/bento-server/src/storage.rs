@@ -10,6 +10,7 @@ use std::time::Duration;
 use actix_web::HttpResponse;
 use actix_web::web::Bytes;
 use bento_blob::{Blobs, S3};
+use bento_api::rules;
 use bento_domain::StoredImage;
 use bento_domain::ports::{self, BlobStore, InstanceStore, StoreError};
 use uuid::Uuid;
@@ -18,7 +19,10 @@ use uuid::Uuid;
 pub const SECRET: &str = "s3_secret_access_key";
 
 /// (setting key, environment variable, default). The secret is never shown back.
-pub const FIELDS: [(&str, &str, &str); 7] = [
+/// Not where files are: changing it copies nothing.
+pub const ATTACHMENT_MAX: &str = "attachment_max_mb";
+
+pub const FIELDS: [(&str, &str, &str); 8] = [
     ("backend", "STORAGE_BACKEND", "fs"),
     ("fs_path", "STORAGE_FS_PATH", "./data/uploads"),
     ("s3_endpoint", "S3_ENDPOINT", ""),
@@ -26,6 +30,7 @@ pub const FIELDS: [(&str, &str, &str); 7] = [
     ("s3_bucket", "S3_BUCKET", ""),
     ("s3_access_key_id", "S3_ACCESS_KEY_ID", ""),
     (SECRET, "S3_SECRET_ACCESS_KEY", ""),
+    (ATTACHMENT_MAX, "ATTACHMENT_MAX_MB", "25"),
 ];
 
 /// Resolved settings: key → (value, env var name when the environment set it).
@@ -54,6 +59,17 @@ impl Config {
             };
             (key, value)
         }).collect())
+    }
+
+    /// Whether both keep files in the same place.
+    fn same_place(&self, other: &Config) -> bool {
+        FIELDS.iter().filter(|(key, _, _)| *key != ATTACHMENT_MAX).all(|(key, _, _)| self.get(key) == other.get(key))
+    }
+
+    /// How big an attachment may be, in bytes. A value that is not a number from 1 to 1024 counts as the default.
+    pub fn attachment_max(&self) -> usize {
+        let mb = self.get(ATTACHMENT_MAX).parse().ok().filter(|mb| (1..=1024).contains(mb));
+        usize::try_from(mb.unwrap_or(rules::ATTACHMENT_MAX_MB)).unwrap_or(usize::MAX).saturating_mul(1024 * 1024)
     }
 
     pub fn is_s3(&self) -> bool {
@@ -171,10 +187,13 @@ impl Storage {
             }
         }
         let next = Config::resolve(&saved);
+        if !next.get(ATTACHMENT_MAX).parse::<u32>().is_ok_and(|mb| (1..=1024).contains(&mb)) {
+            return Err(rules::ATTACHMENT_LIMIT_INVALID.to_owned());
+        }
         let store = next.build()?;
         probe(store.as_ref()).await
             .map_err(|e| format!("Bento could not write to this storage, nothing was changed: {e}"))?;
-        let copied = if next == current {
+        let copied = if next.same_place(&current) {
             0
         } else {
             let keys = instance.files().await

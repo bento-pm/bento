@@ -519,6 +519,8 @@ pub enum IssueField {
     Milestone,
     /// Values are ids of cycles.
     Cycle,
+    /// Values are file names: an attachment added, or deleted.
+    Attachments,
 }
 
 /// How an issue stands to another, said from the first one.
@@ -654,6 +656,21 @@ pub struct NewLabelGroup {
 #[serde(deny_unknown_fields)]
 pub struct LabelGroupChange {
     pub name: String,
+}
+
+/// A file added to an issue. Download it from `/api/v1/workspaces/{workspace}/attachments/{id}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Attachment {
+    pub id: String,
+    pub issue: String,
+    pub file_name: String,
+    /// From the extension of its name; `application/octet-stream` when unknown.
+    pub content_type: String,
+    /// In bytes.
+    pub size: u64,
+    pub uploaded_by: String,
+    pub created_at: String,
 }
 
 /// What someone said about an issue, in Markdown. A reply answers a comment that is not itself a reply.
@@ -903,7 +920,8 @@ impl Storage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct StorageSetting {
-    /// `backend`, `fs_path`, `s3_endpoint`, `s3_region`, `s3_bucket`, `s3_access_key_id` or `s3_secret_access_key`.
+    /// `backend`, `fs_path`, `s3_endpoint`, `s3_region`, `s3_bucket`, `s3_access_key_id`, `s3_secret_access_key` or
+    /// `attachment_max_mb`.
     pub key: String,
     /// Always empty for a secret.
     pub value: String,
@@ -926,6 +944,8 @@ pub struct StorageChange {
     pub s3_access_key_id: Option<String>,
     /// Empty keeps the current one.
     pub s3_secret_access_key: Option<String>,
+    /// The size limit of an attachment, in MB, from 1 to 1024.
+    pub attachment_max_mb: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

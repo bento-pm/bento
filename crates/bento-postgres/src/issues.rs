@@ -239,6 +239,15 @@ async fn log_change(tx: &mut PgConnection, workspace: WorkspaceId, issue: &Issue
     log::change(tx, workspace, ("issue", issue.id.0), ChangeOp::Upsert, &payload.into()).await
 }
 
+/// `lock`, for an issue out of the trash. `NotFound` otherwise.
+pub(crate) async fn lock_open(tx: &mut PgConnection, workspace: WorkspaceId, id: IssueId) -> Result<Issue> {
+    let issue = lock(tx, workspace, id).await?;
+    if issue.trashed_at.is_some() {
+        return Err(StoreError::NotFound);
+    }
+    Ok(issue)
+}
+
 /// Reads an issue and keeps others from changing it until the end of the transaction.
 async fn lock(tx: &mut PgConnection, workspace: WorkspaceId, id: IssueId) -> Result<Issue> {
     sqlx::query_as::<_, Row>(select!("WHERE i.workspace_id = $1 AND i.id = $2 FOR UPDATE OF i"))
@@ -1136,6 +1145,49 @@ mod tests {
         assert_eq!(titles(&both, None, Some(f.root)).await, ["Bob's", "Mine"]);
         assert_eq!(titles(&[f.team], Some(f.root), None).await, [""; 0], "of a team left out");
         assert_eq!(titles(&[], None, None).await, [""; 0]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn attachments_are_told_in_the_activity_and_go_with_the_workspace(pool: PgPool) {
+        use bento_domain::ports::{AttachmentStore, InstanceStore, WorkspaceStore};
+        use bento_domain::{Attachment, AttachmentId, attachment_key};
+        let f = Fixture::new(pool).await;
+        let issue = f.add("Export").await;
+        let file = |name: &str| Attachment {
+            id: AttachmentId::new(),
+            issue,
+            file_name: name.into(),
+            content_type: "text/csv".into(),
+            size: 12,
+            uploaded_by: f.root,
+            created_at: Utc::now(),
+        };
+        let (one, two) = (file("one.csv"), file("two.csv"));
+        AttachmentStore::create(&f.pg, f.ws, f.root, &one).await.unwrap();
+        AttachmentStore::create(&f.pg, f.ws, f.root, &two).await.unwrap();
+        let names = async || -> Vec<String> {
+            AttachmentStore::list(&f.pg, f.ws, issue).await.unwrap().into_iter().map(|a| a.file_name).collect()
+        };
+        assert_eq!(names().await, ["one.csv", "two.csv"]);
+        assert_eq!(AttachmentStore::read(&f.pg, f.ws, one.id).await.unwrap().size, 12);
+        let last = f.events(issue).await.last().cloned().unwrap();
+        assert_eq!(last.payload["after"]["attachments"], "two.csv");
+        let change = f.last_change().await;
+        assert_eq!((change.entity.as_str(), change.entity_id), ("issue", issue.0), "the clients read it again");
+
+        let gone = AttachmentStore::delete(&f.pg, f.ws, f.root, one.id).await.unwrap();
+        assert_eq!((gone.file_name.as_str(), names().await), ("one.csv", vec!["two.csv".to_owned()]));
+        assert_eq!(f.events(issue).await.last().unwrap().payload["before"]["attachments"], "one.csv");
+        assert!(matches!(AttachmentStore::delete(&f.pg, f.ws, f.root, one.id).await, Err(StoreError::NotFound)));
+
+        f.pg.trash(f.ws, f.root, issue).await.unwrap();
+        let three = file("three.csv");
+        assert!(matches!(AttachmentStore::create(&f.pg, f.ws, f.root, &three).await, Err(StoreError::NotFound)));
+        assert!(matches!(AttachmentStore::delete(&f.pg, f.ws, f.root, two.id).await, Err(StoreError::NotFound)));
+
+        let key = attachment_key(f.ws, two.id);
+        assert!(f.pg.files().await.unwrap().contains(&key), "copied when the storage changes");
+        assert_eq!(WorkspaceStore::delete(&f.pg, f.ws).await.unwrap(), [key]);
     }
 
     #[sqlx::test(migrations = "./migrations")]
