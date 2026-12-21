@@ -15,7 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rune = { workspace = true, features = ["default", "woff2"] }
+rune = { workspace = true, features = ["default", "split", "woff2"] }
 # Rune has no HTTP client with TLS. rustls and the platform's certificates are already in its tree.
 ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"] }
 rustls = { version = "0.23", default-features = false }
@@ -30,7 +30,7 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rune = { workspace = true, features = [
     "a11y-tree", "accessibility", "app-drag", "cpu-boot", "css-grid", "full-runtime", "icons", "jspi",
-    "layer-effects", "partial-damage", "retained-paint", "text-edit", "text-full", "text-selection",
+    "layer-effects", "partial-damage", "retained-paint", "split", "text-edit", "text-full", "text-selection",
     "uber-shaders", "virtual-list", "web-browser", "woff2",
 ] }
 js-sys = "0.3"
