@@ -63,7 +63,7 @@ async fn client_page(dir: Data<WebDir>) -> std::io::Result<impl Responder> {
     Ok(page.customize().insert_header((CACHE_CONTROL, "no-cache")))
 }
 
-/// The files of the client, already compressed when `scripts/app-web --size` made them. Each build
+/// The files of the client, already compressed when `scripts/app-web --split` made them. Each build
 /// has its own folder, so browsers keep them for good.
 fn client_files(dir: &Path) -> impl HttpServiceFactory + use<> {
     scope("/app")

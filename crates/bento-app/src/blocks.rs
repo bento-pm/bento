@@ -4,13 +4,11 @@
 use bento_collab::{Document, Passage, Place, blocks};
 use rune::time::UNIX_EPOCH;
 use rune::{Cursor, El, KeyEvent, TextEdit, Tx, col, row};
-use rune_kit::Markdown;
 
 use crate::documents::Shared;
 use crate::icons;
 use crate::presence::{highlights, people, writers};
 use crate::refs::{Field, linked};
-use crate::route::Route;
 use crate::state::State;
 use crate::theme::{BODY, CODE, Theme, UI};
 use crate::ui::{bare_field, icon_button, label};
@@ -127,24 +125,13 @@ impl State {
 /// Markdown as it reads. A ```mermaid fence draws its diagram, ```math and ```latex their formula, and a
 /// fence in a known language its colored code; any other fence shows as code.
 /// `ENG-123` links to its issue, and a mention to the page of the member.
-pub fn markdown(s: &State, t: &Theme, key: &str, text: &str) -> El {
+pub fn markdown(s: &State, t: &Theme, key: &str, source: &str) -> El {
     let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone()).unwrap_or_default();
     let keys: Vec<String> = s.teams.list.iter().flatten().map(|team| team.key.clone()).collect();
     let people = s.issues.people();
     let named: Vec<(&str, &str)> = people.iter().map(|person| (person.id.as_str(), person.name.as_str())).collect();
-    let text = linked(text, &workspace, &keys, &named);
-    Markdown::new(&text)
-        .key(format!("{key}-markdown"))
-        .html_as_text(true)
-        .on_link_tx(|s: &mut State, url, tx| {
-            if url.starts_with('/') {
-                return s.go(Route::parse(url), tx);
-            }
-            if tx.open_url(url).is_err() {
-                s.fail(format!("This link cannot be opened: {url}"));
-            }
-        })
-        .build(&t.kit)
+    let text = linked(source, &workspace, &keys, &named);
+    s.prose.draw(t, key, &text).unwrap_or_else(|| label(source, BODY, t.text).wrap().key(format!("{key}-plain")))
 }
 
 /// The description of an issue or a project; `name` is the one the live connection gives it.

@@ -2295,3 +2295,16 @@ fn an_instance_admin_adds_changes_and_removes_a_provider() {
     app.answer(&format!("DELETE {path}/p1"), Ok(&json(&none)));
     assert!(app.0.find("provider-edit-p1").is_none());
 }
+
+#[test]
+fn a_text_shows_as_typed_until_the_code_of_markdown_is_there() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    let said = said("c1", None, "m1", "**Done**, see ENG-2");
+    app.0.update(|s, _| s.detail.thread.put(vec![said]));
+    app.frame();
+    assert!(app.0.find("comment-c1-markdown").is_some());
+    app.0.update(|s, _| s.prose = crate::prose::Prose::default());
+    app.frame();
+    assert!(app.0.find("comment-c1-markdown").is_none());
+    assert!(app.0.find("comment-c1-plain").is_some(), "nothing is hidden meanwhile");
+}

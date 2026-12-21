@@ -39,7 +39,7 @@ struct Form {
 
 const FIELDS: [(&str, &str, &str); 3] = [
     ("provider-name", "Name", "Shown on the button: Continue with…"),
-    ("provider-issuer", "Issuer", "Such as https://accounts.google.com. The rest is read from it."),
+    ("provider-issuer", "Issuer", "The https:// address of the provider. The rest is read from it."),
     ("provider-client-id", "Client ID", "What the provider calls this Bento."),
 ];
 

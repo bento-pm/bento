@@ -17,7 +17,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     --mount=type=cache,target=/bento/target --mount=type=cache,target=/opt/wasm-bindgen \
     version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock) \
     && cargo install wasm-bindgen-cli --version "$version" --locked --root /opt/wasm-bindgen \
-    && PATH="/opt/wasm-bindgen/bin:$PATH" scripts/app-web --size && cp -r target/web /web
+    && PATH="/opt/wasm-bindgen/bin:$PATH" scripts/app-web --split && cp -r target/web /web
 
 FROM debian:trixie-slim
 RUN apt-get update \
