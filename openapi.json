@@ -10,9 +10,101 @@
     "license": {
       "name": ""
     },
-    "version": "0.1.0"
+    "version": "0.1.0-beta.1"
   },
   "paths": {
+    "/api/v1/admin/email": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Read how the server sends email, and whether it works",
+        "description": "Instance admins only. The password is never returned.",
+        "operationId": "read_email",
+        "responses": {
+          "200": {
+            "description": "The email settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Email"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an instance admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Change how the server sends email",
+        "description": "Signs in to the server first: on any failure nothing changes. All empty turns email off.",
+        "operationId": "change_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Email"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an instance admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A setting is not valid, or the server refuses them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/identity-providers": {
       "get": {
         "tags": [
@@ -727,13 +819,180 @@
         ]
       }
     },
+    "/api/v1/password-resets": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Ask for a link to choose a new password",
+        "description": "Sends it by email when an account that signs in with a password has this address. The answer is the same either\nway, and comes before the email is sent: it says nothing of who has an account.",
+        "operationId": "ask_reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Sent, if the email has an account"
+          },
+          "422": {
+            "description": "Not an email address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Asked too often",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "This server sends no email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/password-resets/{token}": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Read who a link to choose a new password is for",
+        "operationId": "read_reset",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "What the link ends with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordReset"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link was used, or is too old",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      },
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Choose a new password",
+        "description": "The link then works no more, every session of the account closes, and a new one opens here, as the same HttpOnly\ncookie as a sign-in.",
+        "operationId": "reset",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "What the link ends with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved and signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link was used, or is too old",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The password is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/session": {
       "post": {
         "tags": [
           "account"
         ],
         "summary": "Sign in",
-        "description": "The session comes back as an HttpOnly cookie, never in the body: a script in the page cannot read it.",
+        "description": "The session comes back as an HttpOnly cookie, never in the body: a script in the page cannot read it. Wrong\npasswords are limited, per account and per address.",
         "operationId": "sign_in",
         "requestBody": {
           "content": {
@@ -758,6 +1017,16 @@
           },
           "401": {
             "description": "Wrong email or password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords: the message says how long to wait",
             "content": {
               "application/json": {
                 "schema": {
@@ -6332,6 +6601,86 @@
           }
         }
       },
+      "Email": {
+        "type": "object",
+        "description": "How the server sends email: to reset passwords.",
+        "required": [
+          "configured",
+          "settings"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "A host and an address to send from are set."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the server does not answer, or refuses the credentials. None when it works, or nothing is set."
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageSetting"
+            },
+            "description": "`smtp_host`, `smtp_port`, `smtp_security`, `smtp_username`, `smtp_password` and `smtp_from`."
+          }
+        }
+      },
+      "EmailChange": {
+        "type": "object",
+        "description": "Settings left out keep their value. All empty turns email off.",
+        "properties": {
+          "smtp_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who the email is from, such as `Bento <bento@example.com>`.",
+            "default": null
+          },
+          "smtp_host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "smtp_password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty keeps the current one.",
+            "default": null
+          },
+          "smtp_port": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "587 by default.",
+            "default": null
+          },
+          "smtp_security": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`starttls` (the default), `tls`, or `none` on a trusted network only.",
+            "default": null
+          },
+          "smtp_username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
       "FieldChange": {
         "type": "object",
         "description": "Values are written as in `Issue`: ids for a team, a state and an assignee. None: there was none.",
@@ -6488,6 +6837,10 @@
           "host": {
             "type": "string",
             "description": "Where workspaces live, such as `bento.example.com/`: goes before a workspace's URL key."
+          },
+          "password_reset": {
+            "type": "boolean",
+            "description": "Whether it sends email: someone who forgot their password may then ask for a link to choose another."
           },
           "providers": {
             "type": "array",
@@ -7642,6 +7995,18 @@
         },
         "additionalProperties": false
       },
+      "NewPassword": {
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "8 to 256 characters."
+          }
+        }
+      },
       "NewProject": {
         "type": "object",
         "required": [
@@ -7851,6 +8216,30 @@
           "commented",
           "state_changed"
         ]
+      },
+      "PasswordReset": {
+        "type": "object",
+        "description": "The account a link to choose a new password is for.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        }
+      },
+      "PasswordResetRequest": {
+        "type": "object",
+        "description": "Asks for a link to choose a new password. The answer is the same whether the email has an account or not.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        }
       },
       "Priority": {
         "type": "string",

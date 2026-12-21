@@ -50,6 +50,14 @@ pub trait AccountStore: Send + Sync {
     async fn open_session(&self, token_hash: &str, user: UserId, expires_at: DateTime<Utc>) -> Result<()>;
     async fn session_user(&self, token_hash: &str) -> Result<Option<User>>;
     async fn close_session(&self, token_hash: &str) -> Result<()>;
+    /// Keeps, for 30 minutes, a link to choose a new password, in place of the ones asked before. Returns the name of
+    /// the account. `None`, and nothing kept, when no account that may sign in with a password has this email.
+    async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<String>>;
+    /// The email of the account a link is for. `None` too when it was used or is too old.
+    async fn reset_email(&self, token_hash: &str) -> Result<Option<String>>;
+    /// Sets the password and closes every session of the account: the link works once. `NotFound`: unknown, used or
+    /// too old.
+    async fn reset_password(&self, token_hash: &str, password_hash: &str) -> Result<UserId>;
     async fn rename(&self, user: UserId, name: &str) -> Result<()>;
     /// Returns the key of the photo it replaces.
     async fn set_avatar(&self, user: UserId, image: Option<&StoredImage>) -> Result<Option<String>>;
@@ -149,6 +157,14 @@ pub trait InstanceStore: Send + Sync {
     /// The key of every file the database knows of. A table that stores one must be added here, or
     /// its files stay behind when the storage changes.
     async fn files(&self) -> Result<Vec<String>>;
+}
+
+/// Sends email. Plain text: what Bento says needs no more.
+#[async_trait]
+pub trait Mailer: Send + Sync {
+    /// Whether the server answers and takes the credentials. `Invalid` says why not.
+    async fn check(&self) -> Result<()>;
+    async fn send(&self, to: &str, subject: &str, text: &str) -> Result<()>;
 }
 
 /// The bytes of a file, a piece at a time.

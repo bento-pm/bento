@@ -17,6 +17,9 @@ pub struct Instance {
     /// Where people may sign in with an account they have elsewhere.
     #[serde(default)]
     pub providers: Vec<SignInProvider>,
+    /// Whether it sends email: someone who forgot their password may then ask for a link to choose another.
+    #[serde(default)]
+    pub password_reset: bool,
 }
 
 /// Opening `/auth/start/{id}` in a browser signs in with it.
@@ -92,6 +95,27 @@ pub struct Problem {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Credentials {
     pub email: String,
+    pub password: String,
+}
+
+/// Asks for a link to choose a new password. The answer is the same whether the email has an account or not.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PasswordResetRequest {
+    pub email: String,
+}
+
+/// The account a link to choose a new password is for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PasswordReset {
+    pub email: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewPassword {
+    /// 8 to 256 characters.
     pub password: String,
 }
 
@@ -1036,6 +1060,41 @@ pub struct StorageSaved {
     /// Files copied to the new storage.
     pub copied: u64,
     pub storage: Storage,
+}
+
+/// How the server sends email: to reset passwords.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Email {
+    /// A host and an address to send from are set.
+    pub configured: bool,
+    /// Why the server does not answer, or refuses the credentials. None when it works, or nothing is set.
+    pub error: Option<String>,
+    /// `smtp_host`, `smtp_port`, `smtp_security`, `smtp_username`, `smtp_password` and `smtp_from`.
+    pub settings: Vec<StorageSetting>,
+}
+
+impl Email {
+    pub fn setting(&self, key: &str) -> Option<&StorageSetting> {
+        self.settings.iter().find(|s| s.key == key)
+    }
+}
+
+/// Settings left out keep their value. All empty turns email off.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct EmailChange {
+    pub smtp_host: Option<String>,
+    /// 587 by default.
+    pub smtp_port: Option<String>,
+    /// `starttls` (the default), `tls`, or `none` on a trusted network only.
+    pub smtp_security: Option<String>,
+    pub smtp_username: Option<String>,
+    /// Empty keeps the current one.
+    pub smtp_password: Option<String>,
+    /// Who the email is from, such as `Bento <bento@example.com>`.
+    pub smtp_from: Option<String>,
 }
 
 /// Where a project is.

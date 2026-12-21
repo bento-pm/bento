@@ -8,6 +8,13 @@ use crate::{Postgres, error, teams};
 
 type UserRow = (Uuid, String, String, Option<Uuid>, bool, Option<String>);
 
+/// The accounts `u` of an email that may sign in with a password: not when a provider of theirs turned passwords off.
+const WITH_PASSWORD: &str = "SELECT u.id, u.name, u.password_hash FROM users u
+     WHERE u.email = $1 AND u.password_hash IS NOT NULL
+       AND (u.is_admin OR NOT EXISTS (
+            SELECT 1 FROM linked_identities l JOIN identity_providers p ON p.issuer = l.issuer
+            WHERE l.user_id = u.id AND p.password_off))";
+
 #[async_trait]
 impl AccountStore for Postgres {
     async fn has_users(&self) -> Result<bool> {
@@ -35,18 +42,9 @@ impl AccountStore for Postgres {
     }
 
     async fn credentials(&self, email: &str) -> Result<Option<Credentials>> {
-        let row: Option<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, password_hash FROM users u
-             WHERE email = $1 AND password_hash IS NOT NULL
-               AND (is_admin OR NOT EXISTS (
-                    SELECT 1 FROM linked_identities l JOIN identity_providers p ON p.issuer = l.issuer
-                    WHERE l.user_id = u.id AND p.password_off))",
-        )
-        .bind(email)
-        .fetch_optional(&self.0)
-        .await
-        .map_err(error)?;
-        Ok(row.map(|(id, password_hash)| Credentials { user: UserId(id), password_hash }))
+        let row: Option<(Uuid, String, String)> =
+            sqlx::query_as(WITH_PASSWORD).bind(email).fetch_optional(&self.0).await.map_err(error)?;
+        Ok(row.map(|(id, _, password_hash)| Credentials { user: UserId(id), password_hash }))
     }
 
     async fn open_session(&self, token_hash: &str, user: UserId, expires_at: DateTime<Utc>) -> Result<()> {
@@ -87,6 +85,65 @@ impl AccountStore for Postgres {
             .await
             .map_err(error)?;
         Ok(())
+    }
+
+    async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<String>> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let found: Option<(Uuid, String, String)> =
+            sqlx::query_as(WITH_PASSWORD).bind(email).fetch_optional(&mut *tx).await.map_err(error)?;
+        let Some((user, name, _)) = found else { return Ok(None) };
+        sqlx::query("DELETE FROM password_resets WHERE user_id = $1 OR expires_at < now()")
+            .bind(user)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        sqlx::query(
+            "INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '30 minutes')",
+        )
+        .bind(token_hash)
+        .bind(user)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        tx.commit().await.map_err(error)?;
+        Ok(Some(name))
+    }
+
+    async fn reset_email(&self, token_hash: &str) -> Result<Option<String>> {
+        sqlx::query_scalar(
+            "SELECT u.email FROM password_resets r JOIN users u ON u.id = r.user_id
+             WHERE r.token_hash = $1 AND r.expires_at > now()",
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)
+    }
+
+    async fn reset_password(&self, token_hash: &str, password_hash: &str) -> Result<UserId> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let user: Option<Uuid> = sqlx::query_scalar(
+            "DELETE FROM password_resets WHERE token_hash = $1 RETURNING CASE WHEN expires_at > now() THEN user_id END",
+        )
+        .bind(token_hash)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error)?
+        .flatten();
+        let Some(user) = user else {
+            // A used-up link is gone either way.
+            tx.commit().await.map_err(error)?;
+            return Err(StoreError::NotFound);
+        };
+        sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
+            .bind(password_hash)
+            .bind(user)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(user).execute(&mut *tx).await.map_err(error)?;
+        tx.commit().await.map_err(error)?;
+        Ok(UserId(user))
     }
 
     async fn rename(&self, user: UserId, name: &str) -> Result<()> {
@@ -164,6 +221,34 @@ mod tests {
         assert_eq!(pg.session_user("old").await.unwrap(), None);
         pg.close_session("live").await.unwrap();
         assert_eq!(pg.session_user("live").await.unwrap(), None);
+    }
+
+    #[sqlx::test]
+    async fn a_reset_link_works_once_and_closes_every_session(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ann = new_user(&pg, "ann@b.c").await;
+        assert_eq!(pg.ask_reset("who@b.c", "nobody").await.unwrap(), None);
+        assert_eq!(pg.ask_reset("ann@b.c", "first").await.unwrap(), Some("Someone".into()));
+        assert_eq!(pg.ask_reset("ann@b.c", "second").await.unwrap(), Some("Someone".into()));
+        assert_eq!(pg.reset_email("first").await.unwrap(), None, "the last link replaces the others");
+        assert_eq!(pg.reset_email("second").await.unwrap(), Some("ann@b.c".into()));
+        let later = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
+        pg.open_session("phone", ann, later).await.unwrap();
+
+        assert!(matches!(pg.reset_password("first", "new").await, Err(StoreError::NotFound)));
+        assert_eq!(pg.reset_password("second", "new").await.unwrap(), ann);
+        assert_eq!(pg.credentials("ann@b.c").await.unwrap().unwrap().password_hash, "new");
+        assert_eq!(pg.session_user("phone").await.unwrap(), None, "signed out everywhere");
+        assert!(matches!(pg.reset_password("second", "again").await, Err(StoreError::NotFound)), "used");
+
+        pg.ask_reset("ann@b.c", "old").await.unwrap();
+        sqlx::query("UPDATE password_resets SET expires_at = now() - interval '1 second'")
+            .execute(&pg.0)
+            .await
+            .unwrap();
+        assert_eq!(pg.reset_email("old").await.unwrap(), None);
+        assert!(matches!(pg.reset_password("old", "x").await, Err(StoreError::NotFound)), "too old");
+        assert_eq!(pg.credentials("ann@b.c").await.unwrap().unwrap().password_hash, "new");
     }
 
     #[sqlx::test]
