@@ -46,6 +46,7 @@ enum Action {
     Go(Route),
     Compose,
     Theme(ThemeChoice),
+    Shortcuts,
 }
 
 struct Command {
@@ -86,6 +87,10 @@ impl State {
             Action::Go(route) => self.go(route, tx),
             Action::Compose => self.open_compose(tx),
             Action::Theme(theme) => self.set_theme(theme, tx),
+            Action::Shortcuts => {
+                self.shortcuts = true;
+                tx.focus_when_shown("shortcuts-close", true);
+            }
         }
     }
 }
@@ -147,6 +152,7 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
         "G then S",
         Action::Go(Route::Preferences),
     ));
+    all.push(command("shortcuts", "Keyboard shortcuts", glyph(t, &icons::DISPLAY), "?", Action::Shortcuts));
     for (theme, name) in [(ThemeChoice::Dark, "dark"), (ThemeChoice::Light, "light"), (ThemeChoice::System, "system")] {
         if theme != s.theme {
             let words = format!("Switch to {name} theme");

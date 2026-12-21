@@ -632,6 +632,32 @@ impl Issues {
     }
 
     /// Moves in the list, from the keyboard. Other keys are left to the rest of the window.
+    /// S, P and A in a list open the status, priority or assignee menu of the checked issues, or of the one the
+    /// keyboard is on, which gets checked.
+    /// Gives the item to focus in it.
+    pub fn open_bulk(&mut self, key: &str) -> Option<String> {
+        if !matches!(key, "s" | "p" | "a") {
+            return None;
+        }
+        if self.checked.is_empty() {
+            let id = self.selected.clone()?;
+            self.toggle_check(&id);
+        }
+        let (menu, first) = match key {
+            "s" => {
+                // Offered when the checked issues are all of one team.
+                let teams: Vec<String> = self.checked_issues().map(|issue| issue.team.clone()).collect();
+                let team = teams.first().filter(|team| teams.iter().all(|other| other == *team))?;
+                let first = self.states_of(team).first().map(|state| format!("bulk-state-{}", state.id))?;
+                (&mut self.bulk_state_menu, first)
+            }
+            "p" => (&mut self.bulk_priority_menu, "bulk-priority-no-priority".to_owned()),
+            _ => (&mut self.bulk_assignee_menu, format!("bulk-{}", Trait::Assignee(None).key())),
+        };
+        menu.open();
+        Some(first)
+    }
+
     pub fn key(&mut self, event: &KeyEvent) -> bool {
         if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo {
             return false;

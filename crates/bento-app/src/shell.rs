@@ -43,6 +43,7 @@ pub fn view(
     };
     compose::dialog(s, t, window, layer);
     crate::palette::dialog(s, t, window, layer);
+    crate::shortcuts::dialog(s, t, window, layer);
     frame(t, narrow, sidebar, main)
 }
 
@@ -61,7 +62,8 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let Key::Text(text) = &event.key else { return false };
-    if event.mods != Mods::default() || s.palette.open || s.compose.open {
+    // Shift is how some keyboards type ?.
+    if (Mods { shift: false, ..event.mods }) != Mods::default() || s.palette.open || s.compose.open || s.shortcuts {
         return false;
     }
     if std::mem::take(&mut s.go_to) {
@@ -84,9 +86,36 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         "g" => s.go_to = true,
         "c" if s.may_compose() => s.open_compose(tx),
         "j" | "k" => return step(s, text == "j", event, tx),
+        "/" => s.open_palette(tx),
+        "?" => {
+            s.shortcuts = true;
+            tx.focus_when_shown("shortcuts-close", true);
+        }
+        "s" | "p" | "a" | "l" => {
+            if let Route::Issue { .. } = s.route {
+                return s.open_property(text, tx);
+            }
+            if !listing(&s.route) {
+                return false;
+            }
+            let Some(first) = s.issues.open_bulk(text) else { return false };
+            tx.focus_when_shown(first, true);
+        }
         _ => return false,
     }
     true
+}
+
+/// A page with a list of issues.
+fn listing(route: &Route) -> bool {
+    matches!(
+        route,
+        Route::Issues
+            | Route::CreatedIssues
+            | Route::TeamIssues { .. }
+            | Route::Project { issues: true, .. }
+            | Route::Cycle { .. }
+    )
 }
 
 /// J and K: the next or the previous issue, in the list or from an issue's page.
@@ -100,14 +129,7 @@ fn step(s: &mut State, down: bool, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if !matches!(
-        s.route,
-        Route::Issues
-            | Route::CreatedIssues
-            | Route::TeamIssues { .. }
-            | Route::Project { issues: true, .. }
-            | Route::Cycle { .. }
-    ) {
+    if !listing(&s.route) {
         return false;
     }
     s.issues.key(event);
