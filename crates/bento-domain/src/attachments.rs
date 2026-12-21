@@ -1,12 +1,13 @@
 use chrono::{DateTime, Utc};
 
-use crate::{AttachmentId, IssueId, MemberId, WorkspaceId};
+use crate::{AttachmentId, CommentId, IssueId, MemberId, WorkspaceId};
 
-/// A file added to an issue. Its bytes are in the file storage, under `key`.
+/// A file added to an issue, or to one of its comments. Its bytes are in the file storage, under `key`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attachment {
     pub id: AttachmentId,
     pub issue: IssueId,
+    pub comment: Option<CommentId>,
     pub file_name: String,
     pub content_type: String,
     pub size: i64,

@@ -21,6 +21,8 @@ pub const IMAGE_UNKNOWN: &str = "The image must be a PNG, JPEG, WebP or GIF file
 pub const FILE_NAME_INVALID: &str = "A file name must be between 1 and 255 characters, without a slash.";
 /// MB an attachment may hold when the instance admin says nothing.
 pub const ATTACHMENT_MAX_MB: u32 = 25;
+/// The biggest image the server shows as an image: past it, it is only downloaded.
+pub const PREVIEW_MAX: u64 = 4 * 1024 * 1024;
 pub const ATTACHMENT_LIMIT_INVALID: &str = "The size limit of attachments must be between 1 and 1024 MB.";
 pub const EMAIL_INVALID: &str = "Enter an email address, such as ann@example.com.";
 pub const PASSWORD_INVALID: &str = "The password must be between 8 and 256 characters.";
@@ -49,6 +51,11 @@ pub fn content_type(name: &str) -> &'static str {
         "zip" => "application/zip",
         _ => "application/octet-stream",
     }
+}
+
+/// Whether an attachment is an image shown in place, at `…/preview`.
+pub fn has_preview(content_type: &str, size: u64) -> bool {
+    matches!(content_type, "image/png" | "image/jpeg" | "image/gif" | "image/webp") && size <= PREVIEW_MAX
 }
 
 /// `email` is already trimmed and in lower case. Only its shape: whether it reaches someone is theirs to know.
@@ -166,6 +173,14 @@ pub fn check_image(data: &[u8]) -> Result<&'static str, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_raster_images_have_a_preview() {
+        assert!(has_preview("image/png", PREVIEW_MAX));
+        assert!(!has_preview("image/png", PREVIEW_MAX + 1));
+        assert!(!has_preview("image/svg+xml", 10), "an SVG can hold a script");
+        assert!(!has_preview("text/html", 10));
+    }
 
     #[test]
     fn emails_and_passwords() {

@@ -122,7 +122,11 @@ impl State {
                     if here(s, &comment.issue) {
                         let thread = &mut s.detail.thread;
                         match draft {
-                            Draft::New => thread.new = TextEdit::default(),
+                            Draft::New => {
+                                thread.new = TextEdit::default();
+                                let held = std::mem::take(&mut s.detail.attachments.held);
+                                s.attach(held, Some(comment.id.clone()));
+                            }
                             _ => thread.open = thread.open.take().filter(|(open, _)| *open != draft),
                         }
                     }
@@ -169,7 +173,15 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
         .on_edit_opt(move |s: &mut State| draft_mut(s, &edit))
         .on_submit(move |s: &mut State, _: &mut Tx| s.send_comment(submit.clone()));
     let send = draft.clone();
-    let mut buttons = row().gap(6.0).justify_end();
+    let mut buttons = row().gap(6.0).justify_end().center_y();
+    if draft == Draft::New {
+        let clip = icon_button(t, &icons::ATTACH, "Attach files to the comment")
+            .size(28.0, 28.0)
+            .key("comment-attach")
+            .hover_fill(t.tertiary_hover)
+            .on_press(State::pick_for_comment);
+        buttons = buttons.child(crate::attachments::held(s, t).grow(1.0).min_w(0.0)).child(clip);
+    }
     if draft != Draft::New {
         let cancel = small_button(t, "Cancel", Tone::Ghost).key(format!("{}-cancel", key(&draft)));
         buttons = buttons.child(cancel.on_press(|s: &mut State, _: &mut Tx| s.detail.thread.open = None));
@@ -182,7 +194,16 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
     let close = draft != Draft::New;
     let frame = col().w_full().gap(4.0).px(12.0).pt(10.0).pb(8.0);
     let frame = if draft == Draft::New {
-        frame.radius(8.0).fill(t.sub).border(HAIRLINE, t.border_solid).focus_within_ring(1.0, -1.0, t.accent)
+        // Dropped here, files wait for the comment; anywhere else on the page, they go to the issue.
+        frame
+            .radius(8.0)
+            .fill(t.sub)
+            .border(HAIRLINE, t.border_solid)
+            .focus_within_ring(1.0, -1.0, t.accent)
+            .on_drop_file_handles(|s: &mut State, files: &[rune::FileHandle], _: &mut Tx| {
+                s.detail.attachments.dropping = false;
+                s.detail.attachments.held.extend(files.iter().cloned());
+            })
     } else {
         frame
     };
@@ -255,7 +276,12 @@ fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) ->
     if changing {
         return item.child(col().pl(18.0).child(writer(s, t, Draft::Change(id))));
     }
-    item.child(col().pl(26.0).min_w(0.0).child(markdown(t, &format!("comment-{id}"), &comment.body)))
+    let item = item.child(col().pl(26.0).min_w(0.0).child(markdown(t, &format!("comment-{id}"), &comment.body)));
+    let own: Vec<_> = s.detail.attachments.list.iter().filter(|file| file.comment.as_ref() == Some(&id)).collect();
+    if own.is_empty() {
+        return item;
+    }
+    item.child(col().pl(18.0).child(crate::attachments::files(s, t, &format!("comment-files-{id}"), own, mine)))
 }
 
 /// A comment and its replies, in one card. `member`: of the issue's team, and the issue is out of the trash.

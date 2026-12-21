@@ -13,6 +13,7 @@ use super::issues::{date, find, members_only};
 use super::teams::{not_found, own_workspace};
 use super::{Answer, Refusal};
 use crate::Stores;
+use crate::storage::Storage;
 
 const TRASHED: &str = "This issue is in the trash.";
 const NOT_YOURS: &str = "Only its author can change a comment.";
@@ -73,7 +74,7 @@ async fn open_issue(stores: &Stores, workspace: &Workspace, name: &str) -> Resul
 }
 
 /// One of their own comments, on this issue.
-async fn own(stores: &Stores, workspace: &Workspace, name: &str, id: Uuid) -> Result<CommentId, Refusal> {
+pub(super) async fn own(stores: &Stores, workspace: &Workspace, name: &str, id: Uuid) -> Result<CommentId, Refusal> {
     let issue = open_issue(stores, workspace, name).await?;
     let comment = stores.comments.read(workspace.id, CommentId(id)).await.map_err(|e| refusal(&e))?;
     if comment.issue != issue.id || comment.deleted_at.is_some() {
@@ -183,11 +184,15 @@ pub async fn change_comment(
 pub async fn delete_comment(
     req: HttpRequest,
     stores: Data<Stores>,
+    files: Data<Storage>,
     path: Path<(WorkspaceId, String, Uuid)>,
 ) -> Answer<Comment> {
     let (id, name, comment) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
     let comment = own(&stores, &workspace, &name, comment).await?;
-    stores.comments.delete(id, workspace.member, comment).await.map_err(|e| refusal(&e))?;
+    let files_gone = stores.comments.delete(id, workspace.member, comment).await.map_err(|e| refusal(&e))?;
+    for file in files_gone {
+        files.delete(&bento_domain::attachment_key(id, file)).await;
+    }
     answer(&stores, id, comment).await
 }

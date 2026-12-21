@@ -3,12 +3,13 @@
 use std::path::Path as DiskPath;
 
 use async_trait::async_trait;
-use bento_domain::ports::{BlobStore, Result, StoreError};
+use bento_domain::ports::{BlobStore, ByteStream, Result, StoreError};
 use bytes::Bytes;
+use futures_util::{StreamExt, TryStreamExt};
 use object_store::aws::AmazonS3Builder;
 use object_store::local::LocalFileSystem;
 use object_store::path::Path;
-use object_store::{Error, ObjectStore, ObjectStoreExt};
+use object_store::{Error, ObjectStore, ObjectStoreExt, WriteMultipart};
 
 pub struct S3 {
     pub bucket: String,
@@ -19,7 +20,6 @@ pub struct S3 {
     pub secret_access_key: String,
 }
 
-// shortcut: a blob is held in memory whole, stream it once uploads may pass ~50 MiB
 pub struct Blobs(Box<dyn ObjectStore>);
 
 impl Blobs {
@@ -61,6 +61,26 @@ impl BlobStore for Blobs {
         self.0.get(&Path::from(key)).await.map_err(error)?.bytes().await.map_err(error)
     }
 
+    async fn put_stream(&self, key: &str, mut data: ByteStream) -> Result<()> {
+        let mut upload = WriteMultipart::new(self.0.put_multipart(&Path::from(key)).await.map_err(error)?);
+        while let Some(piece) = data.next().await {
+            let written = match piece {
+                Ok(piece) => upload.wait_for_capacity(4).await.map_err(error).map(|()| upload.put(piece)),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = written {
+                drop(upload.abort().await);
+                return Err(e);
+            }
+        }
+        upload.finish().await.map_err(error)?;
+        Ok(())
+    }
+
+    async fn get_stream(&self, key: &str) -> Result<ByteStream> {
+        Ok(self.0.get(&Path::from(key)).await.map_err(error)?.into_stream().map_err(error).boxed())
+    }
+
     async fn delete(&self, key: &str) -> Result<()> {
         match self.0.delete(&Path::from(key)).await.map_err(error) {
             Err(StoreError::NotFound) => Ok(()),
@@ -82,6 +102,16 @@ mod tests {
         blobs.delete(key).await.unwrap();
         blobs.delete(key).await.unwrap();
         assert!(matches!(blobs.get(key).await, Err(StoreError::NotFound)));
+
+        let pieces: Vec<Result<Bytes>> = vec![Ok(Bytes::from_static(b"big ")), Ok(Bytes::from_static(b"file"))];
+        blobs.put_stream(key, futures_util::stream::iter(pieces).boxed()).await.unwrap();
+        let read: Vec<Bytes> = blobs.get_stream(key).await.unwrap().try_collect().await.unwrap();
+        assert_eq!(read.concat(), b"big file");
+        let broken = vec![Ok(Bytes::from_static(b"half")), Err(StoreError::Conflict(String::new()))];
+        let other = "workspaces/a/attachments/x";
+        assert!(blobs.put_stream(other, futures_util::stream::iter(broken).boxed()).await.is_err());
+        assert!(matches!(blobs.get(other).await, Err(StoreError::NotFound)), "nothing is left of a broken upload");
+        blobs.delete(key).await.unwrap();
     }
 
     #[tokio::test]

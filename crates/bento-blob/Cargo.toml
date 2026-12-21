@@ -11,6 +11,7 @@ workspace = true
 async-trait.workspace = true
 bento-domain.workspace = true
 bytes.workspace = true
+futures-util = "0.3"
 object_store = { version = "0.14", features = ["aws", "fs"] }
 
 [dev-dependencies]

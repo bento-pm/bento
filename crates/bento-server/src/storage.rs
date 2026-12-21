@@ -224,9 +224,9 @@ impl Storage {
 /// Copies each file from the old storage to the new one; stops at the first failure.
 pub async fn copy_all(keys: &[String], from: &dyn BlobStore, to: &dyn BlobStore) -> Result<usize, String> {
     for key in keys {
-        let data = from.get(key).await
+        let data = from.get_stream(key).await
             .map_err(|e| format!("Could not read {key} from the current storage: {}", explain(&e)))?;
-        to.put(key, data).await
+        to.put_stream(key, data).await
             .map_err(|e| format!("Could not copy {key} to the new storage: {}", explain(&e)))?;
     }
     Ok(keys.len())

@@ -910,6 +910,69 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/attachments/{attachment}/preview": {
+      "get": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Show an image attachment",
+        "description": "Only a PNG, JPEG, GIF or WebP image of 4 MB at most (`rules::has_preview`), whose bytes are one.",
+        "operationId": "preview_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attachment",
+            "in": "path",
+            "description": "Id of the attachment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image",
+            "content": {
+              "image/*": {}
+            }
+          },
+          "404": {
+            "description": "No such attachment, on an issue they cannot see, or not an image shown",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The file storage did not give it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/cycles/{cycle}": {
       "patch": {
         "tags": [
@@ -1768,6 +1831,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "comment",
+            "in": "query",
+            "description": "Id of a comment of theirs on this issue, to add it to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -1798,7 +1870,7 @@
             }
           },
           "403": {
-            "description": "Not a member of this team, or the issue is in the trash",
+            "description": "Not a member of this team, not their comment, or the issue is in the trash",
             "content": {
               "application/json": {
                 "schema": {
@@ -1808,7 +1880,7 @@
             }
           },
           "404": {
-            "description": "No such issue",
+            "description": "No such issue or comment",
             "content": {
               "application/json": {
                 "schema": {
@@ -5434,7 +5506,7 @@
       },
       "Attachment": {
         "type": "object",
-        "description": "A file added to an issue. Download it from `/api/v1/workspaces/{workspace}/attachments/{id}`.",
+        "description": "A file added to an issue, or to one of its comments. Download it from\n`/api/v1/workspaces/{workspace}/attachments/{id}`; an image `rules::has_preview` takes is also shown at\n`…/{id}/preview`.",
         "required": [
           "id",
           "issue",
@@ -5445,6 +5517,13 @@
           "created_at"
         ],
         "properties": {
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comment it was added with, if any."
+          },
           "content_type": {
             "type": "string",
             "description": "From the extension of its name; `application/octet-stream` when unknown."

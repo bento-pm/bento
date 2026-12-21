@@ -658,12 +658,17 @@ pub struct LabelGroupChange {
     pub name: String,
 }
 
-/// A file added to an issue. Download it from `/api/v1/workspaces/{workspace}/attachments/{id}`.
+/// A file added to an issue, or to one of its comments. Download it from
+/// `/api/v1/workspaces/{workspace}/attachments/{id}`; an image `rules::has_preview` takes is also shown at
+/// `…/{id}/preview`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Attachment {
     pub id: String,
     pub issue: String,
+    /// The comment it was added with, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
     pub file_name: String,
     /// From the extension of its name; `application/octet-stream` when unknown.
     pub content_type: String,

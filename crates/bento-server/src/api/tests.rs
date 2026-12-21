@@ -893,11 +893,13 @@ impl CommentStore for Memory {
         (comment.body, comment.edited_at) = (body.into(), Some(Utc::now()));
         Ok(())
     }
-    async fn delete(&self, _: WorkspaceId, _: MemberId, id: CommentId) -> Result<()> {
+    async fn delete(&self, _: WorkspaceId, _: MemberId, id: CommentId) -> Result<Vec<AttachmentId>> {
         let mut data = self.data();
         let comment = data.comments.iter_mut().find(|c| c.id == id).ok_or(StoreError::NotFound)?;
         (comment.body, comment.deleted_at) = (String::new(), Some(Utc::now()));
-        Ok(())
+        let files = data.attachments.iter().filter(|(_, a)| a.comment == Some(id)).map(|(_, a)| a.id).collect();
+        data.attachments.retain(|(_, a)| a.comment != Some(id));
+        Ok(files)
     }
 }
 
@@ -1474,6 +1476,34 @@ async fn attachments_are_added_by_the_team_and_downloaded_as_files() {
     let big = vec![0u8; 1024 * 1024 + 1];
     assert_eq!(ann.bytes(Method::POST, &format!("{of}?name=big.bin"), &big).await.0, 413);
     assert_eq!(ann.json(Method::PUT, "/api/v1/admin/storage", json!({ "attachment_max_mb": "0" })).await.0, 422);
+
+    // A small image is shown, once its bytes are one; anything else only downloads.
+    let png = [&[0x89, b'P', b'N', b'G'][..], &[0; 8]].concat();
+    let (_, shot) = ann.bytes(Method::POST, &format!("{of}?name=shot.png"), &png).await;
+    let (_, fake) = ann.bytes(Method::POST, &format!("{of}?name=fake.png"), b"<html>").await;
+    let preview = |of: &Value| format!("{ws}/attachments/{}/preview", of["id"].as_str().unwrap());
+    let response =
+        app.call(TestRequest::with_uri(&preview(&shot)).cookie(bob.cookie.clone()).to_request()).await.unwrap();
+    assert_eq!(response.headers().get("content-type").unwrap(), "image/png");
+    assert_eq!(read_body(response).await.as_ref(), &png[..]);
+    for not_shown in [&fake, &added] {
+        assert_eq!(bob.send(TestRequest::with_uri(&preview(not_shown))).await.0, 404);
+    }
+
+    // A file added with a comment goes with it.
+    let comments = format!("{ws}/issues/COR-1/comments");
+    let (_, said) = ann.json(Method::POST, &comments, json!({ "body": "See" })).await;
+    let said = said["id"].as_str().unwrap().to_owned();
+    let with = |id: &str| format!("{of}?name=log.txt&comment={id}");
+    assert_eq!(ann.bytes(Method::POST, &with(&uuid::Uuid::nil().to_string()), b"x").await.0, 404, "no such comment");
+    let (status, log) = ann.bytes(Method::POST, &with(&said), b"x").await;
+    assert_eq!((status, &log["comment"]), (200, &json!(said)));
+    let log_key =
+        attachment_key(memory.data().workspaces[0].0.id, AttachmentId(log["id"].as_str().unwrap().parse().unwrap()));
+    assert!(files.get(&log_key).await.is_some());
+    assert_eq!(ann.bytes(Method::DELETE, &format!("{comments}/{said}"), b"").await.0, 200);
+    assert!(files.get(&log_key).await.is_none(), "its bytes are gone with the comment");
+    assert_eq!(ann.bytes(Method::POST, &with(&said), b"x").await.0, 404, "a deleted comment takes none");
 
     // Deleted by the team; then the file is gone from the storage too.
     assert_eq!(bob.bytes(Method::DELETE, &file, b"").await.0, 403);

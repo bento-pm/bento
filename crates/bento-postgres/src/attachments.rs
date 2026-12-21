@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AttachmentStore, Result, StoreError};
-use bento_domain::{Attachment, AttachmentId, IssueId, MemberId, WorkspaceId};
+use bento_domain::{Attachment, AttachmentId, CommentId, IssueId, MemberId, WorkspaceId};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -9,21 +9,22 @@ use uuid::Uuid;
 use crate::issues::{lock_open, retold};
 use crate::{Postgres, error, log};
 
-type Row = (Uuid, Uuid, String, String, i64, Uuid, DateTime<Utc>);
+type Row = (Uuid, Uuid, Option<Uuid>, String, String, i64, Uuid, DateTime<Utc>);
 
 macro_rules! select {
     ($rest:literal) => {
         concat!(
-            "SELECT id, issue_id, file_name, content_type, size_bytes, uploaded_by, created_at FROM attachments ",
+            "SELECT id, issue_id, comment_id, file_name, content_type, size_bytes, uploaded_by, created_at FROM attachments ",
             $rest
         )
     };
 }
 
-fn attachment((id, issue, file_name, content_type, size, uploaded_by, created_at): Row) -> Attachment {
+fn attachment((id, issue, comment, file_name, content_type, size, uploaded_by, created_at): Row) -> Attachment {
     Attachment {
         id: AttachmentId(id),
         issue: IssueId(issue),
+        comment: comment.map(CommentId),
         file_name,
         content_type,
         size,
@@ -67,12 +68,13 @@ impl AttachmentStore for Postgres {
         let mut tx = self.0.begin().await.map_err(error)?;
         lock_open(&mut tx, workspace, of.issue).await?;
         sqlx::query(
-            "INSERT INTO attachments (id, workspace_id, issue_id, file_name, content_type, size_bytes, uploaded_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO attachments (id, workspace_id, issue_id, comment_id, file_name, content_type, size_bytes, uploaded_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(of.id.0)
         .bind(workspace.0)
         .bind(of.issue.0)
+        .bind(of.comment.map(|c| c.0))
         .bind(&of.file_name)
         .bind(&of.content_type)
         .bind(of.size)

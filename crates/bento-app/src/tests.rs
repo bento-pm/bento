@@ -2002,6 +2002,7 @@ fn attachments_are_listed_sent_and_deleted() {
     let file = |id: &str, name: &str| bento_api::Attachment {
         id: id.into(),
         issue: "1".into(),
+        comment: None,
         file_name: name.into(),
         content_type: "text/csv".into(),
         size: 2048,
@@ -2013,7 +2014,7 @@ fn attachments_are_listed_sent_and_deleted() {
     app.answer("GET /api/v1/workspaces/a/issues/1/attachments", Ok(&json(&vec![file("f1", "plan.csv")])));
     assert!(app.0.find("attachment-f1").is_some() && app.0.find("attach-file").is_some());
 
-    app.0.update(|s, _| s.send_attachment("1", "a b&c.csv", Ok(b"x,y".to_vec())));
+    app.0.update(|s, _| s.send_attachment("1", "a b&c.csv", None, Ok(b"x,y".to_vec())));
     app.answer(
         "POST /api/v1/workspaces/a/issues/1/attachments?name=a%20b%26c.csv",
         Ok(&json(&file("f2", "a b&c.csv"))),
@@ -2025,4 +2026,21 @@ fn attachments_are_listed_sent_and_deleted() {
     app.answer("DELETE /api/v1/workspaces/a/attachments/f1", Ok(&json(&file("f1", "plan.csv"))));
     app.frame();
     assert!(app.0.find("attachment-f1").is_none() && app.0.find("attachment-f2").is_some());
+
+    // Files held for a comment go once it is saved, with its id, and show under it.
+    app.0.update(|s, _| s.detail.attachments.held.push(rune::FileHandle::from_bytes("log.txt", b"x".to_vec())));
+    app.frame();
+    assert!(app.0.find("held-0").is_some() && app.0.find("comment-attach").is_some());
+    app.type_in("comment-new", "See the log");
+    app.click("comment-new-send");
+    app.answer(&format!("POST {ISSUE}/comments"), Ok(&json(&said("c1", None, "m1", "See the log"))));
+    let page = &app.0.state.detail.attachments;
+    assert!(page.held.is_empty() && page.sending == 1, "read, then sent");
+    app.0.update(|s, _| s.send_attachment("1", "log.txt", Some("c1"), Ok(b"x".to_vec())));
+    let on_comment = bento_api::Attachment { comment: Some("c1".into()), ..file("f3", "log.txt") };
+    app.answer("POST /api/v1/workspaces/a/issues/1/attachments?name=log.txt&comment=c1", Ok(&json(&on_comment)));
+    app.frame();
+    assert!(app.0.find("comment-files-c1").is_some());
+    let (said, file) = (app.0.find("comment-c1-markdown").unwrap(), app.0.find("attachment-f3").unwrap());
+    assert!(file.1 > said.1, "under its comment, not among the issue's own: {said:?} {file:?}");
 }

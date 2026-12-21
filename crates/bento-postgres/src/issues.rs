@@ -1156,6 +1156,7 @@ mod tests {
         let file = |name: &str| Attachment {
             id: AttachmentId::new(),
             issue,
+            comment: None,
             file_name: name.into(),
             content_type: "text/csv".into(),
             size: 12,
@@ -1179,6 +1180,13 @@ mod tests {
         assert_eq!((gone.file_name.as_str(), names().await), ("one.csv", vec!["two.csv".to_owned()]));
         assert_eq!(f.events(issue).await.last().unwrap().payload["before"]["attachments"], "one.csv");
         assert!(matches!(AttachmentStore::delete(&f.pg, f.ws, f.root, one.id).await, Err(StoreError::NotFound)));
+
+        let said = bento_domain::ports::CommentStore::create(&f.pg, f.ws, f.root, issue, None, "See").await.unwrap();
+        let shot = Attachment { comment: Some(said), ..file("shot.png") };
+        AttachmentStore::create(&f.pg, f.ws, f.root, &shot).await.unwrap();
+        assert_eq!(AttachmentStore::read(&f.pg, f.ws, shot.id).await.unwrap().comment, Some(said));
+        let freed = bento_domain::ports::CommentStore::delete(&f.pg, f.ws, f.root, said).await.unwrap();
+        assert_eq!((freed, names().await), (vec![shot.id], vec!["two.csv".to_owned()]), "they go with their comment");
 
         f.pg.trash(f.ws, f.root, issue).await.unwrap();
         let three = file("three.csv");
