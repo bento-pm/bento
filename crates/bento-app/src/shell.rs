@@ -12,7 +12,7 @@ use crate::issue;
 use crate::list;
 use crate::route::Route;
 use crate::state::State;
-use crate::theme::{HAIRLINE, MINI, NARROW, Theme, UI_MEDIUM, UI_SEMIBOLD};
+use crate::theme::{HAIRLINE, MINI, NARROW, Theme, UI_MEDIUM, UI_SEMIBOLD, radius};
 use crate::ui::{
     LogoSize, avatar, frame, icon_button, label, link, nav_icon, nav_item, nav_section, opens_on, team_mark,
     workspace_logo,
@@ -196,7 +196,7 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
         .px(6.0)
         .gap(8.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .shrink()
         .hover_fill(t.translucent)
         .role("button")
@@ -209,7 +209,7 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
     let compose = el()
         .size(28.0, 28.0)
         .center()
-        .radius(8.0)
+        .radius(radius::FLOATING)
         .fill(t.control)
         .hover_fill(t.control_hover)
         .key("compose")
@@ -283,7 +283,7 @@ fn signed_in(s: &State, t: &Theme, account: &Account, workspace: &Workspace) -> 
         .child(label(account.name.clone(), UI_MEDIUM.lh(17.0), t.text).truncate())
         .child(label(format!("{} · {role}", workspace.name), MINI.lh(16.0), t.text_secondary).truncate());
     let settings = icon_button(t, &icons::SETTINGS, "Settings")
-        .radius(8.0)
+        .radius(radius::FLOATING)
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.tertiary_hover)
         .help("Settings");

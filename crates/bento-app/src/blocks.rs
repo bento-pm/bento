@@ -10,7 +10,7 @@ use crate::icons;
 use crate::presence::{highlights, people, writers};
 use crate::refs::{Field, linked};
 use crate::state::State;
-use crate::theme::{BODY, CODE, Theme, UI};
+use crate::theme::{BODY, CODE, Theme, UI, radius};
 use crate::ui::{bare_field, icon_button, label};
 
 const EDITOR: &str = "block-editor";
@@ -188,7 +188,7 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
         .min_h(if empty { 32.0 } else { 28.0 })
         .px(8.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .role("button")
         .label(name)
         .cursor(Cursor::Text)
@@ -220,7 +220,7 @@ fn closed(s: &State, t: &Theme, at: usize, block: &str, here: Option<El>) -> El 
         .py(2.0)
         .gap(4.0)
         .items_start()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .cursor(Cursor::Text)
         .hover_group()
         .hover_fill(t.translucent)
@@ -269,7 +269,7 @@ fn editor(s: &State, t: &Theme, open: &Editing, shared: Option<&Shared>, here: O
         .gap(4.0)
         .px(8.0)
         .py(6.0)
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .fill(t.translucent)
         .focus_within_ring(1.0, -1.0, t.accent)
         .on_key_preview(|s: &mut State, key: &KeyEvent, tx: &mut Tx| {

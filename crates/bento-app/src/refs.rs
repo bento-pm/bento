@@ -8,7 +8,7 @@ use crate::client::Failure;
 use crate::comments::Draft;
 use crate::palette::encode;
 use crate::state::State;
-use crate::theme::{MINI, Theme, UI};
+use crate::theme::{MINI, Theme, UI, radius};
 use crate::ui::label;
 
 const SHOWN: usize = 6;
@@ -260,7 +260,7 @@ pub fn list(s: &State, t: &Theme, field: &Field) -> Option<El> {
             .px(8.0)
             .gap(8.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .role("option")
             .checked(chosen)
             .label(if choice.detail.is_empty() {

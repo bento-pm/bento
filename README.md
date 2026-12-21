@@ -60,4 +60,5 @@ task test lint     # what CI runs; `task --list` has the rest
 
 Why it is built this way: [docs/adr](docs/adr/README.md). Schema:
 [0004_core.sql](crates/bento-postgres/migrations/0004_core.sql). Design spec:
-[docs/design/linear-style.md](docs/design/linear-style.md), tokens in `assets/css/tokens.css`.
+[docs/design/linear-style.md](docs/design/linear-style.md), tokens in
+[theme.rs](crates/bento-app/src/theme.rs).

@@ -8,7 +8,7 @@ use rune::{El, FileDialogOptions, FileHandle, FileHandlesResult, SurfaceFit, Tx,
 use crate::client::{Body, Failure};
 use crate::icons;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI, SECTION, Theme, UI_MEDIUM};
+use crate::theme::{HAIRLINE, MINI, SECTION, Theme, UI_MEDIUM, radius};
 use crate::ui::{icon_button, label};
 
 /// Read in memory to be sent: past this, the client says no before the server does.
@@ -180,15 +180,15 @@ pub fn files<'a>(
     let workspace = s.workspace_path().unwrap_or_default();
     let lines = list.into_iter().map(|file| {
         let who = s.issues.person_name(Some(&file.uploaded_by));
-        let thumbnail = preview(&workspace, file)
-            .and_then(|path| s.images.get(&path))
-            .map(|image| el().size(40.0, 40.0).radius(4.0).a11y_hidden().pixels_fit(image.pixels(), SurfaceFit::Fill));
+        let thumbnail = preview(&workspace, file).and_then(|path| s.images.get(&path)).map(|image| {
+            el().size(40.0, 40.0).radius(radius::SMALL).a11y_hidden().pixels_fit(image.pixels(), SurfaceFit::Fill)
+        });
         let name = row()
             .gap(8.0)
             .center_y()
             .grow(1.0)
             .min_w(0.0)
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .px(8.0)
             .min_h(32.0)
             .py(if thumbnail.is_some() { 4.0 } else { 0.0 })
@@ -238,8 +238,15 @@ pub fn view(s: &State, t: &Theme, editable: bool) -> El {
     let mut section = col().w_full().gap(8.0).child(heading);
     if page.dropping {
         let hint = label("Drop to attach", UI_MEDIUM, t.text_secondary).live_region(rune::LiveRegion::Polite);
-        section = section
-            .child(row().key("attachments-drop").h(48.0).center().radius(8.0).border(HAIRLINE, t.accent).child(hint));
+        section = section.child(
+            row()
+                .key("attachments-drop")
+                .h(48.0)
+                .center()
+                .radius(radius::FLOATING)
+                .border(HAIRLINE, t.accent)
+                .child(hint),
+        );
     }
     section.child(files(s, t, "attachments", own, editable))
 }
@@ -260,7 +267,7 @@ pub fn held(s: &State, t: &Theme) -> El {
             .gap(4.0)
             .center_y()
             .pl(8.0)
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .border(HAIRLINE, t.border_solid)
             .role("listitem")
             .child(label(file.name().to_owned(), MINI, t.text).truncate().max_w(200.0))

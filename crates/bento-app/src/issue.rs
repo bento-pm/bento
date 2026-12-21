@@ -21,7 +21,7 @@ use crate::presence::{people, viewers};
 use crate::projects::Projects;
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM};
+use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{
     Tone, icon_button, label, link, notice, opens_on, sidebar_width, small_button, small_photo, team_mark,
 };
@@ -525,7 +525,7 @@ fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
         .py(4.0)
         .color(t.title)
         .caret_color(t.title)
-        .radius(4.0)
+        .radius(radius::SMALL)
         .max_len(255)
         .autofill(Autofill::Off)
         .on_edit(|s: &mut State| &mut s.detail.title)
@@ -545,7 +545,7 @@ fn property(t: &Theme, mark: El, value: impl Into<String>, set: bool) -> El {
         .px(8.0)
         .gap(10.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .hover_fill(t.tertiary_hover)
         .focus_ring(1.0, -1.0, t.accent)
         .child(mark)
@@ -574,7 +574,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let assignee = s.issues.person_name(issue.assignee.as_deref());
     let team = s.teams.list.iter().flatten().find(|team| team.id == issue.team);
     let team_name = team.map(|team| team.name.clone()).unwrap_or_default();
-    let team_mark = || team_mark().size(14.0, 14.0).radius(4.0);
+    let team_mark = || team_mark().size(14.0, 14.0).radius(radius::SMALL);
     let priority = (priority_icon(t, issue.priority), priority_name(issue.priority), issue.priority != Priority::None);
     let held: Vec<&bento_api::Label> = issue.labels.iter().filter_map(|id| s.labels.get(id)).collect();
     if !editable {
@@ -662,7 +662,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
                 .px(8.0)
                 .gap(10.0)
                 .center_y()
-                .radius(6.0)
+                .radius(radius::CONTROL)
                 .hover_fill(t.tertiary_hover)
                 .child(glyph(t, glyph_of)),
         )
@@ -747,7 +747,7 @@ fn open_cycle(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
         .pl(34.0)
         .gap(4.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .label(format!("Open {}", cycle.title()))
         .hover_fill(t.tertiary_hover)
         .focus_ring(1.0, -1.0, t.accent)
@@ -821,7 +821,7 @@ fn open_project(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
         .pl(34.0)
         .gap(4.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .label("Open project")
         .hover_fill(t.tertiary_hover)
         .focus_ring(1.0, -1.0, t.accent)
