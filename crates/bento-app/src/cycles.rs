@@ -275,7 +275,7 @@ fn crumbs(s: &State, t: &Theme, team: &Team, here: bool) -> El {
         .account()
         .and_then(|account| account.current())
         .map(|workspace| Route::TeamIssues { workspace: workspace.url_key.clone(), key: team.key.clone() });
-    let team_name = label(team.name.clone(), UI_MEDIUM, t.text_secondary).key("cycles-crumb-team");
+    let team_name = label(team.name.clone(), UI_MEDIUM, t.text_secondary).key("cycles-crumb-team").py(2.5);
     let team_name = match to {
         Some(to) => link(team_name, to),
         None => team_name,
@@ -283,7 +283,7 @@ fn crumbs(s: &State, t: &Theme, team: &Team, here: bool) -> El {
     let cycles = if here {
         label("Cycles", UI_MEDIUM, t.text).role("heading").level(1)
     } else {
-        let cycles = label("Cycles", UI_MEDIUM, t.text_secondary).key("cycles-crumb");
+        let cycles = label("Cycles", UI_MEDIUM, t.text_secondary).key("cycles-crumb").py(2.5);
         match s.cycles_route(team) {
             Some(to) => link(cycles, to),
             None => cycles,
@@ -381,18 +381,16 @@ fn section(t: &Theme, name: &str, first: bool) -> El {
 /// What it holds, started and done, in numbers.
 fn counts(t: &Theme, cycle: &Cycle) -> El {
     let p = cycle.progress;
-    let figure = |name: &str, n: u32, ink: Color| {
-        col().gap(2.0).child(label(name.to_owned(), MINI, t.text_tertiary)).child(label(
-            n.to_string(),
-            SECTION.features("'tnum' 1"),
-            ink,
-        ))
+    let figure = |name: &str, n: u32, mark: Option<u32>| {
+        let mark = mark.map(|hue| el().size(8.0, 8.0).radius(4.0).fill(Color::srgb(hue)).a11y_hidden());
+        let name = row().gap(6.0).center_y().children(mark).child(label(name.to_owned(), MINI, t.text_tertiary));
+        col().gap(2.0).child(name).child(label(n.to_string(), SECTION.features("'tnum' 1"), t.text))
     };
     row()
         .gap(32.0)
-        .child(figure("Scope", p.issues, t.text))
-        .child(figure("Started", p.started, Color::srgb(hue::STARTED)))
-        .child(figure("Completed", p.completed, Color::srgb(hue::DONE)))
+        .child(figure("Scope", p.issues, None))
+        .child(figure("Started", p.started, Some(hue::STARTED)))
+        .child(figure("Completed", p.completed, Some(hue::DONE)))
 }
 
 /// The cycle that runs, larger: how far it is and how long it has left.
@@ -424,7 +422,16 @@ fn current_card(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         .child(title)
         .child(progress)
         .child(counts(t, cycle));
-    let words = format!("{}, {}, {}, {percent}% done", cycle.title(), dates(cycle), days_left(cycle.days_left));
+    let p = cycle.progress;
+    let words = format!(
+        "{}, {}, {}, {percent}% done, Scope {}, Started {}, Completed {}",
+        cycle.title(),
+        dates(cycle),
+        days_left(cycle.days_left),
+        p.issues,
+        p.started,
+        p.completed
+    );
     match s.cycle_route(cycle) {
         Some(to) => link(card.label(words), to),
         None => card,
@@ -445,7 +452,7 @@ fn rows(s: &State, t: &Theme, cycles: &[&Cycle], narrow: bool) -> El {
         col().w_full().radius(radius::CARD).clip_rounded(radius::CARD).border(HAIRLINE, t.border_solid).role("list");
     cycles.iter().enumerate().fold(frame, |frame, (at, cycle)| {
         let frame = if at == 0 { frame } else { frame.child(el().h(HAIRLINE).fill(t.border)) };
-        frame.child(cycle_row(s, t, cycle, narrow))
+        frame.child(col().w_full().role("listitem").child(cycle_row(s, t, cycle, narrow)))
     })
 }
 
@@ -478,8 +485,11 @@ fn cycle_row(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         MINI.features("'tnum' 1"),
         t.text_secondary,
     )));
-    let words = format!("{}, {}, {}, {percent}% done", cycle.title(), dates(cycle), scope(cycle.progress.issues));
-    let line = line.key(format!("cycle-{}", cycle.id)).role("listitem").label(words);
+    let mut words = format!("{}, {}, {}, {percent}% done", cycle.title(), dates(cycle), scope(cycle.progress.issues));
+    if cycle.moved > 0 && !narrow {
+        words = format!("{words}, {} moved", cycle.moved);
+    }
+    let line = line.key(format!("cycle-{}", cycle.id)).label(words);
     match s.cycle_route(cycle) {
         Some(to) => link(line, to),
         None => line,

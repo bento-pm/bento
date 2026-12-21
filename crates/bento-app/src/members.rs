@@ -463,7 +463,7 @@ impl Page<'_> {
                 .hover_border(if chosen { t.accent } else { t.border_solid_hover })
                 .role("radio")
                 .checked(chosen)
-                .label(role.name())
+                .label(format!("{}: {}", role.name(), role_help(role)))
                 .child(label(role.name(), UI_MEDIUM, t.text))
                 .child(label(role_help(role), MINI, t.text_secondary).wrap());
             choice.on_press(move |s: &mut State| {

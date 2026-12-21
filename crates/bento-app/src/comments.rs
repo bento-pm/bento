@@ -232,7 +232,7 @@ pub(crate) fn author(s: &State, name: El, key: String, member: &str, who: &str) 
     match workspace.filter(|_| s.issues.person(member).is_some()) {
         Some(workspace) => {
             let to = Route::Person { workspace, member: member.to_owned(), tab: PersonTab::Assigned };
-            link(name.key(key).role("link").label(format!("{who}, their page")), to)
+            link(name.py(3.0).my(-3.0).key(key).role("link").label(format!("{who}, their page")), to)
         }
         None => name,
     }

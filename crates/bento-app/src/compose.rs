@@ -292,13 +292,15 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         priority_menu(s, t).trigger(priority_chip(s, t)).build(&t.kit, &mut menus),
         assignee_menu(s, t).trigger(assignee_chip(s, t)).build(&t.kit, &mut menus),
         project_menu(s, t).trigger(project_chip(s, t)).build(&t.kit, &mut menus),
-        typed_chip(t, &icons::ESTIMATE, "compose-estimate", "Estimate", &form.estimate, 3, 52.0)
-            .on_edit(|s: &mut State| &mut s.compose.estimate)
-            .on_submit(State::create_issue),
-        typed_chip(t, &icons::CALENDAR, "compose-due-date", "Due date", &form.due_date, 10, 62.0)
-            .description("Year, month and day, such as 2026-12-31.")
-            .on_edit(|s: &mut State| &mut s.compose.due_date)
-            .on_submit(State::create_issue),
+        typed_chip(t, &icons::ESTIMATE, "compose-estimate", "Estimate", &form.estimate, 3, 52.0, |input| {
+            input.on_edit(|s: &mut State| &mut s.compose.estimate).on_submit(State::create_issue)
+        }),
+        typed_chip(t, &icons::CALENDAR, "compose-due-date", "Due date", &form.due_date, 10, 62.0, |input| {
+            input
+                .description("Year, month and day, such as 2026-12-31.")
+                .on_edit(|s: &mut State| &mut s.compose.due_date)
+                .on_submit(State::create_issue)
+        }),
     ];
     let mut chips = chips.into_iter();
     let per_line = if window.0 <= NARROW { 3 } else { 6 };
@@ -314,7 +316,8 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .flat()
         .track_on_color(t.accent)
         .on_toggle(|s: &mut State| s.compose.more = !s.compose.more)
-        .build(&t.kit);
+        .build(&t.kit)
+        .min_h(24.0);
     let create = button(t, if form.sending { "Creating…" } else { "Create issue" }, Tone::Primary, !form.sending)
         .key("compose-create");
     let create = if form.sending { create } else { create.on_press(State::create_issue) };
@@ -383,12 +386,24 @@ fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
 }
 
 /// A chip that is typed in.
-fn typed_chip(t: &Theme, glyph: &'static Icon, key: &str, name: &str, value: &TextEdit, max: usize, w: f32) -> El {
+/// `wire` says where what is typed goes. It is for the input: on the box around it, a screen reader finds no field.
+#[expect(clippy::too_many_arguments, reason = "two callers, side by side")]
+fn typed_chip(
+    t: &Theme,
+    glyph: &'static Icon,
+    key: &str,
+    name: &str,
+    value: &TextEdit,
+    max: usize,
+    w: f32,
+    wire: impl FnOnce(El) -> El,
+) -> El {
     let input = text_input(value, MINI_MEDIUM)
         .single_line()
         .key(key.to_owned())
         .label(name)
         .w(w)
+        .py(3.0)
         .max_len(max)
         .autofill(Autofill::Off)
         .color(t.text)
@@ -404,7 +419,7 @@ fn typed_chip(t: &Theme, glyph: &'static Icon, key: &str, name: &str, value: &Te
         .hover_border(t.border_solid_hover)
         .focus_within_ring(1.0, -1.0, t.accent)
         .child(icon(glyph, 14.0).color(t.text_secondary).a11y_hidden())
-        .child(input)
+        .child(wire(input))
 }
 
 fn menu(key: &str, name: &str, current: String, state: &MenuState, access: fn(&mut State) -> &mut MenuState) -> Menu {

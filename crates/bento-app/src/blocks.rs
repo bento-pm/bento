@@ -215,6 +215,7 @@ fn closed(s: &State, t: &Theme, at: usize, block: &str, here: Option<El>) -> El 
     let text = markdown(s, t, &key, block);
     row()
         .key(format!("block-row-{at}"))
+        .role("none")
         .w_full()
         .px(8.0)
         .py(2.0)

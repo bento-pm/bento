@@ -197,6 +197,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .key(QUERY)
         .label("Type a command or search")
         .w_full()
+        .py(2.5)
         .autofill(Autofill::Off)
         .color(t.text)
         .caret_color(t.text)

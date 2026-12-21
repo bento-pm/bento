@@ -284,6 +284,7 @@ fn filter_menu(s: &State, t: &Theme) -> Menu {
         .key("filter-query")
         .label("Filter")
         .w_full()
+        .py(2.5)
         .autofill(Autofill::Off)
         .color(t.text)
         .caret_color(t.accent)
@@ -328,7 +329,8 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
         .flat()
         .track_on_color(t.accent)
         .on_toggle(|s: &mut State| s.issues.toggle_closed())
-        .build(&t.kit);
+        .build(&t.kit)
+        .min_h(24.0);
     let chip = |(column, name): (Column, &'static str)| {
         let on = !list.hidden.contains(&column);
         let chip = row().h(24.0).px(8.0).center_y().radius(radius::CONTROL).role("button").checked(on).label(name);
@@ -516,12 +518,20 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
 
     let is_selected = list.selected_row() == Some(crate::issues::row_key(&issue.id));
     let is_checked = list.checked.contains(&issue.id);
+    name.extend(is_checked.then(|| "checked".to_owned()));
     let id = issue.id.clone();
+    // For the pointer. From the keyboard it is `x`, and the line itself says that it is checked: a line of a listbox
+    // holds no other control.
     let check = Checkbox::new(is_checked)
         .label(format!("Select {}", issue.identifier))
         .hide_label()
         .on_toggle(move |s: &mut State| s.issues.toggle_check(&id))
         .build(&t.kit)
+        .size(24.0, 24.0)
+        .center()
+        .mx(-4.0)
+        .focusable(false)
+        .a11y_hidden()
         .key(format!("check-{}", issue.id));
     // Shown on hover, and on every line once one is checked.
     let check = if list.checked.is_empty() { check.group_opacity(0.0, 1.0) } else { check };

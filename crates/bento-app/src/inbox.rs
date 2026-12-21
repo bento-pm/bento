@@ -355,7 +355,7 @@ fn line(s: &State, t: &Theme, n: &Notification, narrow: bool) -> El {
         );
     let when = n.created_at.get(..10).map(day).unwrap_or_default();
     let when = when.rsplit_once(',').map_or(when.clone(), |(month_day, _)| month_day.to_owned());
-    let top = top.child(label(when, MINI, t.text_tertiary));
+    let top = top.child(label(when.clone(), MINI, t.text_tertiary));
     let mut bottom = row().gap(6.0).center_y().min_w(0.0);
     if !narrow && !identifier.is_empty() {
         bottom = bottom.child(label(identifier.clone(), MINI, t.text_tertiary));
@@ -386,7 +386,7 @@ fn line(s: &State, t: &Theme, n: &Notification, narrow: bool) -> El {
         .center_y()
         .role("option")
         .checked(selected)
-        .label(format!("{identifier} {title}, {}, {read}", summary(n)))
+        .label(format!("{identifier} {title}, {}, {when}, {read}", summary(n)))
         .focusable(false)
         .child(inner)
         .on_press(move |s: &mut State, tx: &mut Tx| {

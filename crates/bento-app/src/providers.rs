@@ -301,7 +301,7 @@ impl Page<'_> {
 
 /// A line that is a checkbox as a whole.
 fn option_row(t: &Theme, key: &str, name: &str, help: &str, on: bool) -> El {
-    setting_with(name_and_help(t, name, help), tick(t, on), false)
+    setting_with(name_and_help(t, name, help).a11y_hidden(), tick(t, on), false)
         .key(key.to_owned())
         .role("checkbox")
         .checked(on)
