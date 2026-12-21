@@ -2156,6 +2156,19 @@ fn the_place_of_the_activity_is_kept_while_it_loads() {
     assert_eq!(app.0.find("comment-composer"), composer, "same place");
 }
 
+#[test]
+fn who_did_something_opens_their_page() {
+    let issue = issue("1", "eng-todo", Priority::None);
+    let mut app = App::signed_in(issue_route("ENG-1"), account(false));
+    app.answer("GET /api/v1/workspaces/a/issues/ENG-1", Ok(&json(&issue)));
+    app.answer("GET /api/v1/workspaces/a/teams/eng/states", Ok(&json(&states("eng"))));
+    app.answer("GET /api/v1/workspaces/a/teams/eng/members", Ok(&people()));
+    app.answer(&format!("GET {ISSUE}/activity"), Ok(&happened("e1", Action::Created)));
+    app.click("actor-e1-0");
+    assert!(matches!(app.route(), Route::Person { member, .. } if member == "m1"));
+    assert_eq!(app.route().window_title(), "Member · Bento", "not a page of the settings");
+}
+
 /// Not a check: how long a view takes to build and lay out. `cargo test --release -p bento-app bench -- --ignored --nocapture`
 #[test]
 #[ignore = "a measure, not a check"]

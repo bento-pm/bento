@@ -251,6 +251,7 @@ impl Route {
             | Self::Project { .. }
             | Self::Issues
             | Self::CreatedIssues
+            | Self::Person { .. }
             | Self::Invite(_)
             | Self::NotFound => {
                 format!("{title} · Bento")
