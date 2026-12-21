@@ -21,8 +21,10 @@ pub const SECRET: &str = "s3_secret_access_key";
 /// (setting key, environment variable, default). The secret is never shown back.
 /// Not where files are: changing it copies nothing.
 pub const ATTACHMENT_MAX: &str = "attachment_max_mb";
+/// `on`: an attachment is downloaded straight from the bucket, by a signed link. Not where files are either.
+pub const DIRECT_DOWNLOADS: &str = "s3_direct_downloads";
 
-pub const FIELDS: [(&str, &str, &str); 8] = [
+pub const FIELDS: [(&str, &str, &str); 9] = [
     ("backend", "STORAGE_BACKEND", "fs"),
     ("fs_path", "STORAGE_FS_PATH", "./data/uploads"),
     ("s3_endpoint", "S3_ENDPOINT", ""),
@@ -31,6 +33,7 @@ pub const FIELDS: [(&str, &str, &str); 8] = [
     ("s3_access_key_id", "S3_ACCESS_KEY_ID", ""),
     (SECRET, "S3_SECRET_ACCESS_KEY", ""),
     (ATTACHMENT_MAX, "ATTACHMENT_MAX_MB", "25"),
+    (DIRECT_DOWNLOADS, "S3_DIRECT_DOWNLOADS", "off"),
 ];
 
 /// Resolved settings: key → (value, env var name when the environment set it).
@@ -63,7 +66,10 @@ impl Config {
 
     /// Whether both keep files in the same place.
     fn same_place(&self, other: &Config) -> bool {
-        FIELDS.iter().filter(|(key, _, _)| *key != ATTACHMENT_MAX).all(|(key, _, _)| self.get(key) == other.get(key))
+        FIELDS
+            .iter()
+            .filter(|(key, _, _)| ![ATTACHMENT_MAX, DIRECT_DOWNLOADS].contains(key))
+            .all(|(key, _, _)| self.get(key) == other.get(key))
     }
 
     /// How big an attachment may be, in bytes. A value that is not a number from 1 to 1024 counts as the default.
@@ -105,6 +111,7 @@ impl Config {
                     endpoint: Some(self.get("s3_endpoint").to_string()).filter(|e| !e.is_empty()),
                     access_key_id: self.get("s3_access_key_id").into(),
                     secret_access_key: self.get("s3_secret_access_key").into(),
+                    direct_downloads: self.get(DIRECT_DOWNLOADS) == "on",
                 }).map_err(|e| explain(&e))?
             }
             other => return Err(format!("Unknown storage backend \"{other}\": use fs or s3.")),
@@ -189,6 +196,9 @@ impl Storage {
         let next = Config::resolve(&saved);
         if !next.get(ATTACHMENT_MAX).parse::<u32>().is_ok_and(|mb| (1..=1024).contains(&mb)) {
             return Err(rules::ATTACHMENT_LIMIT_INVALID.to_owned());
+        }
+        if !["on", "off"].contains(&next.get(DIRECT_DOWNLOADS)) {
+            return Err("Direct downloads are on or off.".to_owned());
         }
         let store = next.build()?;
         probe(store.as_ref()).await

@@ -1187,6 +1187,11 @@ async fn storage_is_for_instance_admins_and_keeps_its_secret() {
     let (status, body) = ann.json(Method::PUT, PATH, json!({ "fs_path": two, SECRET: "" })).await;
     assert_eq!((status, &body["copied"]), (200, &json!(1)));
     assert_eq!(memory.data().settings[SECRET], "hunter2", "empty keeps the secret");
+
+    let (status, problem) = ann.json(Method::PUT, PATH, json!({ "s3_direct_downloads": "yes" })).await;
+    assert_eq!((status, &problem["message"]), (422, &json!("Direct downloads are on or off.")));
+    let (status, body) = ann.json(Method::PUT, PATH, json!({ "s3_direct_downloads": "on" })).await;
+    assert_eq!((status, &body["copied"]), (200, &json!(0)), "the files stay where they are");
 }
 
 #[actix_web::test]

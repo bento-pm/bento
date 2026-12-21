@@ -143,6 +143,8 @@ pub const STORAGE_FIELDS: [&str; 6] =
 pub struct StorageForm {
     pub loaded: Option<Storage>,
     pub backend: String,
+    /// `on`: attachments are downloaded straight from the bucket.
+    pub direct_downloads: String,
     pub fields: [TextEdit; 6],
     pub secret: SecretInput,
 }
@@ -152,6 +154,7 @@ impl StorageForm {
         let value = |key: &str| storage.setting(key).map(|s| s.value.clone()).unwrap_or_default();
         Self {
             backend: value("backend"),
+            direct_downloads: value("s3_direct_downloads"),
             fields: STORAGE_FIELDS.map(|key| TextEdit::new(value(key))),
             secret: SecretInput::default(),
             loaded: Some(storage),
@@ -175,6 +178,7 @@ impl StorageForm {
         change.s3_bucket = free("s3_bucket", &bucket.text);
         change.s3_access_key_id = free("s3_access_key_id", &access_key.text);
         change.attachment_max_mb = free("attachment_max_mb", &attachment_max.text);
+        change.s3_direct_downloads = free("s3_direct_downloads", &self.direct_downloads);
         if !self.secret.is_empty() {
             change.s3_secret_access_key = self.secret.expose_secret(|secret| free("s3_secret_access_key", secret));
         }

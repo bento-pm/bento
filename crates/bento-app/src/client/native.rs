@@ -245,7 +245,15 @@ fn exchange(session: &Session, request: Request) -> Result<(HeaderMap, Vec<u8>),
 
 /// Writes what `path` answers into `to`, as it comes. Blocks.
 pub fn download(session: &Session, path: &str, to: &FileHandle) -> Result<(), Failure> {
-    let response = run(session, "GET", path, None, Vec::new(), true)?;
+    let mut response = run(session, "GET", path, None, Vec::new(), true)?;
+    // Straight from the bucket: its signed link is enough, and the session stays with Bento.
+    if response.status() == http::StatusCode::SEE_OTHER {
+        let link = response.headers().get(http::header::LOCATION).and_then(|link| link.to_str().ok());
+        let request = http::Request::get(link.unwrap_or_default()).body(Vec::new());
+        let request = request.map_err(|e| Failure::unreachable(ureq::Error::from(e)))?;
+        response =
+            AGENT.run(AGENT.configure_request(request).timeout_global(None).build()).map_err(Failure::unreachable)?;
+    }
     if !response.status().is_success() {
         return answer(response).map(drop);
     }
@@ -267,6 +275,39 @@ mod tests {
         for bad in ["", "ftp://bento.example.com", "https://me@bento.example.com", "two words"] {
             assert_eq!(server_url(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_download_from_the_bucket_goes_without_the_session() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let bucket = format!("{address}/bucket/plan.csv?X-Amz-Signature=x");
+        let serve = std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            for answer in [
+                format!("HTTP/1.1 303 See Other\r\nLocation: {bucket}\r\nContent-Length: 0\r\n\r\n"),
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nbytes".to_owned(),
+            ] {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut request = Vec::new();
+                let mut byte = [0];
+                while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+                    request.push(byte[0]);
+                }
+                heard.push(String::from_utf8(request).unwrap().to_lowercase());
+                stream.write_all(answer.as_bytes()).unwrap();
+            }
+            heard
+        });
+        let session = Session { server: address, token: Some("abc".into()) };
+        let to = std::env::temp_dir().join(format!("bento-download-{}", std::process::id()));
+        download(&session, "/api/v1/workspaces/a/attachments/b", &FileHandle::from_path(&to)).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"bytes");
+        std::fs::remove_file(&to).unwrap();
+        let [to_bento, to_bucket] = <[String; 2]>::try_from(serve.join().unwrap()).unwrap();
+        assert!(to_bento.contains("cookie: bento_session=abc"));
+        assert!(to_bucket.starts_with("get /bucket/plan.csv?x-amz-signature=x "), "{to_bucket}");
+        assert!(!to_bucket.contains("cookie"), "the session stays with Bento");
     }
 
     #[test]

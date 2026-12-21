@@ -164,6 +164,12 @@ pub trait BlobStore: Send + Sync {
     async fn get_stream(&self, key: &str) -> Result<ByteStream>;
     /// Deleting a missing file succeeds.
     async fn delete(&self, key: &str) -> Result<()>;
+    /// A link that gives the file for a few minutes, straight from where it is kept, sent with this
+    /// `Content-Disposition`. `None` when this storage gives none: the server sends the bytes itself.
+    async fn download_url(&self, key: &str, disposition: &str) -> Result<Option<String>> {
+        let _ = (key, disposition);
+        Ok(None)
+    }
 }
 
 #[async_trait]

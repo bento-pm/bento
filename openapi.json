@@ -1069,6 +1069,9 @@
               "application/octet-stream": {}
             }
           },
+          "303": {
+            "description": "Where to get it: a link to the bucket, signed for 5 minutes, when direct downloads are on"
+          },
           "404": {
             "description": "No such attachment, or on an issue they cannot see",
             "content": {
@@ -8341,6 +8344,14 @@
             ],
             "default": null
           },
+          "s3_direct_downloads": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`on`: an attachment is downloaded straight from the bucket, by a link signed for 5 minutes.\nThe bucket must be reachable from where people are. `off` by default.",
+            "default": null
+          },
           "s3_endpoint": {
             "type": [
               "string",
@@ -8713,6 +8724,10 @@
     {
       "name": "comments",
       "description": "What people say about an issue"
+    },
+    {
+      "name": "attachments",
+      "description": "Files added to an issue or a comment"
     },
     {
       "name": "labels",

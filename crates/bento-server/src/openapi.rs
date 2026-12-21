@@ -23,6 +23,7 @@ use crate::api::{
         (name = "teams", description = "Teams of a workspace, and who is in them"),
         (name = "issues", description = "Issues of a team, and its trash"),
         (name = "comments", description = "What people say about an issue"),
+        (name = "attachments", description = "Files added to an issue or a comment"),
         (name = "labels", description = "Labels of issues, and their groups"),
         (name = "projects", description = "Projects across teams, and their milestones"),
         (name = "cycles", description = "The weeks a team works in, one after the other"),

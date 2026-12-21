@@ -9,6 +9,15 @@ client for the desktop and the browser.
 POSTGRES_PASSWORD=change-me docker compose up -d --build
 ```
 
+That builds the image from the source. CI publishes it too, as `ghcr.io/bento-pm/bento`: `edge` follows
+`main`, `X.Y.Z` and `X.Y` follow the version tags, each scanned for known flaws and signed. To check one:
+
+```bash
+cosign verify ghcr.io/bento-pm/bento:edge \
+  --certificate-identity-regexp '^https://github.com/bento-pm/bento/\.github/workflows/image\.yaml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL` / `ADMIN_PASSWORD`
 (empty password = a random one printed once in `docker compose logs app`). No sign-up yet.
 
@@ -25,6 +34,7 @@ Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL`
 | `S3_REGION` | `us-east-1` | `s3` only. |
 | `S3_BUCKET` | | `s3` only. The bucket must exist. |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | | `s3` only. |
+| `S3_DIRECT_DOWNLOADS` | `off` | `s3` only. `on`: attachments are downloaded straight from the bucket, by a link signed for 5 minutes, so their bytes skip Bento. The endpoint must be reachable from people's browsers, not only from the server. |
 
 Storage can also be set by an instance admin in **Settings → Storage**; a variable set in the environment wins and is locked there. Saving tests the storage first and copies the files already uploaded, so switching never loses a logo or photo. For a local S3 to try it: `docker compose --profile s3 up -d silo silo-bucket` (endpoint `http://localhost:9000`, bucket `bento`, keys `bento` / `bento-secret`).
 
