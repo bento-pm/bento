@@ -65,6 +65,8 @@ pub struct Detail {
     pub subscribed: Option<bool>,
     pub links: crate::links::Links,
     pub attachments: crate::attachments::Attachments,
+    /// People or issues offered for the word typed at the caret.
+    pub suggest: Option<crate::refs::Suggest>,
 }
 
 impl Detail {

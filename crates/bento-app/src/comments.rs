@@ -6,6 +6,7 @@ use rune::{El, TextEdit, Tx, col, el, row};
 use crate::blocks::markdown;
 use crate::client::{Body, Failure};
 use crate::icons;
+use crate::refs::Field;
 use crate::state::{State, request};
 use crate::theme::{HAIRLINE, MINI, Theme, UI_MEDIUM};
 use crate::ui::{Tone, bare_field, icon_button, label, small_button, small_photo};
@@ -44,7 +45,7 @@ impl Thread {
         self.list.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
     }
 
-    fn draft(&self, draft: &Draft) -> Option<&TextEdit> {
+    pub(crate) fn draft(&self, draft: &Draft) -> Option<&TextEdit> {
         match (draft, &self.open) {
             (Draft::New, _) => Some(&self.new),
             (draft, Some((open, text))) if open == draft => Some(text),
@@ -53,7 +54,7 @@ impl Thread {
     }
 }
 
-fn draft_mut<'a>(s: &'a mut State, draft: &Draft) -> Option<&'a mut TextEdit> {
+pub(crate) fn draft_mut<'a>(s: &'a mut State, draft: &Draft) -> Option<&'a mut TextEdit> {
     let thread = &mut s.detail.thread;
     match (draft, &mut thread.open) {
         (Draft::New, _) => Some(&mut thread.new),
@@ -164,13 +165,14 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
         Draft::Reply(_) => ("Reply, in Markdown", "Leave a reply…", "Reply"),
         Draft::Change(_) => ("Comment, in Markdown", "Comment", "Save"),
     };
-    let (edit, submit) = (draft.clone(), draft.clone());
+    let (edit, submit, typed, keyed) = (draft.clone(), draft.clone(), draft.clone(), draft.clone());
     let field = bare_field(t, &key(&draft), name, text)
         .w_full()
         .min_h(if draft == Draft::New { 44.0 } else { 24.0 })
         .max_len(40_000)
         .placeholder(placeholder, t.text_tertiary)
         .on_edit_opt(move |s: &mut State| draft_mut(s, &edit))
+        .on_input_change(move |s: &mut State, _: &mut Tx| s.suggest(Field::Comment(typed.clone())))
         .on_submit(move |s: &mut State, _: &mut Tx| s.send_comment(submit.clone()));
     let send = draft.clone();
     let mut buttons = row().gap(6.0).justify_end().center_y();
@@ -208,7 +210,10 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
         frame
     };
     frame
-        .on_key_preview(move |s: &mut State, key: &rune::KeyEvent, _: &mut Tx| {
+        .on_key_preview(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            if s.suggest_key(&Field::Comment(keyed.clone()), key, tx) {
+                return true;
+            }
             let escape = close && key.key == rune::Key::Escape;
             if escape {
                 s.detail.thread.open = None;
@@ -216,6 +221,7 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
             escape
         })
         .child(field)
+        .children(crate::refs::list(s, t, &Field::Comment(draft.clone())))
         .child(buttons)
 }
 
@@ -276,7 +282,7 @@ fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) ->
     if changing {
         return item.child(col().pl(18.0).child(writer(s, t, Draft::Change(id))));
     }
-    let item = item.child(col().pl(26.0).min_w(0.0).child(markdown(t, &format!("comment-{id}"), &comment.body)));
+    let item = item.child(col().pl(26.0).min_w(0.0).child(markdown(s, t, &format!("comment-{id}"), &comment.body)));
     let own: Vec<_> = s.detail.attachments.list.iter().filter(|file| file.comment.as_ref() == Some(&id)).collect();
     if own.is_empty() {
         return item;
