@@ -2054,3 +2054,30 @@ fn a_diagram_or_code_draws_under_its_source_while_written() {
     app.click("edit-0");
     assert!(app.0.find("block-open").is_some() && app.0.find("block-preview-markdown").is_none(), "only for fences");
 }
+
+#[test]
+fn a_mention_completes_while_typed_and_shows_a_name() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    app.type_in("comment-new", "Ask @person m2");
+    assert!(app.0.find("suggest").is_none(), "a space ends the word");
+    app.type_in("comment-new", "Ask @pers");
+    let shown: Vec<String> =
+        app.0.state.detail.suggest.iter().flat_map(|open| open.choices.iter().map(|c| c.name.clone())).collect();
+    assert_eq!(shown, ["Person m1", "Person m2", "Person m3"]);
+    app.press(Key::Down);
+    app.press(Key::Enter);
+    assert!(app.0.state.detail.suggest.is_none() && app.0.find("suggest").is_none());
+    assert_eq!(app.0.state.detail.thread.draft(&crate::comments::Draft::New).unwrap().text, "Ask @Person m2 ");
+    assert!(app.0.state.client.sent.iter().all(|(sent, _)| sent.method != "POST"), "Return picked, it did not send");
+}
+
+#[test]
+fn an_identifier_completes_from_the_search() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    app.type_in("comment-new", "Fixed by eng-");
+    let found = IssuePage { issues: vec![issue("2", "eng-todo", Priority::None)], next: None };
+    app.answer("GET /api/v1/workspaces/a/search?q=ENG-", Ok(&json(&found)));
+    assert!(app.0.find("suggest-0").is_some());
+    app.press(Key::Tab);
+    assert_eq!(app.0.state.detail.thread.draft(&crate::comments::Draft::New).unwrap().text, "Fixed by ENG-2 ");
+}
