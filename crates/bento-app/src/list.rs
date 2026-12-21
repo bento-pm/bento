@@ -11,7 +11,7 @@ use rune_kit::{Checkbox, Menu, MenuEntry, MenuItem, Switch};
 
 use crate::icons;
 use crate::issues::{Column, Content, GroupBy, Issues, SortBy, Trait, View, priority_name};
-use crate::route::Route;
+use crate::route::{PersonTab, Route};
 use crate::state::{Images, State};
 use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, Theme, UI, UI_MEDIUM};
 use crate::ui::{
@@ -31,7 +31,10 @@ pub fn view(
     layer: &mut Vec<El>,
 ) -> El {
     let team = s.listed_team();
-    let title = team.map_or_else(|| s.route.title().to_owned(), |team| team.name.clone());
+    let title = match &s.route {
+        Route::Person { member, .. } => s.issues.person_name(Some(member)),
+        _ => team.map_or_else(|| s.route.title().to_owned(), |team| team.name.clone()),
+    };
     let mut header = row()
         .h(44.0)
         .px(16.0)
@@ -59,6 +62,7 @@ pub fn view(
             Some(cycle) => cycle,
             None => header.child(spacer()),
         },
+        (Route::Person { .. }, _) => crate::people::header(s, t, narrow).unwrap_or(header),
         (Route::Project { .. }, _) => match crate::projects::issues_header(s, t, narrow, layer) {
             Some(project) => project,
             None => header.child(spacer()),
@@ -153,6 +157,15 @@ fn nothing(s: &State, t: &Theme, account: &Account) -> El {
             "No issues in this project",
             "Issues of this project, from all the teams you see, show up here.".to_owned(),
         ),
+        Route::Person { tab, .. } => match tab {
+            PersonTab::Assigned => {
+                ("No issues assigned", "Issues assigned to them, in the teams you see, show up here.".to_owned())
+            }
+            PersonTab::Created => {
+                ("No issues created", "Issues they create, in the teams you see, show up here.".to_owned())
+            }
+            PersonTab::Mentioned => ("Not mentioned", "Issues that mention them show up here.".to_owned()),
+        },
         _ => ("No issues in this team", "Its issues will show up here.".to_owned()),
     };
     let create = s.may_compose().then(|| {

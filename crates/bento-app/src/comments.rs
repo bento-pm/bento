@@ -7,9 +7,10 @@ use crate::blocks::markdown;
 use crate::client::{Body, Failure};
 use crate::icons;
 use crate::refs::Field;
+use crate::route::{PersonTab, Route};
 use crate::state::{State, request};
 use crate::theme::{HAIRLINE, MINI, Theme, UI_MEDIUM};
-use crate::ui::{Tone, bare_field, icon_button, label, small_button, small_photo};
+use crate::ui::{Tone, bare_field, icon_button, label, link, small_button, small_photo};
 
 /// Where a comment is being written: a new one, an answer to one, or a change of one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -225,6 +226,19 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
         .child(buttons)
 }
 
+/// Their name, which opens their page while they are still in the workspace.
+fn author(s: &State, t: &Theme, member: &str, who: &str) -> El {
+    let name = label(who.to_owned(), UI_MEDIUM, t.text);
+    let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone());
+    match workspace.filter(|_| s.issues.person(member).is_some()) {
+        Some(workspace) => {
+            let to = Route::Person { workspace, member: member.to_owned(), tab: PersonTab::Assigned };
+            link(name.key(format!("author-{member}")).role("link").label(format!("{who}, their page")), to)
+        }
+        None => name,
+    }
+}
+
 /// Who said it and when, then what. Its actions show on hover, as in Linear.
 fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) -> El {
     let id = comment.id.clone();
@@ -240,7 +254,7 @@ fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) ->
         .gap(8.0)
         .center_y()
         .child(small_photo(&who, photo))
-        .child(label(who.clone(), UI_MEDIUM, t.text))
+        .child(author(s, t, &comment.author, &who))
         .child(label(when, MINI, t.text_secondary).grow(1.0).min_w(0.0).truncate());
     let changing = s.detail.thread.open.as_ref().is_some_and(|(open, _)| *open == Draft::Change(id.clone()));
     let item = col()

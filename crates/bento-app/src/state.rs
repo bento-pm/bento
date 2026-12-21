@@ -59,6 +59,8 @@ pub struct State {
     pub workspace: WorkspaceForm,
     pub teams: Teams,
     pub members: crate::members::Members,
+    /// The member whose page is open.
+    pub person: crate::people::Person,
     pub live: Live,
     pub documents: Documents,
     pub issues: Issues,
@@ -95,6 +97,7 @@ impl Default for State {
             workspace: WorkspaceForm::default(),
             teams: Teams::default(),
             members: crate::members::Members::default(),
+            person: crate::people::Person::default(),
             live: Live::default(),
             documents: Documents::default(),
             issues: Issues::default(),
@@ -269,6 +272,7 @@ impl State {
             Route::Issues
             | Route::CreatedIssues
             | Route::TeamIssues { .. }
+            | Route::Person { .. }
             | Route::Issue { .. }
             | Route::Cycles { .. }
             | Route::Cycle { .. } => {

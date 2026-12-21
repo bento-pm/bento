@@ -23,6 +23,7 @@ mod live;
 mod login;
 mod members;
 mod palette;
+mod people;
 mod preference;
 mod presence;
 mod projects;

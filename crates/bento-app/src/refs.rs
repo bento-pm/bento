@@ -11,16 +11,14 @@ use crate::state::State;
 use crate::theme::{MINI, Theme, UI};
 use crate::ui::label;
 
-/// The URL a mention is drawn with: the member's id follows.
-pub const MENTION: &str = "mention:";
 const SHOWN: usize = 6;
 
 /// Who can be named: a member's id and name.
 pub type Names<'a> = [(&'a str, &'a str)];
 
-/// `text` with each identifier of a team in `keys` made a link to `{issues}/ENG-123`, and each `@` and a name in
-/// `names` a mention, outside code and links.
-pub fn linked(text: &str, issues: &str, keys: &[String], names: &Names) -> String {
+/// `text` with each identifier of a team in `keys` made a link to its issue in `workspace`, and each `@` and a name in
+/// `names` a link to their page, outside code and links.
+pub fn linked(text: &str, workspace: &str, keys: &[String], names: &Names) -> String {
     if keys.is_empty() && names.is_empty() {
         return text.to_owned();
     }
@@ -32,7 +30,7 @@ pub fn linked(text: &str, issues: &str, keys: &[String], names: &Names) -> Strin
             (None, Some(start)) => fence = Some(start),
             (Some(open), Some(start)) if open == start => fence = None,
             _ if fence.is_none() => {
-                out.push_str(&linked_line(line, issues, keys, names));
+                out.push_str(&linked_line(line, workspace, keys, names));
                 continue;
             }
             _ => {}
@@ -42,7 +40,7 @@ pub fn linked(text: &str, issues: &str, keys: &[String], names: &Names) -> Strin
     out
 }
 
-fn linked_line(line: &str, issues: &str, keys: &[String], names: &Names) -> String {
+fn linked_line(line: &str, workspace: &str, keys: &[String], names: &Names) -> String {
     let mut out = String::with_capacity(line.len());
     let (mut code, mut at) = (false, 0);
     while let Some(c) = line.get(at..).and_then(|rest| rest.chars().next()) {
@@ -53,12 +51,12 @@ fn linked_line(line: &str, issues: &str, keys: &[String], names: &Names) -> Stri
         let starts = !code && before.is_none_or(|b| !(b.is_alphanumeric() || matches!(b, '-' | '/' | '[' | '_' | '@')));
         let rest = line.get(at..).unwrap_or_default();
         if starts && let Some((id, name)) = mention(rest, names) {
-            out.push_str(&format!("[@{}]({MENTION}{id})", name.replace(['[', ']'], "")));
+            out.push_str(&format!("[@{}](/{workspace}/people/{id})", name.replace(['[', ']'], "")));
             at = at.saturating_add(name.len()).saturating_add(1);
             continue;
         }
         if starts && let Some(found) = identifier(rest, keys) {
-            out.push_str(&format!("[{found}]({issues}/{found})"));
+            out.push_str(&format!("[{found}](/{workspace}/issue/{found})"));
             at = at.saturating_add(found.len());
             continue;
         }
@@ -291,7 +289,7 @@ mod tests {
     #[test]
     fn identifiers_link_to_their_issue_outside_code_and_links() {
         let keys = ["ENG".to_owned()];
-        let at = |text: &str| linked(text, "/w/issue", &keys, &[]);
+        let at = |text: &str| linked(text, "w", &keys, &[]);
         assert_eq!(at("See ENG-12, then ENG-3."), "See [ENG-12](/w/issue/ENG-12), then [ENG-3](/w/issue/ENG-3).");
         assert_eq!(
             at("`ENG-12` and [ENG-1](x) and /ENG-1 and XENG-1 and ENG-1a"),
@@ -304,8 +302,8 @@ mod tests {
     #[test]
     fn a_known_name_after_at_is_a_mention() {
         let names = [("m1", "Ada"), ("m2", "Ada Lovelace")];
-        let at = |text: &str| linked(text, "/w/issue", &[], &names);
-        assert_eq!(at("Ask @Ada Lovelace, or @Ada."), "Ask [@Ada Lovelace](mention:m2), or [@Ada](mention:m1).");
+        let at = |text: &str| linked(text, "w", &[], &names);
+        assert_eq!(at("Ask @Ada Lovelace, or @Ada."), "Ask [@Ada Lovelace](/w/people/m2), or [@Ada](/w/people/m1).");
         assert_eq!(at("@Adam and me@Ada and `@Ada` and @Bob"), "@Adam and me@Ada and `@Ada` and @Bob");
     }
 

@@ -10,7 +10,7 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::MenuState;
 
 use crate::client::{Body, Failure};
-use crate::route::Route;
+use crate::route::{PersonTab, Route};
 use crate::state::{State, request};
 
 /// How far Page Up and Page Down go.
@@ -25,6 +25,8 @@ enum Scope {
     Project(String),
     /// The issues of a cycle, by its id.
     Cycle(String),
+    /// The issues of a member, by the id of their membership.
+    Member(String, PersonTab),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -193,6 +195,8 @@ pub struct Issues {
     whole: HashSet<Scope>,
     /// The issues the server still has in the list on its way.
     seen: HashSet<String>,
+    /// Where the member of a profile is mentioned, as the server found them: nothing here tells it.
+    mentioned: HashSet<String>,
     /// Gone while lists were on their way, which may still hold them.
     gone: HashSet<String>,
     /// Their membership in the workspace.
@@ -297,6 +301,9 @@ impl Issues {
                     && self.milestone.as_ref().is_none_or(|only| issue.milestone.as_ref() == Some(only))
             }
             Some(Scope::Cycle(cycle)) => issue.cycle.as_ref() == Some(cycle),
+            Some(Scope::Member(member, PersonTab::Assigned)) => issue.assignee.as_ref() == Some(member),
+            Some(Scope::Member(member, PersonTab::Created)) => issue.creator == *member,
+            Some(Scope::Member(_, PersonTab::Mentioned)) => self.mentioned.contains(&issue.id),
             None => false,
         };
         here && issue.trashed_at.is_none()
@@ -618,7 +625,9 @@ impl Issues {
         let mut known = std::mem::take(&mut self.known);
         known.retain(|id, issue| self.seen.contains(id) || !self.belongs(issue));
         self.known = known;
-        self.whole.extend(self.scope.clone());
+        // The changes that come live do not say who is mentioned: that list is read again each time.
+        let followed = self.scope.clone().filter(|scope| !matches!(scope, Scope::Member(_, PersonTab::Mentioned)));
+        self.whole.extend(followed);
     }
 
     /// Keeps the issue the keyboard was on, or starts with the first.
@@ -746,6 +755,11 @@ impl State {
             },
             Route::Issue { identifier, .. } => return self.open_issue(&identifier.clone(), tx),
             Route::Project { id, issues: true, .. } => Scope::Project(id.clone()),
+            Route::Person { member, tab, .. } => {
+                let scope = Scope::Member(member.clone(), *tab);
+                self.open_person(member.clone());
+                scope
+            }
             Route::Cycles { .. } | Route::Cycle { .. } => {
                 let Some(team) = self.listed_team().map(|team| team.id.clone()) else {
                     return self.show(Route::NotFound, tx);
@@ -769,6 +783,7 @@ impl State {
         list.error = None;
         if list.scope.as_ref() != Some(&scope) {
             list.scope = Some(scope.clone());
+            list.mentioned.clear();
             list.wanted.clear();
             list.view = View::All;
             list.checked.clear();
@@ -786,6 +801,7 @@ impl State {
             Scope::Created => format!("{workspace}/my-issues?role=creator&"),
             Scope::Project(project) => format!("{workspace}/projects/{project}/issues?"),
             Scope::Cycle(cycle) => format!("{workspace}/cycles/{cycle}/issues?"),
+            Scope::Member(member, tab) => format!("{workspace}/members/{member}/issues?role={}&", tab.role()),
         };
         self.load_page(path, None);
         self.load_people();
@@ -828,7 +844,11 @@ impl State {
             let list = &mut s.issues;
             match page {
                 Ok(page) => {
+                    let mentions = matches!(list.scope, Some(Scope::Member(_, PersonTab::Mentioned)));
                     for issue in page.issues {
+                        if mentions {
+                            list.mentioned.insert(issue.id.clone());
+                        }
                         list.seen.insert(issue.id.clone());
                         list.merge(issue);
                     }

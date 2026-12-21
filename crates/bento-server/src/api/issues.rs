@@ -295,6 +295,65 @@ pub async fn read_my_issues(
     page(&stores, &workspace, &filter, query.before).await
 }
 
+/// List someone's issues
+///
+/// Those assigned to a member of the workspace, or created by them, across the teams the signed-in person sees,
+/// without the trash.
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("member" = String, Path, description = "Id of their membership"),
+    ("role" = String, Query, description = "`assignee`: assigned to them. `creator`: created by them. `mentioned`: `@` and their name is in the description or a comment"),
+    ("before" = Option<String>, Query, description = "The `next` of the page before"),
+), responses(
+    (status = 200, description = "One page, the last created first", body = IssuePage),
+    (status = 404, description = "Not a member of this workspace, or not someone a guest meets", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/members/{member}/issues")]
+pub async fn read_member_issues(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, MemberId)>,
+    query: Query<MemberQuery>,
+) -> Answer<IssuePage> {
+    let (id, member) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let members = stores.members.members(workspace.id).await.map_err(|e| refusal(&e))?;
+    let name = members.into_iter().find(|known| known.id == member).ok_or_else(not_found)?.name;
+    let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
+    // A guest only meets the people of their teams.
+    if workspace.is_guest() {
+        let mut met = false;
+        for team in &teams {
+            let people = stores.teams.people(workspace.id, team.id).await.map_err(|e| refusal(&e))?;
+            met |= people.iter().any(|person| person.id == member && person.joined);
+        }
+        if !met {
+            return Err(not_found());
+        }
+    }
+    let mut filter = IssueFilter { teams: teams.iter().map(|team| team.id).collect(), ..IssueFilter::default() };
+    match query.role {
+        MemberRole::Assignee => filter.assignee = Some(member),
+        MemberRole::Creator => filter.creator = Some(member),
+        MemberRole::Mentioned => filter.text = Some(format!("@{name}")),
+    }
+    page(&stores, &workspace, &filter, query.before).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MemberRole {
+    Assignee,
+    Creator,
+    Mentioned,
+}
+
+#[derive(Deserialize)]
+pub struct MemberQuery {
+    role: MemberRole,
+    before: Option<IssueId>,
+}
+
 #[derive(Deserialize)]
 pub struct SearchQuery {
     q: String,

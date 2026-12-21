@@ -1667,6 +1667,37 @@ async fn issues_are_changed_by_the_members_of_their_team() {
     assert_eq!(search(&bob, "%20%20").await.0, 422);
     assert_eq!(search(&bob, &"x".repeat(201)).await.0, 422);
     assert_eq!(search(&bob, &"x".repeat(200)).await.0, 200);
+
+    // Someone's, in the teams I see.
+    let bob_name = ann
+        .send(TestRequest::with_uri(&format!("{ws}/members")))
+        .await
+        .1
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == json!(bob_id.0))
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let theirs = async |who: &Client<_>, member: &str, role: &str| {
+        let path = format!("{ws}/members/{member}/issues?role={role}");
+        let (status, page) = who.send(TestRequest::with_uri(&path)).await;
+        let names =
+            page["issues"].as_array().into_iter().flatten().map(|i| i["identifier"].clone()).collect::<Vec<_>>();
+        (status, names)
+    };
+    let bob_key = bob_id.0.to_string();
+    assert_eq!(theirs(&ann, &bob_key, "assignee").await, (200, vec![json!(hidden), json!("COR-1")]));
+    assert_eq!(theirs(&bob, &bob_key, "assignee").await.1, [json!("COR-1")], "not the one of a team they cannot see");
+    assert_eq!(theirs(&ann, &bob_key, "creator").await, (200, vec![]));
+    // Here only the titles are searched; the database looks in the descriptions and the comments too.
+    let said = json!({ "title": format!("Ask @{bob_name} first") });
+    let asked = ann.json(Method::POST, &of(0), said).await.1["identifier"].clone();
+    assert_eq!(theirs(&ann, &bob_key, "mentioned").await, (200, vec![asked]));
+    assert_eq!(theirs(&ann, &bob_key, "boss").await.0, 400);
+    assert_eq!(theirs(&ann, &MemberId::new().0.to_string(), "assignee").await.0, 404);
 }
 
 #[actix_web::test]
@@ -2081,6 +2112,15 @@ async fn admins_invite_and_owners_stay() {
     assert_eq!(gus.send(TestRequest::with_uri(&members)).await.0, 404);
     let create = json!({ "key": "GUS", "name": "Gus", "private": false });
     assert_eq!(gus.json(Method::POST, &format!("/api/v1/workspaces/{id}/teams"), create).await.0, 403);
+    // Only the pages of the people of their teams.
+    let page_of = |member: &str| format!("/api/v1/workspaces/{id}/members/{member}/issues?role=assignee");
+    assert_eq!(gus.send(TestRequest::with_uri(&page_of(&ann_id))).await.0, 200);
+    assert_eq!(gus.send(TestRequest::with_uri(&page_of(&bob_id))).await.0, 200);
+    let before = memory.data().teams.clone();
+    memory.data().teams.iter_mut().for_each(|t| t.3.retain(|m| m.0.to_string() != bob_id));
+    assert_eq!(gus.send(TestRequest::with_uri(&page_of(&bob_id))).await.0, 404, "not in their team any more");
+    assert_eq!(ann.send(TestRequest::with_uri(&page_of(&bob_id))).await.0, 200, "a member meets everyone");
+    memory.data().teams = before;
 
     // Out, and the invitations can be revoked.
     let gus_id = ann
