@@ -10,7 +10,7 @@ use crate::documents::Shared;
 use crate::icons;
 use crate::presence::{highlights, people, writers};
 use crate::state::State;
-use crate::theme::{BODY, Theme, UI};
+use crate::theme::{BODY, CODE, Theme, UI};
 use crate::ui::{bare_field, icon_button, label};
 
 const EDITOR: &str = "block-editor";
@@ -122,6 +122,8 @@ impl State {
     }
 }
 
+/// Markdown as it reads. A ```mermaid fence draws its diagram, ```math and ```latex their formula, and a
+/// fence in a known language its colored code; any other fence shows as code.
 pub fn markdown(t: &Theme, key: &str, text: &str) -> El {
     Markdown::new(text)
         .key(format!("{key}-markdown"))
@@ -232,7 +234,11 @@ fn editor(t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) 
     let connected = shared.is_some_and(|shared| shared.open);
     let start = open.passage.range().start;
     let marks = shared.map(|shared| highlights(shared, start, &open.draft.text)).unwrap_or_default();
-    let field = bare_field(t, EDITOR, "Block, in Markdown", &open.draft)
+    let code = fenced(&open.draft.text);
+    let field = bare_field(t, EDITOR, "Block, in Markdown", &open.draft);
+    // Code is written in the code font: Inter would draw `-->` as an arrow.
+    let field = if code { field.font(CODE) } else { field };
+    let field = field
         .w_full()
         .min_h(24.0)
         .max_len(LENGTH_MAX)
@@ -274,6 +280,13 @@ fn editor(t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) 
         })
         .on_escape(|s: &mut State, tx: &mut Tx| s.close_block(true, tx))
         .child(field)
+        .children(code.then(|| markdown(t, "block-preview", &open.draft.text)))
         .child(label(problem, UI, t.danger_text).key("block-problem").wrap().role("status"))
         .children(here)
+}
+
+/// A block of code, a diagram or math: what it draws shows under its source while it is written.
+fn fenced(block: &str) -> bool {
+    let block = block.trim_start();
+    block.starts_with("```") || block.starts_with("~~~")
 }

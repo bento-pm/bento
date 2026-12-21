@@ -10,7 +10,7 @@ workspace = true
 [dependencies]
 bento-api.workspace = true
 bento-collab.workspace = true
-rune-kit = { workspace = true, features = ["markdown", "menu"] }
+rune-kit = { workspace = true, features = ["markdown", "menu", "syntax", "mermaid", "math"] }
 serde.workspace = true
 serde_json.workspace = true
 
@@ -24,12 +24,12 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 
 # Rune's defaults without what a browser has no use for: windowing systems, developer tools,
 # codecs the browser already has, video, PDF and terminal. Nor what the client does not use:
-# SVG images, spelling, and the sans font, as the browser fetches Inter itself
+# SVG images, spelling, and the fonts, as the browser fetches Inter and IBM Plex Mono itself
 # (`App::font_url`). Keeps the download under 5 MB. `cpu-boot` stays: without WebGPU, nothing
 # would be drawn.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rune = { workspace = true, features = [
-    "a11y-tree", "accessibility", "app-drag", "cpu-boot", "css-grid", "embedded-mono", "full-runtime", "icons", "jspi",
+    "a11y-tree", "accessibility", "app-drag", "cpu-boot", "css-grid", "full-runtime", "icons", "jspi",
     "layer-effects", "partial-damage", "retained-paint", "text-edit", "text-full", "text-selection",
     "uber-shaders", "virtual-list", "web-browser", "woff2",
 ] }

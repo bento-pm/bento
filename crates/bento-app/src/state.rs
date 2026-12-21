@@ -36,6 +36,10 @@ pub enum Notice {
 
 pub struct State {
     pub client: Client,
+    /// Formulas drawn off the main thread: when one is done, the view builds again.
+    math: rune_kit::math::Client,
+    /// The diagrams' module, last seen: once it is loaded, the view builds again.
+    diagrams: u64,
     pub session: Session,
     pub instance: Option<Instance>,
     pub route: Route,
@@ -73,6 +77,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             client: Client::default(),
+            math: rune_kit::math::Client::default(),
+            diagrams: 0,
             session: Session::Unknown,
             instance: None,
             route: preference::current_route(),
@@ -126,6 +132,10 @@ impl State {
         self.images.symbol = Some(cache.load(&include_bytes!("../../../assets/img/bento-symbol-inverted-256.png")[..]));
         self.images.symbol_dark = Some(cache.load(&include_bytes!("../../../assets/img/bento-symbol-256.png")[..]));
         self.images.cache = Some(cache);
+        // Diagrams and formulas load after the first frame, and wake it to draw them.
+        let diagrams = wake.clone();
+        rune_kit::mermaid::set_web_waker(move || diagrams());
+        self.math.set_waker(wake.clone());
         self.client.set_waker(wake);
     }
 
@@ -438,7 +448,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.hear_documents(tx);
     s.send_edits(now, tx);
     s.tell_place(now, tx);
-    changed
+    let diagrams = rune_kit::mermaid::web_ready_generation();
+    changed |= std::mem::replace(&mut s.diagrams, diagrams) != diagrams;
+    changed | s.math.changed()
 }
 
 pub fn on_url_change(s: &mut State, url: &str, tx: &mut Tx) {
