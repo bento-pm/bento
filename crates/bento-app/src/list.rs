@@ -86,6 +86,8 @@ pub fn view(
         let clear = clear.on_press(|s: &mut State| s.issues.clear_filters());
         let words = "Try other filters, or clear them.";
         empty_state(t, &icons::FILTER, "No issue matches these filters", words, Some(clear))
+    } else if list.board {
+        crate::board::view(s, t)
     } else {
         rows(s, t, &title, narrow)
     };
@@ -335,11 +337,26 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
         .label("Display properties")
         .child(row().gap(6.0).children([a, b, c].map(chip)))
         .child(row().gap(6.0).children([d, e, f, g].map(chip)));
+    let layout = |board: bool, name: &'static str| {
+        let on = list.board == board;
+        let chip = row().h(28.0).grow(1.0).center().radius(6.0).role("button").checked(on).label(name);
+        let chip = chip.key(format!("layout-{}", name.to_lowercase()));
+        let chip = if on {
+            t.button_rim(chip.fill(t.tertiary_selected)).child(label(name, MINI_MEDIUM, t.title))
+        } else {
+            chip.hover_fill(t.tertiary_hover).child(label(name, MINI_MEDIUM, t.text_secondary))
+        };
+        chip.on_press(move |s: &mut State| s.issues.board = board)
+    };
+    let layouts = row().px(8.0).py(4.0).gap(4.0).role("group").label("Layout");
+    let layouts = layouts.child(layout(false, "List")).child(layout(true, "Board"));
     opens_on(Menu::new("display-menu"), "grouping")
         .label("Display")
         .gutter(4.0)
         .min_width(260.0)
         .open_state(&list.display_menu, |s: &mut State| &mut s.issues.display_menu)
+        .custom(layouts)
+        .separator()
         .item(
             MenuItem::new("Grouping")
                 .key("grouping")
@@ -631,7 +648,7 @@ pub fn day(date: &str) -> String {
 }
 
 /// The small drawing that goes with a group, a filter or an issue. Its name is always written beside it.
-fn mark(t: &Theme, list: &Issues, images: &Images, of: &Trait) -> El {
+pub fn mark(t: &Theme, list: &Issues, images: &Images, of: &Trait) -> El {
     match of {
         Trait::State { category, color, .. } => state_icon(*category, color),
         Trait::Priority(priority) => priority_icon(t, *priority),
