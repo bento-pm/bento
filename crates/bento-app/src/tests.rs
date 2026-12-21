@@ -784,7 +784,7 @@ fn fields_are_saved_when_left_and_only_what_changed_is_sent() {
     // Leaving the page saves it too, and a refusal is told on the next one.
     app.0.update(|s, tx| s.go(Route::Preferences, tx));
     assert_eq!(app.answer(&patch, Err(422)), r#"{"due_date":"2027-01-31"}"#);
-    assert_eq!(app.0.state.notice, Some(Notice::Error("refused with 422".into())));
+    assert_eq!(app.0.state.notice, Some(Notice::Error("Not saved: refused with 422".into())));
     assert!(app.0.state.client.sent.is_empty());
 
     // An empty title is refused here.
@@ -2043,6 +2043,25 @@ fn attachments_are_listed_sent_and_deleted() {
     assert!(app.0.find("comment-files-c1").is_some());
     let (said, file) = (app.0.find("comment-c1-markdown").unwrap(), app.0.find("attachment-f3").unwrap());
     assert!(file.1 > said.1, "under its comment, not among the issue's own: {said:?} {file:?}");
+}
+
+#[test]
+fn a_change_shows_at_once_and_goes_back_when_refused() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    let urgent = bento_api::IssueChange { priority: Some(Priority::Urgent), ..bento_api::IssueChange::default() };
+    app.0.update(|s, _| s.save(&urgent));
+    app.frame();
+    assert_eq!(app.0.state.detail.issue().map(|issue| issue.priority), Some(Priority::Urgent), "before the answer");
+    assert_eq!(app.0.state.issues.known_one("1").map(|issue| issue.priority), Some(Priority::Urgent));
+
+    // Another change goes through meanwhile: only the refused one is undone.
+    let titled = bento_api::IssueChange { title: Some("Better".into()), ..bento_api::IssueChange::default() };
+    app.0.update(|s, _| s.patch_issue("1", &titled));
+    let patch = format!("PATCH {ISSUE}");
+    assert_eq!(app.answer(&patch, Err(422)), r#"{"priority":"urgent"}"#);
+    let shown = app.0.state.detail.issue().cloned().unwrap();
+    assert_eq!((shown.priority, shown.title.as_str()), (Priority::None, "Better"));
+    assert_eq!(app.0.state.notice, Some(Notice::Error("Not saved: refused with 422".into())));
 }
 
 #[test]
