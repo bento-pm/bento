@@ -198,6 +198,8 @@ fn signing_in_opens_the_issues_and_a_refusal_stays_on_the_login() {
     app.frame();
     app.answer("GET /api/v1/instance", Err(500));
     app.click("submit");
+    // The focus left the address: that server is asked for its providers.
+    app.answer("GET /api/v1/instance", Err(500));
     let sent = app.answer("POST /api/v1/session", Err(401));
     assert!(sent.contains("ada@bento.local") && sent.contains("wrong"));
     assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 401"));
@@ -2252,10 +2254,75 @@ fn the_login_screen_offers_the_providers_of_the_server() {
     let provider = SignInProvider { id: "p1".into(), name: "Keycloak".into() };
     let instance = Instance { version: "1".into(), host: "b.c/".into(), providers: vec![provider] };
     app.answer("GET /api/v1/instance", Ok(&json(&instance)));
-    app.click("provider-p1");
-    // Outside a browser there is no page to open its path from: the login screen says so.
-    let said = app.0.state.login.error.clone().unwrap_or_default();
-    assert!(app.0.take_url_requests().iter().any(|url| url == "/auth/start/p1") || said.contains("provider"), "{said}");
+    app.0.state.client.session.server = "https://b.c".into();
+    app.0.update(|s, _| s.login.server = rune::TextEdit::new("b.c"));
+    app.frame();
+
+    // The system's browser opens the provider, with the way back to here.
+    use std::io::{Read as _, Write as _};
+    let opens = |app: &mut App| {
+        app.click("provider-p1");
+        let urls: Vec<String> = app.0.take_url_requests().iter().map(ToString::to_string).collect();
+        let (port, challenge) =
+            urls[0].strip_prefix("https://b.c/auth/start/p1?port=").unwrap().split_once("&challenge=").unwrap();
+        (port.parse::<u16>().unwrap(), challenge.to_owned())
+    };
+    let comes_back = |app: &mut App, port: u16, query: &str| {
+        let mut browser = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(browser, "GET /?{query} HTTP/1.1\r\n\r\n").unwrap();
+        browser.read_to_end(&mut Vec::new()).unwrap();
+        for _ in 0..100 {
+            app.0.update(|s, tx| _ = crate::state::poll(s, 0.0, tx));
+            app.frame();
+            if app.0.state.login.away.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the app still waits");
+    };
+    let (port, challenge) = opens(&mut app);
+    assert!(app.0.find("away").is_some() && app.0.find("provider-p1").is_none());
+    comes_back(&mut app, port, &format!("problem=no_account&state={challenge}"));
+    assert_eq!(app.0.state.login.error.as_deref(), bento_api::rules::sign_in_problem("no_account"));
+    // Given up, then tried again.
+    opens(&mut app);
+    app.click("away-cancel");
+    assert!(app.0.find("provider-p1").is_some());
+    let (port, challenge) = opens(&mut app);
+    comes_back(&mut app, port, &format!("code=abc&state={challenge}"));
+    app.frame();
+    let sent = app.answer("POST /api/v1/session/code", Ok(&json(&account(false))));
+    let sent: bento_api::SignInCode = serde_json::from_str(&sent).unwrap();
+    assert_eq!((sent.code.as_str(), sent.secret.len()), ("abc", 64));
+    assert!(app.0.state.account().is_some());
+}
+
+#[test]
+fn the_providers_follow_the_server_typed_and_the_token_does_not() {
+    let mut app = App::open(Route::Login);
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.frame();
+    app.answer("GET /api/v1/instance", Err(500));
+    app.0.state.client.session = crate::client::Session { server: "https://one.b.c".into(), token: Some("t".into()) };
+    let of = |id: &str| {
+        let provider = SignInProvider { id: id.into(), name: id.into() };
+        json(&Instance { version: "1".into(), host: "b.c/".into(), providers: vec![provider] })
+    };
+    app.0.update(|s, _| s.login.server = rune::TextEdit::new("one.b.c"));
+    app.0.update(|s, _| s.find_server());
+    assert!(app.0.state.client.session.token.is_some());
+    app.0.update(|s, _| s.login.server = rune::TextEdit::new("two.b.c"));
+    app.0.update(|s, _| s.find_server());
+    assert!(app.0.state.client.session.token.is_none(), "it stays with its server");
+    // The first answers late: nothing of it shows.
+    app.answer("GET /api/v1/instance", Ok(&of("one")));
+    assert!(app.0.find("provider-one").is_none());
+    app.answer("GET /api/v1/instance", Ok(&of("two")));
+    assert!(app.0.find("provider-two").is_some());
+    app.0.update(|s, _| s.login.server = rune::TextEdit::new("three.b.c"));
+    app.frame();
+    assert!(app.0.find("provider-two").is_none(), "gone as soon as the address changes");
 }
 
 #[test]

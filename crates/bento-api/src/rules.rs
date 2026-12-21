@@ -42,6 +42,11 @@ pub const SIGN_IN_PROBLEMS: [(&str, &str); 6] = [
     ("failed", "The sign-in with the provider failed. Try again, or ask an admin."),
 ];
 
+/// What the login screen says for a code of `SIGN_IN_PROBLEMS`.
+pub fn sign_in_problem(code: &str) -> Option<&'static str> {
+    SIGN_IN_PROBLEMS.iter().find(|(problem, _)| *problem == code).map(|(_, words)| *words)
+}
+
 /// `issuer` is already trimmed. Plain HTTP would show the client secret to the network, so only this machine may
 /// use it.
 pub fn valid_issuer(issuer: &str) -> bool {

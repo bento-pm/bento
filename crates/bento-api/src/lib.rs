@@ -95,6 +95,16 @@ pub struct Credentials {
     pub password: String,
 }
 
+/// What the desktop app opens its session with, once the browser is back from a provider.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SignInCode {
+    /// What the browser brought. It works once, within a minute.
+    pub code: String,
+    /// What `challenge` was the SHA-256 of.
+    pub secret: String,
+}
+
 /// The signed-in person, and the workspaces they belong to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
