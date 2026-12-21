@@ -9,12 +9,12 @@ use bytes::Bytes;
 use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::{
-    Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Description, DocumentId, Event, EventId,
-    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label,
-    LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId,
-    NewInvitation, NewIssue, Notice, Notification, NotificationId, Presence, Project, ProjectChange, ProjectDetails,
-    ProjectId, PurgedIssues, Relation, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId,
-    WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    Attachment, AttachmentId, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Description,
+    DocumentId, Event, EventId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId,
+    IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange,
+    MilestoneId, NewInvitation, NewIssue, Notice, Notification, NotificationId, Presence, Project, ProjectChange,
+    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User,
+    UserId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -61,8 +61,8 @@ pub trait WorkspaceStore: Send + Sync {
     async fn create(&self, details: &WorkspaceDetails, team: &TeamDetails, admin: UserId) -> Result<WorkspaceId>;
     /// `Conflict`: the URL is taken.
     async fn update(&self, id: WorkspaceId, details: &WorkspaceDetails) -> Result<()>;
-    /// Returns the key of its logo.
-    async fn delete(&self, id: WorkspaceId) -> Result<Option<String>>;
+    /// Returns the keys of its files, the logo and the attachments, to delete them after.
+    async fn delete(&self, id: WorkspaceId) -> Result<Vec<String>>;
     /// Changes nothing when `user` is not a member of `to`.
     async fn switch(&self, user: UserId, to: WorkspaceId) -> Result<()>;
     /// Returns the key of the logo it replaces.
@@ -169,6 +169,18 @@ pub trait IssueStore: Send + Sync {
     async fn relate(&self, workspace: WorkspaceId, by: MemberId, relation: Relation) -> Result<()>;
     /// Nothing when it is not there.
     async fn unrelate(&self, workspace: WorkspaceId, by: MemberId, relation: Relation) -> Result<()>;
+}
+
+/// Files added to issues. The caller checks who may see or change the issue, and stores the bytes.
+#[async_trait]
+pub trait AttachmentStore: Send + Sync {
+    /// The oldest first.
+    async fn list(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Attachment>>;
+    async fn read(&self, workspace: WorkspaceId, id: AttachmentId) -> Result<Attachment>;
+    /// Its bytes are stored first. `NotFound`: the issue is in the trash.
+    async fn create(&self, workspace: WorkspaceId, by: MemberId, attachment: &Attachment) -> Result<()>;
+    /// Gives what it was, to delete its bytes after. `NotFound` too when the issue is in the trash.
+    async fn delete(&self, workspace: WorkspaceId, by: MemberId, id: AttachmentId) -> Result<Attachment>;
 }
 
 /// Read side of the events. Operations write theirs in their own transaction.

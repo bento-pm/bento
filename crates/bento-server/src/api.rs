@@ -19,6 +19,7 @@ use crate::auth::{self, SignInError};
 use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
 use crate::workspace;
 
+pub mod attachments;
 pub mod comments;
 pub mod cycles;
 pub mod inbox;
@@ -315,7 +316,7 @@ pub async fn delete_workspace(
     if !list.iter().any(|w| w.id == *id && w.name == body.confirm.trim()) {
         return Err(Refusal::invalid("The name did not match, nothing was deleted."));
     }
-    if let Some(key) = stores.workspaces.delete(*id).await.map_err(|e| Refusal::failed(&e))? {
+    for key in stores.workspaces.delete(*id).await.map_err(|e| Refusal::failed(&e))? {
         files.delete(&key).await;
     }
     account_of(&req, &stores).await
@@ -419,8 +420,16 @@ pub async fn change_storage(
     body: Json<StorageChange>,
 ) -> Answer<StorageSaved> {
     instance_admin(&req, &stores).await?;
-    let StorageChange { backend, fs_path, s3_endpoint, s3_region, s3_bucket, s3_access_key_id, s3_secret_access_key } =
-        body.into_inner();
+    let StorageChange {
+        backend,
+        fs_path,
+        s3_endpoint,
+        s3_region,
+        s3_bucket,
+        s3_access_key_id,
+        s3_secret_access_key,
+        attachment_max_mb,
+    } = body.into_inner();
     let change = [
         ("backend", backend),
         ("fs_path", fs_path),
@@ -429,6 +438,7 @@ pub async fn change_storage(
         ("s3_bucket", s3_bucket),
         ("s3_access_key_id", s3_access_key_id),
         (SECRET, s3_secret_access_key),
+        (storage::ATTACHMENT_MAX, attachment_max_mb),
     ];
     let change = change.into_iter().filter_map(|(key, value)| Some((key.to_string(), value?))).collect();
     let copied = files.change(stores.instance.as_ref(), &change).await.map_err(Refusal::invalid)?;

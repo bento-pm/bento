@@ -8,7 +8,7 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
-use crate::api::{self, Refusal, comments, cycles, inbox, issues, labels, live, members, projects, teams};
+use crate::api::{self, Refusal, attachments, comments, cycles, inbox, issues, labels, live, members, projects, teams};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -95,6 +95,10 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(issues::read_links)
         .service(issues::relate)
         .service(issues::unrelate)
+        .service(attachments::read_attachments)
+        .service(attachments::create_attachment)
+        .service(attachments::download_attachment)
+        .service(attachments::delete_attachment)
         .service(comments::read_comments)
         .service(comments::create_comment)
         .service(comments::change_comment)

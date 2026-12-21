@@ -1,6 +1,7 @@
 //! Entities, rules and ports. Nothing here knows about SQL, HTTP or a file system (ADR-0002).
 
 mod accounts;
+mod attachments;
 mod comments;
 mod cycles;
 mod ids;
@@ -16,11 +17,12 @@ mod teams;
 mod workflow;
 
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
+pub use attachments::{Attachment, attachment_key};
 pub use comments::Comment;
 pub use cycles::{Cycle, CycleSettings};
 pub use ids::{
-    CommentId, CycleId, DocumentId, EventId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MilestoneId,
-    NotificationId, ProjectId, TeamId, UserId, WorkflowStateId, WorkspaceId,
+    AttachmentId, CommentId, CycleId, DocumentId, EventId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId,
+    MilestoneId, NotificationId, ProjectId, TeamId, UserId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
 pub use issues::{

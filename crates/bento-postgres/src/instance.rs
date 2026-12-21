@@ -31,7 +31,8 @@ impl InstanceStore for Postgres {
     async fn files(&self) -> Result<Vec<String>> {
         sqlx::query_scalar(
             "SELECT avatar_key FROM users WHERE avatar_key IS NOT NULL
-             UNION ALL SELECT icon_key FROM workspaces WHERE icon_key IS NOT NULL",
+             UNION ALL SELECT icon_key FROM workspaces WHERE icon_key IS NOT NULL
+             UNION ALL SELECT concat('workspaces/', workspace_id, '/attachments/', id) FROM attachments",
         )
         .fetch_all(&self.0)
         .await
