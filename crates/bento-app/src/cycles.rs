@@ -467,11 +467,11 @@ fn cycle_row(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         .center_y()
         .hover_fill(t.translucent)
         .child(name)
-        .child(label(dates(cycle), MINI, t.text_secondary).w(if narrow { 96.0 } else { 120.0 }));
+        .child(label(dates(cycle), MINI, t.text_secondary).truncate().w(if narrow { 150.0 } else { 180.0 }));
     if !narrow {
         let moved = if cycle.moved > 0 { format!("{} moved", cycle.moved) } else { String::new() };
         line = line
-            .child(label(moved, MINI, t.text_tertiary).w(64.0).key(format!("cycle-moved-{}", cycle.number)))
+            .child(label(moved, MINI, t.text_tertiary).w(72.0).key(format!("cycle-moved-{}", cycle.number)))
             .child(label(scope(cycle.progress.issues), MINI.features("'tnum' 1"), t.text_secondary).w(64.0));
     }
     let line = line.child(row().w(92.0).gap(8.0).center_y().child(bar(t, cycle, 48.0)).child(label(
@@ -576,11 +576,33 @@ fn choice(t: &Theme, words: String, key: &str) -> El {
         .child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.text_secondary).a11y_hidden())
 }
 
-/// Sets what the dialog holds, while it is open.
-fn edit(s: &mut State, set: impl FnOnce(&mut CycleSettings)) {
-    if let Some(form) = s.cycles.settings.as_mut() {
-        set(&mut form.settings);
-    }
+/// One setting of the dialog, as a menu of the values it takes. Plain function pointers: one copy of the code
+/// for the four.
+struct Pick {
+    key: &'static str,
+    name: &'static str,
+    values: &'static [u8],
+    field: fn(&mut CycleSettings) -> &mut u8,
+    state: fn(&mut State) -> &mut MenuState,
+    words: fn(u8) -> String,
+}
+
+fn day_name(n: u8) -> String {
+    DAYS.get(usize::from(n)).copied().unwrap_or_default().to_owned()
+}
+
+fn pick(t: &Theme, p: &Pick, current: u8, shown: &MenuState, menus: &mut Vec<El>) -> El {
+    let menu = choice_menu(p.key, p.name, format!("{}-{current}", p.key), shown, p.state);
+    let menu = p.values.iter().fold(menu, |menu, &n| {
+        let field = p.field;
+        let item = MenuItem::new((p.words)(n)).key(format!("{}-{n}", p.key)).checked(current == n);
+        menu.item(item.on_select(move |s: &mut State| {
+            if let Some(form) = s.cycles.settings.as_mut() {
+                *field(&mut form.settings) = n;
+            }
+        }))
+    });
+    menu.trigger(choice(t, (p.words)(current), &format!("{}-button", p.key))).build(&t.kit, menus)
 }
 
 /// How long cycles are, the weeks between them, the day they start, and how many are planned.
@@ -588,57 +610,62 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
     let Some(form) = &s.cycles.settings else { return };
     let set = form.settings;
     let mut menus = Vec::new();
-    let weeks_menu = (1..=8u8).fold(
-        choice_menu("cycles-weeks", "Duration", format!("cycles-weeks-{}", set.weeks), &s.cycles.weeks_menu, |s| {
-            &mut s.cycles.weeks_menu
-        }),
-        |menu, n| {
-            let item = MenuItem::new(weeks(n)).key(format!("cycles-weeks-{n}")).checked(set.weeks == n);
-            menu.item(item.on_select(move |s: &mut State| edit(s, |set| set.weeks = n)))
+    let weeks_menu = pick(
+        t,
+        &Pick {
+            key: "cycles-weeks",
+            name: "Duration",
+            values: &[1, 2, 3, 4, 5, 6, 7, 8],
+            field: |set| &mut set.weeks,
+            state: |s| &mut s.cycles.weeks_menu,
+            words: weeks,
         },
+        set.weeks,
+        &s.cycles.weeks_menu,
+        &mut menus,
     );
-    let weeks_menu = weeks_menu.trigger(choice(t, weeks(set.weeks), "cycles-weeks-button")).build(&t.kit, &mut menus);
-    let cooldown_menu = (0..=4u8).fold(
-        choice_menu(
-            "cycles-cooldown",
-            "Cooldown",
-            format!("cycles-cooldown-{}", set.cooldown),
-            &s.cycles.cooldown_menu,
-            |s| &mut s.cycles.cooldown_menu,
-        ),
-        |menu, n| {
-            let item = MenuItem::new(weeks(n)).key(format!("cycles-cooldown-{n}")).checked(set.cooldown == n);
-            menu.item(item.on_select(move |s: &mut State| edit(s, |set| set.cooldown = n)))
+    let cooldown_menu = pick(
+        t,
+        &Pick {
+            key: "cycles-cooldown",
+            name: "Cooldown",
+            values: &[0, 1, 2, 3, 4],
+            field: |set| &mut set.cooldown,
+            state: |s| &mut s.cycles.cooldown_menu,
+            words: weeks,
         },
+        set.cooldown,
+        &s.cycles.cooldown_menu,
+        &mut menus,
     );
-    let cooldown_menu =
-        cooldown_menu.trigger(choice(t, weeks(set.cooldown), "cycles-cooldown-button")).build(&t.kit, &mut menus);
-    let day_menu = (0u8..).zip(DAYS).fold(
-        choice_menu("cycles-day", "Starts on", format!("cycles-day-{}", set.start_day), &s.cycles.day_menu, |s| {
-            &mut s.cycles.day_menu
-        }),
-        |menu, (n, name)| {
-            let item = MenuItem::new(name).key(format!("cycles-day-{n}")).checked(set.start_day == n);
-            menu.item(item.on_select(move |s: &mut State| edit(s, |set| set.start_day = n)))
+    let day_menu = pick(
+        t,
+        &Pick {
+            key: "cycles-day",
+            name: "Starts on",
+            values: &[0, 1, 2, 3, 4, 5, 6],
+            field: |set| &mut set.start_day,
+            state: |s| &mut s.cycles.day_menu,
+            words: day_name,
         },
+        set.start_day,
+        &s.cycles.day_menu,
+        &mut menus,
     );
-    let day_name = DAYS.get(set.start_day as usize).copied().unwrap_or_default().to_owned();
-    let day_menu = day_menu.trigger(choice(t, day_name, "cycles-day-button")).build(&t.kit, &mut menus);
-    let upcoming_menu = (1..=8u8).fold(
-        choice_menu(
-            "cycles-upcoming",
-            "Upcoming cycles",
-            format!("cycles-upcoming-{}", set.upcoming),
-            &s.cycles.upcoming_menu,
-            |s| &mut s.cycles.upcoming_menu,
-        ),
-        |menu, n| {
-            let item = MenuItem::new(n.to_string()).key(format!("cycles-upcoming-{n}")).checked(set.upcoming == n);
-            menu.item(item.on_select(move |s: &mut State| edit(s, |set| set.upcoming = n)))
+    let upcoming_menu = pick(
+        t,
+        &Pick {
+            key: "cycles-upcoming",
+            name: "Upcoming cycles",
+            values: &[1, 2, 3, 4, 5, 6, 7, 8],
+            field: |set| &mut set.upcoming,
+            state: |s| &mut s.cycles.upcoming_menu,
+            words: |n| n.to_string(),
         },
+        set.upcoming,
+        &s.cycles.upcoming_menu,
+        &mut menus,
     );
-    let upcoming_menu =
-        upcoming_menu.trigger(choice(t, set.upcoming.to_string(), "cycles-upcoming-button")).build(&t.kit, &mut menus);
     let setting = |name: &str, help: &str, control: El| {
         row()
             .w_full()
