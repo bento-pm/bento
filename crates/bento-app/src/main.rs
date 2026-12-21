@@ -93,7 +93,8 @@ fn main() {
         ..AppSpec::new("Bento", (1280.0, 800.0), State::default, view)
     };
     let app = App::new(spec).on_url_change(state::on_url_change);
+    // Code is never in the first frame: the mono font comes after it.
     #[cfg(target_arch = "wasm32")]
-    let app = app.font_url("/assets/fonts/InterVariable.woff2");
+    let app = app.font_url("/assets/fonts/InterVariable.woff2").font_url_later("/assets/fonts/IBMPlexMono-Regular.ttf");
     app.color_scheme(preference::theme().scheme()).run();
 }

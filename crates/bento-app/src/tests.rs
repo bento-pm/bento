@@ -2044,3 +2044,13 @@ fn attachments_are_listed_sent_and_deleted() {
     let (said, file) = (app.0.find("comment-c1-markdown").unwrap(), app.0.find("attachment-f3").unwrap());
     assert!(file.1 > said.1, "under its comment, not among the issue's own: {said:?} {file:?}");
 }
+
+#[test]
+fn a_diagram_or_code_draws_under_its_source_while_written() {
+    let (mut app, _room) = Room::with("Plan.\n\n```mermaid\ngraph TD\n  A --> B\n```");
+    assert!(app.0.find("block-1-markdown").is_some(), "drawn while closed");
+    app.click("edit-1");
+    assert!(app.0.find("block-open").is_some() && app.0.find("block-preview-markdown").is_some());
+    app.click("edit-0");
+    assert!(app.0.find("block-open").is_some() && app.0.find("block-preview-markdown").is_none(), "only for fences");
+}
