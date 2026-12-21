@@ -5,6 +5,7 @@ mod auth;
 mod config;
 mod jobs;
 mod openapi;
+mod reference;
 #[rustfmt::skip]
 mod storage;
 #[rustfmt::skip]
@@ -129,6 +130,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         async move { live.follow(changes).await }
     });
 
+    let reference = Data::new(reference::Reference::new(&openapi::document()));
     let (assets_dir, web_dir) = (config.server.assets_dir, config.server.web_dir);
     tracing::info!("bento listening on 0.0.0.0:{}", config.server.port);
     HttpServer::new(move || {
@@ -144,6 +146,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(stores.clone())
             .app_data(files.clone())
             .app_data(live.clone())
+            .app_data(reference.clone())
+            .configure(reference::routes)
             .app_data(Data::new(WebDir(web_dir.clone())))
             .wrap(headers)
             .wrap(Compress::default())
