@@ -140,7 +140,7 @@ impl State {
     }
 
     /// Shows what the server has. What is being typed stays.
-    fn show_issue(&mut self, mut issue: Issue, tx: &mut Tx) {
+    pub(crate) fn show_issue(&mut self, mut issue: Issue, tx: &mut Tx) {
         self.open_document(&issue.id);
         // What is being written here may be ahead of the server.
         issue.description = self.written(&issue.id).or(issue.description);
@@ -323,9 +323,11 @@ impl State {
         if self.detail.sent.as_ref() == Some(change) {
             return;
         }
-        let path = format!("{workspace}/issues/{}", issue.id);
+        let (id, sent) = (issue.id.clone(), change.clone());
+        let path = format!("{workspace}/issues/{id}");
         let asked = self.detail.asked;
         self.detail.sent = Some(change.clone());
+        let before = self.show_change(&id, change);
         self.change(request("PATCH", &path, Body::json(change)), move |s, saved: Result<Issue, Failure>, tx| {
             let here = s.detail.asked == asked;
             if here {
@@ -346,7 +348,7 @@ impl State {
                         s.load_links();
                     }
                 }
-                Err(failure) => s.fail(failure.message),
+                Err(failure) => s.refused(&id, before.as_ref(), &sent, failure, tx),
             }
         });
     }

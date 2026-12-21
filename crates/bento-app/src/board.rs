@@ -5,10 +5,9 @@ use std::rc::Rc;
 use bento_api::{Issue, IssueChange};
 use rune::{DragPayload, El, Key, KeyEvent, PayloadHover, PayloadHoverPhase, PointerEvent, ScrollSpec, Tx, col, row};
 
-use crate::client::{Body, Failure};
 use crate::issues::{GroupBy, Trait};
 use crate::list::{mark, priority_icon};
-use crate::state::{State, request};
+use crate::state::State;
 use crate::theme::{MINI, Theme, UI, UI_MEDIUM};
 use crate::ui::{label, link};
 
@@ -53,26 +52,9 @@ pub fn columns(s: &State) -> Vec<(Option<Trait>, Vec<Rc<Issue>>)> {
 impl State {
     /// Moves an issue to a column, at once: it takes the trait of the column, and goes back if the server refuses.
     pub fn move_issue(&mut self, id: &str, to: &Trait) -> bool {
-        let Some(workspace) = self.workspace_path() else { return false };
-        let Some(issue) = self.issues.all_issues().find(|issue| issue.id == id).cloned() else { return false };
-        let Some(change) = self.issues.change_to(&issue, to) else { return false };
-        let mut moved = issue.clone();
-        moved.state = change.state.clone().unwrap_or(moved.state);
-        moved.priority = change.priority.unwrap_or(moved.priority);
-        moved.assignee = change.assignee.clone().unwrap_or(moved.assignee);
-        self.issues.merge(moved);
-        self.refresh_issues();
-        let path = format!("{workspace}/issues/{id}");
-        self.change(request("PATCH", &path, Body::json(&change)), move |s, saved: Result<Issue, Failure>, _| {
-            match saved {
-                Ok(saved) => s.issues.merge(saved),
-                Err(failure) => {
-                    s.issues.merge(issue);
-                    s.fail(failure.message);
-                }
-            }
-            s.refresh_issues();
-        });
+        let Some(issue) = self.issues.all_issues().find(|issue| issue.id == id) else { return false };
+        let Some(change) = self.issues.change_to(issue, to) else { return false };
+        self.patch_issue(id, &change);
         true
     }
 

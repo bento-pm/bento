@@ -303,6 +303,11 @@ impl Issues {
     }
 
     /// Takes the last version of an issue.
+    /// What is known of one issue, in a list or not.
+    pub fn known_one(&self, id: &str) -> Option<&Issue> {
+        self.known.get(id).map(Rc::as_ref)
+    }
+
     pub fn put(&mut self, issue: Issue) {
         self.gone.remove(&issue.id);
         self.seen.insert(issue.id.clone());
@@ -852,17 +857,49 @@ impl State {
         }
     }
 
-    /// Changes an issue of the list.
+    /// Changes an issue of the list: at once here, and back with a message if the server refuses.
     pub fn patch_issue(&mut self, id: &str, change: &IssueChange) {
         let Some(workspace) = self.workspace_path() else { return };
+        let before = self.show_change(id, change);
         let path = format!("{workspace}/issues/{id}");
-        self.change(request("PATCH", &path, Body::json(change)), |s, saved: Result<Issue, Failure>, _| match saved {
-            Ok(issue) => {
-                s.issues.merge(issue);
-                s.refresh_issues();
+        let (id, change) = (id.to_owned(), change.clone());
+        self.change(request("PATCH", &path, Body::json(&change)), move |s, saved: Result<Issue, Failure>, tx| {
+            match saved {
+                Ok(issue) => s.issues.merge(issue),
+                Err(failure) => s.refused(&id, before.as_ref(), &change, failure, tx),
             }
-            Err(failure) => s.fail(failure.message),
+            s.refresh_issues();
         });
+    }
+
+    /// Shows `change` on the issue before the server answers. What it was, if it is known here.
+    pub fn show_change(&mut self, id: &str, change: &IssueChange) -> Option<Issue> {
+        let before = self.detail.issue().filter(|open| open.id == id).or_else(|| self.issues.known_one(id)).cloned()?;
+        let after = applied(&before, change);
+        if let Some(open) = self.detail.issue.as_mut().filter(|open| open.id == id) {
+            *open = Issue { description: open.description.take(), ..after.clone() };
+            if let Some(Some(project)) = &change.project {
+                self.load_milestones(&project.clone());
+            }
+        }
+        self.issues.merge(after);
+        self.refresh_issues();
+        Some(before)
+    }
+
+    /// The server refused `change`: what it changed is put back, and they are told why.
+    pub fn refused(&mut self, id: &str, before: Option<&Issue>, change: &IssueChange, failure: Failure, tx: &mut Tx) {
+        self.fail(format!("Not saved: {}", failure.message));
+        let Some(back) = before.map(|before| undo(before, change)) else { return };
+        if let Some(open) = self.detail.issue().filter(|open| open.id == id) {
+            let shown = applied(open, &back);
+            self.show_issue(shown, tx);
+        }
+        if let Some(known) = self.issues.known_one(id) {
+            let known = applied(known, &back);
+            self.issues.merge(known);
+        }
+        self.refresh_issues();
     }
 
     /// Puts an issue that was just created in the list, if it belongs there.
@@ -931,6 +968,60 @@ impl State {
         self.load_images(people.iter().filter_map(|person| person.avatar.clone()).collect());
         self.issues.people = people.into_iter().map(|person| (person.id.clone(), person)).collect();
         self.issues.arrange();
+    }
+}
+
+/// `issue` as it is once `change` is saved, as far as can be told here. The team is the server's to change, as the
+/// identifier comes with it, and the description goes by its document.
+pub fn applied(issue: &Issue, change: &IssueChange) -> Issue {
+    let mut after = issue.clone();
+    let IssueChange {
+        title,
+        team: _,
+        state,
+        priority,
+        estimate,
+        due_date,
+        assignee,
+        labels,
+        parent,
+        project,
+        milestone,
+        cycle,
+        description: _,
+        description_version: _,
+    } = change.clone();
+    after.title = title.unwrap_or(after.title);
+    after.state = state.unwrap_or(after.state);
+    after.priority = priority.unwrap_or(after.priority);
+    after.estimate = estimate.unwrap_or(after.estimate);
+    after.due_date = due_date.unwrap_or(after.due_date);
+    after.assignee = assignee.unwrap_or(after.assignee);
+    after.labels = labels.unwrap_or(after.labels);
+    after.parent = parent.unwrap_or(after.parent);
+    after.project = project.unwrap_or(after.project);
+    after.milestone = milestone.unwrap_or(after.milestone);
+    after.cycle = cycle.unwrap_or(after.cycle);
+    after
+}
+
+/// What puts back the fields `change` changes, as they were in `before`. The others stay as they are now.
+pub fn undo(before: &Issue, change: &IssueChange) -> IssueChange {
+    IssueChange {
+        title: change.title.as_ref().map(|_| before.title.clone()),
+        team: None,
+        state: change.state.as_ref().map(|_| before.state.clone()),
+        priority: change.priority.map(|_| before.priority),
+        estimate: change.estimate.map(|_| before.estimate),
+        due_date: change.due_date.as_ref().map(|_| before.due_date.clone()),
+        assignee: change.assignee.as_ref().map(|_| before.assignee.clone()),
+        labels: change.labels.as_ref().map(|_| before.labels.clone()),
+        parent: change.parent.as_ref().map(|_| before.parent.clone()),
+        project: change.project.as_ref().map(|_| before.project.clone()),
+        milestone: change.milestone.as_ref().map(|_| before.milestone.clone()),
+        cycle: change.cycle.as_ref().map(|_| before.cycle.clone()),
+        description: None,
+        description_version: None,
     }
 }
 
