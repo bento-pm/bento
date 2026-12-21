@@ -37,7 +37,8 @@ pub fn view(
         .px(16.0)
         .gap(12.0)
         .center_y()
-        .child(label(title.clone(), UI_MEDIUM, t.text).truncate().role("heading").level(1));
+        // Squeezed by the tabs of a narrow window, the title would go, and with it the page's heading.
+        .child(label(title.clone(), UI_MEDIUM, t.text).truncate().min_w(72.0).role("heading").level(1));
     header = match (&s.route, team) {
         (Route::TeamIssues { .. }, Some(team)) => {
             let settings = icon_button(t, &icons::SETTINGS, "Team settings").hover_fill(t.tertiary_hover);
@@ -63,7 +64,7 @@ pub fn view(
             Some(project) => project,
             None => header.child(spacer()),
         },
-        _ => header.child(tabs(s, t).grow(1.0)),
+        _ => header.child(tabs(s, t).grow(1.0).shrink().clip_x()),
     };
     let list = &s.issues;
     let error = list.error.as_ref().or(s.teams.error.as_ref());

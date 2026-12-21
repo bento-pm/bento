@@ -951,12 +951,16 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
     }
     // The same moment written twice: the activity first, as it was before.
     entries.sort_by(|a, b| a.0.cmp(b.0));
+    // Every issue has at least its creation: its line is kept until it comes, so the comment box does not jump.
+    let waiting = s.detail.activity.is_empty() && s.detail.activity_error.is_none();
+    let waiting = waiting.then(|| el().key("activity-waiting").h(18.0).a11y_hidden());
     let heading = label("Activity", SECTION, t.title).role("heading").level(2);
     let lines = col()
         .key("comments")
         .gap(16.0)
         .role("list")
         .label("Activity")
+        .children(waiting)
         .children(entries.into_iter().map(|(_, line)| line));
     let section = col().key("activity").mt(24.0).gap(16.0).child(heading).child(lines);
     let section = match &s.detail.activity_error {
