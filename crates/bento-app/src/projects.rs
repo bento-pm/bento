@@ -20,7 +20,7 @@ use crate::list::day;
 use crate::presence::{people, viewers};
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, LARGE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM};
+use crate::theme::{HAIRLINE, LARGE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM, hue, radius};
 use crate::ui::{
     Tone, button, empty_state, icon_button, label, link, notice, opens_on, small_button, small_photo, team_mark,
 };
@@ -150,12 +150,12 @@ pub fn status_name(status: ProjectStatus) -> &'static str {
 /// As Linear draws them: the shape says how far, the color what kind.
 pub fn status_icon(status: ProjectStatus) -> El {
     let (glyph, color): (&'static rune::Icon, u32) = match status {
-        ProjectStatus::Backlog => (&icons::STATE_BACKLOG, 0x95_a2b3),
-        ProjectStatus::Planned => (&icons::STATE_UNSTARTED, 0x95_a2b3),
-        ProjectStatus::Started => (&icons::STATE_STARTED, 0xf2_c94c),
-        ProjectStatus::Paused => (&icons::PAUSED, 0xf2_994a),
-        ProjectStatus::Completed => (&icons::STATE_COMPLETED, 0x5e_6ad2),
-        ProjectStatus::Canceled => (&icons::STATE_CANCELED, 0x95_a2b3),
+        ProjectStatus::Backlog => (&icons::STATE_BACKLOG, hue::IDLE),
+        ProjectStatus::Planned => (&icons::STATE_UNSTARTED, hue::IDLE),
+        ProjectStatus::Started => (&icons::STATE_STARTED, hue::STARTED),
+        ProjectStatus::Paused => (&icons::PAUSED, hue::PAUSED),
+        ProjectStatus::Completed => (&icons::STATE_COMPLETED, hue::DONE),
+        ProjectStatus::Canceled => (&icons::STATE_CANCELED, hue::IDLE),
     };
     icon(glyph, 16.0).color(Color::srgb(color)).a11y_hidden()
 }
@@ -180,8 +180,8 @@ pub fn bar(t: &Theme, progress: Progress, width: f32) -> El {
         .radius(2.0)
         .fill(t.translucent_strong)
         .clip_rounded(2.0)
-        .child(el().w(part(progress.completed)).h(4.0).fill(Color::srgb(0x5e_6ad2)))
-        .child(el().w(part(progress.started)).h(4.0).fill(Color::srgb(0xf2_c94c).alpha(0.35)))
+        .child(el().w(part(progress.completed)).h(4.0).fill(Color::srgb(hue::DONE)))
+        .child(el().w(part(progress.started)).h(4.0).fill(Color::srgb(hue::STARTED).alpha(0.35)))
         .a11y_hidden()
 }
 
@@ -697,7 +697,7 @@ fn lead_photo(s: &State, lead: Option<&str>) -> El {
     match person {
         Some(person) => small_photo(&person.name, person.avatar.as_deref().and_then(|path| s.images.get(path)))
             .help(person.name.clone()),
-        None => icon(&icons::NOBODY, 16.0).color(Color::srgb(0x95_a2b3)).a11y_hidden(),
+        None => icon(&icons::NOBODY, 16.0).color(Color::srgb(hue::IDLE)).a11y_hidden(),
     }
 }
 
@@ -720,7 +720,7 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
         .px(16.0)
         .gap(16.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .hover_fill(t.translucent)
         .child(status_icon(project.status).help(status_name(project.status)))
         .child(name);
@@ -751,7 +751,7 @@ fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
         .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.tertiary_hover)
         .hover_border(t.border_solid_hover)
@@ -777,7 +777,7 @@ fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
         .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .border(HAIRLINE, t.border_solid)
         .hover_border(t.border_solid_hover)
         .focus_within_ring(1.0, -1.0, t.accent)
@@ -838,7 +838,7 @@ fn teams_menu(s: &State, c: &Choices, toggle: impl Fn(&mut State, String) + Clon
     s.teams.list.iter().flatten().fold(menu, |menu, team| {
         let (id, toggle) = (team.id.clone(), toggle.clone());
         let item = MenuItem::new(team.name.clone()).key(format!("{}-team-{id}", c.prefix));
-        let item = item.lead(team_mark().size(14.0, 14.0).radius(4.0)).checked(c.teams.contains(&id));
+        let item = item.lead(team_mark().size(14.0, 14.0).radius(radius::SMALL)).checked(c.teams.contains(&id));
         menu.item(item.close_on_select(false).on_select(move |s: &mut State| toggle(s, id.clone())))
     })
 }
@@ -976,7 +976,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
     })
     .open_state(&form.teams_menu, |s: &mut State| &mut s.projects.form.teams_menu)
     .trigger(
-        chip(t, team_mark().size(14.0, 14.0).radius(4.0), team_names(s, &form.teams), !form.teams.is_empty())
+        chip(t, team_mark().size(14.0, 14.0).radius(radius::SMALL), team_names(s, &form.teams), !form.teams.is_empty())
             .key("project-new-teams-button"),
     )
     .build(&t.kit, &mut menus);
@@ -1027,7 +1027,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
     let footer = footer.child(spacer()).child(cancel).child(create);
     let panel = col()
         .w(720.0)
-        .radius(12.0)
+        .radius(radius::DIALOG)
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")
@@ -1258,7 +1258,7 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
         lead_name.is_some(),
     );
     let status_chip = chip(t, status_icon(project.status), status_name(project.status), true);
-    let teams_chip = chip(t, team_mark().size(14.0, 14.0).radius(4.0), team_names(s, &project.teams), true);
+    let teams_chip = chip(t, team_mark().size(14.0, 14.0).radius(radius::SMALL), team_names(s, &project.teams), true);
     let row_ = row().key("project-properties").role("group").label("Properties").gap(6.0).flex_wrap();
     if !editable {
         let date = |name: &str, value: &Option<String>| {
@@ -1346,7 +1346,7 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
             .px(6.0)
             .gap(4.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .label("View issues")
             .hover_fill(t.tertiary_hover)
             .focus_ring(1.0, -1.0, t.accent)
@@ -1408,7 +1408,7 @@ fn milestones(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .px(8.0)
             .gap(10.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .border(HAIRLINE, t.border_solid)
             .child(icon(&icons::MILESTONE, 14.0).color(t.text_secondary).a11y_hidden())
             .child(
@@ -1439,7 +1439,7 @@ fn milestones(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .px(8.0)
             .gap(10.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .role("button")
             .label("Add milestone")
             .hover_fill(t.translucent)
@@ -1524,13 +1524,13 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
         .px(8.0)
         .gap(10.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .hover_fill(t.translucent)
         .role("listitem")
         .label(format!("{}, {} of {} done", m.name, p.completed, p.issues))
         .child(
             icon(&icons::MILESTONE, 14.0)
-                .color(if p.issues > 0 && p.completed == p.issues { Color::srgb(0x5e_6ad2) } else { t.text_secondary })
+                .color(if p.issues > 0 && p.completed == p.issues { Color::srgb(hue::DONE) } else { t.text_secondary })
                 .a11y_hidden(),
         )
         .child(name)
@@ -1622,7 +1622,7 @@ fn delete_dialog(s: &State, t: &Theme, project: &Project, deleting: &Deleting, w
                     .px(8.0)
                     .gap(10.0)
                     .center_y()
-                    .radius(6.0)
+                    .radius(radius::CONTROL)
                     .role("radio")
                     .checked(on)
                     .label(name.clone())
@@ -1666,7 +1666,7 @@ fn delete_dialog(s: &State, t: &Theme, project: &Project, deleting: &Deleting, w
     let panel = col()
         .w(460.0_f32.min(window.0 - 32.0))
         .padding(20.0)
-        .radius(12.0)
+        .radius(radius::DIALOG)
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("alertdialog")

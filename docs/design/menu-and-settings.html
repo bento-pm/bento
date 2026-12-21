@@ -5,11 +5,374 @@
 <title>Bento · Référence : menu workspace et settings</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://rsms.me/inter/inter.css">
-<link rel="stylesheet" href="../../assets/css/tokens.css">
+<style>
+/*
+ * Bento — design tokens calqués sur Linear (relevés le 2026-12-20 sur linear.app,
+ * page /login = client de l'app, et maquette d'app de la landing).
+ * Voir docs/design/linear-style.md pour l'origine de chaque valeur.
+ *
+ * Trois couches, dans cet ordre :
+ *   1. primitives   : indépendantes du thème (typo, radius, z-index, motion, couleurs vives)
+ *   2. thème        : surfaces / bordures / textes / accent / ombres, dark par défaut, light en override
+ *   3. composants   : alias que les composants lisent (jamais une couleur en dur dans un composant)
+ *
+ * Usage : <html data-theme="dark|light|system">. "system" (ou absent) suit prefers-color-scheme.
+ * Marqueur « ~ » en commentaire = estimation (non mesurable sans compte), le reste est mesuré.
+ */
+
+/* ───────────────────────── 1. Primitives ───────────────────────── */
+:root {
+  /* Typo — Inter Variable (axe opsz : passe seul en « Display » aux grandes tailles) */
+  --font-regular: "Inter Variable", "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif;
+  --font-monospace: "Berkeley Mono", ui-monospace, "SF Mono", "SFMono-Regular", Consolas,
+    "Liberation Mono", Menlo, monospace;
+  --font-emoji: "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-features: "cv01", "ss03";
+
+  /* Graisses de l'app (la landing utilise 400/510/590/680, voir doc) */
+  --font-weight-light: 300;
+  --font-weight-normal: 450;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* Échelle de tailles (noms Linear) */
+  --font-size-micro: .6875rem;   /* 11px */
+  --font-size-mini: .75rem;      /* 12px */
+  --font-size-small: .8125rem;   /* 13px — taille UI par défaut */
+  --font-size-regular: .9375rem; /* 15px — éditeur, champs de saisie larges */
+  --font-size-large: 1.125rem;   /* 18px */
+  --font-size-title3: 1.25rem;   /* 20px */
+  --font-size-title2: 1.5rem;    /* 24px */
+  --font-size-title1: 2.25rem;   /* 36px */
+
+  --line-height-tight: 1.2;
+  --line-height-ui: 1.5;
+  --line-height-text: 1.6;
+
+  --letter-spacing-text: -.011em;   /* 15px */
+  --letter-spacing-small: -.01em;   /* 12–13px */
+  --letter-spacing-title: -.012em;  /* 17–24px */
+  --letter-spacing-display: -.022em;/* ≥ 32px */
+
+  /* Radius */
+  --radius-4: 4px;   /* contrôles compacts, checkbox, chips inline */
+  --radius-6: 6px;   /* items de sidebar, boutons, inputs, menu items */
+  --radius-8: 8px;   /* popovers, menus, date picker */
+  --radius-12: 12px; /* modales, command menu, panneau de contenu */
+  --radius-16: 16px;
+  --radius-rounded: 9999px; /* boutons pilule, onglets de vue, badges */
+  --radius-circle: 50%;
+  --hairline: .5px; /* les bordures Linear sont à 0.5px sur écran retina */
+
+  /* Espacement (grille 4px) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Z-index (relevés tels quels) */
+  --layer-1: 1;
+  --layer-2: 2;
+  --layer-3: 3;
+  --layer-footer: 50;
+  --layer-scrollbar: 75;
+  --layer-header: 100;
+  --layer-overlay: 500;
+  --layer-popover: 600;
+  --layer-command-menu: 650;
+  --layer-dialog-overlay: 699;
+  --layer-dialog: 700;
+  --layer-toasts: 800;
+  --layer-tooltip: 1100;
+  --layer-context-menu: 1200;
+  --layer-max: 10000;
+
+  /* Motion : hover entre instantanément, sort en 150ms */
+  --speed-highlightFadeIn: 0s;
+  --speed-highlightFadeOut: .15s;
+  --speed-quickTransition: .1s;
+  --speed-regularTransition: .25s;
+  --speed-slowTransition: .35s;
+  --ease-out-quad: cubic-bezier(.25, .46, .45, .94);
+  --ease-out-cubic: cubic-bezier(.215, .61, .355, 1);
+  --ease-out-quart: cubic-bezier(.165, .84, .44, 1);
+  --ease-out-quint: cubic-bezier(.23, 1, .32, 1);
+  --ease-out-expo: cubic-bezier(.19, 1, .22, 1);
+  --ease-in-quad: cubic-bezier(.55, .085, .68, .53);
+  --ease-in-out-quad: cubic-bezier(.455, .03, .515, .955);
+  --ease-in-out-cubic: cubic-bezier(.645, .045, .355, 1);
+
+  /* Couleurs vives (identiques dans les deux thèmes) */
+  --color-indigo: #5e6ad2; /* marque */
+  --color-blue: #4ea7fc;
+  --color-teal: #00b8cc;
+  --color-green: #27a644;
+  --color-yellow: #f0bf00;
+  --color-orange: #fc7840;
+  --color-red: #eb5757;
+  --color-pink: #f671b4;
+
+  /* Statuts d'issue (couleurs par défaut des workflows Linear) ~ */
+  --status-triage: var(--color-orange);
+  --status-backlog: #bec2c8;
+  --status-todo: #e2e2e2;
+  --status-in-progress: #f2c94c;
+  --status-in-review: #0f783c;
+  --status-done: #5e6ad2;
+  --status-canceled: #95a2b3;
+
+  /* Priorité : seule « urgent » est colorée, le reste suit --text-muted */
+  --priority-urgent: var(--color-orange);
+
+  /* Palette prédéfinie des labels ~ */
+  --label-gray: #bec2c8;
+  --label-slate: #95a2b3;
+  --label-indigo: #5e6ad2;
+  --label-cyan: #26b5ce;
+  --label-green: #4cb782;
+  --label-yellow: #f2c94c;
+  --label-orange: #f2994a;
+  --label-peach: #f7c8c1;
+  --label-red: #eb5757;
+
+  /* Dimensions de layout */
+  --sidebar-width: 244px;          /* mesuré dans l'app, redimensionnable ~220–330 */
+  --header-height: 44px;           /* ~ header de vue */
+  --row-height: 36px;              /* ~ ligne d'issue */
+  --sidebar-item-height: 28px;
+  --control-height-sm: 24px;
+  --control-height: 28px;
+  --control-height-lg: 32px;
+  --control-height-xl: 44px;       /* boutons de la page de login */
+  --row-inset: 8px;                /* fond de ligne/hover en retrait de 8px de chaque côté */
+  --scrollbar-width: 12px;
+  --focus-ring-width: 1px;
+  --min-tap-size: 44px;
+}
+
+/* ───────────────────────── 2. Thème dark (défaut) ───────────────────────── */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces, de la plus profonde à la plus haute */
+  --bg-chrome: #09090a;        /* fond app + sidebar */
+  --bg-base: #111212;          /* panneau de contenu, page de login */
+  --bg-shade: #151617;         /* zones en retrait (blocs, en-têtes de groupe) */
+  --bg-shade-hover: #171719;
+  --bg-sub: #191a1b;           /* hover/selected de ligne, sidebar active */
+  --bg-raised: #1d1e1f;        /* popover, menu, tooltip, command menu */
+  --bg-raised-hover: #28292b;
+  --bg-translucent: #ffffff0b; /* hover sur fond quelconque */
+  --bg-translucent-strong: #ffffff14;
+  --bg-overlay: #00000066;     /* voile derrière une modale */
+
+  /* Contrôles */
+  --control-secondary: #1b1b1c;
+  --control-secondary-hover: #242526;
+  --control-tertiary-hover: #232324;
+  --control-tertiary-selected: #28292a;
+
+  /* Bordures */
+  --border-faint: #1a1b1d;
+  --border: #232325;
+  --border-solid: #2c2d2f;
+  --border-solid-hover: #303133;
+  --border-strong: #3f4042;
+  --border-translucent: #ffffff14;
+
+  /* Textes : 4 niveaux */
+  --text-title: #ffffff;
+  --text-primary: #e2e3e5;
+  --text-secondary: #949597;   /* le plus utilisé après primary : méta, icônes */
+  --text-tertiary: #565658;    /* placeholder, désactivé, compteurs */
+
+  /* Accent */
+  --accent: #5e69d1;
+  --accent-hover: #6974e1;
+  --accent-text: #fefeff;      /* texte sur fond accent */
+  --accent-link: #6f7ffe;
+  --accent-tint: #1b1e37;      /* sélection de ligne, élément choisi dans un picker */
+  --accent-tint-hover: #1f223e;
+  --focus-ring-color: var(--accent);
+
+  /* États */
+  --danger: #f34e52;
+  --danger-hover: #ff5b5d;
+  --danger-text: #ff8583;
+  --danger-tint: #321617;
+  --success: #26a544;
+  --success-tint: #122315;
+  --warning: #f0bf00;
+  --warning-tint: #322810;
+  --info: #00ceff;
+  --info-tint: #162b45;
+
+  /* Ombres */
+  --shadow-thin: 0 0 0 .5px #232325;
+  --shadow-low: 0 .5px 1px 1px #0000004c;
+  --shadow-medium: 0 3px 8px #0000001f, 0 2px 5px #0000001f, 0 1px 1px #0000001f;
+  --shadow-high: 0 4px 40px #00000019, 0 3px 20px #0000001f, 0 3px 12px #0000001f,
+    0 2px 8px #0000001f, 0 1px 1px #0000001f;
+  --shadow-inset: 0 1px 1px inset #00000011, 0 1px 3px inset #00000011, 0 2px 5px inset #00000019;
+  --shadow-button-overlay: inset 0 0 0 .5px #ffffff22; /* liseré clair des boutons en dark */
+
+  /* Scrollbar */
+  --scrollbar-color: #ffffff1a;
+  --scrollbar-color-hover: #ffffff33;
+  --scrollbar-color-active: #ffffff66;
+
+  --selection-bg: color-mix(in lch, var(--accent), transparent 64%);
+}
+
+/* ───────────────────────── 2bis. Thème light ───────────────────────── */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-chrome: #eeeeef;
+  --bg-base: #f8f8f9;
+  --bg-shade: #e9e9ea;
+  --bg-shade-hover: #e4e4e5;
+  --bg-sub: #eeeeef;
+  --bg-raised: #fefeff;
+  --bg-raised-hover: #f0f0f1;
+  --bg-translucent: #00000007;
+  --bg-translucent-strong: #00000016;
+  --bg-overlay: #0000003f;
+
+  --control-secondary: #fefeff;
+  --control-secondary-hover: #f3f3f3;
+  --control-tertiary-hover: #f0f0f1;
+  --control-tertiary-selected: #ececed;
+
+  --border-faint: #f1f1f1;
+  --border: #dedede;
+  --border-solid: #e1e1e1;
+  --border-solid-hover: #d6d6d6;
+  --border-strong: #d2d2d2;
+  --border-translucent: #00000014;
+
+  --text-title: #1b1b1b;
+  --text-primary: #2f2f31;
+  --text-secondary: #5b5c5e;
+  --text-tertiary: #9c9c9e;
+
+  --accent: #6d78d5;
+  --accent-hover: #5e69c1;
+  --accent-text: #fefeff;
+  --accent-link: #3f60d9;
+  --accent-tint: #e7e8f3;
+  --accent-tint-hover: #dfe1f0;
+
+  --danger: #d9343f;
+  --danger-hover: #c62f39;
+  --danger-text: #d9343f;
+  --danger-tint: #fbe9e9;
+  --success: #26a544;
+  --success-tint: #e6f4e9;
+  --warning: #b38f00;
+  --warning-tint: #fbf3d6;
+  --info: #007def;
+  --info-tint: #e3f0fd;
+
+  --shadow-thin: 0 0 0 .5px #dedede;
+  --shadow-low: 0 3px 6px -2px #00000005, 0 1px 1px #0000000a;
+  --shadow-medium: 0 6px 18px #00000005, 0 3px 9px #0000000a, 0 1px 1px #0000000a;
+  --shadow-high: 0 9px 48px #00000014, 0 6px 24px #00000019, 0 1px 1px #0000000a;
+  --shadow-inset: 0 1px 1px inset #00000008, 0 1px 3px inset #00000008;
+  --shadow-button-overlay: inset 0 0 0 .5px #00000016;
+
+  --scrollbar-color: #0000001a;
+  --scrollbar-color-hover: #00000033;
+  --scrollbar-color-active: #0000004d;
+}
+
+/* Sans data-theme dark|light (absent ou "system"), suivre l'OS */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]):not([data-theme="light"]) {
+    color-scheme: light;
+    --bg-chrome: #eeeeef; --bg-base: #f8f8f9; --bg-shade: #e9e9ea; --bg-shade-hover: #e4e4e5;
+    --bg-sub: #eeeeef; --bg-raised: #fefeff; --bg-raised-hover: #f0f0f1;
+    --bg-translucent: #00000007; --bg-translucent-strong: #00000016; --bg-overlay: #0000003f;
+    --control-secondary: #fefeff; --control-secondary-hover: #f3f3f3;
+    --control-tertiary-hover: #f0f0f1; --control-tertiary-selected: #ececed;
+    --border-faint: #f1f1f1; --border: #dedede; --border-solid: #e1e1e1;
+    --border-solid-hover: #d6d6d6; --border-strong: #d2d2d2; --border-translucent: #00000014;
+    --text-title: #1b1b1b; --text-primary: #2f2f31; --text-secondary: #5b5c5e; --text-tertiary: #9c9c9e;
+    --accent: #6d78d5; --accent-hover: #5e69c1; --accent-link: #3f60d9;
+    --accent-tint: #e7e8f3; --accent-tint-hover: #dfe1f0;
+    --danger: #d9343f; --danger-hover: #c62f39; --danger-text: #d9343f; --danger-tint: #fbe9e9;
+    --success-tint: #e6f4e9; --warning: #b38f00; --warning-tint: #fbf3d6; --info: #007def; --info-tint: #e3f0fd;
+    --shadow-thin: 0 0 0 .5px #dedede;
+    --shadow-low: 0 3px 6px -2px #00000005, 0 1px 1px #0000000a;
+    --shadow-medium: 0 6px 18px #00000005, 0 3px 9px #0000000a, 0 1px 1px #0000000a;
+    --shadow-high: 0 9px 48px #00000014, 0 6px 24px #00000019, 0 1px 1px #0000000a;
+    --shadow-inset: 0 1px 1px inset #00000008, 0 1px 3px inset #00000008;
+    --shadow-button-overlay: inset 0 0 0 .5px #00000016;
+    --scrollbar-color: #0000001a; --scrollbar-color-hover: #00000033; --scrollbar-color-active: #0000004d;
+  }
+}
+
+/* ───────────────────────── 3. Alias composants ───────────────────────── */
+:root {
+  /* Shell */
+  --app-bg: var(--bg-chrome);
+  --sidebar-bg: var(--bg-chrome);
+  --sidebar-item-color: var(--text-secondary);
+  --sidebar-item-hover-bg: var(--bg-translucent);
+  --sidebar-item-active-bg: var(--bg-translucent-strong);
+  --sidebar-item-active-color: var(--text-primary);
+  --sidebar-section-color: var(--text-secondary);
+  --content-bg: var(--bg-base);
+  --content-border: var(--border);
+
+  /* Listes */
+  --row-hover-bg: var(--bg-sub);
+  --row-selected-bg: var(--accent-tint);
+  --row-divider: var(--border-faint);
+  --group-header-bg: var(--bg-shade);
+
+  /* Boutons */
+  --button-primary-bg: var(--accent);
+  --button-primary-bg-hover: var(--accent-hover);
+  --button-primary-color: var(--accent-text);
+  --button-secondary-bg: var(--control-secondary);
+  --button-secondary-bg-hover: var(--control-secondary-hover);
+  --button-secondary-color: var(--text-primary);
+  --button-ghost-bg-hover: var(--control-tertiary-hover);
+  --button-ghost-color: var(--text-secondary);
+
+  /* Champs */
+  --input-bg: var(--bg-base);
+  --input-border: var(--border-solid);
+  --input-border-hover: var(--border-solid-hover);
+  --input-border-focus: var(--accent);
+  --input-placeholder: var(--text-tertiary);
+
+  /* Surfaces flottantes */
+  --popover-bg: var(--bg-raised);
+  --popover-border: var(--border-solid);
+  --popover-shadow: var(--shadow-high);
+  --menu-item-hover-bg: var(--bg-raised-hover);
+  --tooltip-bg: var(--bg-raised);
+  --tooltip-color: var(--text-primary);
+  --dialog-bg: var(--bg-raised);
+  --dialog-overlay: var(--bg-overlay);
+
+  /* Focus */
+  --focus-ring: var(--focus-ring-width) solid var(--focus-ring-color);
+}
+</style>
 <!--
   Maquette statique de référence (docs/design/linear-style.md § 7).
   Trois écrans : 1) menu workspace ouvert + sous-menu, 2) Settings › Workspaces, 3) Settings › Workspace (édition).
-  Seules les règles de cette page sont ici ; toutes les couleurs viennent de tokens.css.
+  Seules les règles de cette page sont ici ; toutes les couleurs viennent des tokens relevés le 2026-12-20, dans le premier bloc <style>.
   Le sous-menu s'ouvre au survol / focus de « Switch workspace » (CSS pur) ; il est forcé ouvert sur l'écran 1.
 -->
 <style>

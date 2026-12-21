@@ -10,7 +10,7 @@ use crate::issues::{Trait, priority_name};
 use crate::list::{priority_icon, state_icon};
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{BODY, HAIRLINE, LARGE, MINI, MINI_MEDIUM, NARROW, Theme};
+use crate::theme::{BODY, HAIRLINE, LARGE, MINI, MINI_MEDIUM, NARROW, Theme, radius};
 use crate::ui::{Tone, button, icon_button, label, opens_on, small_button, small_photo, team_mark};
 
 const TITLE: &str = "compose-title";
@@ -332,7 +332,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     let panel = col()
         .w(width)
         .max_h(window.1 - 32.0)
-        .radius(12.0)
+        .radius(radius::DIALOG)
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")
@@ -373,7 +373,7 @@ fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
         .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.tertiary_hover)
         .hover_border(t.border_solid_hover)
@@ -399,7 +399,7 @@ fn typed_chip(t: &Theme, glyph: &'static Icon, key: &str, name: &str, value: &Te
         .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .border(HAIRLINE, t.border_solid)
         .hover_border(t.border_solid_hover)
         .focus_within_ring(1.0, -1.0, t.accent)
@@ -418,7 +418,7 @@ fn team_chip(s: &State, t: &Theme) -> El {
         .px(6.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::CONTROL)
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.tertiary_hover)
         .focus_ring(1.0, -1.0, t.accent)
@@ -435,7 +435,7 @@ fn team_menu(s: &State) -> Menu {
             let id = team.id.clone();
             let item = MenuItem::new(team.name.clone())
                 .key(format!("compose-team-{id}"))
-                .lead(team_mark().size(14.0, 14.0).radius(4.0))
+                .lead(team_mark().size(14.0, 14.0).radius(radius::SMALL))
                 .checked(team.id == form.team);
             menu.item(item.on_select(move |s: &mut State| s.set_compose_team(id.clone())))
         })

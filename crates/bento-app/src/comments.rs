@@ -9,7 +9,7 @@ use crate::icons;
 use crate::refs::Field;
 use crate::route::{PersonTab, Route};
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI, Theme, UI_MEDIUM};
+use crate::theme::{HAIRLINE, MINI, Theme, UI_MEDIUM, radius};
 use crate::ui::{Tone, bare_field, icon_button, label, link, small_button, small_photo};
 
 /// Where a comment is being written: a new one, an answer to one, or a change of one.
@@ -199,7 +199,7 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
     let frame = if draft == Draft::New {
         // Dropped here, files wait for the comment; anywhere else on the page, they go to the issue.
         frame
-            .radius(8.0)
+            .radius(radius::FLOATING)
             .fill(t.sub)
             .border(HAIRLINE, t.border_solid)
             .focus_within_ring(1.0, -1.0, t.accent)
@@ -313,7 +313,7 @@ pub fn card(s: &State, t: &Theme, top: &Comment, member: bool) -> El {
     let mut card = col()
         .key(format!("thread-{}", top.id))
         .w_full()
-        .radius(8.0)
+        .radius(radius::FLOATING)
         .fill(t.sub)
         .border(HAIRLINE, t.border_solid)
         .role("listitem")

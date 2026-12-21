@@ -1,5 +1,5 @@
-//! The design tokens of `assets/css/tokens.css`, for a canvas that CSS does not reach.
-//! Names and values follow that file: change both together.
+//! The design tokens: colors, type, radii, shadows and motion, in dark and light. A screen names one of these, and
+//! never writes a color itself. Where they come from is in `docs/design/linear-style.md`.
 
 use rune::{Color, El, Shadow, TextStyle};
 use rune_kit::{Kit, MenuMetrics, PaletteFocus, PaletteSeed, PopupRowMetrics};
@@ -25,6 +25,37 @@ pub const CODE: TextStyle = TextStyle::new(11.0, 450.0).lh(19.5).mono();
 /// Under this width the sidebar narrows and the settings rows stack.
 pub const NARROW: f32 = 760.0;
 pub const HAIRLINE: f32 = 0.5;
+
+/// How round a box is, by what it is. A circle or a pill is half its height instead.
+pub mod radius {
+    /// Checkboxes, keys, the mark of a team.
+    pub const SMALL: f32 = 4.0;
+    /// Buttons, fields, lines of a menu or of the sidebar.
+    pub const CONTROL: f32 = 6.0;
+    /// Menus, and what floats over a page without covering it.
+    pub const FLOATING: f32 = 8.0;
+    /// The frames around rows of settings and lists.
+    pub const CARD: f32 = 10.0;
+    pub const DIALOG: f32 = 12.0;
+    /// The 44px fields and buttons of the login screen.
+    pub const PILL: f32 = 22.0;
+}
+
+/// Seconds a menu or a dialog takes to come and to go.
+pub const APPEAR: f32 = 0.08;
+pub const DISAPPEAR: f32 = 0.06;
+
+/// What the colors of states and priorities say, the same in both themes. As 0xrrggbb, like those of the API.
+pub mod hue {
+    /// Not started, given up, or nobody.
+    pub const IDLE: u32 = 0x95a2b3;
+    pub const STARTED: u32 = 0xf2c94c;
+    pub const PAUSED: u32 = 0xf2994a;
+    pub const DONE: u32 = 0x5e6ad2;
+    pub const URGENT: u32 = 0xfc7840;
+    /// The mark of a team.
+    pub const TEAM: u32 = 0x26b5ce;
+}
 
 pub struct Theme {
     pub dark: bool,
@@ -170,11 +201,11 @@ impl Theme {
             *style = UI;
         }
         kit.ty.small_medium = UI;
-        kit.radius.md = 8.0;
-        kit.radius.sm = 6.0;
+        kit.radius.md = radius::FLOATING;
+        kit.radius.sm = radius::CONTROL;
         kit.ring = None;
         kit.elevation.floating = self.high();
-        kit.metrics.popup_row = Some(PopupRowMetrics { height: 32.0, radius: 6.0, selected_fill: None });
+        kit.metrics.popup_row = Some(PopupRowMetrics { height: 32.0, radius: radius::CONTROL, selected_fill: None });
         kit.metrics.menu = Some(MenuMetrics {
             padding: 4.0,
             separator_above: 4.0,

@@ -2,7 +2,7 @@
 
 pub const IMAGE_MAX: usize = 512 * 1024;
 
-/// Names of `--color-*` tokens, so both themes stay in charge of the hex.
+/// What the client draws them with is in its theme.
 pub const COLORS: [&str; 8] = ["indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink"];
 
 /// What the clients offer for a label. The server takes any `#rrggbb`.

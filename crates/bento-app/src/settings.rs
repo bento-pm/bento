@@ -9,7 +9,7 @@ use crate::icons;
 use crate::preference::ThemeChoice;
 use crate::route::Route;
 use crate::state::State;
-use crate::theme::{CODE, HAIRLINE, MINI, NARROW, TITLE, Theme, UI, UI_MEDIUM, vivid};
+use crate::theme::{CODE, HAIRLINE, MINI, NARROW, TITLE, Theme, UI, UI_MEDIUM, radius, vivid};
 use crate::ui::{
     LogoSize, Tone, button, button_box, card, chevron, field, frame, label, link, locked_field, logo, name_and_help,
     nav_icon, nav_item, nav_section, notice, photo, pill, secret_field, section, select_look, setting, setting_with,
@@ -69,7 +69,7 @@ impl Page<'_> {
             let create = button_box(t, Tone::Primary, true)
                 .h(28.0)
                 .px(12.0)
-                .radius(6.0)
+                .radius(radius::CONTROL)
                 .child(icon(&icons::PLUS, 16.0).color(t.accent_text))
                 .child(label(name, UI_MEDIUM, t.accent_text))
                 .label(name);
@@ -120,7 +120,7 @@ impl Page<'_> {
             .px(8.0)
             .gap(8.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .hover_group()
             .hover_fill(t.translucent)
             .label("Back to app")
@@ -333,7 +333,7 @@ impl Page<'_> {
             .w(width)
             .h(32.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .fill(t.base)
             .border(HAIRLINE, t.border_solid)
             .hover_border(t.border_solid_hover)
@@ -390,7 +390,7 @@ impl Page<'_> {
         let panel = col()
             .w(440.0_f32.min(self.window.0 - 32.0))
             .padding(20.0)
-            .radius(12.0)
+            .radius(radius::DIALOG)
             .fill(t.raised)
             .border(HAIRLINE, t.border_solid)
             .role("dialog")

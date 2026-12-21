@@ -11,7 +11,7 @@ use crate::list::state_icon;
 use crate::preference::ThemeChoice;
 use crate::route::Route;
 use crate::state::State;
-use crate::theme::{HAIRLINE, MINI, Theme, UI};
+use crate::theme::{HAIRLINE, MINI, Theme, UI, radius};
 use crate::ui::{label, team_mark};
 
 const QUERY: &str = "palette-query";
@@ -125,7 +125,7 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
     let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone()).unwrap_or_default();
     for team in s.teams.list.iter().flatten().filter(|team| team.joined) {
         let to = Route::TeamIssues { workspace: workspace.clone(), key: team.key.clone() };
-        let mark = team_mark().size(14.0, 14.0).radius(4.0);
+        let mark = team_mark().size(14.0, 14.0).radius(radius::SMALL);
         all.push(command(&format!("team-{}", team.id), &format!("Go to {}", team.name), mark, "", Action::Go(to)));
         if team.cycles {
             let to = Route::Cycles { workspace: workspace.clone(), key: team.key.clone() };
@@ -228,7 +228,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
             .px(12.0)
             .gap(12.0)
             .center_y()
-            .radius(6.0)
+            .radius(radius::CONTROL)
             .role("option")
             .checked(at == selected)
             .label(command.name.clone())
@@ -260,7 +260,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     let panel = col()
         .key("palette")
         .w(640.0_f32.min(window.0 - 32.0))
-        .radius(12.0)
+        .radius(radius::DIALOG)
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")
