@@ -950,7 +950,16 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
                 .items_start()
                 .role("listitem")
                 .child(small_photo(&who, photo))
-                .child(label(who.clone(), MINI_MEDIUM, t.text))
+                .child(match &activity.actor {
+                    Some(member) => comments::author(
+                        s,
+                        label(who.clone(), MINI_MEDIUM, t.text),
+                        format!("actor-{}-{at}", activity.id),
+                        member,
+                        &who,
+                    ),
+                    None => label(who.clone(), MINI_MEDIUM, t.text),
+                })
                 .child(
                     label(format!("{words} · {}", moment(&activity.at)), MINI, t.text_secondary)
                         .wrap()

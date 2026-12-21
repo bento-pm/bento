@@ -55,6 +55,8 @@ pub enum Route {
     /// The people of the current workspace.
     Members,
     Storage,
+    /// The providers people of this server sign in with.
+    SignIn,
     /// The link of an invitation, with its token: it opens signed out too.
     Invite(String),
     NotFound,
@@ -104,6 +106,7 @@ impl Route {
             ["settings", "labels"] => Self::Labels,
             ["settings", "members"] => Self::Members,
             ["settings", "storage"] => Self::Storage,
+            ["settings", "sign-in"] => Self::SignIn,
             ["invite", token] => Self::Invite((*token).to_owned()),
             ["my-issues", "created"] => Self::CreatedIssues,
             [workspace, "team", key] => {
@@ -205,6 +208,7 @@ impl Route {
             Self::Labels => "/settings/labels",
             Self::Members => "/settings/members",
             Self::Storage => "/settings/storage",
+            Self::SignIn => "/settings/sign-in",
             Self::Invite(token) => return format!("/invite/{token}"),
         };
         path.to_owned()
@@ -234,6 +238,7 @@ impl Route {
             Self::Labels => "Labels",
             Self::Members => "Members",
             Self::Storage => "Storage",
+            Self::SignIn => "Sign-in",
             Self::Invite(_) => "Invitation",
             Self::NotFound => "Page not found",
         }
@@ -251,6 +256,7 @@ impl Route {
             | Self::Project { .. }
             | Self::Issues
             | Self::CreatedIssues
+            | Self::Person { .. }
             | Self::Invite(_)
             | Self::NotFound => {
                 format!("{title} · Bento")

@@ -9,3 +9,4 @@
 | [0005](0005-collaborative-markdown-with-yrs.md) | Descriptions are Markdown text in a yrs document | 2026-12-20 |
 | [0006](0006-rest-api-described-by-the-code.md) | The API is REST, and its OpenAPI document comes from the code | 2026-12-20 |
 | [0007](0007-notifications-in-the-transaction-that-causes-them.md) | A notification is written in the transaction of what causes it | 2026-12-20 |
+| [0008](0008-accounts-from-openid-connect-providers.md) | An account is found by its issuer and subject, not by its email | 2026-12-21 |

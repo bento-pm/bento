@@ -16,6 +16,7 @@ use crate::state::{State, request};
 use crate::theme::{HAIRLINE, LARGE, MINI, SECTION, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{
     Tone, button, button_box, card, field, label, link, locked_field, photo, pill, section, select_look, small_button,
+    tick,
 };
 
 #[derive(Default)]
@@ -477,16 +478,6 @@ impl Page<'_> {
             let teams = self.s.teams.list.iter().flatten().map(|team| {
                 let on = form.teams.contains(&team.id);
                 let id = team.id.clone();
-                let tick = el()
-                    .size(14.0, 14.0)
-                    .radius(radius::SMALL)
-                    .center()
-                    .border(HAIRLINE, if on { t.accent } else { t.border_solid_hover });
-                let tick = if on {
-                    tick.fill(t.accent).child(el().size(6.0, 6.0).radius(2.0).fill(t.accent_text))
-                } else {
-                    tick
-                };
                 row()
                     .key(format!("invite-team-{}", team.id))
                     .h(32.0)
@@ -498,7 +489,7 @@ impl Page<'_> {
                     .role("checkbox")
                     .checked(on)
                     .label(team.name.clone())
-                    .child(tick)
+                    .child(tick(t, on))
                     .child(label(team.name.clone(), UI, t.text))
                     .child(label(team.key.clone(), MINI, t.text_secondary))
                     .on_press(move |s: &mut State| {

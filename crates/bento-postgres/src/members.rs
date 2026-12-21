@@ -5,7 +5,7 @@ use bento_domain::{
     WorkspaceId,
 };
 use chrono::{DateTime, Utc};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -14,12 +14,12 @@ use crate::{Postgres, error, log};
 type MemberRow = (Uuid, Uuid, String, String, Option<String>, String, DateTime<Utc>);
 type InvitationRow = (Uuid, String, String, Vec<Uuid>, Option<String>, DateTime<Utc>, DateTime<Utc>);
 
-fn role(text: &str) -> Result<Role> {
+pub fn role(text: &str) -> Result<Role> {
     Role::parse(text).ok_or_else(|| StoreError::backend(format!("unknown role {text}")))
 }
 
 /// Changes to the people of a workspace wait for each other, so it never loses its last owner.
-async fn lock(tx: &mut PgConnection, workspace: WorkspaceId) -> Result<()> {
+pub async fn lock(tx: &mut PgConnection, workspace: WorkspaceId) -> Result<()> {
     sqlx::query("SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE")
         .bind(workspace.0)
         .fetch_one(&mut *tx)
@@ -77,6 +77,19 @@ async fn join(tx: &mut PgConnection, token_hash: &str, user: UserId) -> Result<W
     }
     lock(tx, workspace).await?;
     sqlx::query("DELETE FROM invitations WHERE id = $1").bind(id).execute(&mut *tx).await.map_err(error)?;
+    enter(tx, workspace, user, &role, &teams, json!({ "role": role, "invitation": id })).await?;
+    Ok(workspace)
+}
+
+/// Puts someone in a workspace, in `teams` and the open ones, and makes it their current one. `lock` it first.
+pub async fn enter(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    user: UserId,
+    role: &str,
+    teams: &[Uuid],
+    payload: Value,
+) -> Result<()> {
     // Someone who left comes back with the new role; someone already in keeps theirs.
     let joined: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)
@@ -87,7 +100,7 @@ async fn join(tx: &mut PgConnection, token_hash: &str, user: UserId) -> Result<W
     )
     .bind(workspace.0)
     .bind(user.0)
-    .bind(&role)
+    .bind(role)
     .fetch_optional(&mut *tx)
     .await
     .map_err(error)?;
@@ -101,12 +114,11 @@ async fn join(tx: &mut PgConnection, token_hash: &str, user: UserId) -> Result<W
         )
         .bind(workspace.0)
         .bind(member)
-        .bind(&teams)
-        .bind(&role)
+        .bind(teams)
+        .bind(role)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
-        let payload = json!({ "role": role, "invitation": id });
         log::event(tx, workspace, MemberId(member), "member.joined", ("member", member), &payload).await?;
         log::change(tx, workspace, ("member", member), ChangeOp::Upsert, &json!({ "role": role })).await?;
     }
@@ -116,7 +128,7 @@ async fn join(tx: &mut PgConnection, token_hash: &str, user: UserId) -> Result<W
         .execute(&mut *tx)
         .await
         .map_err(error)?;
-    Ok(workspace)
+    Ok(())
 }
 
 #[async_trait]

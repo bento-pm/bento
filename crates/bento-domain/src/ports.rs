@@ -12,10 +12,11 @@ use futures_core::Stream;
 
 use crate::{
     Attachment, AttachmentId, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Description,
-    DocumentId, Event, EventId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId,
-    IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange,
-    MilestoneId, NewInvitation, NewIssue, Notice, Notification, NotificationId, Presence, Project, ProjectChange,
-    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User,
+    DocumentId, Event, EventId, ExternalIdentity, IdentityProvider, IdentityProviderDetails, IdentityProviderId,
+    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId,
+    NewInvitation, NewIssue, Notice, Notification, NotificationId, Presence, Project, ProjectChange, ProjectDetails,
+    ProjectId, PurgedIssues, Relation, Role, SignInAttempt, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User,
     UserId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
@@ -44,6 +45,7 @@ pub trait AccountStore: Send + Sync {
     async fn has_users(&self) -> Result<bool>;
     /// The instance admin and a first workspace, so a fresh install lands on a usable app.
     async fn create_first_admin(&self, email: &str, password_hash: &str) -> Result<()>;
+    /// `None` too for an account that may not sign in with a password.
     async fn credentials(&self, email: &str) -> Result<Option<Credentials>>;
     async fn open_session(&self, token_hash: &str, user: UserId, expires_at: DateTime<Utc>) -> Result<()>;
     async fn session_user(&self, token_hash: &str) -> Result<Option<User>>;
@@ -97,6 +99,42 @@ pub trait MemberStore: Send + Sync {
     /// Creates the account with the email of the invitation, then accepts it, all or nothing. `Conflict`: an account
     /// has this email.
     async fn sign_up(&self, token_hash: &str, name: &str, password_hash: &str) -> Result<UserId>;
+}
+
+/// The providers people sign in with, and who their accounts are there. Each change writes `events` (ADR-0004).
+#[async_trait]
+pub trait IdentityStore: Send + Sync {
+    /// The oldest first.
+    async fn providers(&self) -> Result<Vec<IdentityProvider>>;
+    async fn add_provider(&self, by: UserId, details: &IdentityProviderDetails) -> Result<IdentityProviderId>;
+    async fn change_provider(
+        &self,
+        by: UserId,
+        id: IdentityProviderId,
+        details: &IdentityProviderDetails,
+    ) -> Result<()>;
+    /// The identities linked at its issuer stay, for the day it comes back.
+    async fn remove_provider(&self, by: UserId, id: IdentityProviderId) -> Result<()>;
+    /// The account of someone the provider vouches for, linked or created if the provider's settings allow it.
+    /// `Invalid`: they are new, and their email is not verified. `Conflict`: an account has their email, and may not
+    /// be linked. `NotFound`: they have no account.
+    async fn sign_in_with(&self, provider: IdentityProviderId, who: &ExternalIdentity) -> Result<UserId>;
+}
+
+/// Talks to the providers. `redirect_uri` is where they send the browser back.
+#[async_trait]
+pub trait OpenIdClient: Send + Sync {
+    /// Whether there is a provider at this address. `Invalid` says why not.
+    async fn check(&self, issuer: &str) -> Result<()>;
+    async fn begin(&self, provider: &IdentityProviderDetails, redirect_uri: &str) -> Result<SignInAttempt>;
+    /// Trades the code for who they are, after checking the answer is signed by the provider, for this attempt.
+    async fn finish(
+        &self,
+        provider: &IdentityProviderDetails,
+        redirect_uri: &str,
+        code: &str,
+        attempt: &SignInAttempt,
+    ) -> Result<ExternalIdentity>;
 }
 
 #[async_trait]
