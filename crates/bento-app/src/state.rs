@@ -251,10 +251,11 @@ impl State {
             Route::Login => {
                 self.login.password.clear();
                 tx.focus_when_shown(self.login.first_field(), false);
-                // The desktop has no way back from a provider yet, and may not know its server.
-                if cfg!(any(test, target_arch = "wasm32")) {
-                    self.load_instance();
-                }
+                #[cfg(any(test, target_arch = "wasm32"))]
+                self.load_instance();
+                // Its server may not be known yet: then it is asked once typed.
+                #[cfg(not(any(test, target_arch = "wasm32")))]
+                self.find_server();
             }
             Route::Profile => self.fill_profile(),
             Route::NewWorkspace | Route::Workspace(_) => self.fill_workspace(),
@@ -317,8 +318,17 @@ impl State {
         }
     }
 
-    fn load_instance(&mut self) {
-        self.get("/api/v1/instance", |s, instance: Result<Instance, Failure>, _| s.instance = instance.ok());
+    pub fn load_instance(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let server = self.client.session.server.clone();
+        self.get("/api/v1/instance", move |s, instance: Result<Instance, Failure>, _| {
+            // Another server was typed in the meantime.
+            #[cfg(not(target_arch = "wasm32"))]
+            if s.client.session.server != server {
+                return;
+            }
+            s.instance = instance.ok();
+        });
     }
 
     pub fn fill_profile(&mut self) {

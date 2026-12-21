@@ -19,6 +19,8 @@ rune = { workspace = true, features = ["default", "split", "woff2"] }
 # Rune has no HTTP client with TLS. rustls and the platform's certificates are already in its tree.
 ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"] }
 rustls = { version = "0.23", default-features = false }
+# Random numbers and SHA-256 for the sign-in through the browser: what rustls runs on, so already in its tree.
+aws-lc-rs = { version = "1.20", default-features = false }
 rustls-platform-verifier = "0.7"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "__rustls-tls"] }
 

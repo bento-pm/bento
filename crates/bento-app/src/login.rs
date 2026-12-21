@@ -17,11 +17,18 @@ pub fn view(s: &State, t: &Theme) -> El {
         let message = label(error.clone(), UI, t.danger_text).wrap().align(Align::Center);
         form = form.child(message.key("login-error").role("alert").live_region(LiveRegion::Assertive));
     }
-    if cfg!(not(target_arch = "wasm32")) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
         let server = text_input(&s.login.server, UI).on_edit(|s: &mut State| &mut s.login.server);
         form = form.child(
             pill_field(t, server, "server", "Server", "Server address")
                 .on_submit(State::submit_login)
+                // The buttons of its providers follow the address.
+                .on_focus_change(|s: &mut State, on, _: &mut Tx| {
+                    if !on {
+                        s.find_server();
+                    }
+                })
                 .input_mode(InputMode::Url)
                 .autofill(Autofill::Url),
         );
@@ -49,22 +56,19 @@ pub fn view(s: &State, t: &Theme) -> El {
                 .on_submit(State::submit_login),
         )
         .child(submit);
-    for provider in s.instance.iter().flat_map(|instance| &instance.providers) {
-        let (name, url) = (format!("Continue with {}", provider.name), format!("/auth/start/{}", provider.id));
-        let button = button_box(t, Tone::Secondary, true)
-            .key(format!("provider-{}", provider.id))
-            .h(44.0)
-            .w_full()
-            .px(18.0)
-            .radius(radius::PILL)
-            .label(name.clone())
-            .child(label(name, UI_MEDIUM, t.text).truncate());
-        // A page of the server, not a screen: the browser leaves for it.
-        form = form.child(button.href(url.clone()).on_press(move |s: &mut State, tx: &mut Tx| {
-            if let Err(e) = tx.open_url_same_tab(&url) {
-                s.login.error = Some(format!("The provider could not be opened: {e}"));
-            }
-        }));
+    if s.login.away.is_some() {
+        let words = label("Finish signing in in your browser, then come back here.", UI, t.text_secondary);
+        let cancel = button_box(t, Tone::Secondary, true).key("away-cancel").h(44.0).w_full().radius(radius::PILL);
+        form = form
+            .child(words.wrap().align(Align::Center).key("away").role("status").live_region(LiveRegion::Polite))
+            .child(
+                cancel
+                    .label("Cancel")
+                    .child(label("Cancel", UI_MEDIUM, t.text))
+                    .on_press(|s: &mut State| s.login.away = None),
+            );
+    } else {
+        form = form.children(providers(s, t));
     }
     let foot = label("Accounts are created by your workspace admin.", UI, t.text_secondary)
         .wrap()
@@ -78,6 +82,31 @@ pub fn view(s: &State, t: &Theme) -> El {
         .child(form)
         .child(foot);
     col().w_full().h_full().items_center().pt(48.0).pb(88.0).fill(t.base).role("main").child(card)
+}
+
+/// A button for each provider of the server.
+fn providers(s: &State, t: &Theme) -> Vec<El> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if !s.at_typed_server() {
+        return Vec::new();
+    }
+    let list = s.instance.iter().flat_map(|instance| &instance.providers);
+    let button = |provider: &bento_api::SignInProvider| {
+        let (name, id) = (format!("Continue with {}", provider.name), provider.id.clone());
+        let button = button_box(t, Tone::Secondary, !s.busy)
+            .key(format!("provider-{id}"))
+            .h(44.0)
+            .w_full()
+            .px(18.0)
+            .radius(radius::PILL)
+            .label(name.clone())
+            .child(label(name, UI_MEDIUM, t.text).truncate());
+        // A page of the server, not a screen: the browser leaves for it.
+        #[cfg(target_arch = "wasm32")]
+        let button = button.href(format!("/auth/start/{id}"));
+        if s.busy { button } else { button.on_press(move |s: &mut State, tx: &mut Tx| s.sign_in_with(&id, tx)) }
+    };
+    list.map(button).collect()
 }
 
 pub fn pill_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str) -> El {

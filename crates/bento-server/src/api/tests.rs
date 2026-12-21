@@ -68,6 +68,7 @@ struct Rows {
     providers: Vec<IdentityProvider>,
     /// Who signs in at the provider: the issuer and subject, once they are linked to an account.
     links: Vec<(String, String, UserId)>,
+    codes: Vec<(String, UserId, String)>,
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
 }
@@ -2385,6 +2386,16 @@ impl IdentityStore for Memory {
         data.links.push((details.issuer, who.subject.clone(), user));
         Ok(user)
     }
+    async fn keep_code(&self, code_hash: &str, user: UserId, challenge: &str) -> Result<()> {
+        self.data().codes.push((code_hash.into(), user, challenge.into()));
+        Ok(())
+    }
+    async fn take_code(&self, code_hash: &str, challenge: &str) -> Result<UserId> {
+        let mut data = self.data();
+        let at = data.codes.iter().position(|c| c.0 == code_hash).ok_or(StoreError::NotFound)?;
+        let (_, user, wanted) = data.codes.remove(at);
+        if wanted == challenge { Ok(user) } else { Err(StoreError::NotFound) }
+    }
 }
 
 #[async_trait]
@@ -2532,4 +2543,68 @@ async fn a_provider_signs_in_who_started_in_this_browser() {
     assert!(cookies.iter().any(|c| c.name() == "bento_sign_in" && c.value().is_empty()), "used up");
     let bob = Client { app: &app, cookie: session };
     assert_eq!(bob.send(TestRequest::with_uri("/api/v1/me")).await.1["email"], "bob@b.c");
+}
+
+#[actix_web::test]
+async fn a_provider_signs_in_the_desktop_app_through_the_browser() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let typed = json!({
+        "name": "K", "issuer": "https://id.b.c", "client_id": "b", "client_secret": "h", "role": "member",
+        "link_by_email": true,
+    });
+    let made = ann.json(Method::POST, "/api/v1/admin/identity-providers", typed).await.1;
+    let start = format!("/auth/start/{}", made["providers"][0]["id"].as_str().unwrap());
+    let open = async |uri: &str, cookie: Option<&Cookie<'static>>| {
+        let mut request = TestRequest::with_uri(uri);
+        if let Some(cookie) = cookie {
+            request = request.cookie(cookie.clone());
+        }
+        let response = app.call(request.to_request()).await.unwrap();
+        let to = response.headers().get("location").unwrap().to_str().unwrap().to_owned();
+        let cookies: Vec<Cookie<'static>> = response.response().cookies().map(|c| c.into_owned()).collect();
+        (to, cookies)
+    };
+    let challenge = crate::auth::sha256("mine");
+
+    // Half of it, or anything but a port and a hash, starts nothing.
+    let long = format!("{challenge}@evil.b.c");
+    for bad in ["port=4000".to_owned(), format!("challenge={challenge}"), format!("port=0&challenge={challenge}")]
+        .into_iter()
+        .chain([format!("port=4000&challenge={long}"), "port=4000&challenge=short".to_owned()])
+    {
+        assert_eq!(open(&format!("{start}?{bad}"), None).await.0, "/login?problem=failed", "{bad}");
+    }
+
+    let (to, cookies) = open(&format!("{start}?port=4000&challenge={challenge}"), None).await;
+    assert_eq!(to, "https://id.b.c/authorize", "the provider sees nothing of it");
+    let attempt = cookies[0].clone();
+    let refused = open("/auth/callback?state=s&error=access_denied", Some(&attempt)).await.0;
+    assert_eq!(refused, format!("http://127.0.0.1:4000/?problem=cancelled&state={challenge}"));
+
+    let come_back = async || {
+        memory.data().coming =
+            Some(ExternalIdentity { subject: "1".into(), email: Some("bob@b.c".into()), name: String::new() });
+        let (to, cookies) = open("/auth/callback?code=good&state=s", Some(&attempt)).await;
+        assert!(cookies.iter().all(|c| c.name() != "bento_session"), "the browser is not signed in");
+        let code = to.strip_prefix("http://127.0.0.1:4000/?code=").unwrap().split_once('&').unwrap();
+        assert_eq!(code.1, format!("state={challenge}"));
+        code.0.to_owned()
+    };
+    let trade = async |code: &str, secret: &str| {
+        let request = TestRequest::post().uri("/api/v1/session/code");
+        app.call(request.set_json(json!({ "code": code, "secret": secret })).to_request()).await.unwrap()
+    };
+    let code = come_back().await;
+    assert_eq!(trade(&code, "stolen").await.status(), 401);
+    assert_eq!(trade(&code, "mine").await.status(), 401, "one try");
+    let code = come_back().await;
+    let opened = trade(&code, "mine").await;
+    assert_eq!(opened.status(), 200);
+    let session = opened.response().cookies().find(|c| c.name() == "bento_session").unwrap().into_owned();
+    let bob = Client { app: &app, cookie: session };
+    assert_eq!(bob.send(TestRequest::with_uri("/api/v1/me")).await.1["email"], "bob@b.c");
+    assert_eq!(trade(&code, "mine").await.status(), 401, "used");
 }

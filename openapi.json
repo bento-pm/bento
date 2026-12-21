@@ -789,6 +789,51 @@
         ]
       }
     },
+    "/api/v1/session/code": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign in with a code",
+        "description": "How the desktop app opens its session, with what the browser brought back from a provider. The session comes back as\nan HttpOnly cookie, never in the body.",
+        "operationId": "sign_in_with_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The code was used, is too old, or is not for this secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/workspaces": {
       "post": {
         "tags": [
@@ -5674,7 +5719,7 @@
           "account"
         ],
         "summary": "Come back from a provider",
-        "description": "Opens the session of a password sign-in, as the same HttpOnly cookie.",
+        "description": "Opens the session of a password sign-in, as the same HttpOnly cookie. For the desktop app, the browser gets no\nsession: it takes a code to the app.",
         "operationId": "come_back",
         "parameters": [
           {
@@ -5730,7 +5775,7 @@
           "account"
         ],
         "summary": "Sign in with a provider",
-        "description": "For a browser to open: it goes to the provider, then comes back to `/auth/callback`.",
+        "description": "For a browser to open: it goes to the provider, then comes back to `/auth/callback`. The desktop app opens it in the\nsystem's browser, with where it waits: the browser ends at `http://127.0.0.1:{port}/`, with a `code` for\n`/api/v1/session/code` or a `problem`, and the challenge as `state`.",
         "operationId": "start",
         "parameters": [
           {
@@ -5738,6 +5783,26 @@
             "in": "path",
             "description": "Id of the provider",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "port",
+            "in": "query",
+            "description": "Desktop app: the port it listens on",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "challenge",
+            "in": "query",
+            "description": "Desktop app: the SHA-256 of a secret it keeps, in hexadecimal",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8136,6 +8201,24 @@
           },
           "focus": {
             "$ref": "#/components/schemas/Bytes"
+          }
+        }
+      },
+      "SignInCode": {
+        "type": "object",
+        "description": "What the desktop app opens its session with, once the browser is back from a provider.",
+        "required": [
+          "code",
+          "secret"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "What the browser brought. It works once, within a minute."
+          },
+          "secret": {
+            "type": "string",
+            "description": "What `challenge` was the SHA-256 of."
           }
         }
       },

@@ -119,6 +119,10 @@ pub trait IdentityStore: Send + Sync {
     /// `Invalid`: they are new, and their email is not verified. `Conflict`: an account has their email, and may not
     /// be linked. `NotFound`: they have no account.
     async fn sign_in_with(&self, provider: IdentityProviderId, who: &ExternalIdentity) -> Result<UserId>;
+    /// Keeps, for a minute, the code that takes a sign-in from the browser to the desktop app.
+    async fn keep_code(&self, code_hash: &str, user: UserId, challenge: &str) -> Result<()>;
+    /// Whose code it is. It works once, right `challenge` or not. `NotFound`: unknown, used, too old, or not theirs.
+    async fn take_code(&self, code_hash: &str, challenge: &str) -> Result<UserId>;
 }
 
 /// Talks to the providers. `redirect_uri` is where they send the browser back.

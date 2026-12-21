@@ -1,17 +1,20 @@
 //! Sign-in with OpenID Connect: the providers an instance admin sets up, and the way there and back.
 
 use actix_web::cookie::{Cookie, SameSite, time::Duration};
+use actix_web::http::StatusCode;
 use actix_web::http::header::{CACHE_CONTROL, LOCATION};
 use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put};
-use bento_api::{IdentityProvider, IdentityProviderDetails, IdentityProviders, Problem, Role, rules};
+use bento_api::{
+    Account, IdentityProvider, IdentityProviderDetails, IdentityProviders, Problem, Role, SignInCode, rules,
+};
 use bento_domain::ports::StoreError;
 use bento_domain::{ExternalIdentity, IdentityProviderId, SignInAttempt, User, UserId, WorkspaceId};
 use serde::Deserialize;
 
 use super::members::{domain_role, role};
 use super::teams::not_found;
-use super::{Answer, Refusal, instance_admin};
+use super::{Answer, Refusal, account_body, instance_admin};
 use crate::{Stores, auth, workspace};
 
 /// What the browser keeps while it is at the provider: it ties the way back to who started.
@@ -205,19 +208,63 @@ fn redirect(to: &str, cookies: impl IntoIterator<Item = Cookie<'static>>) -> Htt
     answer.finish()
 }
 
+/// The desktop app that started a sign-in, and waits for the browser on this computer (ADR-0008).
+#[derive(Clone)]
+struct Desktop {
+    port: u16,
+    challenge: String,
+}
+
+impl Desktop {
+    /// Only ever this computer: nothing else of the address comes from outside.
+    fn address(&self, key: &str, value: &str) -> String {
+        format!("http://127.0.0.1:{}/?{key}={value}&state={}", self.port, self.challenge)
+    }
+}
+
 /// Back to the login screen, which says why. `problem` is one of `rules::SIGN_IN_PROBLEMS`.
-fn refused(problem: &str) -> HttpResponse {
-    redirect(&format!("/login?problem={problem}"), [attempt_cookie(String::new(), Duration::ZERO)])
+fn refused(problem: &str, desktop: Option<&Desktop>) -> HttpResponse {
+    let to = desktop.map_or_else(|| format!("/login?problem={problem}"), |app| app.address("problem", problem));
+    redirect(&to, [attempt_cookie(String::new(), Duration::ZERO)])
+}
+
+/// Where the desktop app waits. A browser that signs in for itself gives none.
+#[derive(Deserialize)]
+pub struct Start {
+    port: Option<u16>,
+    challenge: Option<String>,
+}
+
+impl Start {
+    /// `Err`: half of it is missing, or it is not what the app sends.
+    fn desktop(self) -> Result<Option<Desktop>, ()> {
+        match (self.port, self.challenge) {
+            (None, None) => Ok(None),
+            (Some(port @ 1..), Some(challenge))
+                if challenge.len() == 64 && challenge.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                Ok(Some(Desktop { port, challenge }))
+            }
+            _ => Err(()),
+        }
+    }
 }
 
 /// Sign in with a provider
 ///
-/// For a browser to open: it goes to the provider, then comes back to `/auth/callback`.
-#[utoipa::path(tag = "account", params(("id" = String, Path, description = "Id of the provider")), responses(
+/// For a browser to open: it goes to the provider, then comes back to `/auth/callback`. The desktop app opens it in the
+/// system's browser, with where it waits: the browser ends at `http://127.0.0.1:{port}/`, with a `code` for
+/// `/api/v1/session/code` or a `problem`, and the challenge as `state`.
+#[utoipa::path(tag = "account", params(
+    ("id" = String, Path, description = "Id of the provider"),
+    ("port" = Option<u16>, Query, description = "Desktop app: the port it listens on"),
+    ("challenge" = Option<String>, Query, description = "Desktop app: the SHA-256 of a secret it keeps, in hexadecimal"),
+), responses(
     (status = 303, description = "To the provider, or to the login screen when it does not answer"),
 ), security(()))]
 #[get("/auth/start/{id}")]
-pub async fn start(stores: Data<Stores>, id: Path<IdentityProviderId>) -> HttpResponse {
+pub async fn start(stores: Data<Stores>, id: Path<IdentityProviderId>, query: Query<Start>) -> HttpResponse {
+    let Ok(desktop) = query.into_inner().desktop() else { return refused("failed", None) };
     let begun = match provider(&stores, *id).await {
         Ok(provider) => stores.openid.begin(&provider, &redirect_uri()).await,
         Err(e) => Err(e),
@@ -225,12 +272,15 @@ pub async fn start(stores: Data<Stores>, id: Path<IdentityProviderId>) -> HttpRe
     match begun {
         Ok(attempt) => {
             // None of these has a dot.
-            let value = [id.to_string(), attempt.state, attempt.nonce, attempt.verifier].join(".");
+            let mut value = [id.to_string(), attempt.state, attempt.nonce, attempt.verifier].join(".");
+            if let Some(Desktop { port, challenge }) = desktop {
+                value = format!("{value}.{port}.{challenge}");
+            }
             redirect(&attempt.url, [attempt_cookie(value, Duration::minutes(ATTEMPT_MINUTES))])
         }
         Err(e) => {
             tracing::error!(error = ?e, provider = %id, "cannot start a sign-in");
-            refused("failed")
+            refused("failed", desktop.as_ref())
         }
     }
 }
@@ -245,18 +295,26 @@ pub struct Return {
     iss: Option<String>,
 }
 
-/// The provider the attempt went to, and what it must match.
-fn attempt(req: &HttpRequest) -> Option<(IdentityProviderId, SignInAttempt)> {
+/// The provider the attempt went to, what it must match, and the app it is for.
+fn attempt(req: &HttpRequest) -> Option<(IdentityProviderId, SignInAttempt, Option<Desktop>)> {
     let cookie = req.cookie(ATTEMPT)?;
     let mut parts = cookie.value().split('.').map(str::to_owned);
     let id = parts.next()?.parse().ok().map(IdentityProviderId)?;
     let (state, nonce, verifier) = (parts.next()?, parts.next()?, parts.next()?);
-    Some((id, SignInAttempt { url: String::new(), state, nonce, verifier }))
+    let desktop = match (parts.next(), parts.next()) {
+        (Some(port), Some(challenge)) => Some(Desktop { port: port.parse().ok()?, challenge }),
+        _ => None,
+    };
+    Some((id, SignInAttempt { url: String::new(), state, nonce, verifier }, desktop))
 }
 
 /// `Err` is one of `rules::SIGN_IN_PROBLEMS`.
-async fn who_came_back(req: &HttpRequest, stores: &Stores, query: &Return) -> Result<UserId, &'static str> {
-    let (id, attempt) = attempt(req).ok_or("expired")?;
+async fn who_came_back(
+    stores: &Stores,
+    id: IdentityProviderId,
+    attempt: &SignInAttempt,
+    query: &Return,
+) -> Result<UserId, &'static str> {
     // Hashed, so the time it takes says nothing of the state.
     if query.state.as_deref().map(auth::sha256) != Some(auth::sha256(&attempt.state)) {
         return Err("expired");
@@ -275,7 +333,7 @@ async fn who_came_back(req: &HttpRequest, stores: &Stores, query: &Return) -> Re
         return Err("failed");
     }
     let code = query.code.as_deref().ok_or("failed")?;
-    let who = stores.openid.finish(&provider, &redirect_uri(), code, &attempt).await.map_err(failed)?;
+    let who = stores.openid.finish(&provider, &redirect_uri(), code, attempt).await.map_err(failed)?;
     stores.identities.sign_in_with(id, &tidy(who)).await.map_err(|e| match e {
         StoreError::Invalid(_) => "unverified",
         StoreError::Conflict(_) => "taken",
@@ -297,7 +355,8 @@ fn tidy(who: ExternalIdentity) -> ExternalIdentity {
 
 /// Come back from a provider
 ///
-/// Opens the session of a password sign-in, as the same HttpOnly cookie.
+/// Opens the session of a password sign-in, as the same HttpOnly cookie. For the desktop app, the browser gets no
+/// session: it takes a code to the app.
 #[utoipa::path(tag = "account", params(
     ("code" = Option<String>, Query, description = "What the provider gives for who they are"),
     ("state" = Option<String>, Query, description = "What the attempt started with"),
@@ -308,12 +367,47 @@ fn tidy(who: ExternalIdentity) -> ExternalIdentity {
 ), security(()))]
 #[get("/auth/callback")]
 pub async fn come_back(req: HttpRequest, stores: Data<Stores>, query: Query<Return>) -> HttpResponse {
-    let user = match who_came_back(&req, &stores, &query).await {
+    let Some((id, attempt, desktop)) = attempt(&req) else { return refused("expired", None) };
+    let user = match who_came_back(&stores, id, &attempt, &query).await {
         Ok(user) => user,
-        Err(problem) => return refused(problem),
+        Err(problem) => return refused(problem, desktop.as_ref()),
     };
+    if let Some(app) = desktop {
+        let code = auth::random_token();
+        return match stores.identities.keep_code(&auth::sha256(&code), user, &app.challenge).await {
+            Ok(()) => redirect(&app.address("code", &code), [attempt_cookie(String::new(), Duration::ZERO)]),
+            Err(e) => {
+                tracing::error!(error = ?e, "cannot keep the code of a sign-in");
+                refused("failed", Some(&app))
+            }
+        };
+    }
     match auth::start_session(&stores, user).await {
         Ok((_, session)) => redirect("/", [session, attempt_cookie(String::new(), Duration::ZERO)]),
-        Err(_) => refused("failed"),
+        Err(_) => refused("failed", None),
     }
+}
+
+/// Sign in with a code
+///
+/// How the desktop app opens its session, with what the browser brought back from a provider. The session comes back as
+/// an HttpOnly cookie, never in the body.
+#[utoipa::path(tag = "account", responses(
+    (status = 200, description = "Signed in", body = Account),
+    (status = 401, description = "The code was used, is too old, or is not for this secret", body = Problem),
+), security(()))]
+#[post("/api/v1/session/code")]
+pub async fn sign_in_with_code(stores: Data<Stores>, body: Json<SignInCode>) -> Result<HttpResponse, Refusal> {
+    let taken = stores.identities.take_code(&auth::sha256(&body.code), &auth::sha256(&body.secret)).await;
+    let user = taken.map_err(|e| match e {
+        StoreError::NotFound => {
+            Refusal::new(StatusCode::UNAUTHORIZED, rules::sign_in_problem("expired").unwrap_or_default())
+        }
+        e => Refusal::failed(&e),
+    })?;
+    let (user, cookie) = auth::start_session(&stores, user)
+        .await
+        .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let Json(account) = account_body(&user, &stores).await?;
+    Ok(HttpResponse::Ok().cookie(cookie).json(account))
 }

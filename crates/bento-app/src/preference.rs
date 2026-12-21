@@ -125,8 +125,7 @@ pub use platform::origin;
 pub fn sign_in_problem() -> Option<String> {
     let query = platform::query();
     let code = query.trim_start_matches('?').split('&').find_map(|part| part.strip_prefix("problem="))?;
-    let known = bento_api::rules::SIGN_IN_PROBLEMS.iter().find(|(problem, _)| *problem == code);
-    known.map(|(_, words)| (*words).to_owned())
+    bento_api::rules::sign_in_problem(code).map(str::to_owned)
 }
 
 pub use platform::{current_route, set_theme, theme};

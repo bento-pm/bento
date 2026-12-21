@@ -211,6 +211,33 @@ impl IdentityStore for Postgres {
         tx.commit().await.map_err(error)?;
         Ok(UserId(user))
     }
+
+    async fn keep_code(&self, code_hash: &str, user: UserId, challenge: &str) -> Result<()> {
+        sqlx::query("DELETE FROM sign_in_codes WHERE expires_at < now()").execute(&self.0).await.map_err(error)?;
+        sqlx::query(
+            "INSERT INTO sign_in_codes (code_hash, user_id, challenge, expires_at) \
+             VALUES ($1, $2, $3, now() + interval '1 minute')",
+        )
+        .bind(code_hash)
+        .bind(user.0)
+        .bind(challenge)
+        .execute(&self.0)
+        .await
+        .map_err(error)?;
+        Ok(())
+    }
+
+    async fn take_code(&self, code_hash: &str, challenge: &str) -> Result<UserId> {
+        let taken: Option<(Uuid, bool)> = sqlx::query_as(
+            "DELETE FROM sign_in_codes WHERE code_hash = $1 RETURNING user_id, challenge = $2 AND expires_at > now()",
+        )
+        .bind(code_hash)
+        .bind(challenge)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)?;
+        taken.filter(|(_, good)| *good).map(|(user, _)| UserId(user)).ok_or(StoreError::NotFound)
+    }
 }
 
 #[cfg(test)]
@@ -327,5 +354,25 @@ mod tests {
         assert!(pg.credentials("a@b.c").await.unwrap().is_some(), "an instance admin keeps a way in");
         pg.remove_provider(admin, id).await.unwrap();
         assert_eq!(pg.credentials("ann@b.c").await.unwrap().unwrap().user, ann);
+    }
+
+    #[sqlx::test]
+    async fn a_code_works_once_for_who_has_its_secret_and_not_for_long(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ann = new_user(&pg, "ann@b.c").await;
+        pg.keep_code("one", ann, "hers").await.unwrap();
+        assert_eq!(pg.take_code("one", "hers").await.unwrap(), ann);
+        assert!(matches!(pg.take_code("one", "hers").await, Err(StoreError::NotFound)), "used");
+        pg.keep_code("two", ann, "hers").await.unwrap();
+        assert!(matches!(pg.take_code("two", "other").await, Err(StoreError::NotFound)));
+        assert!(matches!(pg.take_code("two", "hers").await, Err(StoreError::NotFound)), "one try");
+        for code in ["old", "older"] {
+            pg.keep_code(code, ann, "hers").await.unwrap();
+        }
+        sqlx::query("UPDATE sign_in_codes SET expires_at = now() - interval '1 second'").execute(&pg.0).await.unwrap();
+        assert!(matches!(pg.take_code("old", "hers").await, Err(StoreError::NotFound)));
+        pg.keep_code("new", ann, "hers").await.unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sign_in_codes").fetch_one(&pg.0).await.unwrap();
+        assert_eq!(left, 1, "the old ones do not pile up");
     }
 }

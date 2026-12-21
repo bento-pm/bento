@@ -20,17 +20,25 @@ this provider. One account has one identity per issuer, so an address given to s
 The code flow with PKCE is done by the `openidconnect` crate behind the `OpenIdClient` port, in `bento-oidc`. State,
 nonce and PKCE verifier wait in an HttpOnly cookie of the browser that started, for ten minutes.
 
+The desktop app signs in through the system's browser, where people see the address they type their password at, and
+are often signed in already (RFC 8252). It listens on `127.0.0.1` for that time only, and starts with its port and the
+hash of a secret. The provider still answers to Bento, which sends the browser to that port with a code. The app trades
+the code and its secret for the session. The code works once, for a minute, and opens nothing without the secret: it may
+stay in the browser's history. `sign_in_codes` only gets a row once a provider vouched for someone.
+
 ## Alternatives considered
 
 - **Matching by email each time.** No table to keep, and the takeover above.
 - **Checking the tokens ourselves.** One dependency less, but a mistake there is a way in for anyone.
 - **Keeping the attempts in Postgres.** Any visitor could then fill a table; the cookie is as safe, as it only ever
   binds the browser to itself.
+- **A web view in the app.** It could read the password, which is why several providers refuse them.
+- **A `bento://` link.** Any app can claim the scheme, and it needs an installed package.
 
 ## Consequences
 
 A provider that does not say an email is verified only signs in accounts already linked to it: Entra ID, by default.
 When a provider turns passwords off, instance admins keep theirs, so a provider that breaks locks nobody out for good.
-The desktop client has no way back from a browser yet, so it still needs a password.
+A provider sees one redirect URI, the same for the browser and the desktop app.
 `openidconnect` brings the `rsa` crate, which RUSTSEC-2023-0071 is about: it concerns private keys, and Bento only
 checks signatures with public ones.

@@ -58,8 +58,7 @@ const OPTIONS: [(&str, &str, &str); 3] = [
     (
         "provider-password-off",
         "Turn off passwords",
-        "Its accounts can no longer log in with a password, which the desktop app still needs. Instance admins keep \
-         theirs.",
+        "Its accounts can no longer log in with a password. Instance admins keep theirs.",
     ),
 ];
 

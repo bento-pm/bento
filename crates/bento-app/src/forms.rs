@@ -17,6 +17,8 @@ pub struct LoginForm {
     pub email: TextEdit,
     pub password: SecretInput,
     pub error: Option<String>,
+    /// Desktop only: held while the browser is away with a sign-in. Letting it go gives up.
+    pub away: Option<std::sync::Arc<()>>,
 }
 
 impl LoginForm {
@@ -192,13 +194,11 @@ impl State {
         if self.busy {
             return;
         }
+        self.login.away = None;
         #[cfg(not(target_arch = "wasm32"))]
-        match crate::client::server_url(&self.login.server.text) {
-            Some(server) => self.client.session.server = server,
-            None => {
-                self.login.error = Some("Enter the address of your Bento server.".to_owned());
-                return;
-            }
+        if !self.take_typed_server() {
+            self.login.error = Some("Enter the address of your Bento server.".to_owned());
+            return;
         }
         let credentials = Credentials {
             email: self.login.email.text.trim().to_owned(),
@@ -206,11 +206,18 @@ impl State {
         };
         if credentials.email.is_empty() || credentials.password.is_empty() {
             self.login.error = Some("Enter your email address and your password.".to_owned());
+            // Or one of the buttons, for who came here from the address.
+            #[cfg(not(target_arch = "wasm32"))]
+            self.find_server();
             return;
         }
+        self.open_session("/api/v1/session", &credentials);
+    }
+
+    fn open_session(&mut self, path: &'static str, proof: &impl serde::Serialize) {
         self.busy = true;
         self.login.error = None;
-        self.client.sign_in(request("POST", "/api/v1/session", Body::json(&credentials)), |s, reply: Reply, tx| {
+        self.client.sign_in(request("POST", path, Body::json(proof)), |s, reply: Reply, tx| {
             s.busy = false;
             let account = reply.and_then(|body| {
                 serde_json::from_slice(&body)
@@ -224,6 +231,85 @@ impl State {
                 }
             }
         });
+    }
+
+    /// Whether the server is the one typed: what it said of its providers is about another one otherwise.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn at_typed_server(&self) -> bool {
+        crate::client::server_url(&self.login.server.text).unwrap_or_default() == self.client.session.server
+    }
+
+    /// Asks the server typed for its providers.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn find_server(&mut self) {
+        if self.take_typed_server() && self.instance.is_none() {
+            self.load_instance();
+        }
+    }
+
+    /// `false`: what is typed is no address.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_typed_server(&mut self) -> bool {
+        let Some(server) = crate::client::server_url(&self.login.server.text) else { return false };
+        if server != self.client.session.server {
+            // The token is for the server it came from, and no other.
+            self.client.session = crate::client::Session { server, token: None };
+            self.instance = None;
+            self.login.away = None;
+        }
+        true
+    }
+
+    /// Leaves for the provider, in this tab: the browser comes back signed in.
+    #[cfg(target_arch = "wasm32")]
+    pub fn sign_in_with(&mut self, provider: &str, tx: &mut Tx) {
+        if let Err(e) = tx.open_url_same_tab(&format!("/auth/start/{provider}")) {
+            self.login.error = Some(format!("The provider could not be opened: {e}"));
+        }
+    }
+
+    /// Opens the provider in the system's browser, and waits for what it brings back.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sign_in_with(&mut self, provider: &str, tx: &mut Tx) {
+        use crate::client::{Back, Door};
+
+        self.login.error = None;
+        let opened = Door::open().map_err(|e| e.to_string()).and_then(|door| {
+            let url = format!("{}{}", self.client.session.server, door.path(provider));
+            tx.open_url(&url).map(|()| door).map_err(|e| e.to_string())
+        });
+        let door = match opened {
+            Ok(door) => door,
+            Err(e) => {
+                self.login.error = Some(format!("The browser could not be opened: {e}"));
+                return;
+            }
+        };
+        let away = std::sync::Arc::new(());
+        let wanted = std::sync::Arc::downgrade(&away);
+        self.login.away = Some(away);
+        let mine = wanted.clone();
+        let wait = move || {
+            let back = door.wait(&wanted);
+            (door, back)
+        };
+        self.client.run(wait, move |s, (door, back), _| {
+            if mine.strong_count() == 0 {
+                return;
+            }
+            s.login.away = None;
+            match back {
+                Some(Back::Code(code)) => s.open_session("/api/v1/session/code", &door.key(code)),
+                Some(Back::Problem(problem)) => s.refuse_sign_in(&problem),
+                None => s.refuse_sign_in("expired"),
+            }
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn refuse_sign_in(&mut self, problem: &str) {
+        let words = rules::sign_in_problem(problem).or_else(|| rules::sign_in_problem("failed"));
+        self.login.error = words.map(str::to_owned);
     }
 
     pub fn save_profile(&mut self, _: &mut Tx) {

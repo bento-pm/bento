@@ -17,6 +17,10 @@ mod transport;
 mod transport;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod door;
+#[cfg(not(target_arch = "wasm32"))]
+pub use door::{Back, Door};
+#[cfg(not(target_arch = "wasm32"))]
 pub use transport::{Session, server_url};
 
 pub struct Request {

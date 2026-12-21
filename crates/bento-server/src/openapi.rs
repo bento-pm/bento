@@ -61,6 +61,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(identity::remove_provider)
         .service(identity::start)
         .service(identity::come_back)
+        .service(identity::sign_in_with_code)
         .service(api::sign_in)
         .service(api::sign_out)
         .service(api::read_account)
