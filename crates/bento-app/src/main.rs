@@ -4,6 +4,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod blocks;
+mod board;
 mod client;
 mod comments;
 mod compose;

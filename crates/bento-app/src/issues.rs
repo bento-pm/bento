@@ -234,6 +234,10 @@ pub struct Issues {
     pub keyboard: bool,
     pub filter_menu: MenuState,
     pub display_menu: MenuState,
+    /// Columns instead of lines.
+    pub board: bool,
+    /// Key of the column a card is dragged over.
+    pub drop_on: Option<String>,
 }
 
 impl Issues {
@@ -244,6 +248,29 @@ impl Issues {
     /// The last version read of an issue.
     pub fn read(&self, id: &str) -> Option<&Issue> {
         self.known.get(id).map(Rc::as_ref)
+    }
+
+    pub fn shared(&self, at: usize) -> Option<Rc<Issue>> {
+        self.all.get(at).cloned()
+    }
+
+    pub fn all_issues(&self) -> impl Iterator<Item = &Issue> {
+        self.all.iter().map(Rc::as_ref)
+    }
+
+    /// Whether the view and "show closed" keep issues in this state.
+    pub fn shows_state(&self, state: &WorkflowState) -> bool {
+        let closed = matches!(state.category, StateCategory::Completed | StateCategory::Canceled);
+        self.view.shows(state.category) && !(self.hide_closed && closed)
+    }
+
+    /// What moves an issue to a group: the state of its own team with the name of the group.
+    pub fn change_to(&self, issue: &Issue, to: &Trait) -> Option<IssueChange> {
+        let state = match to {
+            Trait::State { name, .. } => self.states_of(&issue.team).iter().find(|state| state.name == *name),
+            _ => None,
+        };
+        crate::board::change(issue, to, state.map(|state| state.id.clone()))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -438,9 +465,7 @@ impl Issues {
     }
 
     fn keeps(&self, issue: &Issue) -> bool {
-        let closed = |category| matches!(category, StateCategory::Completed | StateCategory::Canceled);
-        let shown =
-            |state: &WorkflowState| self.view.shows(state.category) && !(self.hide_closed && closed(state.category));
+        let shown = |state: &WorkflowState| self.shows_state(state);
         if !self.state(issue).is_none_or(shown) {
             return false;
         }
@@ -796,20 +821,22 @@ impl State {
 
     /// Changes every checked issue the same way. They stay checked, for the next change.
     pub fn change_checked(&mut self, change: &IssueChange) {
-        let Some(workspace) = self.workspace_path() else { return };
         for id in self.issues.checked.clone() {
-            let path = format!("{workspace}/issues/{id}");
-            self.change(
-                request("PATCH", &path, Body::json(change)),
-                |s, saved: Result<Issue, Failure>, _| match saved {
-                    Ok(issue) => {
-                        s.issues.merge(issue);
-                        s.refresh_issues();
-                    }
-                    Err(failure) => s.fail(failure.message),
-                },
-            );
+            self.patch_issue(&id, change);
         }
+    }
+
+    /// Changes an issue of the list.
+    pub fn patch_issue(&mut self, id: &str, change: &IssueChange) {
+        let Some(workspace) = self.workspace_path() else { return };
+        let path = format!("{workspace}/issues/{id}");
+        self.change(request("PATCH", &path, Body::json(change)), |s, saved: Result<Issue, Failure>, _| match saved {
+            Ok(issue) => {
+                s.issues.merge(issue);
+                s.refresh_issues();
+            }
+            Err(failure) => s.fail(failure.message),
+        });
     }
 
     /// Puts an issue that was just created in the list, if it belongs there.

@@ -1877,3 +1877,42 @@ fn cycles_are_enabled_listed_and_each_opens_its_issues() {
     assert_eq!(app.answer("PUT /api/v1/workspaces/a/teams/eng/cycles", Ok(&json(&off))), "null");
     assert!(app.0.find("cycles-off").is_some() && app.0.find("cycle-c1").is_some());
 }
+
+#[test]
+fn the_board_shows_a_column_by_status_and_moves_a_card_from_the_keyboard() {
+    let mut app = App::with_issues(vec![
+        issue("1", "eng-todo", Priority::None),
+        issue("2", "eng-doing", Priority::High),
+        issue("3", "eng-todo", Priority::Low),
+    ]);
+    app.0.update(|s, _| s.issues.board = true);
+    app.frame();
+    for key in ["column-state-0-Doing", "column-state-1-Todo", "card-1", "card-2"] {
+        assert!(app.0.find(key).is_some(), "{key}");
+    }
+    for _ in 0..40 {
+        if app.focused().contains("card-1") {
+            break;
+        }
+        app.press(Key::Tab);
+    }
+    assert!(app.focused().contains("card-1"));
+    app.0.key(KeyEvent { key: Key::Right, mods: Mods { alt: true, ..Mods::default() } });
+    app.frame();
+    assert!(app.0.state.client.sent.is_empty(), "no column after the last one");
+    app.0.key(KeyEvent { key: Key::Left, mods: Mods { alt: true, ..Mods::default() } });
+    app.frame();
+    assert!(app.focused().contains("column-state-0-Doing"), "moved at once, with the focus");
+    let doing = assigned(issue("1", "eng-doing", Priority::None));
+    assert_eq!(app.answer(&format!("PATCH {ISSUE}"), Ok(&json(&doing))), r#"{"state":"eng-doing"}"#);
+    assert!(app.focused().contains("card-1"), "the focus follows the card: {}", app.focused());
+
+    // Refused: the card goes back.
+    app.0.key(KeyEvent { key: Key::Right, mods: Mods { alt: true, ..Mods::default() } });
+    app.frame();
+    app.answer(&format!("PATCH {ISSUE}"), Err(422));
+    assert!(app.focused().contains("column-state-0-Doing") || app.0.find("card-1").is_some());
+    let back =
+        app.0.elements().into_iter().find(|e| e.path.to_string().ends_with("card-1")).map(|e| e.path.to_string());
+    assert!(back.is_some_and(|path| path.contains("column-state-0-Doing")), "back in its column");
+}
