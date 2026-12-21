@@ -21,6 +21,16 @@ tasks:
     cmds:
       - task: openapi
 
+  changelog:
+    desc: "Write CHANGELOG.md from the commits: what is not tagged yet goes under the version in Cargo.toml"
+    cmds:
+      - mkdir -p .task
+      - cog changelog > .task/CHANGELOG.md
+      - sed -E "s/^## Unreleased \\([^)]*\\)/## v{{.VERSION}} - $(date +%F)/" .task/CHANGELOG.md > CHANGELOG.md
+    vars:
+      VERSION:
+        sh: sed -nE 's/^version = "(.*)"$/\1/p' Cargo.toml | head -1
+
   lint:
     desc: "Lint the whole project (run by the pre-commit hook)"
     cmds:
