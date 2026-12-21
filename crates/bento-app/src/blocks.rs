@@ -9,6 +9,8 @@ use rune_kit::Markdown;
 use crate::documents::Shared;
 use crate::icons;
 use crate::presence::{highlights, people, writers};
+use crate::refs::{Field, MENTION, linked};
+use crate::route::Route;
 use crate::state::State;
 use crate::theme::{BODY, CODE, Theme, UI};
 use crate::ui::{bare_field, icon_button, label};
@@ -87,7 +89,7 @@ impl State {
         }
     }
 
-    fn write_block(&mut self, tx: &mut Tx) {
+    pub(crate) fn write_block(&mut self, tx: &mut Tx) {
         let Some(open) = &mut self.detail.editing else { return };
         let now = tx.wall_time().duration_since(UNIX_EPOCH).unwrap_or_default();
         open.passage.write(&open.draft.text, open.draft.focus, u64::try_from(now.as_millis()).unwrap_or(u64::MAX));
@@ -124,11 +126,30 @@ impl State {
 
 /// Markdown as it reads. A ```mermaid fence draws its diagram, ```math and ```latex their formula, and a
 /// fence in a known language its colored code; any other fence shows as code.
-pub fn markdown(t: &Theme, key: &str, text: &str) -> El {
-    Markdown::new(text)
+/// `ENG-123` links to its issue, and a mention shows who it is.
+pub fn markdown(s: &State, t: &Theme, key: &str, text: &str) -> El {
+    let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone()).unwrap_or_default();
+    let keys: Vec<String> = s.teams.list.iter().flatten().map(|team| team.key.clone()).collect();
+    let issues = Route::Issue { workspace, identifier: String::new() }.url();
+    let people = s.issues.people();
+    let named: Vec<(&str, &str)> = people.iter().map(|person| (person.id.as_str(), person.name.as_str())).collect();
+    let text = linked(text, issues.trim_end_matches('/'), &keys, &named);
+    let names: Vec<(String, String)> =
+        people.iter().map(|person| (format!("{MENTION}{}", person.id), person.name.clone())).collect();
+    Markdown::new(&text)
         .key(format!("{key}-markdown"))
         .html_as_text(true)
+        .link_help(move |url| {
+            let name = names.iter().find(|(link, _)| link == url).map(|(_, name)| name.clone());
+            url.starts_with(MENTION).then(|| name.unwrap_or_else(|| "Someone who left".to_owned()))
+        })
         .on_link_tx(|s: &mut State, url, tx| {
+            if url.starts_with(MENTION) {
+                return;
+            }
+            if url.starts_with('/') {
+                return s.go(Route::parse(url), tx);
+            }
             if tx.open_url(url).is_err() {
                 s.fail(format!("This link cannot be opened: {url}"));
             }
@@ -143,7 +164,7 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
         return page.child(if text.trim().is_empty() {
             label("No description.", UI, t.text_secondary)
         } else {
-            markdown(t, "description", text)
+            markdown(s, t, "description", text)
         });
     }
     let shared = s.documents.get(name);
@@ -158,7 +179,7 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
                 let last = end.saturating_add(usize::from(end == text.len()));
                 let here = shared.map(|shared| writers(shared, start, last)).unwrap_or_default();
                 let here = people(s, t, &format!("block-{at}-people"), &here, "writing here", false);
-                rows.push(closed(t, at, block, here));
+                rows.push(closed(s, t, at, block, here));
             }
             start = end;
         }
@@ -174,7 +195,9 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
             let start = text.len().saturating_sub(after.len());
             let here = shared.map(|shared| writers(shared, range.start, range.end.saturating_add(1)));
             let here = people(s, t, "block-people", &here.unwrap_or_default(), "writing here", true);
-            page.children(shown(before, 0, 0)).child(editor(t, open, shared, here)).children(shown(after, from, start))
+            page.children(shown(before, 0, 0))
+                .child(editor(s, t, open, shared, here))
+                .children(shown(after, from, start))
         }
         None => page.children(shown(text, 0, 0)),
     };
@@ -201,7 +224,7 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
 
 /// A block to read: a press in it opens it, as in Linear. Its links still open, and its pencil, shown on hover,
 /// is how the keyboard and screen readers open it.
-fn closed(t: &Theme, at: usize, block: &str, here: Option<El>) -> El {
+fn closed(s: &State, t: &Theme, at: usize, block: &str, here: Option<El>) -> El {
     let start: String = block.trim().chars().take(40).collect();
     let text = block.to_owned();
     let opened = text.clone();
@@ -212,7 +235,7 @@ fn closed(t: &Theme, at: usize, block: &str, here: Option<El>) -> El {
         .group_opacity(0.0, 1.0)
         .on_press(move |s: &mut State, tx: &mut Tx| s.edit_block(at, &text, tx));
     let key = format!("block-{at}");
-    let text = markdown(t, &key, block);
+    let text = markdown(s, t, &key, block);
     row()
         .key(format!("block-row-{at}"))
         .w_full()
@@ -230,7 +253,7 @@ fn closed(t: &Theme, at: usize, block: &str, here: Option<El>) -> El {
         .child(edit)
 }
 
-fn editor(t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) -> El {
+fn editor(s: &State, t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) -> El {
     let connected = shared.is_some_and(|shared| shared.open);
     let start = open.passage.range().start;
     let marks = shared.map(|shared| highlights(shared, start, &open.draft.text)).unwrap_or_default();
@@ -246,7 +269,10 @@ fn editor(t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) 
         .text_highlights(marks)
         .description("Saved as you type. Escape, or Control and Return, closes it.")
         .on_edit_opt(|s: &mut State| s.detail.editing.as_mut().map(|open| &mut open.draft))
-        .on_input_change(State::write_block)
+        .on_input_change(|s: &mut State, tx: &mut Tx| {
+            s.write_block(tx);
+            s.suggest(Field::Block);
+        })
         .on_submit(|s: &mut State, tx: &mut Tx| s.close_block(true, tx))
         .on_focus_change(|s: &mut State, on, tx: &mut Tx| {
             // What could not be saved stays until they leave the page.
@@ -269,7 +295,10 @@ fn editor(t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) 
         .radius(6.0)
         .fill(t.translucent)
         .focus_within_ring(1.0, -1.0, t.accent)
-        .on_key_preview(|s: &mut State, key: &KeyEvent, _: &mut Tx| {
+        .on_key_preview(|s: &mut State, key: &KeyEvent, tx: &mut Tx| {
+            if s.suggest_key(&Field::Block, key, tx) {
+                return true;
+            }
             let redo = match key.edit_command() {
                 Some('z') => key.mods.shift,
                 Some('y') => true,
@@ -280,7 +309,8 @@ fn editor(t: &Theme, open: &Editing, shared: Option<&Shared>, here: Option<El>) 
         })
         .on_escape(|s: &mut State, tx: &mut Tx| s.close_block(true, tx))
         .child(field)
-        .children(code.then(|| markdown(t, "block-preview", &open.draft.text)))
+        .children(crate::refs::list(s, t, &Field::Block))
+        .children(code.then(|| markdown(s, t, "block-preview", &open.draft.text)))
         .child(label(problem, UI, t.danger_text).key("block-problem").wrap().role("status"))
         .children(here)
 }
