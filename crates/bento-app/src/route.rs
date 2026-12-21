@@ -13,6 +13,12 @@ pub enum Route {
         workspace: String,
         key: String,
     },
+    /// A member of a workspace: the URL key of the workspace, the id of their membership, and which of their issues.
+    Person {
+        workspace: String,
+        member: String,
+        tab: PersonTab,
+    },
     /// The URL key of a workspace, and what its members call one of its issues: `ENG-123`.
     Issue {
         workspace: String,
@@ -52,6 +58,28 @@ pub enum Route {
     /// The link of an invitation, with its token: it opens signed out too.
     Invite(String),
     NotFound,
+}
+
+/// The issues of a member: assigned to them, created by them, or where they are mentioned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PersonTab {
+    Assigned,
+    Created,
+    Mentioned,
+}
+
+impl PersonTab {
+    pub const ALL: [(Self, &'static str); 3] =
+        [(Self::Assigned, "Assigned"), (Self::Created, "Created"), (Self::Mentioned, "Mentioned")];
+
+    /// What the server calls it.
+    pub fn role(self) -> &'static str {
+        match self {
+            Self::Assigned => "assignee",
+            Self::Created => "creator",
+            Self::Mentioned => "mentioned",
+        }
+    }
 }
 
 impl Route {
@@ -94,6 +122,15 @@ impl Route {
             [workspace, "project", id, "issues"] => {
                 Self::Project { workspace: (*workspace).to_owned(), id: (*id).to_owned(), issues: true }
             }
+            [workspace, "people", member, rest @ ..] => {
+                let tab = match rest {
+                    [] => PersonTab::Assigned,
+                    ["created"] => PersonTab::Created,
+                    ["mentioned"] => PersonTab::Mentioned,
+                    _ => return Self::NotFound,
+                };
+                Self::Person { workspace: (*workspace).to_owned(), member: (*member).to_owned(), tab }
+            }
             [workspace, "issue", identifier] => {
                 Self::Issue { workspace: (*workspace).to_owned(), identifier: identifier.to_uppercase() }
             }
@@ -109,6 +146,7 @@ impl Route {
                 | Self::Issues
                 | Self::CreatedIssues
                 | Self::TeamIssues { .. }
+                | Self::Person { .. }
                 | Self::Issue { .. }
                 | Self::Projects
                 | Self::Project { .. }
@@ -125,6 +163,7 @@ impl Route {
     pub fn workspace(&self) -> Option<&str> {
         match self {
             Self::TeamIssues { workspace, .. }
+            | Self::Person { workspace, .. }
             | Self::Issue { workspace, .. }
             | Self::Project { workspace, .. }
             | Self::Cycles { workspace, .. }
@@ -146,6 +185,14 @@ impl Route {
             Self::Issues | Self::NotFound => "/",
             Self::CreatedIssues => "/my-issues/created",
             Self::TeamIssues { workspace, key } => return format!("/{workspace}/team/{key}"),
+            Self::Person { workspace, member, tab } => {
+                let tab = match tab {
+                    PersonTab::Assigned => "",
+                    PersonTab::Created => "/created",
+                    PersonTab::Mentioned => "/mentioned",
+                };
+                return format!("/{workspace}/people/{member}{tab}");
+            }
             Self::Issue { workspace, identifier } => return format!("/{workspace}/issue/{identifier}"),
             Self::Profile => "/settings/profile",
             Self::Preferences => "/settings/preferences",
@@ -174,6 +221,7 @@ impl Route {
             Self::Cycle { .. } => "Cycle",
             Self::Issues | Self::CreatedIssues => "My issues",
             Self::TeamIssues { .. } => "Issues",
+            Self::Person { .. } => "Member",
             Self::Issue { .. } => "Issue",
             Self::Profile => "Profile",
             Self::Preferences => "Preferences",
@@ -229,6 +277,9 @@ mod tests {
             Route::Issues,
             Route::CreatedIssues,
             Route::TeamIssues { workspace: "acme".into(), key: "ENG".into() },
+            Route::Person { workspace: "acme".into(), member: "0199".into(), tab: PersonTab::Assigned },
+            Route::Person { workspace: "acme".into(), member: "0199".into(), tab: PersonTab::Created },
+            Route::Person { workspace: "acme".into(), member: "0199".into(), tab: PersonTab::Mentioned },
             Route::Issue { workspace: "acme".into(), identifier: "ENG-123".into() },
             Route::Profile,
             Route::Preferences,
@@ -249,5 +300,6 @@ mod tests {
         assert_eq!(Route::parse("/settings"), Route::Preferences);
         assert_eq!(Route::parse("https://bento.example"), Route::Issues);
         assert_eq!(Route::parse("/settings/billing"), Route::NotFound);
+        assert_eq!(Route::parse("/acme/people/0199/followed"), Route::NotFound);
     }
 }

@@ -3481,6 +3481,81 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/members/{member}/issues": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "List someone's issues",
+        "description": "Those assigned to a member of the workspace, or created by them, across the teams the signed-in person sees,\nwithout the trash.",
+        "operationId": "read_member_issues",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "description": "Id of their membership",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "`assignee`: assigned to them. `creator`: created by them. `mentioned`: `@` and their name is in the description or a comment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, the last created first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuePage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace, or not someone a guest meets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/membership": {
       "delete": {
         "tags": [

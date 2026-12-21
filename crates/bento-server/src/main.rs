@@ -164,6 +164,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/{workspace}/project/{id}", get().to(client_page))
             .route("/{workspace}/project/{id}/issues", get().to(client_page))
             .route("/{workspace}/issue/{identifier}", get().to(client_page))
+            .route("/{workspace}/people/{member}", get().to(client_page))
+            .route("/{workspace}/people/{member}/{tab}", get().to(client_page))
             .route("/settings{path:(/.*)?}", get().to(client_page))
     })
     // WebSockets never end by themselves, and Docker kills after 10 seconds.

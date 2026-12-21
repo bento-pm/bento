@@ -9,7 +9,7 @@ use rune_kit::Markdown;
 use crate::documents::Shared;
 use crate::icons;
 use crate::presence::{highlights, people, writers};
-use crate::refs::{Field, MENTION, linked};
+use crate::refs::{Field, linked};
 use crate::route::Route;
 use crate::state::State;
 use crate::theme::{BODY, CODE, Theme, UI};
@@ -126,27 +126,17 @@ impl State {
 
 /// Markdown as it reads. A ```mermaid fence draws its diagram, ```math and ```latex their formula, and a
 /// fence in a known language its colored code; any other fence shows as code.
-/// `ENG-123` links to its issue, and a mention shows who it is.
+/// `ENG-123` links to its issue, and a mention to the page of the member.
 pub fn markdown(s: &State, t: &Theme, key: &str, text: &str) -> El {
     let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone()).unwrap_or_default();
     let keys: Vec<String> = s.teams.list.iter().flatten().map(|team| team.key.clone()).collect();
-    let issues = Route::Issue { workspace, identifier: String::new() }.url();
     let people = s.issues.people();
     let named: Vec<(&str, &str)> = people.iter().map(|person| (person.id.as_str(), person.name.as_str())).collect();
-    let text = linked(text, issues.trim_end_matches('/'), &keys, &named);
-    let names: Vec<(String, String)> =
-        people.iter().map(|person| (format!("{MENTION}{}", person.id), person.name.clone())).collect();
+    let text = linked(text, &workspace, &keys, &named);
     Markdown::new(&text)
         .key(format!("{key}-markdown"))
         .html_as_text(true)
-        .link_help(move |url| {
-            let name = names.iter().find(|(link, _)| link == url).map(|(_, name)| name.clone());
-            url.starts_with(MENTION).then(|| name.unwrap_or_else(|| "Someone who left".to_owned()))
-        })
         .on_link_tx(|s: &mut State, url, tx| {
-            if url.starts_with(MENTION) {
-                return;
-            }
             if url.starts_with('/') {
                 return s.go(Route::parse(url), tx);
             }

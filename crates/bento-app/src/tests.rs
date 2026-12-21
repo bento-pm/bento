@@ -730,6 +730,16 @@ impl App {
         app
     }
 
+    /// Answers the request for `expected`, wherever it is among those waiting.
+    fn answer_any(&mut self, expected: &str, reply: &str) {
+        let at = self.0.state.client.sent.iter().position(|(r, _)| format!("{} {}", r.method, r.path) == expected);
+        let at = at.unwrap_or_else(|| panic!("{expected} is not asked"));
+        let (_, then) = self.0.state.client.sent.remove(at);
+        let reply = reply.as_bytes().to_vec();
+        self.0.update(move |s, tx| then(s, Ok(reply), tx));
+        self.frame();
+    }
+
     /// A key no control takes, as the shell gets it.
     fn shortcut(&mut self, text: &str, shift: bool) {
         let event = KeyEvent { key: Key::Text(text.into()), mods: Mods { shift, ..Mods::default() } };
@@ -2099,6 +2109,37 @@ fn an_identifier_completes_from_the_search() {
     assert!(app.0.find("suggest-0").is_some());
     app.press(Key::Tab);
     assert_eq!(app.0.state.detail.thread.draft(&crate::comments::Draft::New).unwrap().text, "Fixed by ENG-2 ");
+}
+
+#[test]
+fn a_members_page_shows_their_teams_and_their_issues() {
+    let person = |tab| Route::Person { workspace: "team-a".into(), member: "m2".into(), tab };
+    let mut app = App::signed_in(person(crate::route::PersonTab::Assigned), account(true));
+    let theirs = Issue { assignee: Some("m2".into()), ..issue("7", "eng-todo", Priority::None) };
+    app.answer_any("GET /api/v1/workspaces/a/members/m2/issues?role=assignee", &page(vec![theirs], None));
+    app.answer_any("GET /api/v1/workspaces/a/teams/ops/members", "[]");
+    app.answer_any(PEOPLE, &people());
+    app.answer_any(STATES, &json(&states("eng")));
+    let member = bento_api::Member {
+        id: "m2".into(),
+        user: "u2".into(),
+        name: "Person m2".into(),
+        email: "m2@bento.local".into(),
+        avatar: None,
+        role: Role::Admin,
+        joined_at: "2026-12-20T08:00:00Z".into(),
+    };
+    app.answer_any("GET /api/v1/workspaces/a/members", &json(&vec![member]));
+    assert_eq!(app.0.state.person.teams, ["Team eng"], "m2 is in eng, not in ops");
+    assert_eq!(app.0.state.person.role, Some(Role::Admin));
+    assert!(app.0.find("person-assignee").is_some() && app.0.find("person-about").is_some());
+    assert!(app.0.find("issue-7").is_some());
+
+    app.click("person-mentioned");
+    assert_eq!(app.route(), &person(crate::route::PersonTab::Mentioned));
+    let mentions = Issue { assignee: None, ..issue("8", "eng-todo", Priority::None) };
+    app.answer_any("GET /api/v1/workspaces/a/members/m2/issues?role=mentioned", &page(vec![mentions], None));
+    assert!(app.0.find("issue-8").is_some() && app.0.find("issue-7").is_none(), "only what the server found");
 }
 
 #[test]
