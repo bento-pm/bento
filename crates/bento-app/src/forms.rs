@@ -1,8 +1,8 @@
 //! What people type, and what each form sends.
 
 use bento_api::{
-    Account, Credentials, DeleteWorkspace, Profile, Storage, StorageChange, StorageSaved, Workspace, WorkspaceDetails,
-    rules,
+    Account, Credentials, DeleteWorkspace, Email, EmailChange, NewPassword, PasswordReset, PasswordResetRequest,
+    Profile, Storage, StorageChange, StorageSaved, Workspace, WorkspaceDetails, rules,
 };
 use rune::{FileDialogOptions, FileHandleResult, Image, SecretInput, TextEdit, Tx};
 
@@ -19,6 +19,11 @@ pub struct LoginForm {
     pub error: Option<String>,
     /// Desktop only: held while the browser is away with a sign-in. Letting it go gives up.
     pub away: Option<std::sync::Arc<()>>,
+    /// The email a link to choose a new password was asked for.
+    pub sent: Option<String>,
+    /// `/reset-password/{token}`: the email of the account, or why the link does not work. `None` until the server
+    /// answers. The new password is typed in `password`.
+    pub reset: Option<Result<String, String>>,
 }
 
 impl LoginForm {
@@ -186,6 +191,49 @@ impl StorageForm {
     }
 }
 
+/// The email settings that are typed, by their key in the API.
+pub const EMAIL_FIELDS: [&str; 4] = ["smtp_host", "smtp_port", "smtp_username", "smtp_from"];
+
+#[derive(Default)]
+pub struct EmailForm {
+    pub loaded: Option<Email>,
+    /// `starttls`, `tls` or `none`.
+    pub security: String,
+    pub fields: [TextEdit; 4],
+    pub password: SecretInput,
+}
+
+impl EmailForm {
+    fn new(email: Email) -> Self {
+        let value = |key: &str| email.setting(key).map(|s| s.value.clone()).unwrap_or_default();
+        Self {
+            security: value("smtp_security"),
+            fields: EMAIL_FIELDS.map(|key| TextEdit::new(value(key))),
+            password: SecretInput::default(),
+            loaded: Some(email),
+        }
+    }
+
+    /// The environment variable that decides this setting, if there is one.
+    pub fn set_by(&self, key: &str) -> Option<&str> {
+        self.loaded.as_ref()?.setting(key)?.set_by.as_deref()
+    }
+
+    /// Everything but what the environment decides, and a password nobody typed.
+    fn change(&self) -> EmailChange {
+        let free = |key: &str, value: &str| self.set_by(key).is_none().then(|| value.trim().to_owned());
+        let [host, port, username, from] = &self.fields;
+        EmailChange {
+            smtp_host: free("smtp_host", &host.text),
+            smtp_port: free("smtp_port", &port.text),
+            smtp_security: free("smtp_security", &self.security),
+            smtp_username: free("smtp_username", &username.text),
+            smtp_password: self.password.expose_secret(|password| free("smtp_password", password)),
+            smtp_from: free("smtp_from", &from.text),
+        }
+    }
+}
+
 /// Which form an image belongs to.
 #[derive(Clone, Copy)]
 pub enum Picture {
@@ -216,6 +264,96 @@ impl State {
             return;
         }
         self.open_session("/api/v1/session", &credentials);
+    }
+
+    /// Sends a link to choose a new password, if the email has an account: the answer does not say.
+    pub fn submit_forgot(&mut self, _: &mut Tx) {
+        if self.busy {
+            return;
+        }
+        let email = self.login.email.text.trim().to_lowercase();
+        if !rules::valid_email(&email) {
+            self.login.error = Some(rules::EMAIL_INVALID.to_owned());
+            return;
+        }
+        self.busy = true;
+        self.login.error = None;
+        let body = Body::json(&PasswordResetRequest { email: email.clone() });
+        self.client.send(request("POST", "/api/v1/password-resets", body), move |s, sent: Reply, _| {
+            s.busy = false;
+            match sent {
+                Ok(_) => s.login.sent = Some(email),
+                Err(failure) => s.login.error = Some(failure.message),
+            }
+        });
+    }
+
+    fn reset_token(&self) -> Option<String> {
+        match &self.route {
+            Route::ResetPassword(token) => Some(token.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn load_reset(&mut self) {
+        self.login.reset = None;
+        self.login.error = None;
+        self.login.password.clear();
+        let Some(token) = self.reset_token() else { return };
+        self.get(&format!("/api/v1/password-resets/{token}"), move |s, found: Result<PasswordReset, Failure>, tx| {
+            if s.reset_token().as_ref() == Some(&token) {
+                s.login.reset = Some(found.map(|reset| reset.email).map_err(|failure| failure.message));
+                tx.focus_when_shown("new-password", false);
+            }
+        });
+    }
+
+    /// Sets the new password, which signs in.
+    pub fn submit_reset(&mut self, _: &mut Tx) {
+        let Some(token) = self.reset_token().filter(|_| !self.busy) else { return };
+        let password = self.login.password.expose_secret(str::to_owned);
+        if !rules::valid_password(&password) {
+            self.login.error = Some(rules::PASSWORD_INVALID.to_owned());
+            return;
+        }
+        self.busy = true;
+        self.login.error = None;
+        let body = Body::json(&NewPassword { password });
+        let path = format!("/api/v1/password-resets/{token}");
+        self.client.sign_in(request("PUT", &path, body), |s, reply: Reply, tx| {
+            s.busy = false;
+            let account = reply.and_then(|body| {
+                serde_json::from_slice::<Account>(&body)
+                    .map_err(|_| Failure { status: 0, message: "Something went wrong, try again.".to_owned() })
+            });
+            match account {
+                Ok(account) => {
+                    s.login.password.clear();
+                    s.set_account(account);
+                    s.go(Route::Issues, tx);
+                }
+                Err(failure) => s.login.error = Some(failure.message),
+            }
+        });
+    }
+
+    pub fn load_email(&mut self) {
+        self.change(request("GET", "/api/v1/admin/email", Body::None), |s, email, _| match email {
+            Ok(email) => s.email = EmailForm::new(email),
+            Err(failure) => s.fail(failure.message),
+        });
+    }
+
+    pub fn save_email(&mut self, _: &mut Tx) {
+        let body = Body::json(&self.email.change());
+        self.change(request("PUT", "/api/v1/admin/email", body), |s, saved: Result<Email, Failure>, _| match saved {
+            Ok(email) => {
+                let words = if email.configured { "Email saved and tested." } else { "Email is off." };
+                s.email = EmailForm::new(email);
+                s.done(words);
+            }
+            Err(failure) => s.fail(failure.message),
+        });
     }
 
     fn open_session(&mut self, path: &'static str, proof: &impl serde::Serialize) {

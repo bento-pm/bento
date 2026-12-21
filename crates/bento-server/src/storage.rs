@@ -51,11 +51,16 @@ impl Config {
 
     /// Environment first, then `saved` (the database or a submitted form), then the default.
     pub fn resolve(saved: &HashMap<String, String>) -> Config {
-        Config::resolve_with(saved, |name| std::env::var(name).ok())
+        Config::resolve_with(&FIELDS, saved, |name| std::env::var(name).ok())
     }
 
-    fn resolve_with(saved: &HashMap<String, String>, env: impl Fn(&str) -> Option<String>) -> Config {
-        Config(FIELDS.iter().map(|&(key, name, default)| {
+    /// `resolve`, for other settings than the storage's: Settings → Email has its own.
+    pub fn resolve_with(
+        fields: &[(&'static str, &'static str, &'static str)],
+        saved: &HashMap<String, String>,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Config {
+        Config(fields.iter().map(|&(key, name, default)| {
             let value = match env(name).filter(|v| !v.is_empty()) {
                 Some(v) => (v, Some(name)),
                 None => (saved.get(key).cloned().filter(|v| !v.is_empty()).unwrap_or_else(|| default.into()), None),
@@ -301,7 +306,7 @@ mod tests {
     #[test]
     fn env_wins_over_saved_settings() {
         let saved = HashMap::from([("s3_region".to_string(), "us-east-2".to_string()), ("backend".to_string(), "s3".to_string())]);
-        let c = Config::resolve_with(&saved, |name| (name == "S3_REGION").then(|| "eu-west-3".to_string()));
+        let c = Config::resolve_with(&FIELDS, &saved, |name| (name == "S3_REGION").then(|| "eu-west-3".to_string()));
         assert_eq!(c.get("s3_region"), "eu-west-3");
         assert_eq!(c.env_var("s3_region"), Some("S3_REGION"));
         assert_eq!(c.get("backend"), "s3");
@@ -311,7 +316,7 @@ mod tests {
     }
 
     fn on_disk(dir: &Path) -> Config {
-        Config::resolve_with(&HashMap::from([("fs_path".to_string(), dir.to_string_lossy().into_owned())]), |_| None)
+        Config::resolve_with(&FIELDS, &HashMap::from([("fs_path".to_string(), dir.to_string_lossy().into_owned())]), |_| None)
     }
 
     #[actix_web::test]

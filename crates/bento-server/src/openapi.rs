@@ -9,7 +9,7 @@ use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
-    self, Refusal, attachments, comments, cycles, identity, inbox, issues, labels, live, members, projects, teams,
+    self, Refusal, attachments, comments, cycles, identity, inbox, issues, labels, live, mail, members, projects, teams,
 };
 
 #[derive(OpenApi)]
@@ -56,6 +56,11 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(api::instance)
         .service(api::read_storage)
         .service(api::change_storage)
+        .service(mail::read_email)
+        .service(mail::change_email)
+        .service(mail::ask_reset)
+        .service(mail::read_reset)
+        .service(mail::reset)
         .service(identity::read_providers)
         .service(identity::add_provider)
         .service(identity::change_provider)

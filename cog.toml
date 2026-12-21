@@ -1,8 +1,9 @@
 # source: weebo-skillsagent (cog.toml) + batlehub@20879e5 (cog.toml: tag_prefix), trimmed.
-# Hooks only. Bump, changelog and release settings belong to the weebo-release
-# skill. `task init` writes these into .git/hooks with `cog install-hook -a -o`;
+# Hooks and the changelog (`task changelog`). `task init` writes these into .git/hooks with `cog install-hook -a -o`;
 # re-run it after editing a script below.
 tag_prefix = "v"
+# Merges of pull requests are not conventional commits: the commits they bring are.
+ignore_merge_commits = true
 
 [git_hooks.commit-msg]
 script = """#!/bin/sh
