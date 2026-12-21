@@ -114,6 +114,14 @@ impl App {
     fn frame(&mut self) {
         self.1 += 1.0;
         self.0.frame(self.1);
+        // What is on screen has a name, takes the focus and is large enough to press, whatever a test does.
+        let by_design = |issue: &rune::A11yIssue| {
+            // A page and a list take the keys for what is in them; Rune knows no such roles.
+            issue.rule == rune::A11yAuditRule::FocusRoleMismatch
+                && (issue.role == "region" || issue.role == "list-box-option")
+        };
+        let wrong: Vec<_> = self.0.a11y_audit().into_iter().filter(|issue| !by_design(issue)).collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     fn click(&mut self, key: &str) {
@@ -2225,4 +2233,13 @@ fn a_text_shows_as_typed_until_the_code_of_markdown_is_there() {
     app.frame();
     assert!(app.0.find("comment-c1-markdown").is_none());
     assert!(app.0.find("comment-c1-plain").is_some(), "nothing is hidden meanwhile");
+}
+
+/// `App::frame` audits them.
+#[test]
+fn the_pages_no_other_test_opens_are_accessible() {
+    for route in [Route::Profile, Route::Preferences, Route::Workspaces, Route::NewWorkspace, Route::NewTeam] {
+        let mut app = App::signed_in(route, account(true));
+        app.frame();
+    }
 }

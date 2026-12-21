@@ -674,7 +674,14 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
                 columns = columns.child(head("Lead", 28.0)).child(head("Target date", 96.0)).child(head("Teams", 72.0));
             }
             let columns = columns.child(head("Progress", 92.0));
-            let rows = page.shown().map(|project| project_row(s, t, project, narrow));
+            let rows = page.shown().map(|project| {
+                // The row itself is a link: the line of the list is around it.
+                col()
+                    .w_full()
+                    .key(format!("line-{}", project.id))
+                    .role("listitem")
+                    .child(project_row(s, t, project, narrow))
+            });
             col().grow(1.0).min_h(0.0).child(columns).child(line(t, "projects-columns-line")).child(
                 col()
                     .key("projects-list")
@@ -724,10 +731,14 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
         .hover_fill(t.translucent)
         .child(status_icon(project.status).help(status_name(project.status)))
         .child(name);
+    let mut told: Vec<String> =
+        Some(project.summary.clone()).filter(|summary| !summary.is_empty()).into_iter().collect();
     if !narrow {
         let target = project.target_date.as_deref().map(short_day).unwrap_or_default();
         let teams = project.teams.iter().filter_map(|id| s.teams.list.iter().flatten().find(|team| team.id == *id));
         let names: Vec<String> = teams.map(|team| team.key.clone()).collect();
+        told.extend((!target.is_empty()).then(|| format!("target {target}")));
+        told.extend((!names.is_empty()).then(|| names.join(", ")));
         line = line
             .child(row().w(28.0).child(lead_photo(s, project.lead.as_deref())))
             .child(label(target, MINI, t.text_secondary).w(96.0))
@@ -740,7 +751,10 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
     ));
     let line = line.child(progress);
     let Some(to) = s.project_route(&project.id, false) else { return line };
-    let words = format!("{}, {}, {percent}% done", project.name, status_name(project.status));
+    let mut words = format!("{}, {}, {percent}% done", project.name, status_name(project.status));
+    for more in told {
+        words = format!("{words}, {more}");
+    }
     link(row().key(format!("project-{}", project.id)).h(ROW).px(8.0).center_y().label(words).child(line), to)
 }
 
@@ -760,12 +774,14 @@ fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
         .child(label(name, MINI_MEDIUM, if set { t.text } else { t.text_secondary }).truncate())
 }
 
-fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
+/// `wire` says where what is typed goes. It is for the input: on the box around it, a screen reader finds no field.
+fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit, wire: impl FnOnce(El) -> El) -> El {
     let input = text_input(value, MINI_MEDIUM)
         .single_line()
         .key(key.to_owned())
         .label(name)
         .w(76.0)
+        .py(3.0)
         .max_len(10)
         .autofill(Autofill::Off)
         .description("Year, month and day, such as 2026-12-31.")
@@ -782,7 +798,7 @@ fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
         .hover_border(t.border_solid_hover)
         .focus_within_ring(1.0, -1.0, t.accent)
         .child(icon(&icons::CALENDAR, 14.0).color(t.text_secondary).a11y_hidden())
-        .child(input)
+        .child(wire(input))
 }
 
 fn menu(key: &str, name: &str, current: String) -> Menu {
@@ -939,6 +955,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .key("project-new-summary")
         .label("Summary")
         .w_full()
+        .py(2.5)
         .max_len(255)
         .autofill(Autofill::Off)
         .color(t.text)
@@ -984,10 +1001,12 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .open_state(&form.color_menu, |s: &mut State| &mut s.projects.form.color_menu)
         .trigger(chip(t, labels::dot(&form.color), color_name(&form.color), true).key("project-new-color-button"))
         .build(&t.kit, &mut menus);
-    let start = typed_chip(t, "project-new-start", "Start date", &form.start)
-        .on_edit(|s: &mut State| &mut s.projects.form.start);
-    let target = typed_chip(t, "project-new-target", "Target date", &form.target)
-        .on_edit(|s: &mut State| &mut s.projects.form.target);
+    let start = typed_chip(t, "project-new-start", "Start date", &form.start, |input| {
+        input.on_edit(|s: &mut State| &mut s.projects.form.start)
+    });
+    let target = typed_chip(t, "project-new-target", "Target date", &form.target, |input| {
+        input.on_edit(|s: &mut State| &mut s.projects.form.target)
+    });
     let chips =
         row().gap(6.0).flex_wrap().child(status).child(lead).child(teams).child(start).child(target).child(color);
     let description = text_input(&form.description, crate::theme::BODY)
@@ -1061,7 +1080,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
 
 /// The header of a project's pages: where it is, its tabs, who else is here, and its actions.
 fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, layer: &mut Vec<El>) -> El {
-    let crumb = link(label("Projects", UI_MEDIUM, t.text_secondary).key("project-crumb"), Route::Projects);
+    let crumb = link(label("Projects", UI_MEDIUM, t.text_secondary).key("project-crumb").py(2.5), Route::Projects);
     let name = row()
         .gap(8.0)
         .center_y()
@@ -1233,6 +1252,7 @@ fn identity(s: &State, t: &Theme, project: &Project, editable: bool) -> El {
         .key("project-summary")
         .label("Summary")
         .w_full()
+        .py(1.0)
         .max_len(255)
         .autofill(Autofill::Off)
         .color(t.text_secondary)
@@ -1301,22 +1321,26 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .open_state(&s.projects.color_menu, |s: &mut State| &mut s.projects.color_menu)
             .trigger(chip(t, labels::dot(&project.color), color_name(&project.color), true).key("project-color-button"))
             .build(&t.kit, layer);
-    let start = typed_chip(t, "project-start", "Start date", &s.projects.start)
-        .on_edit(|s: &mut State| &mut s.projects.start)
-        .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Start))
-        .on_focus_change(|s: &mut State, on, _: &mut Tx| {
-            if !on {
-                s.save_project_field(Field::Start);
-            }
-        });
-    let target = typed_chip(t, "project-target", "Target date", &s.projects.target)
-        .on_edit(|s: &mut State| &mut s.projects.target)
-        .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Target))
-        .on_focus_change(|s: &mut State, on, _: &mut Tx| {
-            if !on {
-                s.save_project_field(Field::Target);
-            }
-        });
+    let start = typed_chip(t, "project-start", "Start date", &s.projects.start, |input| {
+        input
+            .on_edit(|s: &mut State| &mut s.projects.start)
+            .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Start))
+            .on_focus_change(|s: &mut State, on, _: &mut Tx| {
+                if !on {
+                    s.save_project_field(Field::Start);
+                }
+            })
+    });
+    let target = typed_chip(t, "project-target", "Target date", &s.projects.target, |input| {
+        input
+            .on_edit(|s: &mut State| &mut s.projects.target)
+            .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Target))
+            .on_focus_change(|s: &mut State, on, _: &mut Tx| {
+                if !on {
+                    s.save_project_field(Field::Target);
+                }
+            })
+    });
     row_.child(status).child(lead).child(teams).child(start).child(target).child(color)
 }
 
@@ -1480,6 +1504,7 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
             let (only, project) = (m.id.clone(), s.projects.open.as_ref().map(|p| p.id.clone()).unwrap_or_default());
             label(m.name.clone(), UI_MEDIUM, t.text)
                 .truncate()
+                .py(2.5)
                 .key(format!("milestone-open-{}", m.id))
                 .role("link")
                 .label(format!("Issues of {}", m.name))
@@ -1503,6 +1528,7 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
             .label(format!("Target date of {}", m.name))
             .description("Year, month and day, such as 2026-12-31.")
             .w(76.0)
+            .py(3.0)
             .max_len(10)
             .autofill(Autofill::Off)
             .color(t.text_secondary)

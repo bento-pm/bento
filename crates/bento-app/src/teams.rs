@@ -366,6 +366,7 @@ impl Page<'_> {
                 .hide_label()
                 .on_toggle(|s: &mut State| s.teams.form.private = !s.teams.form.private)
                 .build(&t.kit)
+                .min_h(24.0)
                 .description(private_help);
             (name, key, private)
         } else {

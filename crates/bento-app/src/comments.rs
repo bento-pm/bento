@@ -233,7 +233,10 @@ fn author(s: &State, t: &Theme, member: &str, who: &str) -> El {
     match workspace.filter(|_| s.issues.person(member).is_some()) {
         Some(workspace) => {
             let to = Route::Person { workspace, member: member.to_owned(), tab: PersonTab::Assigned };
-            link(name.key(format!("author-{member}")).role("link").label(format!("{who}, their page")), to)
+            link(
+                name.py(2.5).my(-2.5).key(format!("author-{member}")).role("link").label(format!("{who}, their page")),
+                to,
+            )
         }
         None => name,
     }

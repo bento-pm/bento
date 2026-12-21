@@ -255,7 +255,7 @@ pub fn view(s: &State, t: &Theme, editable: bool) -> El {
 pub fn held(s: &State, t: &Theme) -> El {
     let chips = s.detail.attachments.held.iter().enumerate().map(|(n, file)| {
         let off = icon_button(t, &icons::CLOSE, &format!("Remove {}", file.name()))
-            .size(20.0, 20.0)
+            .size(24.0, 24.0)
             .key(format!("held-off-{n}"))
             .on_press(move |s: &mut State| {
                 if n < s.detail.attachments.held.len() {
@@ -273,7 +273,7 @@ pub fn held(s: &State, t: &Theme) -> El {
             .child(label(file.name().to_owned(), MINI, t.text).truncate().max_w(200.0))
             .child(off)
     });
-    row().key("comment-files").gap(6.0).wrap().role("list").label("Files to send with the comment").children(chips)
+    row().key("comment-files").gap(6.0).flex_wrap().role("list").label("Files to send with the comment").children(chips)
 }
 
 #[cfg(test)]

@@ -545,21 +545,22 @@ fn image_field(t: &Theme, field: &ImageField, preview: El, picture: Picture, nam
 }
 
 fn swatches(t: &Theme, current: &str) -> El {
-    let group = row().gap(6.0).role("radiogroup").label("Color").focus_group().focus_follows();
+    let group = row().gap(2.0).role("radiogroup").label("Color").focus_group().focus_follows();
     rules::COLORS.iter().fold(group, |group, &name| {
         let chosen = name == current;
         let color = vivid(name);
-        let dot = el()
+        let dot = el().size(20.0, 20.0).radius(10.0).fill(color);
+        let choice = el()
             .key(format!("color-{name}"))
-            .size(20.0, 20.0)
-            .radius(10.0)
-            .fill(color)
+            .size(24.0, 24.0)
+            .center()
+            .radius(12.0)
             .role("radio")
             .label(name)
             .help(name)
             .checked(chosen)
-            .focus_ring(1.0, 5.0, t.accent)
+            .focus_ring(1.0, 3.0, t.accent)
             .on_press(move |s: &mut State| name.clone_into(&mut s.workspace.color));
-        group.child(if chosen { dot.outline(1.5, 2.0, color) } else { dot })
+        group.child(choice.child(if chosen { dot.outline(1.5, 2.0, color) } else { dot }))
     })
 }

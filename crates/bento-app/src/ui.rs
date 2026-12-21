@@ -191,14 +191,14 @@ pub fn photo(name: &str, image: Option<&rune::Image>) -> El {
     badge(&Badge { size: 28.0, radius: 14.0, letters: 12.0, name, color: vivid("indigo") }, image)
 }
 
-/// Opens the menu on the item keyed `first`. With `Cx::web_focus` a menu keeps the focus to itself, where the
-/// arrows do nothing.
 /// Menus and dialogs come in as Linear's: a fade and a 4px rise in 80ms, out in 60ms.
 pub fn pop_in(overlay: El) -> El {
     let springs = rune::SpringPair::new(rune::Spring::new(APPEAR, 0.0), rune::Spring::new(DISAPPEAR, 0.0));
     overlay.transition(rune::Transition::offset(0.0, 4.0).combined(rune::Transition::opacity()).springs(springs))
 }
 
+/// Opens the menu on the item keyed `first`. With `Cx::web_focus` a menu keeps the focus to itself, where the
+/// arrows do nothing.
 pub fn opens_on(menu: rune_kit::Menu, first: impl Into<String>) -> rune_kit::Menu {
     let first = first.into();
     menu.on_toggle_tx(move |_: &mut State, tx: &mut Tx| {
