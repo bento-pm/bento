@@ -1,6 +1,7 @@
 #!/bin/sh
 # Compiles the client to wasm into target/web, with the build script of the Rune version that
-# Cargo.lock pins. Arguments go to that script: --dev builds faster, --size builds smaller.
+# Cargo.lock pins. Arguments go to that script: --dev builds faster, --split builds the smallest
+# client, with the code that can wait in files of its own.
 set -eu
 cd "$(dirname "$0")/.."
 locked=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
@@ -14,8 +15,15 @@ import json, pathlib, sys
 packages = json.load(sys.stdin)["packages"]
 print(next(pathlib.Path(p["manifest_path"]).parents[2] for p in packages if p["name"] == "rune"))')
 build=target/web-build
+case " $* " in *" --split "*)
+    # The tool that cuts the module, from the same version of Rune.
+    cargo build -q --release --locked --manifest-path "$rune/Cargo.toml" -p rune-cli --target-dir target/rune-cli
+    export RUNE_CLI="$PWD/target/rune-cli/release/rune"
+esac
 "$rune/scripts/web-build.sh" bento-app --out "$build" --no-html "$@"
 cp crates/bento-app/web/boot.js "$build/"
+# A build in one piece has no chunks to load.
+case " $* " in *" --split "*) ;; *) echo 'export const createSplitLoader = null;' > "$build/chunk-loader.js" ;; esac
 
 # assets.json has the hash of every other file. The folder is named after them, so a browser can
 # keep what is in it for good: a new build has new URLs.
@@ -26,7 +34,7 @@ cp -r "$build" "target/web/app/$version"
 sed "s/__BUILD__/$version/" crates/bento-app/web/index.html > target/web/index.html
 
 # Only for the build that ships: it takes half a minute, and the server compresses the others itself.
-case " $* " in *" --size "*)
+case " $* " in *" --split "*)
     find "target/web/app/$version" -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.ttf' \) -print0 |
         xargs -0 -n 1 -P "$(getconf _NPROCESSORS_ONLN)" brotli -q 11 -k
 esac

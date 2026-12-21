@@ -14,9 +14,9 @@ tasks:
   app:web:size:
     desc: Compile the smallest client and fail when it is over 5.25 MB compressed
     cmds:
-      - scripts/app-web --size
+      - scripts/app-web --split
       - |
         size=$(cat target/web/app/*/app_bg.wasm.br | wc -c)
         echo "app_bg.wasm: $size bytes with brotli"
-        # 5 MB until projects and cycles: Rune is 97% of it, the app 3%.
+        # What the first page downloads. Rune is 97% of it, the app 3%; `rune::split` moves code out of it.
         test "$size" -le 5250000

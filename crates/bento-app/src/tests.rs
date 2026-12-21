@@ -2213,3 +2213,16 @@ fn bench_views() {
     page.0.update(|s, _| s.detail.thread.put(comments));
     time("and 100 comments", &mut page, 100, &|s, n| s.detail.subscribed = Some(n % 2 == 0));
 }
+
+#[test]
+fn a_text_shows_as_typed_until_the_code_of_markdown_is_there() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    let said = said("c1", None, "m1", "**Done**, see ENG-2");
+    app.0.update(|s, _| s.detail.thread.put(vec![said]));
+    app.frame();
+    assert!(app.0.find("comment-c1-markdown").is_some());
+    app.0.update(|s, _| s.prose = crate::prose::Prose::default());
+    app.frame();
+    assert!(app.0.find("comment-c1-markdown").is_none());
+    assert!(app.0.find("comment-c1-plain").is_some(), "nothing is hidden meanwhile");
+}
