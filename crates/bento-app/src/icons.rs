@@ -56,6 +56,7 @@ icons! {
     CALENDAR = r#"<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3"/>"#;
     ESTIMATE = r#"<path d="M8 2.5 13.5 12.5h-11z"/>"#;
     LABEL = r#"<path d="M2.5 3.5v4l6 6 5-5-6-6h-4a1 1 0 0 0-1 1z"/><circle cx="5.5" cy="5.5" r=".75"/>"#;
+    SIGN_IN = r#"<circle cx="5.5" cy="8" r="3"/><path d="M8.5 8H14v2.5M11.5 8v2"/>"#;
     STORAGE = r#"<ellipse cx="8" cy="4" rx="5.5" ry="2"/><path d="M2.5 4v8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V4M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/>"#;
     // "No issues": the same target as `ISSUES`, with the thinner stroke of its 48px drawing.
     EMPTY = r#"<g stroke-width=".5"><circle cx="8" cy="8" r="5.67"/><circle cx="8" cy="8" r="2"/></g>"#;

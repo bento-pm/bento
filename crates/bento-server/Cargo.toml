@@ -21,6 +21,7 @@ bento-api = { workspace = true, features = ["openapi"] }
 bento-blob.workspace = true
 bento-collab.workspace = true
 bento-domain.workspace = true
+bento-oidc.workspace = true
 bento-postgres.workspace = true
 chrono.workspace = true
 config = { version = "0.15", default-features = false, features = ["toml"] }

@@ -13,6 +13,212 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/admin/identity-providers": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "List the providers people sign in with",
+        "description": "Instance admins only. The client secrets are never returned.",
+        "operationId": "read_providers",
+        "responses": {
+          "200": {
+            "description": "The providers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProviders"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an instance admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Add a provider",
+        "description": "Reads its configuration first: nothing is saved when it does not answer.",
+        "operationId": "add_provider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityProviderDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The providers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProviders"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an instance admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid, or the provider does not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/identity-providers/{id}": {
+      "put": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Change a provider",
+        "description": "An empty secret keeps the current one, unless the issuer changes.",
+        "operationId": "change_provider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityProviderDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The providers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProviders"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an instance admin, or no such provider",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid, or the provider does not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Remove a provider",
+        "description": "Its accounts stay, and may sign in with a password again if they have one.",
+        "operationId": "remove_provider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The providers left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProviders"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an instance admin, or no such provider",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/storage": {
       "get": {
         "tags": [
@@ -5461,6 +5667,91 @@
           }
         ]
       }
+    },
+    "/auth/callback": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Come back from a provider",
+        "description": "Opens the session of a password sign-in, as the same HttpOnly cookie.",
+        "operationId": "come_back",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "What the provider gives for who they are",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "What the attempt started with",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "Why the provider refused",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "iss",
+            "in": "query",
+            "description": "The issuer that answers",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To the app, signed in, or to the login screen that says why not"
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/auth/start/{id}": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign in with a provider",
+        "description": "For a browser to open: it goes to the provider, then comes back to `/auth/callback`.",
+        "operationId": "start",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To the provider, or to the login screen when it does not answer"
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
     }
   },
   "components": {
@@ -5997,6 +6288,127 @@
           }
         }
       },
+      "IdentityProvider": {
+        "type": "object",
+        "description": "An OpenID Connect provider. Its secret is never sent back.",
+        "required": [
+          "id",
+          "name",
+          "issuer",
+          "client_id",
+          "link_by_email",
+          "create_accounts",
+          "role",
+          "password_off"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "create_accounts": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "link_by_email": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "password_off": {
+            "type": "boolean"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "workspace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the workspace new accounts join."
+          },
+          "workspace_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "IdentityProviderDetails": {
+        "type": "object",
+        "required": [
+          "name",
+          "issuer",
+          "client_id",
+          "role"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": "string",
+            "description": "Empty keeps the current one, unless the issuer changes."
+          },
+          "create_accounts": {
+            "type": "boolean",
+            "description": "Give an account to those who have none."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "Such as `https://accounts.google.com`: the rest is read from its `/.well-known/openid-configuration`."
+          },
+          "link_by_email": {
+            "type": "boolean",
+            "description": "Take the account that has the same email as theirs, when the provider verified it."
+          },
+          "name": {
+            "type": "string"
+          },
+          "password_off": {
+            "type": "boolean",
+            "description": "Refuse the passwords of the accounts linked to it. Instance admins keep theirs."
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "What they are in it. Never `owner`."
+          },
+          "workspace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the workspace new accounts join."
+          }
+        }
+      },
+      "IdentityProviders": {
+        "type": "object",
+        "description": "The providers of this server, as an instance admin sees them.",
+        "required": [
+          "redirect_uri",
+          "providers"
+        ],
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdentityProvider"
+            }
+          },
+          "redirect_uri": {
+            "type": "string",
+            "description": "The address each provider must accept to send people back to."
+          }
+        }
+      },
       "Instance": {
         "type": "object",
         "description": "What a client needs to know before anyone signs in.",
@@ -6008,6 +6420,13 @@
           "host": {
             "type": "string",
             "description": "Where workspaces live, such as `bento.example.com/`: goes before a workspace's URL key."
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignInProvider"
+            },
+            "description": "Where people may sign in with an account they have elsewhere."
           },
           "version": {
             "type": "string",
@@ -7717,6 +8136,23 @@
           },
           "focus": {
             "$ref": "#/components/schemas/Bytes"
+          }
+        }
+      },
+      "SignInProvider": {
+        "type": "object",
+        "description": "Opening `/auth/start/{id}` in a browser signs in with it.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "What the button says after \"Continue with\"."
           }
         }
       },
