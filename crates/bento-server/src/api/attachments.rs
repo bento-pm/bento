@@ -3,7 +3,7 @@
 //! is shown, at `…/preview`, once its bytes are checked to be one.
 
 use actix_web::http::StatusCode;
-use actix_web::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use actix_web::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, LOCATION};
 use actix_web::web::{Bytes, Data, Json, Path, Payload, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post};
 use bento_api::{Attachment, Problem, rules};
@@ -216,6 +216,7 @@ pub async fn create_attachment(
     ("attachment" = String, Path, description = "Id of the attachment"),
 ), responses(
     (status = 200, description = "The file", content_type = "application/octet-stream"),
+    (status = 303, description = "Where to get it: a link to the bucket, signed for 5 minutes, when direct downloads are on"),
     (status = 404, description = "No such attachment, or on an issue they cannot see", body = Problem),
     (status = 502, description = "The file storage did not give it", body = Problem),
 ), security(("session" = [])))]
@@ -230,6 +231,18 @@ pub async fn download_attachment(
     let workspace = own_workspace(&req, &stores, id).await?;
     let attachment = seen(&stores, &workspace, attachment).await?;
     let key = attachment_key(id, attachment.id);
+    let disposition = disposition(&attachment.file_name);
+    match files.store().download_url(&key, &disposition).await {
+        Ok(Some(url)) => {
+            return Ok(HttpResponse::SeeOther()
+                .insert_header((LOCATION, url))
+                .insert_header(("Cache-Control", "private, no-store"))
+                .finish());
+        }
+        Ok(None) => {}
+        // The bytes can still go through Bento.
+        Err(e) => tracing::warn!("attachment {key}: no signed link: {e}"),
+    }
     let data = files.store().get_stream(&key).await.map_err(|e| {
         tracing::warn!("attachment {key}: {e}");
         Refusal::new(StatusCode::BAD_GATEWAY, READ_FAILED)
@@ -237,7 +250,7 @@ pub async fn download_attachment(
     Ok(HttpResponse::Ok()
         // As bytes whatever it is, and in a sandbox should a browser open it anyway.
         .insert_header((CONTENT_TYPE, "application/octet-stream"))
-        .insert_header((CONTENT_DISPOSITION, disposition(&attachment.file_name)))
+        .insert_header((CONTENT_DISPOSITION, disposition))
         .insert_header(("Content-Security-Policy", "sandbox; default-src 'none'"))
         .insert_header(("Cache-Control", "private, no-store"))
         .no_chunking(u64::try_from(attachment.size).unwrap_or_default())

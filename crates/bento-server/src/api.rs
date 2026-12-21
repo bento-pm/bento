@@ -436,6 +436,7 @@ pub async fn change_storage(
         s3_access_key_id,
         s3_secret_access_key,
         attachment_max_mb,
+        s3_direct_downloads,
     } = body.into_inner();
     let change = [
         ("backend", backend),
@@ -446,6 +447,7 @@ pub async fn change_storage(
         ("s3_access_key_id", s3_access_key_id),
         (SECRET, s3_secret_access_key),
         (storage::ATTACHMENT_MAX, attachment_max_mb),
+        (storage::DIRECT_DOWNLOADS, s3_direct_downloads),
     ];
     let change = change.into_iter().filter_map(|(key, value)| Some((key.to_string(), value?))).collect();
     let copied = files.change(stores.instance.as_ref(), &change).await.map_err(Refusal::invalid)?;
