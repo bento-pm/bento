@@ -951,6 +951,9 @@ pub struct StorageChange {
     pub s3_secret_access_key: Option<String>,
     /// The size limit of an attachment, in MB, from 1 to 1024.
     pub attachment_max_mb: Option<String>,
+    /// `on`: an attachment is downloaded straight from the bucket, by a link signed for 5 minutes.
+    /// The bucket must be reachable from where people are. `off` by default.
+    pub s3_direct_downloads: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -456,6 +456,7 @@ impl Page<'_> {
         let (heading, rows) = if form.backend == "s3" {
             let mut rows: Vec<El> = (1..=4).filter_map(|at| self.storage_field(at)).collect();
             rows.push(self.storage_secret());
+            rows.push(self.storage_downloads());
             ("S3-compatible bucket", rows)
         } else {
             ("Local disk", self.storage_field(0).into_iter().collect())
@@ -494,6 +495,25 @@ impl Page<'_> {
             .on_edit_opt(move |s: &mut State| s.storage.fields.get_mut(at))
             .on_submit(State::save_storage);
         Some(setting(t, name, help, field, self.narrow()))
+    }
+
+    /// Through Bento, or straight from the bucket by a link signed for a few minutes.
+    fn storage_downloads(&mut self) -> El {
+        let (t, form) = (self.t, &self.s.storage);
+        let key = "s3_direct_downloads";
+        let (name, help) =
+            ("Attachment downloads", "Straight from the bucket: people's browsers must reach its endpoint.");
+        let options = [SelectOption::new("off", "Through Bento"), SelectOption::new("on", "Straight from the bucket")];
+        let locked = form.set_by(key);
+        let select = self
+            .select(key, name, &options, &form.direct_downloads, locked.is_some())
+            .on_choose(|s: &mut State, id, _: &mut Tx| id.clone_into(&mut s.storage.direct_downloads))
+            .build(&t.kit, self.layer);
+        let mut words = name_and_help(t, name, help);
+        if let Some(variable) = locked {
+            words = words.child(set_by(t, variable));
+        }
+        setting_with(words, select_look(t, select), self.narrow())
     }
 
     /// The secret never comes back from the server: dots say that there is one.

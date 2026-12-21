@@ -328,9 +328,12 @@ fn the_environment_and_an_untouched_secret_stay_out_of_a_storage_change() {
     let mut app = App::signed_in(Route::Storage, account(true));
     app.answer("GET /api/v1/admin/storage", Ok(&json(&storage)));
     assert_eq!(app.0.state.storage.set_by("s3_bucket"), Some("S3_BUCKET"));
+    app.click("s3_direct_downloads-trigger");
+    app.click("s3_direct_downloads-option-on");
     app.type_in("s3_region", "eu-west-1");
     app.press(Key::Enter);
     let sent = app.answer("PUT /api/v1/admin/storage", Err(422));
+    assert!(sent.contains(r#""s3_direct_downloads":"on""#), "{sent}");
     assert!(sent.contains(r#""backend":"s3""#) && sent.contains(r#""s3_region":"eu-west-1""#));
     assert!(sent.contains(r#""s3_bucket":null"#) && sent.contains(r#""s3_secret_access_key":null"#));
     let StorageForm { loaded, .. } = &app.0.state.storage;

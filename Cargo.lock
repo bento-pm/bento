@@ -419,6 +419,7 @@ dependencies = [
  "object_store",
  "tempfile",
  "tokio",
+ "ureq",
 ]
 
 [[package]]
