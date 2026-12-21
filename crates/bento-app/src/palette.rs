@@ -1,8 +1,11 @@
 //! The command palette, opened with ⌘K (Control and K elsewhere), as in Linear: what one types filters the
-//! commands, and the issues it names.
+//! commands, and the issues it names: those already known at once, then those the server finds in their titles,
+//! descriptions and comments.
 
+use bento_api::{Issue, IssuePage};
 use rune::{Autofill, El, Icon, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text_input};
 
+use crate::client::Failure;
 use crate::icons;
 use crate::list::state_icon;
 use crate::preference::ThemeChoice;
@@ -14,6 +17,18 @@ use crate::ui::{label, team_mark};
 const QUERY: &str = "palette-query";
 /// Issues shown for what is typed, at most.
 const ISSUES: usize = 8;
+/// As the server.
+const SEARCH_MAX: usize = 200;
+
+/// For a URL's query: all but letters, digits and `-_.~` as `%` and two hex digits for each byte.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => char::from(b).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
 
 #[derive(Default)]
 pub struct Palette {
@@ -21,6 +36,9 @@ pub struct Palette {
     pub query: TextEdit,
     /// Among the commands shown.
     pub selected: usize,
+    /// What the server found for `searched`.
+    pub found: Vec<Issue>,
+    pub searched: String,
 }
 
 #[derive(Clone)]
@@ -43,6 +61,23 @@ impl State {
         self.palette = Palette { open: true, ..Palette::default() };
         self.know_projects();
         tx.focus_when_shown(QUERY, false);
+    }
+
+    /// Asks the server for the issues that hold what is typed. An answer to what is no longer typed is dropped.
+    // shortcut: one request a key typed; wait for a pause in the typing if the server feels it.
+    fn search(&mut self) {
+        let text = self.palette.query.text.trim().to_owned();
+        if text.is_empty() || text.chars().count() > SEARCH_MAX {
+            return;
+        }
+        let Some(workspace) = self.workspace_path() else { return };
+        let path = format!("{workspace}/search?q={}", encode(&text));
+        self.get(&path, move |s, page: Result<IssuePage, Failure>, _| {
+            if s.palette.query.text.trim() == text {
+                s.palette.found = page.map(|page| page.issues).unwrap_or_default();
+                s.palette.searched = text;
+            }
+        });
     }
 
     fn run(&mut self, action: Action, tx: &mut Tx) {
@@ -120,10 +155,17 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
     }
     all.retain(|command| command.name.to_lowercase().contains(&query));
     if !query.is_empty() {
-        let issues = s.issues.known().filter(|issue| {
+        let known = s.issues.known().filter(|issue| {
             issue.identifier.to_lowercase().contains(&query) || issue.title.to_lowercase().contains(&query)
         });
-        for issue in issues.take(ISSUES) {
+        let found = s.palette.found.iter().filter(|_| s.palette.searched.to_lowercase() == query);
+        let mut shown: Vec<&Issue> = Vec::new();
+        for issue in known.chain(found) {
+            if shown.len() < ISSUES && shown.iter().all(|seen| seen.id != issue.id) {
+                shown.push(issue);
+            }
+        }
+        for issue in shown {
             let Some(to) = s.issue_route(issue) else { continue };
             let mark = s
                 .issues
@@ -154,7 +196,10 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .caret_color(t.text)
         .placeholder("Type a command or search…", t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.palette.query)
-        .on_input_change(|s: &mut State, _: &mut Tx| s.palette.selected = 0)
+        .on_input_change(|s: &mut State, _: &mut Tx| {
+            s.palette.selected = 0;
+            s.search();
+        })
         .on_input_key(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
             let last = count.saturating_sub(1);
             match event.key {
@@ -229,4 +274,12 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
             .fill(t.overlay)
             .child(t.raise_high(panel)),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_query_is_encoded_byte_by_byte() {
+        assert_eq!(super::encode("BEN-1 a&b=c%d/é"), "BEN-1%20a%26b%3Dc%25d%2F%C3%A9");
+    }
 }

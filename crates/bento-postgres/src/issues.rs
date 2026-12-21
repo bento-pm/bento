@@ -538,6 +538,12 @@ impl IssueStore for Postgres {
                AND ($9 IS NULL OR i.parent_id = $9)
                AND ($10 IS NULL OR i.project_id = $10)
                AND ($11 IS NULL OR i.cycle_id = $11)
+               AND ($12::text IS NULL OR i.title ILIKE $12 OR concat(t.key, '-', i.number) ILIKE $12
+                    OR EXISTS (SELECT 1 FROM issue_aliases a
+                               WHERE a.issue_id = i.id AND concat(a.team_key, '-', a.number) ILIKE $12)
+                    OR EXISTS (SELECT 1 FROM documents d WHERE d.id = i.description_id AND d.markdown ILIKE $12)
+                    OR EXISTS (SELECT 1 FROM comments c
+                               WHERE c.issue_id = i.id AND c.deleted_at IS NULL AND c.body ILIKE $12))
              ORDER BY i.id DESC LIMIT $7"
         ))
         .bind(workspace.0)
@@ -551,6 +557,13 @@ impl IssueStore for Postgres {
         .bind(filter.parent.map(|parent| parent.0))
         .bind(filter.project.map(|project| project.0))
         .bind(filter.cycle.map(|cycle| cycle.0))
+        // shortcut: reads every issue of the teams, with no index; a trigram index once a workspace is large.
+        .bind(
+            filter
+                .text
+                .as_deref()
+                .map(|text| format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))),
+        )
         .fetch_all(&self.0)
         .await
         .map_err(error)?
@@ -1123,6 +1136,40 @@ mod tests {
         assert_eq!(titles(&both, None, Some(f.root)).await, ["Bob's", "Mine"]);
         assert_eq!(titles(&[f.team], Some(f.root), None).await, [""; 0], "of a team left out");
         assert_eq!(titles(&[], None, None).await, [""; 0]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn issues_are_found_by_identifier_title_description_and_comment(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let ops = f.team("OPS", false).await;
+        f.add("Export as CSV").await;
+        let new = NewIssue {
+            title: "Encoder".into(),
+            description: "Quote cells with 100% commas".into(),
+            ..NewIssue::default()
+        };
+        IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
+        let talked = f.add("Importer").await;
+        bento_domain::ports::CommentStore::create(&f.pg, f.ws, f.root, talked, None, "Ask about the SEMICOLON first")
+            .await
+            .unwrap();
+        let new = NewIssue { title: "Ops' CSV".into(), ..NewIssue::default() };
+        IssueStore::create(&f.pg, f.ws, f.root, ops, &new).await.unwrap();
+        f.add("snake_case").await;
+
+        let found = async |teams: &[TeamId], text: &str| -> Vec<String> {
+            let filter = IssueFilter { teams: teams.to_vec(), text: Some(text.into()), ..IssueFilter::default() };
+            let list = IssueStore::list(&f.pg, f.ws, &filter, None, 10).await.unwrap();
+            list.into_iter().map(|i| i.title).collect()
+        };
+        assert_eq!(found(&[f.team], "csv").await, ["Export as CSV"], "not in a team left out");
+        assert_eq!(found(&[f.team, ops], "csv").await, ["Ops' CSV", "Export as CSV"]);
+        assert_eq!(found(&[f.team], "100% COMMAS").await, ["Encoder"], "in the description");
+        assert_eq!(found(&[f.team], "semicolon").await, ["Importer"], "in a comment");
+        let identifier = IssueStore::read(&f.pg, f.ws, &IssueRef::Id(talked)).await.unwrap().0.identifier();
+        assert_eq!(found(&[f.team], &identifier.to_lowercase()).await, ["Importer"]);
+        assert_eq!(found(&[f.team], "%").await, ["Encoder"], "% is a letter like the others");
+        assert_eq!(found(&[f.team], "e_c").await, ["snake_case"], "and _ too");
     }
 
     #[sqlx::test]

@@ -85,6 +85,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(teams::read_states)
         .service(issues::read_issues)
         .service(issues::read_my_issues)
+        .service(issues::search_issues)
         .service(issues::create_issue)
         .service(issues::read_issue)
         .service(issues::change_issue)

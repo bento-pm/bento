@@ -659,6 +659,7 @@ impl IssueStore for Memory {
     async fn list(&self, _: WorkspaceId, f: &IssueFilter, before: Option<IssueId>, n: u16) -> Result<Vec<Issue>> {
         let data = self.data();
         let issues = data.issues.iter().rev().map(|(_, i, _)| i);
+        let text = f.text.as_deref().map(str::to_lowercase);
         let wanted = issues.filter(|i| {
             f.teams.contains(&i.team)
                 && i.trashed_at.is_some() == f.trashed
@@ -668,6 +669,9 @@ impl IssueStore for Memory {
                 && f.cycle.is_none_or(|cycle| i.cycle == Some(cycle))
                 && before.is_none_or(|before| i.id.0 < before.0)
                 && f.parent.is_none_or(|parent| i.parent == Some(parent))
+                && text.as_deref().is_none_or(|text| {
+                    i.title.to_lowercase().contains(text) || i.identifier().to_lowercase().contains(text)
+                })
         });
         Ok(wanted.take(n.into()).cloned().collect())
     }
@@ -1534,6 +1538,22 @@ async fn issues_are_changed_by_the_members_of_their_team() {
     assert_eq!(mine(&ann, "boss").await.0, 400);
     memory.data().issues[1].1.assignee = Some(MemberId(bob_id.0));
     assert_eq!(mine(&bob, "assignee").await.1, [json!("COR-1")], "not the one of a team they cannot see");
+
+    // Search, in the teams I see.
+    let search = async |who: &Client<_>, text: &str| {
+        let (status, page) = who.send(TestRequest::with_uri(&format!("{ws}/search?q={text}"))).await;
+        let names =
+            page["issues"].as_array().into_iter().flatten().map(|i| i["identifier"].clone()).collect::<Vec<_>>();
+        (status, names)
+    };
+    assert_eq!(search(&bob, "cor-102").await, (200, vec![json!("COR-102")]));
+    assert_eq!(search(&ann, "MORE").await.1.len(), 100);
+    let hidden = memory.data().issues[1].1.identifier();
+    assert_eq!(search(&ann, &hidden).await.1, [json!(hidden)]);
+    assert_eq!(search(&bob, &hidden).await, (200, vec![]), "not in a team they cannot see");
+    assert_eq!(search(&bob, "%20%20").await.0, 422);
+    assert_eq!(search(&bob, &"x".repeat(201)).await.0, 422);
+    assert_eq!(search(&bob, &"x".repeat(200)).await.0, 200);
 }
 
 #[actix_web::test]
