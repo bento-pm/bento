@@ -8632,6 +8632,10 @@
       "description": "What people say about an issue"
     },
     {
+      "name": "attachments",
+      "description": "Files added to an issue or a comment"
+    },
+    {
       "name": "labels",
       "description": "Labels of issues, and their groups"
     },
