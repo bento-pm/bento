@@ -117,6 +117,8 @@ pub struct IssueFilter {
     pub parent: Option<IssueId>,
     pub project: Option<ProjectId>,
     pub cycle: Option<CycleId>,
+    /// Only those whose identifier, title, description or a comment holds this text, whatever the case.
+    pub text: Option<String>,
     /// The trash instead of the issues.
     pub trashed: bool,
 }

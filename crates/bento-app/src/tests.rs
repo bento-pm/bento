@@ -1916,3 +1916,24 @@ fn the_board_shows_a_column_by_status_and_moves_a_card_from_the_keyboard() {
         app.0.elements().into_iter().find(|e| e.path.to_string().ends_with("card-1")).map(|e| e.path.to_string());
     assert!(back.is_some_and(|path| path.contains("column-state-0-Doing")), "back in its column");
 }
+
+#[test]
+fn the_palette_finds_issues_the_list_does_not_hold() {
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    app.0.update(|s, tx| s.open_palette(tx));
+    app.answer("GET /api/v1/workspaces/a/projects", Ok("[]"));
+    app.frame();
+    app.type_in("palette-query", "comma");
+    assert!(app.0.find("palette-issue-7").is_none(), "nothing known holds it");
+    let far = Issue { title: "Quote the cells".into(), ..issue("7", "ops-todo", Priority::None) };
+    app.answer("GET /api/v1/workspaces/a/search?q=comma", Ok(&page(vec![far.clone()], None)));
+    assert!(app.0.find("palette-issue-7").is_some(), "found in what the server reads: description, comments");
+
+    // An answer late for what is no longer typed is dropped.
+    app.type_in("palette-query", "quote cells");
+    app.type_in("palette-query", "nothing");
+    app.answer("GET /api/v1/workspaces/a/search?q=quote%20cells", Ok(&page(vec![far], None)));
+    assert!(app.0.find("palette-issue-7").is_none());
+    app.answer("GET /api/v1/workspaces/a/search?q=nothing", Ok(&page(vec![], None)));
+    assert!(app.0.find("palette-empty").is_some());
+}

@@ -32,6 +32,9 @@ const RELATED_INVALID: &str = "The other issue is not one out of the trash, or i
 const PROJECT_INVALID: &str = "This project is not one you see.";
 const MILESTONE_INVALID: &str = "This milestone is not one of the issue's project.";
 const CYCLE_INVALID: &str = "This cycle is not one of the issue's team, or it is over.";
+/// Characters a search may hold.
+const SEARCH_MAX: usize = 200;
+const SEARCH_INVALID: &str = "Type between 1 and 200 characters to search.";
 
 fn refusal(e: &StoreError) -> Refusal {
     match e {
@@ -289,6 +292,46 @@ pub async fn read_my_issues(
     };
     let filter =
         IssueFilter { teams: teams.iter().map(|team| team.id).collect(), assignee, creator, ..IssueFilter::default() };
+    page(&stores, &workspace, &filter, query.before).await
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    q: String,
+    before: Option<IssueId>,
+}
+
+/// Search the issues
+///
+/// Those whose identifier, title, description or a comment holds the text, whatever the case, across the teams
+/// the signed-in person sees in this workspace, without the trash.
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("q" = String, Query, description = "What to look for, 1 to 200 characters"),
+    ("before" = Option<String>, Query, description = "The `next` of the page before"),
+), responses(
+    (status = 200, description = "One page, the last created first", body = IssuePage),
+    (status = 404, description = "Not a member of this workspace", body = Problem),
+    (status = 422, description = "Nothing or too much to look for", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/search")]
+pub async fn search_issues(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    id: Path<WorkspaceId>,
+    query: Query<SearchQuery>,
+) -> Answer<IssuePage> {
+    let text = query.q.trim();
+    if text.is_empty() || text.chars().count() > SEARCH_MAX {
+        return Err(Refusal::invalid(SEARCH_INVALID));
+    }
+    let workspace = own_workspace(&req, &stores, *id).await?;
+    let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
+    let filter = IssueFilter {
+        teams: teams.iter().map(|team| team.id).collect(),
+        text: Some(text.to_owned()),
+        ..IssueFilter::default()
+    };
     page(&stores, &workspace, &filter, query.before).await
 }
 
