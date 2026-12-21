@@ -61,6 +61,42 @@ An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…)
 Put it behind a TLS reverse proxy for anything outside localhost. The proxy must let WebSockets through
 (`/api/v1/workspaces/*/live`), and either keep the `Host` header or have `PUBLIC_URL` set to the address people type.
 
+## Desktop app
+
+Each version tag publishes the app on the [releases page](https://github.com/bento-pm/bento/releases): a `.dmg` for
+macOS (Apple silicon `aarch64`, Intel `x64`), an installer for Windows (`x64-setup.exe`), and a `.deb` and an
+AppImage for Linux. The app looks for a newer release at launch and offers it at the bottom of the sidebar: it
+downloads the package, checks its signature against the key built into it, then opens the installer (an AppImage
+is replaced in place).
+
+To check a download by hand, against the checksums signed by the release workflow:
+
+```bash
+cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/bento-pm/bento/\.github/workflows/desktop\.yaml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+`task app:package` builds the package for your own system (`-- deb,appimage` on Linux, `-- nsis` on Windows).
+
+**For maintainers**: [desktop.yaml](.github/workflows/desktop.yaml) signs what it has the secrets for and
+publishes the rest unsigned. Settings → Secrets and variables → Actions:
+
+| Name | Kind | |
+|---|---|---|
+| `APPLE_CERTIFICATE` | secret | A *Developer ID Application* certificate with its key, exported as `.p12`, in base64. |
+| `APPLE_CERTIFICATE_PASSWORD` | secret | The password of that `.p12`. |
+| `APPLE_SIGNING_IDENTITY` | secret | Its name, `Developer ID Application: Name (TEAMID)`. |
+| `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | secrets | For notarization: the Apple ID of the developer account, an [app-specific password](https://support.apple.com/102654), the team ID. |
+| `WINDOWS_CERTIFICATE` | secret | An Authenticode code-signing certificate with its key, as `.pfx`, in base64. |
+| `WINDOWS_CERTIFICATE_PASSWORD` | secret | The password of that `.pfx`. |
+| `UPDATE_PRIVATE_KEY`, `UPDATE_PRIVATE_KEY_PASSWORD` | secrets | The key that signs updates, from `cargo packager signer generate`: the content of the key file, and its password. |
+| `BENTO_UPDATE_KEY` | variable | The public half of it (the `.pub` file). Built into the app: without it, the app opens the release page instead of installing. |
+
+Unsigned, macOS says the app is damaged (`xattr -dr com.apple.quarantine /Applications/Bento.app` lets it open) and
+Windows SmartScreen warns before the installer runs.
+
 ## Dev
 
 Needs [mise](https://mise.jdx.dev), rustup, and docker or podman.

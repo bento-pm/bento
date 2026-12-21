@@ -73,6 +73,9 @@ pub struct State {
     pub email: EmailForm,
     pub providers: crate::providers::Providers,
     pub images: Images,
+    /// A newer desktop app, once GitHub said so.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub update: Option<crate::update::Update>,
 }
 
 impl Default for State {
@@ -110,6 +113,8 @@ impl Default for State {
             email: EmailForm::default(),
             providers: crate::providers::Providers::default(),
             images: Images::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            update: None,
         }
     }
 }
@@ -142,6 +147,8 @@ impl State {
 
     /// Finds the session of the last visit: in the browser's cookie, or the system's keychain.
     pub fn start(&mut self) {
+        #[cfg(not(any(test, target_arch = "wasm32")))]
+        self.check_update();
         #[cfg(target_arch = "wasm32")]
         self.load();
         #[cfg(not(target_arch = "wasm32"))]
@@ -467,6 +474,46 @@ impl State {
 
     pub fn fail(&mut self, message: impl Into<String>) {
         self.notice = Some(Notice::Error(message.into()));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl State {
+    /// Asks GitHub once per launch. Offline, or when GitHub says no, nothing is shown.
+    #[cfg_attr(test, expect(dead_code, reason = "tests never ask GitHub"))]
+    fn check_update(&mut self) {
+        self.client.run(crate::update::check, |s, found, _| match found {
+            Ok(update) => s.update = update,
+            Err(e) => eprintln!("update: {e}"),
+        });
+    }
+
+    /// Downloads and checks the new version, then opens its installer; or its page, when it cannot be checked here.
+    pub fn install_update(&mut self, tx: &mut Tx) {
+        use crate::update::{Installed, Step};
+        let Some(update) = &mut self.update else { return };
+        if !update.installs_here() || matches!(update.step, Step::Failed(_)) {
+            if let Err(e) = tx.open_url(&update.page) {
+                update.step = Step::Failed(format!("Cannot open the release page: {e}"));
+            }
+            return;
+        }
+        update.step = Step::Downloading;
+        let offered = update.clone();
+        self.client.run(
+            move || crate::update::download(&offered),
+            |s, installed, tx| {
+                let Some(update) = &mut s.update else { return };
+                update.step = match installed {
+                    Ok(Installed::Open(path)) => match tx.open_path(&path) {
+                        Ok(()) => Step::Opened,
+                        Err(e) => Step::Failed(format!("Cannot open the installer: {e}")),
+                    },
+                    Ok(Installed::Swapped) => Step::Restart,
+                    Err(e) => Step::Failed(e),
+                };
+            },
+        );
     }
 }
 

@@ -7,3 +7,4 @@ python = "3.14"   # scripts/app-web, and Rune's build script
 "aqua:WebAssembly/binaryen" = "latest"   # wasm-opt
 # The exact version in Cargo.lock: wasm-bindgen refuses a module made for another one.
 "cargo:wasm-bindgen-cli" = "0.2.130"
+"cargo:cargo-packager" = "0.11.8"   # the desktop packages: task app:package
