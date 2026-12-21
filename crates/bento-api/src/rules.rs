@@ -27,6 +27,33 @@ pub const ATTACHMENT_LIMIT_INVALID: &str = "The size limit of attachments must b
 pub const EMAIL_INVALID: &str = "Enter an email address, such as ann@example.com.";
 pub const PASSWORD_INVALID: &str = "The password must be between 8 and 256 characters.";
 
+pub const ISSUER_INVALID: &str = "The issuer must start with https://, such as https://accounts.google.com.";
+pub const CLIENT_ID_INVALID: &str = "Enter the client ID the provider gave you.";
+pub const CLIENT_SECRET_INVALID: &str = "Enter the client secret the provider gave you.";
+
+/// Why a sign-in with a provider failed: what goes in the URL of the login screen, and what it then says.
+/// Only the code travels, so a link cannot make the screen say anything else.
+pub const SIGN_IN_PROBLEMS: [(&str, &str); 6] = [
+    ("cancelled", "The sign-in was cancelled."),
+    ("expired", "The sign-in took too long, or was started in another browser. Try again."),
+    ("unverified", "The provider did not confirm your email address, so your account could not be found."),
+    ("taken", "An account already uses your email address. Log in with your password, or ask an admin."),
+    ("no_account", "You have no account here yet. Ask a workspace admin to invite you."),
+    ("failed", "The sign-in with the provider failed. Try again, or ask an admin."),
+];
+
+/// `issuer` is already trimmed. Plain HTTP would show the client secret to the network, so only this machine may
+/// use it.
+pub fn valid_issuer(issuer: &str) -> bool {
+    let host = |rest: &str| rest.split(['/', ':']).next().unwrap_or_default().to_owned();
+    let safe = match issuer.split_once("://") {
+        Some(("https", rest)) => !host(rest).is_empty(),
+        Some(("http", rest)) => matches!(host(rest).as_str(), "localhost" | "127.0.0.1"),
+        _ => false,
+    };
+    safe && issuer.len() <= 255 && !issuer.contains(['?', '#', '@']) && !issuer.contains(char::is_whitespace)
+}
+
 /// `name` is already trimmed: the last part of a path, as a browser or a file dialog gives it.
 pub fn valid_file_name(name: &str) -> bool {
     (1..=255).contains(&name.chars().count())
@@ -173,6 +200,26 @@ pub fn check_image(data: &[u8]) -> Result<&'static str, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_issuer_is_https_or_this_machine() {
+        for good in ["https://accounts.google.com", "https://id.b.c:8443/realms/x", "http://localhost:5556/dex"] {
+            assert!(valid_issuer(good), "{good}");
+        }
+        for bad in [
+            "",
+            "id.b.c",
+            "https://",
+            "http://id.b.c",
+            "http://localhost.evil.com",
+            "http://localhost@evil.com",
+            "https://id.b.c?x=1",
+            "https://id .b.c",
+            "file:///etc",
+        ] {
+            assert!(!valid_issuer(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn small_raster_images_have_a_preview() {

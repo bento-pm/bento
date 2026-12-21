@@ -227,13 +227,12 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
 }
 
 /// Their name, which opens their page while they are still in the workspace.
-fn author(s: &State, t: &Theme, member: &str, who: &str) -> El {
-    let name = label(who.to_owned(), UI_MEDIUM, t.text);
+pub(crate) fn author(s: &State, name: El, key: String, member: &str, who: &str) -> El {
     let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone());
     match workspace.filter(|_| s.issues.person(member).is_some()) {
         Some(workspace) => {
             let to = Route::Person { workspace, member: member.to_owned(), tab: PersonTab::Assigned };
-            link(name.key(format!("author-{member}")).role("link").label(format!("{who}, their page")), to)
+            link(name.key(key).role("link").label(format!("{who}, their page")), to)
         }
         None => name,
     }
@@ -254,7 +253,13 @@ fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) ->
         .gap(8.0)
         .center_y()
         .child(small_photo(&who, photo))
-        .child(author(s, t, &comment.author, &who))
+        .child(author(
+            s,
+            label(who.clone(), UI_MEDIUM, t.text),
+            format!("author-{}", comment.author),
+            &comment.author,
+            &who,
+        ))
         .child(label(when, MINI, t.text_secondary).grow(1.0).min_w(0.0).truncate());
     let changing = s.detail.thread.open.as_ref().is_some_and(|(open, _)| *open == Draft::Change(id.clone()));
     let item = col()

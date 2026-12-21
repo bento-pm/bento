@@ -5,6 +5,7 @@ mod attachments;
 mod comments;
 mod cycles;
 mod documents;
+mod identity;
 pub mod inbox;
 mod instance;
 mod issues;
