@@ -11,14 +11,14 @@ use chrono::{DateTime, NaiveDate, Utc};
 use futures_core::Stream;
 
 use crate::{
-    ApiKey, ApiKeyId, Attachment, AttachmentId, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
-    CycleSettings, Delivery, Description, DocumentId, DueDelivery, Event, EventId, ExternalIdentity, IdentityProvider,
-    IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
-    IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member,
-    MemberId, Milestone, MilestoneChange, MilestoneId, NewApiKey, NewInvitation, NewIssue, NewWebhook, Notice,
-    Notification, NotificationId, Outcome, Presence, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues,
-    Relation, Role, SignInAttempt, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, Webhook,
-    WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    Agent, AgentDetails, ApiKey, ApiKeyId, Attachment, AttachmentId, Changes, Comment, CommentId, Credentials, Cycle,
+    CycleId, CycleSettings, Delivery, Description, DocumentId, DueDelivery, Event, EventId, ExternalIdentity,
+    IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue,
+    IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId,
+    Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue,
+    NewWebhook, Notice, Notification, NotificationId, Outcome, Presence, Project, ProjectChange, ProjectDetails,
+    ProjectId, PurgedIssues, Relation, Role, SignInAttempt, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User,
+    UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -70,6 +70,8 @@ pub trait AccountStore: Send + Sync {
 pub trait WorkspaceStore: Send + Sync {
     /// The workspaces someone belongs to, by name.
     async fn of(&self, user: UserId) -> Result<Vec<Workspace>>;
+    /// The workspace of a membership, a person's or an agent's. `None`: it was deactivated.
+    async fn of_member(&self, member: MemberId) -> Result<Option<Workspace>>;
     /// Makes `admin` its first member, and it their current workspace. `Conflict`: the URL is taken.
     async fn create(&self, details: &WorkspaceDetails, team: &TeamDetails, admin: UserId) -> Result<WorkspaceId>;
     /// `Conflict`: the URL is taken.
@@ -120,6 +122,33 @@ pub trait ApiKeyStore: Send + Sync {
     async fn revoke_key(&self, workspace: WorkspaceId, by: MemberId, key: ApiKeyId) -> Result<()>;
     /// Who a request comes from, and that the key was used. `None`: no such key, revoked, expired, or its member left.
     async fn key_bearer(&self, token_hash: &str) -> Result<Option<KeyBearer>>;
+}
+
+/// The agents of a workspace (#134). Each change writes `events` (ADR-0004); the caller checks first that `by` may do it.
+#[async_trait]
+pub trait AgentStore: Send + Sync {
+    /// Those not deactivated, by name.
+    async fn agents(&self, workspace: WorkspaceId) -> Result<Vec<Agent>>;
+    /// With its first key, which writes. `Conflict`: an agent has that name.
+    async fn add_agent(&self, workspace: WorkspaceId, by: MemberId, agent: &NewAgent) -> Result<MemberId>;
+    /// `Conflict`: another agent has that name.
+    async fn change_agent(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        agent: MemberId,
+        details: &AgentDetails,
+    ) -> Result<()>;
+    /// Its keys stop at once. What it wrote stays, under its name.
+    async fn deactivate_agent(&self, workspace: WorkspaceId, by: MemberId, agent: MemberId) -> Result<()>;
+    /// Revokes its other keys.
+    async fn replace_agent_key(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        agent: MemberId,
+        key: &NewApiKey,
+    ) -> Result<()>;
 }
 
 /// Where the events of a workspace go out (ADR-0010). Each change writes `events` (ADR-0004); the caller checks first that

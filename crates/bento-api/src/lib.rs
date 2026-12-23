@@ -353,6 +353,53 @@ pub struct ApiKeyCreated {
     pub token: String,
 }
 
+/// How an agent's sessions run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LaunchMode {
+    /// A runner takes the session and goes on alone to the end.
+    Headless,
+    /// A person drives the session in an ADE.
+    Interactive,
+}
+
+/// A member that is a program. It is assigned issues once it is in their team, and writes under its name with its key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Agent {
+    /// Id of its membership: what `assignee` and `author` name.
+    pub id: String,
+    pub name: String,
+    pub mode: LaunchMode,
+    /// Handed to its runners as is. Bento reads only `runs_on`: the labels, or the runner, that may take its sessions.
+    #[cfg_attr(feature = "openapi", schema(value_type = Object))]
+    pub settings: serde_json::Map<String, serde_json::Value>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+}
+
+/// What an agent is made or changed into.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentDetails {
+    pub name: String,
+    pub mode: LaunchMode,
+    /// A JSON object of 16 KB at most. Left out: none.
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(value_type = Object))]
+    pub settings: serde_json::Map<String, serde_json::Value>,
+}
+
+/// An agent just made, or given a new key. The token is only given here.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentKey {
+    pub agent: Agent,
+    /// To send as `Authorization: Bearer <token>`. It reads and writes.
+    pub token: String,
+}
+
 /// Where the events of a workspace are sent, signed with its secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

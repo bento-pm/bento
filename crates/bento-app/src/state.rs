@@ -74,6 +74,7 @@ pub struct State {
     pub providers: crate::providers::Providers,
     pub keys: crate::api_keys::Keys,
     pub hooks: crate::webhooks::Hooks,
+    pub agents: crate::agents::Agents,
     pub images: Images,
     /// A newer desktop app, once GitHub said so.
     #[cfg(not(target_arch = "wasm32"))]
@@ -116,6 +117,7 @@ impl Default for State {
             providers: crate::providers::Providers::default(),
             keys: crate::api_keys::Keys::default(),
             hooks: crate::webhooks::Hooks::default(),
+            agents: crate::agents::Agents::default(),
             images: Images::default(),
             #[cfg(not(target_arch = "wasm32"))]
             update: None,
@@ -234,7 +236,7 @@ impl State {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
-            Route::Webhooks if !account.current().is_some_and(Workspace::is_admin) => Route::Workspaces,
+            Route::Webhooks | Route::Agents if !account.current().is_some_and(Workspace::is_admin) => Route::Workspaces,
             Route::Storage | Route::Email | Route::SignIn if !account.is_admin => Route::NotFound,
             _ => route,
         }
@@ -297,6 +299,7 @@ impl State {
             Route::SignIn => self.open_providers(),
             Route::ApiKeys => self.open_keys(),
             Route::Webhooks => self.open_webhooks(),
+            Route::Agents => self.open_agents(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),
             Route::Members => {

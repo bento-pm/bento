@@ -1,6 +1,7 @@
 //! Entities, rules and ports. Nothing here knows about SQL, HTTP or a file system (ADR-0002).
 
 mod accounts;
+mod agents;
 mod api_keys;
 mod attachments;
 mod comments;
@@ -20,6 +21,7 @@ mod webhooks;
 mod workflow;
 
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
+pub use agents::{Agent, AgentDetails, LaunchMode, NewAgent};
 pub use api_keys::{ApiKey, KeyBearer, NewApiKey};
 pub use attachments::{Attachment, attachment_key};
 pub use comments::Comment;

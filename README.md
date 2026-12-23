@@ -101,6 +101,10 @@ An admin of a workspace sends its events to other services in **Settings → Web
 signed with HMAC-SHA256 in `Bento-Signature`, and tries again for an hour. Webhooks need `server.instance_key` in
 `bento.toml` (`openssl rand -base64 32`), which seals their secrets.
 
+An admin also makes **agents** in **Settings → Agents**: members that are programs, for coding agents and other
+runners. Each one has a key that reads and writes as it, shown once, and settings handed to its runners as they are
+(`runs_on` picks the machines). Add an agent to a team to assign it that team's issues.
+
 ## Desktop app
 
 Each version tag publishes the app on the [releases page](https://github.com/bento-pm/bento/releases): a `.dmg` for

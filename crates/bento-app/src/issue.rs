@@ -559,6 +559,14 @@ fn choice(t: &Theme, what: &str, mark: El, value: impl Into<String>, set: bool) 
     property(t, mark, value, set).label(name)
 }
 
+/// Their photo, or the agent mark for a member that is a program.
+fn person_mark(s: &State, t: &Theme, person: &TeamPerson) -> El {
+    if person.user.is_none() {
+        return glyph(t, &icons::AGENT).label("Agent");
+    }
+    small_photo(&person.name, person.avatar.as_deref().and_then(|path| s.images.get(path)))
+}
+
 fn glyph(t: &Theme, glyph: &'static rune::Icon) -> El {
     icon(glyph, 16.0).color(t.text_secondary).a11y_hidden()
 }
@@ -575,7 +583,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let state_name = state.map(|state| state.name.clone()).unwrap_or_default();
     let person = issue.assignee.as_deref().and_then(|id| page.people.iter().find(|person| person.id == id));
     let assignee_mark = match person {
-        Some(person) => small_photo(&person.name, person.avatar.as_deref().and_then(|path| s.images.get(path))),
+        Some(person) => person_mark(s, t, person),
         None => glyph(t, &icons::NOBODY),
     };
     let assignee = s.issues.person_name(issue.assignee.as_deref());
@@ -629,8 +637,9 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let nobody = nobody.checked(issue.assignee.is_none());
     let people = people.item(nobody.on_select(change(IssueChange { assignee: Some(None), ..IssueChange::default() })));
     let people = page.people.iter().fold(people, |menu, person| {
-        let photo = small_photo(&person.name, person.avatar.as_deref().and_then(|path| s.images.get(path)));
-        let item = MenuItem::new(person.name.clone()).key(format!("issue-assignee-{}", person.id)).lead(photo);
+        let item = MenuItem::new(person.name.clone())
+            .key(format!("issue-assignee-{}", person.id))
+            .lead(person_mark(s, t, person));
         let item = item.checked(issue.assignee.as_deref() == Some(person.id.as_str()));
         menu.item(
             item.on_select(change(IssueChange { assignee: Some(Some(person.id.clone())), ..IssueChange::default() })),

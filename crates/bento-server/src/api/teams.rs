@@ -27,16 +27,18 @@ fn refusal(e: &StoreError) -> Refusal {
 /// The workspace as who asks sees it. Someone else's is a plain 404. The one way in for API keys: a route that gives
 /// more than the content of the workspace starts with `signed_in`.
 pub(super) async fn own_workspace(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
-    let user = match caller(req, stores).await? {
-        Caller::Person(user) => user,
+    let key = match caller(req, stores).await? {
+        Caller::Person(user) => {
+            let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
+            return list.into_iter().find(|w| w.id == id).ok_or_else(not_found);
+        }
         Caller::Key(key) if key.workspace != id => return Err(not_found()),
         Caller::Key(key) if !key.writes && !req.method().is_safe() => {
             return Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads."));
         }
-        Caller::Key(key) => key.user,
+        Caller::Key(key) => key,
     };
-    let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
-    list.into_iter().find(|w| w.id == id).ok_or_else(not_found)
+    stores.workspaces.of_member(key.member).await.map_err(|e| Refusal::failed(&e))?.ok_or_else(not_found)
 }
 
 /// A team they may see; a private one they are not in is a 404 too.

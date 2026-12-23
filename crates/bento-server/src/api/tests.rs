@@ -10,9 +10,9 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore,
-    IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore, OpenIdClient, ProjectStore,
-    Result, TeamStore, WebhookStore, WorkspaceStore,
+    AccountStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore,
+    EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore, OpenIdClient,
+    ProjectStore, Result, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -72,6 +72,8 @@ struct Rows {
     links: Vec<(String, String, UserId)>,
     codes: Vec<(String, UserId, String)>,
     keys: Vec<(WorkspaceId, bento_domain::ApiKey, String)>,
+    /// Those deactivated are gone.
+    agents: Vec<(WorkspaceId, bento_domain::Agent)>,
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
     /// The links to choose a new password, by the hash of their token.
@@ -186,6 +188,22 @@ impl WorkspaceStore for Memory {
                 Some(Workspace { role, member: MemberId(user.0), has_icon: icon.is_some(), ..w.clone() })
             })
             .collect())
+    }
+    async fn of_member(&self, member: MemberId) -> Result<Option<Workspace>> {
+        let agent = self.data().agents.iter().find(|(_, a)| a.id == member).map(|(w, _)| *w);
+        if let Some(id) = agent {
+            let data = self.data();
+            let found = data.workspaces.iter().find(|(w, _, _)| w.id == id);
+            return Ok(found.map(|(w, _, icon)| Workspace {
+                role: Role::Member,
+                member,
+                has_icon: icon.is_some(),
+                ..w.clone()
+            }));
+        }
+        // A person's membership has the id of their account here.
+        let theirs = self.of(UserId(member.0)).await?;
+        Ok(theirs.into_iter().next())
     }
     async fn create(&self, d: &WorkspaceDetails, team: &TeamDetails, admin: UserId) -> Result<WorkspaceId> {
         let mut data = self.data();
@@ -1003,6 +1021,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         identities: memory.clone(),
         keys: memory.clone(),
         webhooks: memory.clone(),
+        agents: memory.clone(),
         openid: memory.clone(),
     });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
@@ -2539,8 +2558,81 @@ impl ApiKeyStore for Memory {
     async fn key_bearer(&self, token_hash: &str) -> Result<Option<KeyBearer>> {
         let data = self.data();
         let Some((workspace, key, _)) = data.keys.iter().find(|k| k.2 == token_hash) else { return Ok(None) };
-        let user = data.users.iter().find(|(u, _)| u.id.0 == key.member.0).map(|(u, _)| u.clone());
-        Ok(user.map(|user| KeyBearer { user, workspace: *workspace, writes: key.writes }))
+        let (member, workspace, writes) = (key.member, *workspace, key.writes);
+        if let Some((_, agent)) = data.agents.iter().find(|(_, a)| a.id == member) {
+            return Ok(Some(KeyBearer { member, name: agent.name.clone(), user: None, workspace, writes }));
+        }
+        let user = data.users.iter().find(|(u, _)| u.id.0 == member.0).map(|(u, _)| u.clone());
+        Ok(user.map(|user| KeyBearer { member, name: user.name.clone(), user: Some(user), workspace, writes }))
+    }
+}
+
+#[async_trait]
+impl AgentStore for Memory {
+    async fn agents(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Agent>> {
+        Ok(self.data().agents.iter().filter(|(w, _)| *w == workspace).map(|(_, a)| a.clone()).collect())
+    }
+    async fn add_agent(&self, workspace: WorkspaceId, by: MemberId, new: &bento_domain::NewAgent) -> Result<MemberId> {
+        let id = MemberId::new();
+        {
+            let mut data = self.data();
+            let taken = |a: &bento_domain::Agent| a.name.to_lowercase() == new.details.name.to_lowercase();
+            if data.agents.iter().any(|(w, a)| *w == workspace && taken(a)) {
+                return Err(StoreError::Conflict("name".into()));
+            }
+            let d = new.details.clone();
+            let agent = bento_domain::Agent {
+                id,
+                name: d.name,
+                mode: d.mode,
+                settings: d.settings,
+                created_at: DateTime::UNIX_EPOCH,
+            };
+            data.agents.push((workspace, agent));
+        }
+        ApiKeyStore::add_key(self, workspace, by, &new.key).await?;
+        // Made by `by`, but it acts as the agent.
+        self.data().keys.last_mut().iter_mut().for_each(|k| k.1.member = id);
+        Ok(id)
+    }
+    async fn change_agent(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        agent: MemberId,
+        details: &bento_domain::AgentDetails,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let found =
+            data.agents.iter_mut().find(|(w, a)| *w == workspace && a.id == agent).ok_or(StoreError::NotFound)?;
+        let d = details.clone();
+        (found.1.name, found.1.mode, found.1.settings) = (d.name, d.mode, d.settings);
+        Ok(())
+    }
+    async fn deactivate_agent(&self, workspace: WorkspaceId, _: MemberId, agent: MemberId) -> Result<()> {
+        let mut data = self.data();
+        let before = data.agents.len();
+        data.agents.retain(|(w, a)| !(*w == workspace && a.id == agent));
+        if data.agents.len() == before {
+            return Err(StoreError::NotFound);
+        }
+        data.keys.retain(|k| k.1.member != agent);
+        Ok(())
+    }
+    async fn replace_agent_key(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        agent: MemberId,
+        key: &bento_domain::NewApiKey,
+    ) -> Result<()> {
+        if !self.data().agents.iter().any(|(w, a)| *w == workspace && a.id == agent) {
+            return Err(StoreError::NotFound);
+        }
+        self.data().keys.retain(|k| k.1.member != agent);
+        ApiKeyStore::add_key(self, workspace, by, key).await?;
+        self.data().keys.last_mut().iter_mut().for_each(|k| k.1.member = agent);
+        Ok(())
     }
 }
 
@@ -3067,4 +3159,72 @@ async fn an_admin_makes_webhooks_whose_secret_is_sealed() {
     let (status, left) = ann.bytes(Method::DELETE, &format!("{hooks}/{id}"), b"").await;
     assert_eq!((status, left), (200, json!([])));
     assert_eq!(ann.bytes(Method::DELETE, &format!("{hooks}/{id}"), b"").await.0, 404);
+}
+
+#[actix_web::test]
+async fn an_admin_makes_agents_that_act_with_their_own_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let (ann, bob) = (sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await);
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+    let one = made["workspaces"].as_array().unwrap().iter().find(|w| w["url_key"] == "one").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let agents = format!("/api/v1/workspaces/{one}/agents");
+    let create = async |body: Value| ann.json(Method::POST, &agents, body).await;
+
+    assert_eq!(create(json!({ "name": " ", "mode": "headless" })).await.0, 422);
+    assert_eq!(create(json!({ "name": "R", "mode": "headless", "settings": { "runs_on": "linux" } })).await.0, 422);
+    assert_eq!(create(json!({ "name": "R", "mode": "sometimes" })).await.0, 400);
+    let settings = json!({ "runs_on": ["linux"], "pipeline": "review" });
+    let (status, made) = create(json!({ "name": " Reviewer ", "mode": "headless", "settings": settings })).await;
+    assert_eq!(status, 200);
+    assert_eq!((&made["agent"]["name"], &made["agent"]["settings"]), (&json!("Reviewer"), &settings));
+    let token = made["token"].as_str().unwrap().to_owned();
+    assert!(token.starts_with("bento_"));
+    let id = made["agent"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(create(json!({ "name": "reviewer", "mode": "interactive" })).await.0, 409);
+
+    // Its key acts as it: no account, its workspace only, its content only.
+    let me = with_key(&app, &token, TestRequest::with_uri("/api/v1/me")).await;
+    assert_eq!((me.0, &me.1["id"], &me.1["name"], &me.1["email"]), (200, &json!(id), &json!("Reviewer"), &json!("")));
+    assert_eq!((&me.1["current_workspace"], me.1["workspaces"].as_array().unwrap().len()), (&json!(one), 1));
+    assert_eq!(&me.1["workspaces"][0]["member"], &json!(id));
+    let teams = format!("/api/v1/workspaces/{one}/teams");
+    assert_eq!(with_key(&app, &token, TestRequest::with_uri(&teams)).await.0, 200);
+    assert_eq!(with_key(&app, &token, TestRequest::with_uri(&agents)).await.0, 403);
+
+    let changed = json!({ "name": "Triage", "mode": "interactive" });
+    let (status, agent) = ann.json(Method::PATCH, &format!("{agents}/{id}"), changed).await;
+    assert_eq!(
+        (status, &agent["name"], &agent["mode"], &agent["settings"]),
+        (200, &json!("Triage"), &json!("interactive"), &json!({}))
+    );
+    let missing = MemberId::new();
+    assert_eq!(
+        ann.json(Method::PATCH, &format!("{agents}/{missing}"), json!({ "name": "X", "mode": "headless" })).await.0,
+        404
+    );
+
+    // A new key: the old one stops.
+    let (status, again) = ann.json(Method::POST, &format!("{agents}/{id}/key"), Value::Null).await;
+    assert_eq!(status, 200);
+    let fresh = again["token"].as_str().unwrap().to_owned();
+    assert_eq!(with_key(&app, &token, TestRequest::with_uri("/api/v1/me")).await.0, 401);
+    assert_eq!(with_key(&app, &fresh, TestRequest::with_uri("/api/v1/me")).await.0, 200);
+
+    // A plain member does not manage them.
+    let bob_id = memory.data().users.iter().find(|(u, _)| u.email == "bob@b.c").unwrap().0.id;
+    let workspace = WorkspaceId(one.parse().unwrap());
+    memory.data().workspaces.iter_mut().find(|(w, _, _)| w.id == workspace).unwrap().1.push((bob_id, Role::Member));
+    assert_eq!(bob.send(TestRequest::with_uri(&agents)).await.0, 403);
+    assert_eq!(bob.bytes(Method::DELETE, &format!("{agents}/{id}"), b"").await.0, 403);
+
+    let (status, left) = ann.bytes(Method::DELETE, &format!("{agents}/{id}"), b"").await;
+    assert_eq!((status, left), (200, json!([])));
+    assert_eq!(with_key(&app, &fresh, TestRequest::with_uri("/api/v1/me")).await.0, 401);
+    assert_eq!(ann.bytes(Method::DELETE, &format!("{agents}/{id}"), b"").await.0, 404);
 }

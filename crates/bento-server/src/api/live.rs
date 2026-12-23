@@ -117,7 +117,7 @@ pub async fn follow(
     // A key that only reads could write in the documents.
     let name = match caller(&req, &stores).await? {
         Caller::Person(user) => user.name,
-        Caller::Key(key) if key.writes => key.user.name,
+        Caller::Key(key) if key.writes => key.name,
         Caller::Key(_) => return Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads.").into()),
     };
     let member = own_workspace(&req, &stores, *id).await?.member;

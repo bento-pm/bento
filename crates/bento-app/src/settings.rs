@@ -55,6 +55,7 @@ impl Page<'_> {
             Route::SignIn => self.providers(),
             Route::ApiKeys => self.api_keys(),
             Route::Webhooks => self.webhooks(),
+            Route::Agents => self.agents(),
             Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
             _ => self.preferences(),
         };
@@ -160,6 +161,7 @@ impl Page<'_> {
         }
         if self.account.current().is_some_and(Workspace::is_admin) {
             sidebar = sidebar.child(item(&icons::WEBHOOK, "Webhooks", Route::Webhooks, *route == Route::Webhooks));
+            sidebar = sidebar.child(item(&icons::AGENT, "Agents", Route::Agents, *route == Route::Agents));
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;

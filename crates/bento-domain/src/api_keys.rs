@@ -27,10 +27,13 @@ pub struct NewApiKey {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
-/// What a request with a key may do: what `user` may, in `workspace` only.
+/// What a request with a key may do: what its member may, in `workspace` only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyBearer {
-    pub user: User,
+    pub member: MemberId,
+    pub name: String,
+    /// `None` for an agent.
+    pub user: Option<User>,
     pub workspace: WorkspaceId,
     pub writes: bool,
 }

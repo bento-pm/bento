@@ -3,6 +3,7 @@ use bento_domain::ports::{ApiKeyStore, Result};
 use bento_domain::{ApiKey, ApiKeyId, KeyBearer, MemberId, NewApiKey, User, UserId, WorkspaceId};
 use chrono::{DateTime, Utc};
 use serde_json::json;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{Postgres, error, log};
@@ -13,7 +14,36 @@ fn scope(writes: bool) -> &'static str {
 }
 
 type KeyRow = (Uuid, String, Uuid, String, bool, DateTime<Utc>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
-type BearerRow = (Uuid, String, String, Option<Uuid>, bool, Option<String>, Uuid, bool);
+type BearerRow = (Uuid, String, Option<Uuid>, Option<String>, Option<Uuid>, Option<bool>, Option<String>, Uuid, bool);
+
+/// A key of `member`, made by `by`.
+pub(crate) async fn insert(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    member: MemberId,
+    key: &NewApiKey,
+) -> Result<ApiKeyId> {
+    let id = ApiKeyId::new();
+    sqlx::query(
+        "INSERT INTO api_keys (id, workspace_id, member_id, name, token_hash, scopes, expires_at)
+         VALUES ($1, $2, $3, $4, $5, ARRAY[$6], $7)",
+    )
+    .bind(id.0)
+    .bind(workspace.0)
+    .bind(member.0)
+    .bind(&key.name)
+    .bind(&key.token_hash)
+    .bind(scope(key.writes))
+    .bind(key.expires_at)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    let payload =
+        json!({ "name": key.name, "scope": scope(key.writes), "expires_at": key.expires_at, "member": member });
+    log::event(tx, workspace, by, "api_key.created", ("api_key", id.0), &payload).await?;
+    Ok(id)
+}
 
 #[async_trait]
 impl ApiKeyStore for Postgres {
@@ -44,24 +74,8 @@ impl ApiKeyStore for Postgres {
     }
 
     async fn add_key(&self, workspace: WorkspaceId, by: MemberId, key: &NewApiKey) -> Result<ApiKeyId> {
-        let id = ApiKeyId::new();
         let mut tx = self.0.begin().await.map_err(error)?;
-        sqlx::query(
-            "INSERT INTO api_keys (id, workspace_id, member_id, name, token_hash, scopes, expires_at)
-             VALUES ($1, $2, $3, $4, $5, ARRAY[$6], $7)",
-        )
-        .bind(id.0)
-        .bind(workspace.0)
-        .bind(by.0)
-        .bind(&key.name)
-        .bind(&key.token_hash)
-        .bind(scope(key.writes))
-        .bind(key.expires_at)
-        .execute(&mut *tx)
-        .await
-        .map_err(error)?;
-        let payload = json!({ "name": key.name, "scope": scope(key.writes), "expires_at": key.expires_at });
-        log::event(&mut tx, workspace, by, "api_key.created", ("api_key", id.0), &payload).await?;
+        let id = insert(&mut tx, workspace, by, by, key).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
     }
@@ -86,30 +100,32 @@ impl ApiKeyStore for Postgres {
         // Once a minute at most, so that reading does not write each time.
         let row: Option<BearerRow> = sqlx::query_as(
             "WITH k AS (
-                 SELECT k.id, k.workspace_id, k.scopes, m.user_id
+                 SELECT k.id, k.workspace_id, k.scopes, m.id AS member_id, m.user_id, m.name
                  FROM api_keys k JOIN workspace_members m ON m.id = k.member_id
                  WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
                    AND m.deactivated_at IS NULL),
              used AS (
                  UPDATE api_keys a SET last_used_at = now() FROM k
                  WHERE a.id = k.id AND (a.last_used_at IS NULL OR a.last_used_at < now() - interval '1 minute'))
-             SELECT u.id, u.email, u.name, u.current_workspace_id, u.is_admin, u.avatar_key, k.workspace_id,
-                    'write' = ANY(k.scopes)
-             FROM k JOIN users u ON u.id = k.user_id",
+             SELECT k.member_id, coalesce(u.name, k.name), u.id, u.email, u.current_workspace_id, u.is_admin,
+                    u.avatar_key, k.workspace_id, 'write' = ANY(k.scopes)
+             FROM k LEFT JOIN users u ON u.id = k.user_id",
         )
         .bind(token_hash)
         .fetch_optional(&self.0)
         .await
         .map_err(error)?;
-        Ok(row.map(|(id, email, name, current, is_admin, avatar_key, workspace, writes)| KeyBearer {
-            user: User {
+        Ok(row.map(|(member, name, user, email, current, is_admin, avatar_key, workspace, writes)| KeyBearer {
+            member: MemberId(member),
+            user: user.zip(email).map(|(id, email)| User {
                 id: UserId(id),
                 email,
-                name,
+                name: name.clone(),
                 current_workspace_id: current.map(WorkspaceId),
-                is_admin,
+                is_admin: is_admin.unwrap_or(false),
                 avatar_key,
-            },
+            }),
+            name,
             workspace: WorkspaceId(workspace),
             writes,
         }))
@@ -139,7 +155,10 @@ mod tests {
         assert!(matches!(pg.add_key(workspace, ann.id, &new("two", false)).await, Err(StoreError::Conflict(_))));
 
         let found = pg.key_bearer("one").await.unwrap().unwrap();
-        assert_eq!((found.user.id, found.workspace, found.writes), (ann.user, workspace, true));
+        assert_eq!(
+            (found.user.map(|u| u.id), found.member, found.workspace, found.writes),
+            (Some(ann.user), ann.id, workspace, true)
+        );
         assert!(!pg.key_bearer("two").await.unwrap().unwrap().writes);
         assert!(pg.key_bearer("three").await.unwrap().is_none());
         let used = async || pg.keys(workspace, None).await.unwrap()[1].last_used_at;
