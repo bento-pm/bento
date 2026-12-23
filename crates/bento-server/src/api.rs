@@ -21,6 +21,7 @@ use crate::mail::Mail;
 use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
 use crate::workspace;
 
+pub mod agent_sessions;
 pub mod agents;
 pub mod api_keys;
 pub mod attachments;

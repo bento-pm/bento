@@ -11,14 +11,15 @@ use chrono::{DateTime, NaiveDate, Utc};
 use futures_core::Stream;
 
 use crate::{
-    Agent, AgentDetails, ApiKey, ApiKeyId, Attachment, AttachmentId, Changes, Comment, CommentId, Credentials, Cycle,
-    CycleId, CycleSettings, Delivery, Description, DocumentId, DueDelivery, Event, EventId, ExternalIdentity,
-    IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue,
-    IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId,
-    Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue,
-    NewWebhook, Notice, Notification, NotificationId, Outcome, Presence, Project, ProjectChange, ProjectDetails,
-    ProjectId, PurgedIssues, Relation, Role, SignInAttempt, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User,
-    UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    Agent, AgentDetails, AgentSession, AgentSessionId, ApiKey, ApiKeyId, Attachment, AttachmentId, Changes, Comment,
+    CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description, DocumentId, DueDelivery, Event,
+    EventId, ExternalIdentity, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId,
+    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
+    LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey,
+    NewInvitation, NewIssue, NewWebhook, Notice, Notification, NotificationId, Outcome, Presence, Project,
+    ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role, SignInAttempt, StoredImage, Team,
+    TeamDetails, TeamId, TeamPerson, User, UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace,
+    WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -149,6 +150,26 @@ pub trait AgentStore: Send + Sync {
         agent: MemberId,
         key: &NewApiKey,
     ) -> Result<()>;
+}
+
+/// The runs of agents on issues (#50). Each change writes `events` and `change_log` (ADR-0004). Assigning an issue
+/// to an agent opens a session too, in the transaction of the issue.
+#[async_trait]
+pub trait AgentSessionStore: Send + Sync {
+    /// Of one issue, the last first.
+    async fn sessions(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<AgentSession>>;
+    /// A pending session. `runs_on` empty: the agent's own. `Conflict`: one of this agent is open on the issue;
+    /// `Invalid("agent")`: no such agent in use, or it does not see the issue.
+    async fn launch(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        issue: IssueId,
+        agent: MemberId,
+        runs_on: &[String],
+    ) -> Result<AgentSessionId>;
+    /// `Invalid("status")`: it already ended.
+    async fn cancel(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId) -> Result<()>;
 }
 
 /// Where the events of a workspace go out (ADR-0010). Each change writes `events` (ADR-0004); the caller checks first that

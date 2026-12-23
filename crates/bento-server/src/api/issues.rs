@@ -73,7 +73,7 @@ pub(super) fn members_only(team: &bento_domain::Team) -> Result<(), Refusal> {
 }
 
 /// An issue they may change.
-async fn own(stores: &Stores, workspace: &Workspace, name: &str) -> Result<bento_domain::Issue, Refusal> {
+pub(super) async fn own(stores: &Stores, workspace: &Workspace, name: &str) -> Result<bento_domain::Issue, Refusal> {
     let (issue, _, team) = find(stores, workspace, name).await?;
     members_only(&team)?;
     Ok(issue)

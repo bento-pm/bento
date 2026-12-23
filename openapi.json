@@ -2849,6 +2849,261 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/agent-sessions": {
+      "get": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "List the agent sessions of an issue",
+        "operationId": "read_agent_sessions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as ENG-123",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSession"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Launch an agent on an issue",
+        "description": "Opens a pending session for a runner of the agent to take: to run the issue again, or with another agent than its\nassignee. Assigning the issue to an agent does the same.",
+        "operationId": "launch_agent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as ENG-123",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAgentSession"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Opened: the sessions of the issue, the last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSession"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the issue's team, or a key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This agent already has a session open on this issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such agent, or runs_on is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/cancel": {
+      "post": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Cancel an agent session",
+        "description": "Its runner sees it at its next heartbeat, and stops.",
+        "operationId": "cancel_agent_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as ENG-123",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Canceled: the sessions of the issue, the last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSession"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the issue's team, or a key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session on this issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It has already ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/attachments": {
       "get": {
         "tags": [
@@ -7292,6 +7547,107 @@
           }
         }
       },
+      "AgentSession": {
+        "type": "object",
+        "description": "One run of an agent on an issue. Its steps are events of the issue.",
+        "required": [
+          "id",
+          "issue",
+          "agent",
+          "started_by",
+          "status",
+          "runs_on",
+          "input_tokens",
+          "output_tokens",
+          "cost_micros",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "Id of the agent's membership."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cost_micros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Millionths of a US dollar, as the runner reports it."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session in the runner."
+          },
+          "id": {
+            "type": "string"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pull_request": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the runner that took it gave itself."
+          },
+          "runs_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The labels, or the name of the runner, that may take it. Empty: any runner of the agent."
+          },
+          "started_by": {
+            "type": "string",
+            "description": "Who assigned the issue, or launched it."
+          },
+          "status": {
+            "$ref": "#/components/schemas/SessionStatus"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
       "ApiKey": {
         "type": "object",
         "description": "A key a program calls the API with. It acts as its member, in this workspace only.",
@@ -8978,6 +9334,26 @@
         },
         "additionalProperties": false
       },
+      "NewAgentSession": {
+        "type": "object",
+        "description": "A session to open by hand: to run an issue again, or with another agent.",
+        "required": [
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "Id of the agent's membership."
+          },
+          "runs_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The labels, or the name of the runner, that may take it. Empty or left out: the agent's own `runs_on`."
+          }
+        }
+      },
       "NewApiKey": {
         "type": "object",
         "required": [
@@ -9819,6 +10195,18 @@
           }
         }
       },
+      "SessionStatus": {
+        "type": "string",
+        "description": "Where a session is.",
+        "enum": [
+          "pending",
+          "running",
+          "waiting",
+          "succeeded",
+          "failed",
+          "canceled"
+        ]
+      },
       "SignInCode": {
         "type": "object",
         "description": "What the desktop app opens its session with, once the browser is back from a provider.",
@@ -10454,6 +10842,10 @@
     {
       "name": "agents",
       "description": "Members of a workspace that are programs"
+    },
+    {
+      "name": "agent-sessions",
+      "description": "The runs of agents on issues"
     },
     {
       "name": "teams",
