@@ -33,6 +33,7 @@ mod prose;
 mod providers;
 mod refs;
 mod route;
+mod sessions;
 mod settings;
 mod shell;
 mod shortcuts;

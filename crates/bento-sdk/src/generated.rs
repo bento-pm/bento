@@ -233,6 +233,23 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read what a session did
+    ///
+    /// Without `after` nor `before`: the last page, to show a run as it is now. `before` goes back from there, `after`
+    /// follows it.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as ENG-123
+    /// - `session`: Id of the session
+    /// - `after`: The `next` of the page before, or the id of the last one known
+    /// - `before`: The `earlier` of the page after, or the id of the first one known
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/log`
+    pub async fn read_session_log(&self, id: &str, issue: &str, session: &str, after: Option<&str>, before: Option<&str>) -> Result<bento_api::SessionLogPage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/log", id = segment(id), issue = segment(issue), session = segment(session))).query(&[after.map(|v| ("after", v.to_string())), before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
     /// List the attachments of an issue
     ///
     /// - `id`: Id of the workspace
@@ -648,13 +665,14 @@ impl Client {
 
     /// List the runners of a workspace
     ///
-    /// Every runner that claimed for one of its agents, the last seen first.
+    /// Every runner that claimed for one of its agents, the last seen first. Online: heard from in the last 90 seconds.
     ///
     /// - `id`: Id of the workspace
+    /// - `online`: Only those online, or only those offline. Left out: all
     ///
     /// `GET /api/v1/workspaces/{id}/runners`
-    pub async fn read_runners(&self, id: &str) -> Result<Vec<bento_api::Runner>> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/runners", id = segment(id)));
+    pub async fn read_runners(&self, id: &str, online: Option<bool>) -> Result<Vec<bento_api::Runner>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/runners", id = segment(id))).query(&[online.map(|v| ("online", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 

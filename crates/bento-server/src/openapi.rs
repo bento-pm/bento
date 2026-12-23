@@ -117,6 +117,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(agent_sessions::report_agent_session)
         .service(agent_sessions::finish_agent_session)
         .service(agent_sessions::read_runners)
+        .service(agent_sessions::read_session_log)
         .service(live::follow)
         .service(teams::read_teams)
         .service(teams::create_team)

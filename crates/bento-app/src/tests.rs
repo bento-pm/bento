@@ -54,6 +54,9 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
     }
 }
 
+/// What an issue's page loads beside it, answered empty unless a test waits for it.
+const SIDE: [&str; 4] = ["/links", "/attachments", "/agent-sessions", "/runners"];
+
 struct App(Runtime<State>, f64);
 
 impl App {
@@ -102,7 +105,7 @@ impl App {
     /// otherwise.
     fn skip_links(&mut self) {
         let asked = |sent: &(crate::client::Request, _)| {
-            sent.0.method == "GET" && (sent.0.path.ends_with("/links") || sent.0.path.ends_with("/attachments"))
+            sent.0.method == "GET" && SIDE.iter().any(|side| sent.0.path.ends_with(side))
         };
         while let Some(at) = self.0.state.client.sent.iter().position(asked) {
             let (request, then) = self.0.state.client.sent.remove(at);
@@ -140,7 +143,7 @@ impl App {
         if !expected.ends_with("/labels") {
             self.skip_labels();
         }
-        if !expected.ends_with("/links") && !expected.ends_with("/attachments") {
+        if !SIDE.iter().any(|side| expected.ends_with(side)) {
             self.skip_links();
         }
         let (request, then) = self.0.state.client.sent.remove(0);
@@ -2564,4 +2567,108 @@ fn a_newer_desktop_app_is_offered_above_who_is_signed_in() {
     // Not signed with a key this copy knows: the button opens the release page, and the offer stays.
     app.click("update");
     assert_eq!(app.0.state.update.as_ref().map(|update| update.step.clone()), Some(crate::update::Step::Offered));
+}
+
+#[test]
+fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
+    let mut app = App::signed_in(issue_route("ENG-1"), account(false));
+    let open = issue("1", "eng-todo", Priority::None);
+    app.answer("GET /api/v1/workspaces/a/issues/ENG-1", Ok(&json(&open)));
+    app.answer("GET /api/v1/workspaces/a/teams/eng/states", Ok(&json(&states("eng"))));
+    let agent = TeamPerson { id: "a1".into(), user: None, name: "Reviewer".into(), avatar: None, joined: true };
+    let mut team: Vec<TeamPerson> = serde_json::from_str(&people()).unwrap();
+    team.push(agent);
+    app.answer("GET /api/v1/workspaces/a/teams/eng/members", Ok(&json(&team)));
+    app.answer(&format!("GET {ISSUE}/activity"), Ok(&happened("e1", Action::Created)));
+    app.answer(&format!("GET {ISSUE}/comments"), Ok("[]"));
+    app.answer(&format!("GET {ISSUE}/subscription"), Ok(r#"{"subscribed":true}"#));
+
+    let run = bento_api::AgentSession {
+        id: "s1".into(),
+        issue: "1".into(),
+        agent: "a1".into(),
+        started_by: "m1".into(),
+        status: bento_api::SessionStatus::Waiting,
+        runs_on: vec![],
+        runner: Some("big".into()),
+        external_url: Some("https://hooked.example/s/1".into()),
+        input_tokens: 1200,
+        output_tokens: 34,
+        cost_micros: 420_000,
+        summary: None,
+        branch: Some("fix/it".into()),
+        pull_request: None,
+        waiting_for: Some("A plan to approve".into()),
+        lease_until: None,
+        created_at: "2026-12-23T10:00:00.000Z".into(),
+        updated_at: "2026-12-23T10:01:00.000Z".into(),
+        ended_at: None,
+    };
+    let runner = bento_api::Runner {
+        agent: "a1".into(),
+        name: "big".into(),
+        labels: vec!["gpu".into()],
+        last_seen_at: "2026-12-23T10:01:00.000Z".into(),
+        running: 1,
+        online: true,
+    };
+    let old = bento_api::Runner { name: "old-box".into(), online: false, ..runner.clone() };
+    // Read with the issue: here again, with one run.
+    app.0.update(|s, _| {
+        s.load_sessions();
+        s.load_runners();
+    });
+    app.answer(&format!("GET {ISSUE}/agent-sessions"), Ok(&json(&vec![run.clone()])));
+    app.answer("GET /api/v1/workspaces/a/runners", Ok(&json(&vec![runner, old])));
+    let step = |id: &str, kind: &str, text: &str| bento_api::SessionLogEntry {
+        id: id.into(),
+        at: "2026-12-23T10:00:30.000Z".into(),
+        kind: kind.into(),
+        text: Some(text.into()),
+        tool: None,
+    };
+    let log = bento_api::SessionLogPage {
+        earlier: Some("e1".into()),
+        entries: vec![step("e1", "status", "running"), step("e2", "message", "Reading")],
+        next: None,
+    };
+    app.answer(&format!("GET {ISSUE}/agent-sessions/s1/log"), Ok(&json(&log)));
+    assert!(app.0.find("agent-session-s1").is_some() && app.0.find("agent-step-e2").is_some(), "the last run, open");
+    assert!(app.0.find("agent-open-s1").is_some() && app.0.find("agent-cancel-s1").is_some());
+
+    // Live: a step arrives, and only what follows the last one known is asked.
+    app.changes(9, vec![Change::AgentSessions { issue: "1".into() }]);
+    app.answer(&format!("GET {ISSUE}/agent-sessions"), Ok(&json(&vec![run.clone()])));
+    let more = bento_api::SessionLogPage {
+        entries: vec![step("e3", "message", "Writing the fix")],
+        next: None,
+        earlier: None,
+    };
+    app.answer(&format!("GET {ISSUE}/agent-sessions/s1/log?after=e2"), Ok(&json(&more)));
+    assert!(app.0.find("agent-step-e3").is_some());
+
+    // Only the last page comes first: the ones before, when asked.
+    app.click("agent-earlier-s1");
+    let before =
+        bento_api::SessionLogPage { entries: vec![step("e0", "message", "Cloning")], next: None, earlier: None };
+    app.answer(&format!("GET {ISSUE}/agent-sessions/s1/log?before=e1"), Ok(&json(&before)));
+    let log: Vec<&str> = app.0.state.detail.sessions_log("s1").iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(log, ["e0", "e1", "e2", "e3"]);
+    assert!(app.0.find("agent-earlier-s1").is_none(), "nothing before");
+
+    app.click("agent-cancel-s1");
+    let canceled = bento_api::AgentSession { status: bento_api::SessionStatus::Canceled, ..run.clone() };
+    app.answer(&format!("POST {ISSUE}/agent-sessions/s1/cancel"), Ok(&json(&vec![canceled])));
+    assert!(app.0.find("agent-cancel-s1").is_none(), "nothing left to cancel");
+
+    app.click("agent-launch-button");
+    assert!(app.0.find("agent-launch-a1-old-box").is_none(), "offline: hidden");
+    app.click("agent-launch-offline");
+    assert!(app.0.find("agent-launch-a1-old-box").is_some(), "shown when asked, the menu still open");
+    app.click("agent-launch-a1-big");
+    let sent = app.answer(&format!("POST {ISSUE}/agent-sessions"), Ok(&json(&vec![run])));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
+        serde_json::json!({ "agent": "a1", "runs_on": ["big"] })
+    );
 }

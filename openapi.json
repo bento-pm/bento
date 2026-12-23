@@ -3533,6 +3533,103 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/log": {
+      "get": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Read what a session did",
+        "description": "Without `after` nor `before`: the last page, to show a run as it is now. `before` goes back from there, `after`\nfollows it.",
+        "operationId": "read_session_log",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as ENG-123",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the page before, or the id of the last one known",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `earlier` of the page after, or the id of the first one known",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, the oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionLogPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session on this issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Both `after` and `before`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/attachments": {
       "get": {
         "tags": [
@@ -6468,7 +6565,7 @@
           "agent-sessions"
         ],
         "summary": "List the runners of a workspace",
-        "description": "Every runner that claimed for one of its agents, the last seen first.",
+        "description": "Every runner that claimed for one of its agents, the last seen first. Online: heard from in the last 90 seconds.",
         "operationId": "read_runners",
         "parameters": [
           {
@@ -6478,6 +6575,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "online",
+            "in": "query",
+            "description": "Only those online, or only those offline. Left out: all",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -8365,6 +8471,27 @@
                 ],
                 "properties": {
                   "team": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A session of an agent on this issue changed, or did something: read them again.",
+            "required": [
+              "agent_sessions"
+            ],
+            "properties": {
+              "agent_sessions": {
+                "type": "object",
+                "description": "A session of an agent on this issue changed, or did something: read them again.",
+                "required": [
+                  "issue"
+                ],
+                "properties": {
+                  "issue": {
                     "type": "string"
                   }
                 }
@@ -10747,7 +10874,8 @@
           "name",
           "labels",
           "last_seen_at",
-          "running"
+          "running",
+          "online"
         ],
         "properties": {
           "agent": {
@@ -10766,6 +10894,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Heard from in the last 90 seconds."
           },
           "running": {
             "type": "integer",
@@ -10822,6 +10954,69 @@
           "usage": {
             "$ref": "#/components/schemas/SessionUsage",
             "description": "Added to what the steps used."
+          }
+        }
+      },
+      "SessionLogEntry": {
+        "type": "object",
+        "description": "What happened in a session: its steps, and where it went.",
+        "required": [
+          "id",
+          "at",
+          "kind"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC: when the runner saw it, or when Bento got it."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "A step's own kind, such as `message` or `tool`; `status` when the session moved, with the status as `text`."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SessionLogPage": {
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "earlier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send it as `before` to get the ones before. None on the first page."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionLogEntry"
+            },
+            "description": "The oldest first, 100 at most."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send it as `after` to get the following ones. None on the last page."
           }
         }
       },

@@ -131,6 +131,7 @@ impl State {
     fn take(&mut self, changes: Vec<Change>, tx: &mut Tx) {
         let (mut open_changed, mut open_gone, mut teams) = (false, false, Vec::new());
         let mut links_changed = false;
+        let mut sessions_changed = false;
         let mut projects = false;
         let mut cycles: Vec<String> = Vec::new();
         for change in changes {
@@ -169,6 +170,9 @@ impl State {
                 Change::Projects => projects = true,
                 Change::Cycles { team } => cycles.push(team),
                 Change::Inbox => self.load_inbox(),
+                Change::AgentSessions { issue } => {
+                    sessions_changed |= self.detail.issue().is_some_and(|open| open.id == issue);
+                }
                 Change::Team(team) => {
                     teams.push(team.id.clone());
                     self.put_team(team);
@@ -191,6 +195,9 @@ impl State {
         }
         if links_changed && !open_gone {
             self.load_links();
+        }
+        if sessions_changed && !open_gone {
+            self.load_sessions();
         }
         if !teams.is_empty() {
             self.refresh_people(&teams);

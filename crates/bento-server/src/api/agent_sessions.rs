@@ -6,8 +6,8 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
 use actix_web::{get, patch, post};
 use bento_api::{
-    AgentSession, Claim, ClaimedSession, NewAgentSession, Problem, Runner, SessionEnd, SessionReport, SessionState,
-    SessionStatus, SessionSteps, rules,
+    AgentSession, Claim, ClaimedSession, NewAgentSession, Problem, Runner, SessionEnd, SessionLogEntry, SessionLogPage,
+    SessionReport, SessionState, SessionStatus, SessionSteps, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{AgentSessionId, IssueId, MemberId, Workspace, WorkspaceId};
@@ -113,6 +113,76 @@ pub async fn read_agent_sessions(
     let workspace = own_workspace(&req, &stores, id).await?;
     let (issue, ..) = find(&stores, &workspace, &name).await?;
     list(&stores, &workspace, issue.id).await
+}
+
+#[derive(serde::Deserialize)]
+pub struct LogQuery {
+    after: Option<bento_domain::EventId>,
+    before: Option<bento_domain::EventId>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct RunnersQuery {
+    online: Option<bool>,
+}
+
+const LOG_PAGE: u16 = 100;
+
+/// What an event of a session shows: a step as it was sent, a move with its status.
+fn entry(event: bento_domain::Event) -> SessionLogEntry {
+    let field = |name: &str| event.payload.get(name).and_then(serde_json::Value::as_str).map(str::to_owned);
+    let (kind, text, tool, at) = if event.name == "agent_session.step" {
+        (field("kind").unwrap_or_default(), field("text"), field("tool"), field("at"))
+    } else {
+        ("status".to_owned(), field("status"), None, None)
+    };
+    SessionLogEntry { id: event.id.to_string(), at: at.unwrap_or_else(|| date(event.occurred_at)), kind, text, tool }
+}
+
+/// Read what a session did
+///
+/// Without `after` nor `before`: the last page, to show a run as it is now. `before` goes back from there, `after`
+/// follows it.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as ENG-123"),
+    ("session" = String, Path, description = "Id of the session"),
+    ("after" = Option<String>, Query, description = "The `next` of the page before, or the id of the last one known"),
+    ("before" = Option<String>, Query, description = "The `earlier` of the page after, or the id of the first one known"),
+), responses(
+    (status = 200, description = "One page, the oldest first", body = SessionLogPage),
+    (status = 422, description = "Both `after` and `before`", body = Problem),
+    (status = 404, description = "No such session on this issue", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/log")]
+pub async fn read_session_log(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String, AgentSessionId)>,
+    query: actix_web::web::Query<LogQuery>,
+) -> Answer<SessionLogPage> {
+    let (id, name, session) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let (issue, ..) = find(&stores, &workspace, &name).await?;
+    let sessions = stores.sessions.sessions(id, issue.id).await.map_err(|e| refusal(&e))?;
+    if !sessions.iter().any(|s| s.id == session) {
+        return Err(not_found());
+    }
+    let full = |events: &Vec<bento_domain::Event>| events.len() == usize::from(LOG_PAGE);
+    let (events, next, earlier) = match (query.after, query.before) {
+        (Some(_), Some(_)) => return Err(Refusal::invalid("Send `after` or `before`, not both.")),
+        (Some(after), None) => {
+            let events = stores.events.about(id, session.0, Some(after), LOG_PAGE).await.map_err(|e| refusal(&e))?;
+            let next = full(&events).then(|| events.last().map(|e| e.id.to_string())).flatten();
+            (events, next, None)
+        }
+        (None, before) => {
+            let events = stores.events.before(id, session.0, before, LOG_PAGE).await.map_err(|e| refusal(&e))?;
+            let earlier = full(&events).then(|| events.first().map(|e| e.id.to_string())).flatten();
+            (events, None, earlier)
+        }
+    };
+    Ok(Json(SessionLogPage { entries: events.into_iter().map(entry).collect(), next, earlier }))
 }
 
 /// Launch an agent on an issue
@@ -427,24 +497,34 @@ pub async fn finish_agent_session(
 
 /// List the runners of a workspace
 ///
-/// Every runner that claimed for one of its agents, the last seen first.
-#[utoipa::path(tag = "agent-sessions", params(("id" = String, Path, description = "Id of the workspace")), responses(
+/// Every runner that claimed for one of its agents, the last seen first. Online: heard from in the last 90 seconds.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("online" = Option<bool>, Query, description = "Only those online, or only those offline. Left out: all"),
+), responses(
     (status = 200, description = "The last seen first", body = Vec<Runner>),
     (status = 404, description = "No such workspace", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/runners")]
-pub async fn read_runners(req: HttpRequest, stores: Data<Stores>, path: Path<WorkspaceId>) -> Answer<Vec<Runner>> {
+pub async fn read_runners(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<WorkspaceId>,
+    query: actix_web::web::Query<RunnersQuery>,
+) -> Answer<Vec<Runner>> {
     let workspace = own_workspace(&req, &stores, path.into_inner()).await?;
     let runners = stores.sessions.runners(workspace.id).await.map_err(|e| refusal(&e))?;
     Ok(Json(
         runners
             .into_iter()
+            .filter(|r| query.online.is_none_or(|online| r.online == online))
             .map(|r| Runner {
                 agent: r.agent.to_string(),
                 name: r.name,
                 labels: r.labels,
                 last_seen_at: date(r.last_seen_at),
                 running: r.running,
+                online: r.online,
             })
             .collect(),
     ))

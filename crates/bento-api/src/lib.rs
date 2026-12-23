@@ -449,6 +449,30 @@ pub struct AgentSession {
     pub ended_at: Option<String>,
 }
 
+/// What happened in a session: its steps, and where it went.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionLogEntry {
+    pub id: String,
+    /// RFC 3339, in UTC: when the runner saw it, or when Bento got it.
+    pub at: String,
+    /// A step's own kind, such as `message` or `tool`; `status` when the session moved, with the status as `text`.
+    pub kind: String,
+    pub text: Option<String>,
+    pub tool: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionLogPage {
+    /// The oldest first, 100 at most.
+    pub entries: Vec<SessionLogEntry>,
+    /// Send it as `after` to get the following ones. None on the last page.
+    pub next: Option<String>,
+    /// Send it as `before` to get the ones before. None on the first page.
+    pub earlier: Option<String>,
+}
+
 /// Who claims a session: a runner gives its name and labels, and Bento lists it among the agent's runners.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -568,6 +592,8 @@ pub struct Runner {
     pub last_seen_at: String,
     /// Its sessions running or waiting.
     pub running: i64,
+    /// Heard from in the last 90 seconds.
+    pub online: bool,
 }
 
 /// A session to open by hand: to run an issue again, or with another agent.
@@ -1275,6 +1301,8 @@ pub enum Change {
     Inbox,
     /// The cycles of a team changed, or how it schedules them: read them again.
     Cycles { team: String },
+    /// A session of an agent on this issue changed, or did something: read them again.
+    AgentSessions { issue: String },
 }
 
 /// Why someone is told.

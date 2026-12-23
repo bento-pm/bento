@@ -67,11 +67,17 @@ pub struct Detail {
     pub attachments: crate::attachments::Attachments,
     /// People or issues offered for the word typed at the caret.
     pub suggest: Option<crate::refs::Suggest>,
+    pub sessions: crate::sessions::Sessions,
 }
 
 impl Detail {
     pub fn issue(&self) -> Option<&Issue> {
         self.issue.as_ref()
+    }
+
+    /// The agents of its team.
+    pub fn agents(&self) -> impl Iterator<Item = &TeamPerson> {
+        self.people.iter().filter(|person| person.user.is_none())
     }
 }
 
@@ -107,6 +113,8 @@ impl State {
                     s.load_comments();
                     s.load_subscription();
                     s.load_links();
+                    s.load_sessions();
+                    s.load_runners();
                 }
                 Err(failure) if failure.status == 401 => s.sign_out(tx),
                 Err(failure) if failure.status == 404 => s.show(Route::NotFound, tx),
@@ -390,6 +398,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         .child(blocks::view(s, t, &issue.id, issue.description.as_deref().unwrap_or_default(), editable))
         .child(crate::links::view(s, t, issue, editable, layer))
         .child(crate::attachments::view(s, t, editable))
+        .children(crate::sessions::view(s, t, editable, layer))
         .child(activity(s, t, editable));
     let mut text = col()
         .key(PAGE)

@@ -5,7 +5,7 @@ use bento_domain::{
     SessionStatus, Step, Usage, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -71,7 +71,21 @@ async fn log_status(
 ) -> Result<()> {
     let payload = json!({ "issue": issue, "agent": agent, "status": status.as_str() });
     log::event(tx, workspace, by, name, ("agent_session", id), &payload).await?;
-    log::change(tx, workspace, ("agent_session", id), ChangeOp::Upsert, &payload).await
+    changed(tx, workspace, id, payload).await
+}
+
+/// Writes a change of the session, with the team of its issue: the live view only sends it to those who see it.
+async fn changed(tx: &mut PgConnection, workspace: WorkspaceId, session: Uuid, mut payload: Value) -> Result<()> {
+    let team: Uuid =
+        sqlx::query_scalar("SELECT i.team_id FROM agent_sessions s JOIN issues i ON i.id = s.issue_id WHERE s.id = $1")
+            .bind(session)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(error)?;
+    if let Some(fields) = payload.as_object_mut() {
+        fields.insert("team".into(), json!(team));
+    }
+    log::change(tx, workspace, ("agent_session", session), ChangeOp::Upsert, &payload).await
 }
 
 /// A pending session, unless the agent is not one in use or already has one open on the issue. `runs_on` empty:
@@ -275,10 +289,11 @@ impl AgentSessionStore for Postgres {
     }
 
     async fn runners(&self, workspace: WorkspaceId) -> Result<Vec<Runner>> {
-        let rows: Vec<(Uuid, String, Vec<String>, DateTime<Utc>, i64)> = sqlx::query_as(
+        let rows: Vec<(Uuid, String, Vec<String>, DateTime<Utc>, i64, bool)> = sqlx::query_as(
             "SELECT r.agent_id, r.name, r.labels, r.last_seen_at,
                     (SELECT count(*) FROM agent_sessions s
-                     WHERE s.agent_id = r.agent_id AND s.runner = r.name AND s.status IN ('running', 'waiting'))
+                     WHERE s.agent_id = r.agent_id AND s.runner = r.name AND s.status IN ('running', 'waiting')),
+                    r.last_seen_at > now() - interval '90 seconds'
              FROM agent_runners r WHERE r.workspace_id = $1 ORDER BY r.last_seen_at DESC, r.name",
         )
         .bind(workspace.0)
@@ -287,12 +302,13 @@ impl AgentSessionStore for Postgres {
         .map_err(error)?;
         Ok(rows
             .into_iter()
-            .map(|(agent, name, labels, last_seen_at, running)| Runner {
+            .map(|(agent, name, labels, last_seen_at, running, online)| Runner {
                 agent: MemberId(agent),
                 name,
                 labels,
                 last_seen_at,
                 running,
+                online,
             })
             .collect())
     }
@@ -346,7 +362,7 @@ impl AgentSessionStore for Postgres {
         let payload = json!({ "issue": claimed.issue, "agent": agent, "status": "running", "runner": runner.name });
         log::event(&mut tx, workspace, agent, "agent_session.claimed", ("agent_session", claimed.id.0), &payload)
             .await?;
-        log::change(&mut tx, workspace, ("agent_session", claimed.id.0), ChangeOp::Upsert, &payload).await?;
+        changed(&mut tx, workspace, claimed.id.0, payload).await?;
         tx.commit().await.map_err(error)?;
         Ok(Some(claimed))
     }
@@ -404,7 +420,7 @@ impl AgentSessionStore for Postgres {
             "issue": issue, "agent": agent, "status": status, "waiting_for": waiting_for, "external_url": external_url,
         });
         log::event(&mut tx, workspace, agent, "agent_session.updated", ("agent_session", session.0), &payload).await?;
-        log::change(&mut tx, workspace, ("agent_session", session.0), ChangeOp::Upsert, &payload).await?;
+        changed(&mut tx, workspace, session.0, payload).await?;
         tx.commit().await.map_err(error)
     }
 
@@ -425,7 +441,7 @@ impl AgentSessionStore for Postgres {
         }
         add_usage(&mut tx, session, usage).await?;
         let payload = json!({ "issue": issue, "agent": agent, "steps": steps.len() });
-        log::change(&mut tx, workspace, ("agent_session", session.0), ChangeOp::Upsert, &payload).await?;
+        changed(&mut tx, workspace, session.0, payload).await?;
         tx.commit().await.map_err(error)
     }
 
@@ -458,7 +474,7 @@ impl AgentSessionStore for Postgres {
             "branch": end.branch, "pull_request": end.pull_request,
         });
         log::event(&mut tx, workspace, agent, "agent_session.finished", ("agent_session", session.0), &payload).await?;
-        log::change(&mut tx, workspace, ("agent_session", session.0), ChangeOp::Upsert, &payload).await?;
+        changed(&mut tx, workspace, session.0, payload).await?;
         tx.commit().await.map_err(error)
     }
 
@@ -483,7 +499,7 @@ impl AgentSessionStore for Postgres {
             let payload = json!({ "issue": issue, "agent": agent, "status": status });
             let workspace = WorkspaceId(*workspace);
             log::event(&mut tx, workspace, None, name, ("agent_session", *id), &payload).await?;
-            log::change(&mut tx, workspace, ("agent_session", *id), ChangeOp::Upsert, &payload).await?;
+            changed(&mut tx, workspace, *id, payload).await?;
             if status == "pending" {
                 log::pending(&mut tx, MemberId(*agent)).await?;
             }
@@ -572,6 +588,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(changes, 6);
+        let teams: Vec<Value> =
+            sqlx::query_scalar("SELECT payload -> 'team' FROM change_log WHERE entity = 'agent_session'")
+                .fetch_all(&pg.0)
+                .await
+                .unwrap();
+        assert!(teams.iter().all(|t| t.as_str().is_some()), "the live view sends them to who sees the team: {teams:?}");
     }
 
     #[sqlx::test]
@@ -641,6 +663,21 @@ mod tests {
         assert_eq!(runners.len(), 3, "laptop and big for the reviewer, big for the other");
         let big_one = runners.iter().find(|r| r.agent == reviewer && r.name == "big").unwrap();
         assert_eq!((big_one.running, big_one.labels.len()), (1, 2));
+        assert!(runners.iter().all(|r| r.online), "all just heard from");
+        sqlx::query("UPDATE agent_runners SET last_seen_at = now() - interval '91 seconds' WHERE name = 'laptop'")
+            .execute(&pg.0)
+            .await
+            .unwrap();
+        let runners = pg.runners(ws).await.unwrap();
+        assert!(runners.iter().all(|r| r.online == (r.name != "laptop")), "laptop went quiet");
+
+        // A run's steps, the last ones first, then back from there.
+        use bento_domain::ports::EventStore;
+        let all = pg.before(ws, gpu.0, None, 100).await.unwrap();
+        let last_two = pg.before(ws, gpu.0, None, 2).await.unwrap();
+        assert_eq!(last_two, all[all.len().saturating_sub(2)..], "the last ones, oldest first");
+        let back = pg.before(ws, gpu.0, Some(last_two[0].id), 100).await.unwrap();
+        assert_eq!([back, last_two].concat(), all);
 
         let end = SessionEnd {
             status: SessionStatus::Succeeded,
