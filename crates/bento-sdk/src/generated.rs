@@ -128,6 +128,45 @@ impl Client {
         Self::json(request).await
     }
 
+    /// List the agent sessions of an issue
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as ENG-123
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/agent-sessions`
+    pub async fn read_agent_sessions(&self, id: &str, issue: &str) -> Result<Vec<bento_api::AgentSession>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Launch an agent on an issue
+    ///
+    /// Opens a pending session for a runner of the agent to take: to run the issue again, or with another agent than its
+    /// assignee. Assigning the issue to an agent does the same.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as ENG-123
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/agent-sessions`
+    pub async fn launch_agent(&self, id: &str, issue: &str, body: &bento_api::NewAgentSession) -> Result<Vec<bento_api::AgentSession>> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
+    /// Cancel an agent session
+    ///
+    /// Its runner sees it at its next heartbeat, and stops.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as ENG-123
+    /// - `session`: Id of the session
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/cancel`
+    pub async fn cancel_agent_session(&self, id: &str, issue: &str, session: &str) -> Result<Vec<bento_api::AgentSession>> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/cancel", id = segment(id), issue = segment(issue), session = segment(session)));
+        Self::json(request).await
+    }
+
     /// List the attachments of an issue
     ///
     /// - `id`: Id of the workspace

@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, documents, error, inbox, log, projects};
+use crate::{Postgres, agent_sessions, documents, error, inbox, log, projects};
 
 const PURGE_BATCH: i64 = 100;
 
@@ -492,6 +492,7 @@ impl IssueStore for Postgres {
             let what = NewNotification::about_issue(Kind::Assigned, id);
             inbox::notify(&mut tx, workspace, Some(by), &[assignee], &what).await?;
         }
+        agent_sessions::assigned(&mut tx, workspace, by, id, (None, new.assignee)).await?;
         log_change(&mut tx, workspace, &issue, None).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
@@ -735,6 +736,7 @@ impl IssueStore for Postgres {
         let event = json!({ "before": before, "after": after });
         log::event(&mut tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
         tell(&mut tx, workspace, by, &old, &new).await?;
+        agent_sessions::assigned(&mut tx, workspace, by, id, (old.assignee, new.assignee)).await?;
         log_change(&mut tx, workspace, &new, (new.team != old.team).then_some(old.team)).await?;
         tx.commit().await.map_err(error)
     }

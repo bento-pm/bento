@@ -400,6 +400,62 @@ pub struct AgentKey {
     pub token: String,
 }
 
+/// Where a session is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStatus {
+    /// No runner took it yet.
+    Pending,
+    Running,
+    /// It needs a person.
+    Waiting,
+    Succeeded,
+    Failed,
+    Canceled,
+}
+
+/// One run of an agent on an issue. Its steps are events of the issue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentSession {
+    pub id: String,
+    pub issue: String,
+    /// Id of the agent's membership.
+    pub agent: String,
+    /// Who assigned the issue, or launched it.
+    pub started_by: String,
+    pub status: SessionStatus,
+    /// The labels, or the name of the runner, that may take it. Empty: any runner of the agent.
+    pub runs_on: Vec<String>,
+    /// The name the runner that took it gave itself.
+    pub runner: Option<String>,
+    /// The session in the runner.
+    pub external_url: Option<String>,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    /// Millionths of a US dollar, as the runner reports it.
+    pub cost_micros: i64,
+    pub summary: Option<String>,
+    pub branch: Option<String>,
+    pub pull_request: Option<String>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    pub updated_at: String,
+    pub ended_at: Option<String>,
+}
+
+/// A session to open by hand: to run an issue again, or with another agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewAgentSession {
+    /// Id of the agent's membership.
+    pub agent: String,
+    /// The labels, or the name of the runner, that may take it. Empty or left out: the agent's own `runs_on`.
+    #[serde(default)]
+    pub runs_on: Vec<String>,
+}
+
 /// Where the events of a workspace are sent, signed with its secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

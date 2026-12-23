@@ -1,6 +1,7 @@
 //! Entities, rules and ports. Nothing here knows about SQL, HTTP or a file system (ADR-0002).
 
 mod accounts;
+mod agent_sessions;
 mod agents;
 mod api_keys;
 mod attachments;
@@ -21,6 +22,7 @@ mod webhooks;
 mod workflow;
 
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
+pub use agent_sessions::{AgentSession, SessionStatus};
 pub use agents::{Agent, AgentDetails, LaunchMode, NewAgent};
 pub use api_keys::{ApiKey, KeyBearer, NewApiKey};
 pub use attachments::{Attachment, attachment_key};
@@ -28,9 +30,9 @@ pub use comments::Comment;
 pub use cycles::{Cycle, CycleSettings};
 pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, SignInAttempt};
 pub use ids::{
-    ApiKeyId, AttachmentId, CommentId, CycleId, DocumentId, EventId, IdentityProviderId, InvitationId, IssueId,
-    LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, ProjectId, TeamId, UserId, WebhookDeliveryId,
-    WebhookId, WorkflowStateId, WorkspaceId,
+    AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocumentId, EventId, IdentityProviderId, InvitationId,
+    IssueId, LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, ProjectId, TeamId, UserId,
+    WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
 pub use issues::{

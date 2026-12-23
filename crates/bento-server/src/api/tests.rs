@@ -10,9 +10,9 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore,
-    EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore, OpenIdClient,
-    ProjectStore, Result, TeamStore, WebhookStore, WorkspaceStore,
+    AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
+    DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore,
+    OpenIdClient, ProjectStore, Result, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -74,6 +74,7 @@ struct Rows {
     keys: Vec<(WorkspaceId, bento_domain::ApiKey, String)>,
     /// Those deactivated are gone.
     agents: Vec<(WorkspaceId, bento_domain::Agent)>,
+    runs: Vec<(WorkspaceId, bento_domain::AgentSession)>,
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
     /// The links to choose a new password, by the hash of their token.
@@ -1022,6 +1023,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         keys: memory.clone(),
         webhooks: memory.clone(),
         agents: memory.clone(),
+        sessions: memory.clone(),
         openid: memory.clone(),
     });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
@@ -2568,6 +2570,70 @@ impl ApiKeyStore for Memory {
 }
 
 #[async_trait]
+impl AgentSessionStore for Memory {
+    async fn sessions(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<bento_domain::AgentSession>> {
+        let data = self.data();
+        Ok(data
+            .runs
+            .iter()
+            .rev()
+            .filter(|(w, s)| *w == workspace && s.issue == issue)
+            .map(|(_, s)| s.clone())
+            .collect())
+    }
+    async fn launch(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        issue: IssueId,
+        agent: MemberId,
+        runs_on: &[String],
+    ) -> Result<bento_domain::AgentSessionId> {
+        let mut data = self.data();
+        if !data.agents.iter().any(|(w, a)| *w == workspace && a.id == agent) {
+            return Err(StoreError::Invalid("agent".into()));
+        }
+        if data.runs.iter().any(|(_, s)| s.issue == issue && s.agent == agent && s.status.is_open()) {
+            return Err(StoreError::Conflict("agent_sessions_open".into()));
+        }
+        let id = bento_domain::AgentSessionId::new();
+        data.runs.push((
+            workspace,
+            bento_domain::AgentSession {
+                id,
+                issue,
+                agent,
+                started_by: by,
+                status: bento_domain::SessionStatus::Pending,
+                runs_on: runs_on.to_vec(),
+                runner: None,
+                external_url: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                cost_micros: 0,
+                summary: None,
+                branch: None,
+                pull_request: None,
+                created_at: DateTime::UNIX_EPOCH,
+                updated_at: DateTime::UNIX_EPOCH,
+                ended_at: None,
+            },
+        ));
+        Ok(id)
+    }
+    async fn cancel(&self, workspace: WorkspaceId, _: MemberId, session: bento_domain::AgentSessionId) -> Result<()> {
+        let mut data = self.data();
+        let (_, found) =
+            data.runs.iter_mut().find(|(w, s)| *w == workspace && s.id == session).ok_or(StoreError::NotFound)?;
+        if !found.status.is_open() {
+            return Err(StoreError::Invalid("status".into()));
+        }
+        (found.status, found.ended_at) = (bento_domain::SessionStatus::Canceled, Some(DateTime::UNIX_EPOCH));
+        Ok(())
+    }
+}
+
+#[async_trait]
 impl AgentStore for Memory {
     async fn agents(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Agent>> {
         Ok(self.data().agents.iter().filter(|(w, _)| *w == workspace).map(|(_, a)| a.clone()).collect())
@@ -3227,4 +3293,50 @@ async fn an_admin_makes_agents_that_act_with_their_own_key() {
     assert_eq!((status, left), (200, json!([])));
     assert_eq!(with_key(&app, &fresh, TestRequest::with_uri("/api/v1/me")).await.0, 401);
     assert_eq!(ann.bytes(Method::DELETE, &format!("{agents}/{id}"), b"").await.0, 404);
+}
+
+#[actix_web::test]
+async fn people_launch_agents_on_an_issue_and_cancel_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let (ann, bob) = (sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await);
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+    let one = made["workspaces"].as_array().unwrap().iter().find(|w| w["url_key"] == "one").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ws = format!("/api/v1/workspaces/{one}");
+    let team = ann.send(TestRequest::with_uri(&format!("{ws}/teams"))).await.1[0]["id"].as_str().unwrap().to_owned();
+    let issue = ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": "T" })).await.1;
+    let issue = issue["identifier"].as_str().unwrap().to_owned();
+    let agent =
+        ann.json(Method::POST, &format!("{ws}/agents"), json!({ "name": "Reviewer", "mode": "headless" })).await;
+    let (agent, token) =
+        (agent.1["agent"]["id"].as_str().unwrap().to_owned(), agent.1["token"].as_str().unwrap().to_owned());
+    let sessions = format!("{ws}/issues/{issue}/agent-sessions");
+    let launch = async |body: Value| ann.json(Method::POST, &sessions, body).await;
+
+    assert_eq!(launch(json!({ "agent": "nope" })).await.0, 422);
+    assert_eq!(launch(json!({ "agent": MemberId::new().to_string() })).await.0, 422);
+    assert_eq!(launch(json!({ "agent": agent, "runs_on": ["two words"] })).await.0, 422);
+    let (status, list) = launch(json!({ "agent": agent, "runs_on": [" gpu "] })).await;
+    assert_eq!((status, &list[0]["status"], &list[0]["runs_on"]), (200, &json!("pending"), &json!(["gpu"])));
+    assert_eq!(launch(json!({ "agent": agent })).await.0, 409, "one open per agent");
+    let session = list[0]["id"].as_str().unwrap().to_owned();
+
+    // The agent's key reads them; someone outside the workspace does not.
+    let read = with_key(&app, &token, TestRequest::with_uri(&sessions)).await;
+    assert_eq!((read.0, read.1.as_array().unwrap().len()), (200, 1));
+    assert_eq!(bob.send(TestRequest::with_uri(&sessions)).await.0, 404);
+
+    let cancel = format!("{sessions}/{session}/cancel");
+    let (status, list) = ann.json(Method::POST, &cancel, Value::Null).await;
+    assert_eq!((status, &list[0]["status"]), (200, &json!("canceled")));
+    assert!(list[0]["ended_at"].is_string());
+    assert_eq!(ann.json(Method::POST, &cancel, Value::Null).await.0, 409);
+    let other = bento_domain::AgentSessionId::new();
+    assert_eq!(ann.json(Method::POST, &format!("{sessions}/{other}/cancel"), Value::Null).await.0, 404);
+    assert_eq!(memory.data().runs.len(), 1);
 }

@@ -19,6 +19,7 @@ pub const AGENT_SETTINGS_MAX: usize = 16 * 1024;
 pub const RUNS_ON_MAX: usize = 16;
 pub const AGENT_SETTINGS_INVALID: &str =
     "Settings must be a JSON object of 16 KB at most, and runs_on a list of up to 16 labels without spaces.";
+pub const RUNS_ON_INVALID: &str = "runs_on is a list of up to 16 labels without spaces.";
 pub const NAME_INVALID: &str = "Name must be between 1 and 64 characters.";
 pub const TITLE_INVALID: &str = "Title must be between 1 and 255 characters, on one line.";
 pub const URL_KEY_INVALID: &str =
@@ -75,11 +76,14 @@ pub fn valid_event_name(name: &str) -> bool {
     name.len() <= 64 && name.split_once('.').is_some_and(|(subject, what)| part(subject) && part(what))
 }
 
+/// A label of a runner, or its name: 1 to 64 characters, no space.
+pub fn valid_runner_label(label: &str) -> bool {
+    (1..=64).contains(&label.len()) && !label.contains(char::is_whitespace)
+}
+
 /// What an agent's runners are handed. `runs_on` names the labels, or the runner, that may take its sessions.
 pub fn valid_agent_settings(settings: &serde_json::Map<String, serde_json::Value>) -> bool {
-    let label = |l: &serde_json::Value| {
-        l.as_str().is_some_and(|l| (1..=64).contains(&l.len()) && !l.contains(char::is_whitespace))
-    };
+    let label = |l: &serde_json::Value| l.as_str().is_some_and(valid_runner_label);
     let runs_on = match settings.get("runs_on") {
         None => true,
         Some(serde_json::Value::Array(labels)) => labels.len() <= RUNS_ON_MAX && labels.iter().all(label),
