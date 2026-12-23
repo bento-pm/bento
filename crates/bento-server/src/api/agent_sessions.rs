@@ -4,12 +4,16 @@
 use actix_web::HttpRequest;
 use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
-use actix_web::{get, post};
-use bento_api::{AgentSession, NewAgentSession, Problem, SessionStatus, rules};
+use actix_web::{get, patch, post};
+use bento_api::{
+    AgentSession, Claim, ClaimedSession, NewAgentSession, Problem, Runner, SessionEnd, SessionReport, SessionState,
+    SessionStatus, SessionSteps, rules,
+};
 use bento_domain::ports::StoreError;
 use bento_domain::{AgentSessionId, IssueId, MemberId, Workspace, WorkspaceId};
+use chrono::{DateTime, Utc};
 
-use super::issues::{date, find, own};
+use super::issues::{date, find, full, own};
 use super::teams::{not_found, own_workspace};
 use super::{Answer, Refusal};
 use crate::Stores;
@@ -17,6 +21,15 @@ use crate::Stores;
 const AGENT_INVALID: &str = "Pick an agent of this workspace that sees this issue: add it to the team first.";
 const OPEN: &str = "This agent already has a session open on this issue.";
 const ENDED: &str = "This session has already ended.";
+const NOT_RUNNING: &str = "This session is not running: canceled, ended, or taken back after its lease ran out.";
+const AGENTS_ONLY: &str = "Only an agent's API key runs sessions.";
+const RUNNER_INVALID: &str = "A runner has a name and up to 16 labels, without spaces.";
+
+/// How long a runner holds a session between two calls.
+pub const LEASE_SECONDS: u16 = 60;
+/// Claims after which a session whose lease ran out fails instead of going back to pending.
+pub const CLAIMS_MAX: i32 = 3;
+const WAIT_MAX: u8 = 30;
 
 fn refusal(e: &StoreError) -> Refusal {
     match e {
@@ -28,17 +41,35 @@ fn refusal(e: &StoreError) -> Refusal {
     }
 }
 
-fn body(s: bento_domain::AgentSession) -> AgentSession {
+fn status_body(status: bento_domain::SessionStatus) -> SessionStatus {
     use bento_domain::SessionStatus as S;
-    let status = match s.status {
+    match status {
         S::Pending => SessionStatus::Pending,
         S::Running => SessionStatus::Running,
         S::Waiting => SessionStatus::Waiting,
         S::Succeeded => SessionStatus::Succeeded,
         S::Failed => SessionStatus::Failed,
         S::Canceled => SessionStatus::Canceled,
-    };
+    }
+}
+
+fn status_of(status: SessionStatus) -> bento_domain::SessionStatus {
+    use bento_domain::SessionStatus as S;
+    match status {
+        SessionStatus::Pending => S::Pending,
+        SessionStatus::Running => S::Running,
+        SessionStatus::Waiting => S::Waiting,
+        SessionStatus::Succeeded => S::Succeeded,
+        SessionStatus::Failed => S::Failed,
+        SessionStatus::Canceled => S::Canceled,
+    }
+}
+
+fn body(s: bento_domain::AgentSession) -> AgentSession {
+    let status = status_body(s.status);
     AgentSession {
+        waiting_for: s.waiting_for,
+        lease_until: s.lease_until.map(date),
         id: s.id.to_string(),
         issue: s.issue.to_string(),
         agent: s.agent.to_string(),
@@ -145,4 +176,320 @@ pub async fn cancel_agent_session(
     }
     stores.sessions.cancel(id, workspace.member, session).await.map_err(|e| refusal(&e))?;
     list(&stores, &workspace, issue.id).await
+}
+
+/// The agent whose key calls, and its settings.
+async fn agent(stores: &Stores, workspace: &Workspace) -> Result<bento_domain::Agent, Refusal> {
+    let agents = stores.agents.agents(workspace.id).await.map_err(|e| Refusal::failed(&e))?;
+    agents
+        .into_iter()
+        .find(|a| a.id == workspace.member)
+        .ok_or_else(|| Refusal::new(StatusCode::FORBIDDEN, AGENTS_ONLY))
+}
+
+fn running(e: &StoreError) -> Refusal {
+    match e {
+        StoreError::Invalid(what) if what == "status" => Refusal::new(StatusCode::CONFLICT, NOT_RUNNING),
+        e => refusal(e),
+    }
+}
+
+/// Every call of a runner holds the session a lease more, and tells it where the session is.
+async fn state(stores: &Stores, workspace: &Workspace, session: AgentSessionId) -> Answer<SessionState> {
+    let status = stores
+        .sessions
+        .heartbeat(workspace.id, workspace.member, session, LEASE_SECONDS)
+        .await
+        .map_err(|e| refusal(&e))?;
+    Ok(Json(SessionState { status: status_body(status), lease_seconds: LEASE_SECONDS }))
+}
+
+fn text(value: Option<&String>, max: usize) -> Result<Option<String>, Refusal> {
+    match value.map(|v| v.trim()) {
+        Some(v) if v.len() > max => Err(Refusal::invalid(rules::SESSION_REPORT_INVALID)),
+        Some("") | None => Ok(None),
+        Some(v) => Ok(Some(v.to_owned())),
+    }
+}
+
+fn link(value: Option<&String>) -> Result<Option<String>, Refusal> {
+    match text(value, rules::WEBHOOK_URL_MAX)? {
+        Some(url) if !rules::valid_webhook_url(&url) => Err(Refusal::invalid(rules::SESSION_REPORT_INVALID)),
+        url => Ok(url),
+    }
+}
+
+fn usage(u: bento_api::SessionUsage) -> bento_domain::Usage {
+    bento_domain::Usage {
+        input_tokens: i64::from(u.input_tokens),
+        output_tokens: i64::from(u.output_tokens),
+        cost_micros: i64::from(u.cost_micros),
+    }
+}
+
+/// Take a session to run
+///
+/// With the agent's key. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its
+/// labels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the
+/// session goes back to pending.
+#[utoipa::path(tag = "agent-sessions", params(("id" = String, Path, description = "Id of the workspace")), responses(
+    (status = 200, description = "Taken", body = ClaimedSession),
+    (status = 204, description = "None to take in time: claim again"),
+    (status = 403, description = "Not an agent's key, or one that only reads", body = Problem),
+    (status = 422, description = "The name or a label is not valid", body = Problem),
+), security(("api_key" = [])))]
+#[post("/api/v1/workspaces/{id}/agent-sessions/claim")]
+pub async fn claim_agent_session(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<WorkspaceId>,
+    live: Data<super::live::Live>,
+    sent: Json<Claim>,
+) -> Result<actix_web::HttpResponse, Refusal> {
+    let workspace = own_workspace(&req, &stores, path.into_inner()).await?;
+    let agent = agent(&stores, &workspace).await?;
+    let Claim { name, labels, session, wait } = sent.into_inner();
+    let runner = bento_domain::RunnerSign {
+        name: name.trim().to_owned(),
+        labels: labels.iter().map(|l| l.trim().to_owned()).collect(),
+    };
+    if !rules::valid_runner_label(&runner.name)
+        || runner.labels.len() > rules::RUNS_ON_MAX
+        || !runner.labels.iter().all(|l| rules::valid_runner_label(l))
+    {
+        return Err(Refusal::invalid(RUNNER_INVALID));
+    }
+    let only = session.map(|s| s.parse().map(AgentSessionId)).transpose().map_err(|_| not_found())?;
+    // Listening before looking: a session opened in between still wakes it. A waiting claim holds no connection to
+    // the database, and looks again only when a session of its agent is pending, whichever server opened it.
+    let mut heard = live.hear();
+    let wait = std::time::Duration::from_secs(u64::from(wait.unwrap_or(WAIT_MAX).min(WAIT_MAX)));
+    let until = tokio::time::Instant::now().checked_add(wait).unwrap_or_else(tokio::time::Instant::now);
+    let claimed = loop {
+        let found = stores
+            .sessions
+            .claim(workspace.id, agent.id, &runner, only, LEASE_SECONDS)
+            .await
+            .map_err(|e| refusal(&e))?;
+        if let Some(claimed) = found {
+            break claimed;
+        }
+        if !woken(&mut heard, agent.id, until).await {
+            return Ok(actix_web::HttpResponse::NoContent().finish());
+        }
+    };
+    let (issue, description, _) = find(&stores, &workspace, &claimed.issue.to_string()).await?;
+    let taken = ClaimedSession {
+        session: body(claimed),
+        issue: full(issue, description),
+        settings: agent.settings,
+        lease_seconds: LEASE_SECONDS,
+    };
+    Ok(actix_web::HttpResponse::Ok().json(taken))
+}
+
+/// Hold a session
+///
+/// With the agent's key, within its lease. `canceled` in the answer: stop the agent.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("session" = String, Path, description = "Id of the session"),
+), responses(
+    (status = 200, description = "Held while it runs", body = SessionState),
+    (status = 403, description = "Not an agent's key, or one that only reads", body = Problem),
+    (status = 404, description = "Not a session of this agent", body = Problem),
+), security(("api_key" = [])))]
+#[post("/api/v1/workspaces/{id}/agent-sessions/{session}/heartbeat")]
+pub async fn hold_agent_session(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, AgentSessionId)>,
+) -> Answer<SessionState> {
+    let (id, session) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    state(&stores, &workspace, session).await
+}
+
+/// Report the steps of a session
+///
+/// With the agent's key. Each step is an `agent_session.step` event of the session, and its usage adds up.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("session" = String, Path, description = "Id of the session"),
+), responses(
+    (status = 200, description = "Kept, and the session held", body = SessionState),
+    (status = 403, description = "Not an agent's key, or one that only reads", body = Problem),
+    (status = 404, description = "Not a session of this agent", body = Problem),
+    (status = 409, description = "It is not running any more", body = Problem),
+    (status = 422, description = "A step is not valid", body = Problem),
+), security(("api_key" = [])))]
+#[post("/api/v1/workspaces/{id}/agent-sessions/{session}/steps")]
+pub async fn add_session_steps(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, AgentSessionId)>,
+    sent: Json<SessionSteps>,
+) -> Answer<SessionState> {
+    let (id, session) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let SessionSteps { steps, usage: used } = sent.into_inner();
+    let mut kept = Vec::with_capacity(steps.len());
+    if !(1..=rules::STEPS_MAX).contains(&steps.len()) {
+        return Err(Refusal::invalid(rules::STEPS_INVALID));
+    }
+    for step in steps {
+        if !rules::valid_step(&step.kind, step.text.as_deref(), step.tool.as_deref()) {
+            return Err(Refusal::invalid(rules::STEPS_INVALID));
+        }
+        let at = step
+            .at
+            .map(|at| DateTime::parse_from_rfc3339(&at).map(|at| at.with_timezone(&Utc)))
+            .transpose()
+            .map_err(|_| Refusal::invalid(rules::STEPS_INVALID))?;
+        kept.push(bento_domain::Step { kind: step.kind, text: step.text, tool: step.tool, at });
+    }
+    stores.sessions.add_steps(id, workspace.member, session, &kept, usage(used)).await.map_err(|e| running(&e))?;
+    state(&stores, &workspace, session).await
+}
+
+/// Tell where a session is
+///
+/// With the agent's key: `running`, or `waiting` for a person, and the session's page in the runner.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("session" = String, Path, description = "Id of the session"),
+), responses(
+    (status = 200, description = "Saved, and the session held", body = SessionState),
+    (status = 403, description = "Not an agent's key, or one that only reads", body = Problem),
+    (status = 404, description = "Not a session of this agent", body = Problem),
+    (status = 409, description = "It is not running any more", body = Problem),
+    (status = 422, description = "A field is not valid", body = Problem),
+), security(("api_key" = [])))]
+#[patch("/api/v1/workspaces/{id}/agent-sessions/{session}")]
+pub async fn report_agent_session(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, AgentSessionId)>,
+    sent: Json<SessionReport>,
+) -> Answer<SessionState> {
+    let (id, session) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let status = match sent.status {
+        None => None,
+        Some(s @ (SessionStatus::Running | SessionStatus::Waiting)) => Some(status_of(s)),
+        Some(_) => return Err(Refusal::invalid("Finish a session to end it.")),
+    };
+    let report = bento_domain::SessionReport {
+        status,
+        waiting_for: text(sent.waiting_for.as_ref(), rules::SESSION_TEXT_MAX)?,
+        external_url: link(sent.external_url.as_ref())?,
+    };
+    stores.sessions.report(id, workspace.member, session, &report).await.map_err(|e| running(&e))?;
+    state(&stores, &workspace, session).await
+}
+
+/// Finish a session
+///
+/// With the agent's key: `succeeded` or `failed`, what it did, and the branch and pull request it made.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("session" = String, Path, description = "Id of the session"),
+), responses(
+    (status = 200, description = "Ended", body = SessionState),
+    (status = 403, description = "Not an agent's key, or one that only reads", body = Problem),
+    (status = 404, description = "Not a session of this agent", body = Problem),
+    (status = 409, description = "It is not running any more", body = Problem),
+    (status = 422, description = "A field is not valid", body = Problem),
+), security(("api_key" = [])))]
+#[post("/api/v1/workspaces/{id}/agent-sessions/{session}/finish")]
+pub async fn finish_agent_session(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, AgentSessionId)>,
+    sent: Json<SessionEnd>,
+) -> Answer<SessionState> {
+    let (id, session) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let SessionEnd { status, summary, branch, pull_request, usage: used } = sent.into_inner();
+    if !matches!(status, SessionStatus::Succeeded | SessionStatus::Failed) {
+        return Err(Refusal::invalid("A session ends succeeded or failed."));
+    }
+    let end = bento_domain::SessionEnd {
+        status: status_of(status),
+        summary: text(summary.as_ref(), rules::SESSION_TEXT_MAX)?,
+        branch: text(branch.as_ref(), 255)?,
+        pull_request: link(pull_request.as_ref())?,
+        usage: usage(used),
+    };
+    stores.sessions.finish(id, workspace.member, session, &end).await.map_err(|e| running(&e))?;
+    state(&stores, &workspace, session).await
+}
+
+/// List the runners of a workspace
+///
+/// Every runner that claimed for one of its agents, the last seen first.
+#[utoipa::path(tag = "agent-sessions", params(("id" = String, Path, description = "Id of the workspace")), responses(
+    (status = 200, description = "The last seen first", body = Vec<Runner>),
+    (status = 404, description = "No such workspace", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/runners")]
+pub async fn read_runners(req: HttpRequest, stores: Data<Stores>, path: Path<WorkspaceId>) -> Answer<Vec<Runner>> {
+    let workspace = own_workspace(&req, &stores, path.into_inner()).await?;
+    let runners = stores.sessions.runners(workspace.id).await.map_err(|e| refusal(&e))?;
+    Ok(Json(
+        runners
+            .into_iter()
+            .map(|r| Runner {
+                agent: r.agent.to_string(),
+                name: r.name,
+                labels: r.labels,
+                last_seen_at: date(r.last_seen_at),
+                running: r.running,
+            })
+            .collect(),
+    ))
+}
+
+/// Waits until a session of `agent` may be pending, or `until`. False: time is up.
+async fn woken(
+    heard: &mut tokio::sync::broadcast::Receiver<bento_domain::Notice>,
+    agent: MemberId,
+    until: tokio::time::Instant,
+) -> bool {
+    use bento_domain::Notice;
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match tokio::time::timeout_at(until, heard.recv()).await {
+            Err(_) | Ok(Err(RecvError::Closed)) => return false,
+            Ok(Ok(Notice::Pending(pending))) if pending == agent => return true,
+            Ok(Ok(Notice::Missed) | Err(RecvError::Lagged(_))) => return true,
+            Ok(Ok(_)) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bento_domain::Notice;
+    use tokio::sync::broadcast::channel;
+    use tokio::time::{Duration, Instant};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_waiting_claim_wakes_for_its_agent_only() {
+        let (tell, mut heard) = channel(4);
+        let (mine, other) = (MemberId::new(), MemberId::new());
+        let soon = Instant::now() + Duration::from_millis(50);
+        assert!(!woken(&mut heard, mine, soon).await, "nothing: time is up");
+
+        tell.send(Notice::Pending(other)).unwrap();
+        tell.send(Notice::Workspace(WorkspaceId::new())).unwrap();
+        tell.send(Notice::Pending(mine)).unwrap();
+        assert!(woken(&mut heard, mine, Instant::now() + Duration::from_secs(5)).await);
+        tell.send(Notice::Missed).unwrap();
+        assert!(woken(&mut heard, mine, Instant::now() + Duration::from_secs(5)).await, "may have missed one");
+        drop(tell);
+        assert!(!woken(&mut heard, mine, Instant::now() + Duration::from_secs(5)).await, "the server stops");
+    }
 }

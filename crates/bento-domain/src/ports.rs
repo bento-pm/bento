@@ -17,9 +17,9 @@ use crate::{
     InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
     LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey,
     NewInvitation, NewIssue, NewWebhook, Notice, Notification, NotificationId, Outcome, Presence, Project,
-    ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role, SignInAttempt, StoredImage, Team,
-    TeamDetails, TeamId, TeamPerson, User, UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace,
-    WorkspaceDetails, WorkspaceId,
+    ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Runner, RunnerSign, SessionEnd,
+    SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Team, TeamDetails, TeamId, TeamPerson, Usage, User,
+    UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -170,6 +170,55 @@ pub trait AgentSessionStore: Send + Sync {
     ) -> Result<AgentSessionId>;
     /// `Invalid("status")`: it already ended.
     async fn cancel(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId) -> Result<()>;
+    /// The runners heard from, the last seen first.
+    async fn runners(&self, workspace: WorkspaceId) -> Result<Vec<Runner>>;
+
+    // What runners do, with the agent's key (#135). `NotFound`: not a session of this agent. `Invalid("status")`: it
+    // is not running any more (canceled, ended, or taken back after its lease ran out).
+
+    /// Takes the oldest pending session of `agent` whose `runs_on` the runner matches (its labels and its name), or
+    /// `only` that one, for `lease` seconds. `None`: none to take.
+    async fn claim(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        runner: &RunnerSign,
+        only: Option<AgentSessionId>,
+        lease: u16,
+    ) -> Result<Option<AgentSession>>;
+    /// Holds it `lease` seconds more. Returns its status: `Canceled` tells the runner to stop.
+    async fn heartbeat(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: AgentSessionId,
+        lease: u16,
+    ) -> Result<SessionStatus>;
+    async fn report(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: AgentSessionId,
+        report: &SessionReport,
+    ) -> Result<()>;
+    /// Each step is an `agent_session.step` event; `usage` adds up.
+    async fn add_steps(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: AgentSessionId,
+        steps: &[Step],
+        usage: Usage,
+    ) -> Result<()>;
+    async fn finish(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: AgentSessionId,
+        end: &SessionEnd,
+    ) -> Result<()>;
+    /// Sessions whose lease ran out go back to pending, or fail after `tries` claims. Returns how many.
+    async fn release_expired(&self, tries: i32) -> Result<u64>;
 }
 
 /// Where the events of a workspace go out (ADR-0010). Each change writes `events` (ADR-0004); the caller checks first that

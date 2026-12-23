@@ -105,6 +105,12 @@ An admin also makes **agents** in **Settings → Agents**: members that are prog
 runners. Each one has a key that reads and writes as it, shown once, and settings handed to its runners as they are
 (`runs_on` picks the machines). Add an agent to a team to assign it that team's issues.
 
+Assigning an issue to an agent opens a **session** for one of its runners. A runner calls with the agent's key:
+`POST …/agent-sessions/claim` takes a session (waiting up to 30 s), and each later call (`heartbeat`, `steps`, `PATCH`,
+`finish`) holds it a minute more, or says it was canceled. `runAgent` in the TypeScript SDK is that loop
+([ADR-0011](docs/adr/0011-runners-pull-agent-sessions-with-a-lease.md)). The runners seen are listed by
+`GET …/runners`.
+
 ## Desktop app
 
 Each version tag publishes the app on the [releases page](https://github.com/bento-pm/bento/releases): a `.dmg` for

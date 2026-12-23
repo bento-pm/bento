@@ -17,6 +17,72 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Take a session to run
+    ///
+    /// With the agent's key. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its
+    /// labels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the
+    /// session goes back to pending.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `POST /api/v1/workspaces/{id}/agent-sessions/claim`
+    pub async fn claim_agent_session(&self, id: &str, body: &bento_api::Claim) -> Result<bento_api::ClaimedSession> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/claim", id = segment(id))).json(body);
+        Self::json(request).await
+    }
+
+    /// Tell where a session is
+    ///
+    /// With the agent's key: `running`, or `waiting` for a person, and the session's page in the runner.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `session`: Id of the session
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/agent-sessions/{session}`
+    pub async fn report_agent_session(&self, id: &str, session: &str, body: &bento_api::SessionReport) -> Result<bento_api::SessionState> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}", id = segment(id), session = segment(session))).json(body);
+        Self::json(request).await
+    }
+
+    /// Finish a session
+    ///
+    /// With the agent's key: `succeeded` or `failed`, what it did, and the branch and pull request it made.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `session`: Id of the session
+    ///
+    /// `POST /api/v1/workspaces/{id}/agent-sessions/{session}/finish`
+    pub async fn finish_agent_session(&self, id: &str, session: &str, body: &bento_api::SessionEnd) -> Result<bento_api::SessionState> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/finish", id = segment(id), session = segment(session))).json(body);
+        Self::json(request).await
+    }
+
+    /// Hold a session
+    ///
+    /// With the agent's key, within its lease. `canceled` in the answer: stop the agent.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `session`: Id of the session
+    ///
+    /// `POST /api/v1/workspaces/{id}/agent-sessions/{session}/heartbeat`
+    pub async fn hold_agent_session(&self, id: &str, session: &str) -> Result<bento_api::SessionState> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/heartbeat", id = segment(id), session = segment(session)));
+        Self::json(request).await
+    }
+
+    /// Report the steps of a session
+    ///
+    /// With the agent's key. Each step is an `agent_session.step` event of the session, and its usage adds up.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `session`: Id of the session
+    ///
+    /// `POST /api/v1/workspaces/{id}/agent-sessions/{session}/steps`
+    pub async fn add_session_steps(&self, id: &str, session: &str, body: &bento_api::SessionSteps) -> Result<bento_api::SessionState> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/steps", id = segment(id), session = segment(session))).json(body);
+        Self::json(request).await
+    }
+
     /// Delete an attachment
     ///
     /// - `id`: Id of the workspace
@@ -577,6 +643,18 @@ impl Client {
     /// `POST /api/v1/workspaces/{id}/projects/{project}/milestones`
     pub async fn create_milestone(&self, id: &str, project: &str, body: &bento_api::NewMilestone) -> Result<bento_api::Project> {
         let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/projects/{project}/milestones", id = segment(id), project = segment(project))).json(body);
+        Self::json(request).await
+    }
+
+    /// List the runners of a workspace
+    ///
+    /// Every runner that claimed for one of its agents, the last seen first.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/runners`
+    pub async fn read_runners(&self, id: &str) -> Result<Vec<bento_api::Runner>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/runners", id = segment(id)));
         Self::json(request).await
     }
 

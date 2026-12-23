@@ -60,7 +60,69 @@ pub struct AgentSession {
     pub summary: Option<String>,
     pub branch: Option<String>,
     pub pull_request: Option<String>,
+    /// What it waits for, while `Waiting`.
+    pub waiting_for: Option<String>,
+    /// Until when its runner holds it, while it runs.
+    pub lease_until: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
+}
+
+/// Who claims: a runner of an agent, by the name it gives itself and its labels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunnerSign {
+    pub name: String,
+    pub labels: Vec<String>,
+}
+
+/// A runner Bento heard from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Runner {
+    pub agent: MemberId,
+    pub name: String,
+    pub labels: Vec<String>,
+    pub last_seen_at: DateTime<Utc>,
+    /// Its sessions running or waiting.
+    pub running: i64,
+}
+
+/// One thing the agent did, written to `events`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// Such as `message`, `tool`, `error`.
+    pub kind: String,
+    pub text: Option<String>,
+    pub tool: Option<String>,
+    /// When the runner saw it. `None`: when Bento got it.
+    pub at: Option<DateTime<Utc>>,
+}
+
+/// Tokens and cost to add to a session's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cost_micros: i64,
+}
+
+/// What a runner says of a session while it runs. `None`: unchanged.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionReport {
+    /// `Running` or `Waiting` only.
+    pub status: Option<SessionStatus>,
+    /// What it waits for, while `Waiting`.
+    pub waiting_for: Option<String>,
+    pub external_url: Option<String>,
+}
+
+/// How a session ended, as its runner says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionEnd {
+    /// `Succeeded` or `Failed` only.
+    pub status: SessionStatus,
+    pub summary: Option<String>,
+    pub branch: Option<String>,
+    pub pull_request: Option<String>,
+    pub usage: Usage,
 }

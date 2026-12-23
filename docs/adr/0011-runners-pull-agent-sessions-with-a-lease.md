@@ -1,0 +1,48 @@
+# ADR-0011: Runners pull agent sessions with a lease, with the agent's key
+
+- Date: 2026-12-23
+- Deciders: Max Batleforc
+- Replaces: —
+- Related: ADR-0002, ADR-0004, ADR-0009, ADR-0010
+
+## Context
+
+An agent is a member of a workspace (ADR-0009) that runs elsewhere: a `caffeine-runner` on a server, a hooked hub in
+front of a few machines, a laptop. Bento must hand it the issues it is given, know whether it still runs them, and show
+what it does. Runners are often behind NAT or on a machine that sleeps, with no address Bento could call.
+
+## Decision
+
+Bento is the control plane and runners are adapters of one port, the runner protocol: any program that speaks it runs
+sessions, headless or interactive. A runner calls Bento with the agent's API key, and with nothing more:
+
+- `POST /agent-sessions/claim` takes the oldest pending session of the agent whose `runs_on` the runner matches (its
+  labels, or its name), waiting up to 30 seconds for one, woken by Postgres when one is opened. The session is held for a 60-second lease.
+- Every later call (`heartbeat`, `steps`, `PATCH`, `finish`) holds it one more lease, and answers its status:
+  `canceled` tells the runner to stop.
+- A job takes back every 15 seconds the sessions whose lease ran out: back to pending, failed after the third claim.
+
+Claims use `FOR UPDATE SKIP LOCKED`, so runners of the same agent never take the same session. Steps are
+`agent_session.step` events of the session, in the transaction that keeps them (ADR-0004). They are many, so they go
+only to the webhooks that name them (ADR-0010). Bento keeps every runner that claimed, with its labels and when it was
+last seen, so people pick a machine that is online.
+
+## Alternatives considered
+
+- **Bento pushes sessions to runners** (a webhook per runner): no wait, but every runner needs an address Bento
+  reaches, and Bento must never call a private network (ADR-0010).
+- **A WebSocket per runner**: sessions arrive at once and a cancel too, but a connection per runner on every server,
+  and the same long poll is needed behind proxies that drop them.
+- **A runner key of its own**, for a machine shared by several agents: one less key per agent, but a key that acts as
+  no member, and is not stopped when the agent is deactivated. A hooked hub holds the keys of the agents it serves.
+
+## Consequences
+
+- A waiting claim holds no database connection: opening a session, or taking one back, sends
+  `pg_notify('bento_pending_sessions', agent)` at the commit, and the one listener of each server wakes only the
+  claims of that agent. Hundreds of idle runners cost one claim each per 30 seconds.
+- Every waiting runner of an agent wakes for its new session, and one takes it. An agent with hundreds of runners
+  would rather wake one at a time.
+- A runner that loses the network for more than a lease loses its session: its next call gets 409 and it must stop.
+- Revoking the agent's key, or deactivating it, stops its runners at their next call.
+- Anything that holds the agent's key can claim its sessions: the key is the runner's whole secret.

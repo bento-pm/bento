@@ -12,3 +12,4 @@
 | [0008](0008-accounts-from-openid-connect-providers.md) | An account is found by its issuer and subject, not by its email | 2026-12-21 |
 | [0009](0009-api-keys-act-as-a-member.md) | An API key acts as a member, in one workspace, on its content only | 2026-12-21 |
 | [0010](0010-webhooks-queued-with-their-event.md) | A webhook delivery is queued in the transaction of its event | 2026-12-23 |
+| [0011](0011-runners-pull-agent-sessions-with-a-lease.md) | Runners pull agent sessions with a lease, with the agent's key | 2026-12-23 |

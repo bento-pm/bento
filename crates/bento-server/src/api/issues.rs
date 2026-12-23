@@ -85,7 +85,7 @@ async fn answer(stores: &Stores, workspace: &Workspace, id: IssueId) -> Answer<I
     Ok(Json(full(issue, description)))
 }
 
-fn full(issue: bento_domain::Issue, description: Description) -> Issue {
+pub(super) fn full(issue: bento_domain::Issue, description: Description) -> Issue {
     let Description { text, version } = description;
     Issue { description: Some(text), description_version: Some(version), ..body(issue) }
 }

@@ -75,6 +75,7 @@ struct Rows {
     /// Those deactivated are gone.
     agents: Vec<(WorkspaceId, bento_domain::Agent)>,
     runs: Vec<(WorkspaceId, bento_domain::AgentSession)>,
+    runners: Vec<(WorkspaceId, bento_domain::Runner)>,
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
     /// The links to choose a new password, by the hash of their token.
@@ -2569,6 +2570,29 @@ impl ApiKeyStore for Memory {
     }
 }
 
+impl Memory {
+    /// Changes a session its agent still runs.
+    fn running(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: bento_domain::AgentSessionId,
+        change: impl FnOnce(&mut bento_domain::AgentSession),
+    ) -> Result<()> {
+        let mut data = self.data();
+        let (_, found) = data
+            .runs
+            .iter_mut()
+            .find(|(w, s)| *w == workspace && s.id == session && s.agent == agent)
+            .ok_or(StoreError::NotFound)?;
+        if !matches!(found.status, bento_domain::SessionStatus::Running | bento_domain::SessionStatus::Waiting) {
+            return Err(StoreError::Invalid("status".into()));
+        }
+        change(found);
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl AgentSessionStore for Memory {
     async fn sessions(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<bento_domain::AgentSession>> {
@@ -2614,6 +2638,8 @@ impl AgentSessionStore for Memory {
                 summary: None,
                 branch: None,
                 pull_request: None,
+                waiting_for: None,
+                lease_until: None,
                 created_at: DateTime::UNIX_EPOCH,
                 updated_at: DateTime::UNIX_EPOCH,
                 ended_at: None,
@@ -2630,6 +2656,101 @@ impl AgentSessionStore for Memory {
         }
         (found.status, found.ended_at) = (bento_domain::SessionStatus::Canceled, Some(DateTime::UNIX_EPOCH));
         Ok(())
+    }
+    async fn runners(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Runner>> {
+        Ok(self.data().runners.iter().filter(|(w, _)| *w == workspace).map(|(_, r)| r.clone()).collect())
+    }
+    async fn claim(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        runner: &bento_domain::RunnerSign,
+        only: Option<bento_domain::AgentSessionId>,
+        _: u16,
+    ) -> Result<Option<bento_domain::AgentSession>> {
+        let mut data = self.data();
+        data.runners.retain(|(_, r)| !(r.agent == agent && r.name == runner.name));
+        let seen = bento_domain::Runner {
+            agent,
+            name: runner.name.clone(),
+            labels: runner.labels.clone(),
+            last_seen_at: DateTime::UNIX_EPOCH,
+            running: 0,
+        };
+        data.runners.push((workspace, seen));
+        let fits = |l: &String| runner.labels.contains(l) || *l == runner.name;
+        let Some((_, found)) = data.runs.iter_mut().find(|(w, s)| {
+            *w == workspace
+                && s.agent == agent
+                && s.status == bento_domain::SessionStatus::Pending
+                && s.runs_on.iter().all(fits)
+                && only.is_none_or(|id| id == s.id)
+        }) else {
+            return Ok(None);
+        };
+        (found.status, found.runner, found.lease_until) =
+            (bento_domain::SessionStatus::Running, Some(runner.name.clone()), Some(DateTime::UNIX_EPOCH));
+        Ok(Some(found.clone()))
+    }
+    async fn heartbeat(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: bento_domain::AgentSessionId,
+        _: u16,
+    ) -> Result<bento_domain::SessionStatus> {
+        let data = self.data();
+        let (_, found) = data
+            .runs
+            .iter()
+            .find(|(w, s)| *w == workspace && s.id == session && s.agent == agent)
+            .ok_or(StoreError::NotFound)?;
+        Ok(found.status)
+    }
+    async fn report(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: bento_domain::AgentSessionId,
+        report: &bento_domain::SessionReport,
+    ) -> Result<()> {
+        self.running(workspace, agent, session, |s| {
+            s.status = report.status.unwrap_or(s.status);
+            s.waiting_for = report.waiting_for.clone();
+            s.external_url = report.external_url.clone().or(s.external_url.take());
+        })
+    }
+    async fn add_steps(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: bento_domain::AgentSessionId,
+        _: &[bento_domain::Step],
+        usage: bento_domain::Usage,
+    ) -> Result<()> {
+        self.running(workspace, agent, session, |s| {
+            s.input_tokens = s.input_tokens.saturating_add(usage.input_tokens);
+            s.output_tokens = s.output_tokens.saturating_add(usage.output_tokens);
+            s.cost_micros = s.cost_micros.saturating_add(usage.cost_micros);
+        })
+    }
+    async fn finish(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: bento_domain::AgentSessionId,
+        end: &bento_domain::SessionEnd,
+    ) -> Result<()> {
+        self.running(workspace, agent, session, |s| {
+            (s.status, s.summary, s.branch, s.pull_request) =
+                (end.status, end.summary.clone(), end.branch.clone(), end.pull_request.clone());
+            s.input_tokens = s.input_tokens.saturating_add(end.usage.input_tokens);
+            s.output_tokens = s.output_tokens.saturating_add(end.usage.output_tokens);
+            s.ended_at = Some(DateTime::UNIX_EPOCH);
+        })
+    }
+    async fn release_expired(&self, _: i32) -> Result<u64> {
+        Ok(0)
     }
 }
 
@@ -3339,4 +3460,88 @@ async fn people_launch_agents_on_an_issue_and_cancel_them() {
     let other = bento_domain::AgentSessionId::new();
     assert_eq!(ann.json(Method::POST, &format!("{sessions}/{other}/cancel"), Value::Null).await.0, 404);
     assert_eq!(memory.data().runs.len(), 1);
+}
+
+#[actix_web::test]
+async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+    let one = made["workspaces"].as_array().unwrap().iter().find(|w| w["url_key"] == "one").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ws = format!("/api/v1/workspaces/{one}");
+    let team = ann.send(TestRequest::with_uri(&format!("{ws}/teams"))).await.1[0]["id"].as_str().unwrap().to_owned();
+    let issue = ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": "Fix it" })).await.1;
+    let issue = issue["identifier"].as_str().unwrap().to_owned();
+    let settings = json!({ "runs_on": ["gpu"], "model": "x" });
+    let made = json!({ "name": "R", "mode": "headless", "settings": settings });
+    let agent = ann.json(Method::POST, &format!("{ws}/agents"), made).await.1;
+    let (agent, token) =
+        (agent["agent"]["id"].as_str().unwrap().to_owned(), agent["token"].as_str().unwrap().to_owned());
+    let call = async |method: Method, path: &str, body: Value| {
+        with_key(&app, &token, TestRequest::default().method(method).uri(&format!("{ws}{path}")).set_json(body)).await
+    };
+    let claim = "/agent-sessions/claim";
+
+    // A person does not run sessions; a runner without the label gets nothing.
+    assert_eq!(ann.json(Method::POST, &format!("{ws}{claim}"), json!({ "name": "me" })).await.0, 403);
+    assert_eq!(call(Method::POST, claim, json!({ "name": "two words" })).await.0, 422);
+    ann.json(
+        Method::POST,
+        &format!("{ws}/issues/{issue}/agent-sessions"),
+        json!({ "agent": agent, "runs_on": ["gpu"] }),
+    )
+    .await;
+    assert_eq!(call(Method::POST, claim, json!({ "name": "laptop", "wait": 0 })).await.0, 204);
+    let (status, taken) = call(Method::POST, claim, json!({ "name": "big", "labels": ["gpu"], "wait": 0 })).await;
+    assert_eq!((status, &taken["issue"]["title"], &taken["settings"]["model"]), (200, &json!("Fix it"), &json!("x")));
+    let got = &taken["session"];
+    assert_eq!(
+        (&got["status"], &got["runner"], &taken["lease_seconds"]),
+        (&json!("running"), &json!("big"), &json!(60))
+    );
+    let session = got["id"].as_str().unwrap().to_owned();
+    let at = format!("/agent-sessions/{session}");
+
+    assert_eq!(call(Method::POST, &format!("{at}/heartbeat"), Value::Null).await.1["status"], "running");
+    let steps = json!({
+        "steps": [{ "kind": "message", "text": "Reading" }, { "kind": "tool", "tool": "grep" }],
+        "usage": { "input_tokens": 10, "cost_micros": 5 },
+    });
+    assert_eq!(call(Method::POST, &format!("{at}/steps"), steps).await.0, 200);
+    assert_eq!(call(Method::POST, &format!("{at}/steps"), json!({ "steps": [{ "kind": "Bad Kind" }] })).await.0, 422);
+    assert_eq!(call(Method::POST, &format!("{at}/steps"), json!({ "steps": [] })).await.0, 422);
+    let waiting =
+        json!({ "status": "waiting", "waiting_for": "Approve the plan", "external_url": "https://h.example/s/1" });
+    assert_eq!(call(Method::PATCH, &at, waiting).await.1["status"], "waiting");
+    assert_eq!(call(Method::PATCH, &at, json!({ "status": "succeeded" })).await.0, 422, "finish ends it");
+    assert_eq!(call(Method::PATCH, &at, json!({ "external_url": "ftp://x" })).await.0, 422);
+
+    let end = json!({
+        "status": "succeeded", "summary": "Fixed", "branch": "fix/it", "pull_request": "https://g.example/pr/1",
+        "usage": { "output_tokens": 3 },
+    });
+    assert_eq!(call(Method::POST, &format!("{at}/finish"), end.clone()).await.1["status"], "succeeded");
+    assert_eq!(call(Method::POST, &format!("{at}/finish"), end).await.0, 409);
+    assert_eq!(call(Method::POST, &format!("{at}/steps"), json!({ "steps": [{ "kind": "message" }] })).await.0, 409);
+    let other = bento_domain::AgentSessionId::new();
+    assert_eq!(call(Method::POST, &format!("/agent-sessions/{other}/heartbeat"), Value::Null).await.0, 404);
+
+    let list = ann.send(TestRequest::with_uri(&format!("{ws}/issues/{issue}/agent-sessions"))).await.1;
+    let done = &list[0];
+    assert_eq!(
+        (&done["summary"], &done["input_tokens"], &done["output_tokens"]),
+        (&json!("Fixed"), &json!(10), &json!(3))
+    );
+    assert_eq!((&done["cost_micros"], &done["external_url"]), (&json!(5), &json!("https://h.example/s/1")));
+    let runners = ann.send(TestRequest::with_uri(&format!("{ws}/runners"))).await.1;
+    let mut names: Vec<&str> = runners.as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["big", "laptop"]);
+    assert_eq!(memory.data().runners.len(), 2);
 }

@@ -1,0 +1,98 @@
+// The reference runner against a fake server: claim, steps, report, finish; a cancel stops it; a throw fails it.
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { test } from "node:test";
+
+import { createBento, runOnce } from "../src/index.ts";
+
+async function body(req: IncomingMessage): Promise<unknown> {
+  let text = "";
+  for await (const chunk of req) text += chunk;
+  return text ? JSON.parse(text) : null;
+}
+
+async function fake(answer: (call: string, sent: unknown) => { status?: number; json?: unknown }) {
+  const calls: [string, unknown][] = [];
+  const server = createServer(async (req, res) => {
+    const call = `${req.method} ${req.url?.replace("/api/v1/workspaces/w1", "")}`;
+    const sent = await body(req);
+    calls.push([call, sent]);
+    const { status = 200, json } = answer(call, sent);
+    res.statusCode = status;
+    if (json === undefined) return res.end();
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(json));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const client = createBento({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: "bento_a" });
+  return { calls, client, close: () => server.close() };
+}
+
+const taken = (lease: number) => ({
+  session: { id: "s1", status: "running" },
+  issue: { identifier: "ENG-1", title: "Fix it" },
+  settings: { model: "x" },
+  lease_seconds: lease,
+});
+
+test("a runner takes a session, reports on it and finishes it", async () => {
+  const bento = await fake((call) =>
+    call === "POST /agent-sessions/claim" ? { json: taken(60) } : { json: { status: "running", lease_seconds: 60 } },
+  );
+  const ran = await runOnce({
+    client: bento.client,
+    workspace: "w1",
+    name: "laptop",
+    labels: ["linux"],
+    wait: 0,
+    handle: async (run) => {
+      assert.equal(run.issue.title, "Fix it");
+      assert.equal(run.settings.model, "x");
+      await run.report({ status: "running", external_url: "https://h.example/s/1" });
+      await run.steps([{ kind: "message", text: "Reading" }], { input_tokens: 5 });
+      return { summary: "Fixed", branch: "fix/it" };
+    },
+  });
+  assert.equal(ran, true);
+  assert.deepEqual(bento.calls, [
+    ["POST /agent-sessions/claim", { name: "laptop", labels: ["linux"], wait: 0 }],
+    ["PATCH /agent-sessions/s1", { status: "running", external_url: "https://h.example/s/1" }],
+    ["POST /agent-sessions/s1/steps", { steps: [{ kind: "message", text: "Reading" }], usage: { input_tokens: 5 } }],
+    ["POST /agent-sessions/s1/finish", { status: "succeeded", summary: "Fixed", branch: "fix/it" }],
+  ]);
+  bento.close();
+});
+
+test("nothing to take is no run", async () => {
+  const bento = await fake(() => ({ status: 204 }));
+  const handle = async () => assert.fail("no session");
+  assert.equal(await runOnce({ client: bento.client, workspace: "w1", name: "laptop", wait: 0, handle }), false);
+  bento.close();
+});
+
+test("a cancel aborts the run, and a throw fails it", async () => {
+  const bento = await fake((call) =>
+    call === "POST /agent-sessions/claim" ? { json: taken(0.03) } : { json: { status: "canceled", lease_seconds: 60 } },
+  );
+  await runOnce({
+    client: bento.client,
+    workspace: "w1",
+    name: "laptop",
+    wait: 0,
+    handle: (run) => new Promise((resolve) => run.signal.addEventListener("abort", () => resolve())),
+  });
+  assert.ok(bento.calls.some(([call]) => call === "POST /agent-sessions/s1/heartbeat"));
+  assert.ok(!bento.calls.some(([call]) => call.endsWith("/finish")), "canceled: Bento already ended it");
+  bento.close();
+
+  const failing = await fake((call) =>
+    call === "POST /agent-sessions/claim" ? { json: taken(60) } : { json: { status: "failed", lease_seconds: 60 } },
+  );
+  const handle = async () => {
+    throw new Error("No such repository");
+  };
+  await runOnce({ client: failing.client, workspace: "w1", name: "laptop", wait: 0, handle });
+  assert.deepEqual(failing.calls.at(-1), ["POST /agent-sessions/s1/finish", { status: "failed", summary: "No such repository" }]);
+  failing.close();
+});

@@ -82,3 +82,16 @@ fn report(what: &str, result: bento_domain::ports::Result<u64>) {
         Err(e) => tracing::error!(error = ?e, "cannot purge old {what}, next try in an hour"),
     }
 }
+
+/// Takes back the sessions whose runner stopped calling, every 15 seconds.
+pub async fn release_sessions(stores: Data<Stores>) {
+    let mut every = tokio::time::interval(Duration::from_secs(15));
+    loop {
+        every.tick().await;
+        match stores.sessions.release_expired(crate::api::agent_sessions::CLAIMS_MAX).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("took back {n} agent sessions whose runner stopped calling"),
+            Err(e) => tracing::warn!("could not take back agent sessions: {e}"),
+        }
+    }
+}
