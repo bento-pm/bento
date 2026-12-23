@@ -1308,6 +1308,76 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/agent-sessions": {
+      "get": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "List the sessions of the agent whose key calls",
+        "description": "With the agent's key: its sessions, the oldest first, with their issues: the open ones (pending, running, waiting),\nor those in `status`. An interactive runner lists the pending\nones for a person to pick, then claims that one.",
+        "operationId": "read_own_sessions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only those in this status. Left out: the open ones",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SessionStatus"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The oldest first, 100 at most",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionWithIssue"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an agent's key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/agent-sessions/claim": {
       "post": {
         "tags": [
@@ -11202,6 +11272,22 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "SessionWithIssue": {
+        "type": "object",
+        "description": "A session of the agent whose key calls, and its issue, without its description.",
+        "required": [
+          "session",
+          "issue"
+        ],
+        "properties": {
+          "issue": {
+            "$ref": "#/components/schemas/Issue"
+          },
+          "session": {
+            "$ref": "#/components/schemas/AgentSession"
           }
         }
       },

@@ -504,6 +504,14 @@ pub struct ClaimedSession {
     pub lease_seconds: u16,
 }
 
+/// A session of the agent whose key calls, and its issue, without its description.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionWithIssue {
+    pub session: AgentSession,
+    pub issue: Issue,
+}
+
 /// Where a session is, after a runner's call. `canceled`: stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

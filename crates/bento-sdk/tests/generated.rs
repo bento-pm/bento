@@ -52,9 +52,10 @@ fn param(p: &Value) -> Param {
     let name = p["name"].as_str().unwrap().to_owned();
     let required = p["required"].as_bool().unwrap_or(false);
     if let Some(reference) = p["schema"]["$ref"].as_str() {
-        assert!(required, "an optional {name} of a type of bento_api");
+        assert!(required || p["in"] == "query", "an optional {name} of a type of bento_api in the path");
         let description = p["description"].as_str().unwrap_or_default().to_owned();
-        return Param { name, rust: schema_name(reference), required, description, named: true };
+        let rust = if required { schema_name(reference) } else { format!("Option<{}>", schema_name(reference)) };
+        return Param { name, rust, required, description, named: true };
     }
     let rust = match (p["schema"]["type"].as_str(), p["schema"]["format"].as_str()) {
         (Some("string"), _) => "&str",
@@ -157,7 +158,11 @@ fn generate() -> String {
                 let pairs: Vec<String> = in_query
                     .iter()
                     .map(|(_, p)| {
-                        if p.required {
+                        if p.named && p.required {
+                            format!("Some((\"{0}\", crate::name(&{0})))", p.name)
+                        } else if p.named {
+                            format!("{0}.map(|v| (\"{0}\", crate::name(&v)))", p.name)
+                        } else if p.required {
                             format!("Some((\"{0}\", {0}.to_string()))", p.name)
                         } else {
                             format!("{0}.map(|v| (\"{0}\", v.to_string()))", p.name)

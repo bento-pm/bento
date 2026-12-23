@@ -2619,6 +2619,22 @@ impl AgentSessionStore for Memory {
             .map(|(_, s)| s.clone())
             .collect())
     }
+    async fn agent_sessions(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        status: Option<bento_domain::SessionStatus>,
+    ) -> Result<Vec<bento_domain::AgentSession>> {
+        let data = self.data();
+        Ok(data
+            .runs
+            .iter()
+            .filter(|(w, s)| *w == workspace && s.agent == agent)
+            .filter(|(_, s)| status.map_or(s.status.is_open(), |status| s.status == status))
+            .take(usize::from(bento_domain::AGENT_SESSIONS_MAX))
+            .map(|(_, s)| s.clone())
+            .collect())
+    }
     async fn launch(
         &self,
         workspace: WorkspaceId,
@@ -3524,7 +3540,21 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     )
     .await;
     assert_eq!(call(Method::POST, claim, json!({ "name": "laptop", "wait": 0 })).await.0, 204);
-    let (status, taken) = call(Method::POST, claim, json!({ "name": "big", "labels": ["gpu"], "wait": 0 })).await;
+
+    // What an interactive runner shows a person: the agent's pending sessions, with their issues.
+    let pending = format!("{ws}/agent-sessions?status=pending");
+    assert_eq!(ann.send(TestRequest::with_uri(&pending)).await.0, 403, "an agent's key only");
+    let (status, listed) = with_key(&app, &token, TestRequest::with_uri(&pending)).await;
+    assert_eq!((status, &listed[0]["issue"]["identifier"]), (200, &json!(issue)));
+    assert_eq!((&listed[0]["session"]["runs_on"], &listed[0]["issue"]["title"]), (&json!(["gpu"]), &json!("Fix it")));
+    let picked = listed[0]["session"]["id"].as_str().unwrap().to_owned();
+    // A runner is seen when it claims, even a session it cannot take: an interactive one claims none to show up.
+    let nobody = bento_domain::AgentSessionId::new().to_string();
+    let seen = json!({ "name": "big", "labels": ["gpu"], "session": nobody, "wait": 0 });
+    assert_eq!(call(Method::POST, claim, seen).await.0, 204);
+    assert_eq!(with_key(&app, &token, TestRequest::with_uri(&format!("{ws}/agent-sessions?status=nope"))).await.0, 400);
+    let pick = json!({ "name": "big", "labels": ["gpu"], "session": picked, "wait": 0 });
+    let (status, taken) = call(Method::POST, claim, pick).await;
     assert_eq!((status, &taken["issue"]["title"], &taken["settings"]["model"]), (200, &json!("Fix it"), &json!("x")));
     let got = &taken["session"];
     assert_eq!(
@@ -3534,6 +3564,9 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     let session = got["id"].as_str().unwrap().to_owned();
     let at = format!("/agent-sessions/{session}");
     let q = format!("?claim={}", taken["claim"].as_str().unwrap());
+    assert!(with_key(&app, &token, TestRequest::with_uri(&pending)).await.1.as_array().unwrap().is_empty());
+    let running = with_key(&app, &token, TestRequest::with_uri(&format!("{ws}/agent-sessions"))).await.1;
+    assert_eq!(running[0]["session"]["status"], "running");
 
     // Only the claim that took it reports on it.
     assert_eq!(call(Method::POST, &format!("{at}/heartbeat"), Value::Null).await.0, 400, "no claim");
@@ -3569,6 +3602,10 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     });
     assert_eq!(call(Method::POST, &format!("{at}/finish{q}"), end.clone()).await.1["status"], "succeeded");
     assert_eq!(call(Method::POST, &format!("{at}/finish{q}"), end).await.0, 409);
+    let open = with_key(&app, &token, TestRequest::with_uri(&format!("{ws}/agent-sessions"))).await.1;
+    assert_eq!(open, json!([]), "the open ones only");
+    let ended = format!("{ws}/agent-sessions?status=succeeded");
+    assert_eq!(with_key(&app, &token, TestRequest::with_uri(&ended)).await.1[0]["session"]["id"], json!(session));
     assert_eq!(call(Method::POST, &format!("{at}/steps{q}"), json!({ "steps": [{ "kind": "message" }] })).await.0, 409);
     let other = bento_domain::AgentSessionId::new();
     assert_eq!(call(Method::POST, &format!("/agent-sessions/{other}/heartbeat{q}"), Value::Null).await.0, 404);

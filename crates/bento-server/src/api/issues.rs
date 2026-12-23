@@ -94,7 +94,7 @@ pub(super) fn date(date: DateTime<Utc>) -> String {
     date.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn body(issue: bento_domain::Issue) -> Issue {
+pub(super) fn body(issue: bento_domain::Issue) -> Issue {
     Issue {
         id: issue.id.to_string(),
         identifier: issue.identifier(),

@@ -109,6 +109,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(agents::deactivate_agent)
         .service(agents::replace_agent_key)
         .service(agent_sessions::read_agent_sessions)
+        .service(agent_sessions::read_own_sessions)
         .service(agent_sessions::launch_agent)
         .service(agent_sessions::cancel_agent_session)
         .service(agent_sessions::claim_agent_session)

@@ -7,13 +7,13 @@ use actix_web::web::{Data, Json, Path};
 use actix_web::{get, patch, post};
 use bento_api::{
     AgentSession, Claim, ClaimedSession, NewAgentSession, Problem, Runner, SessionEnd, SessionLogEntry, SessionLogPage,
-    SessionReport, SessionState, SessionStatus, SessionSteps, rules,
+    SessionReport, SessionState, SessionStatus, SessionSteps, SessionWithIssue, rules,
 };
 use bento_domain::ports::StoreError;
-use bento_domain::{AgentSessionId, IssueId, MemberId, Workspace, WorkspaceId};
+use bento_domain::{AgentSessionId, IssueId, IssueRef, MemberId, TeamId, Workspace, WorkspaceId};
 use chrono::{DateTime, Utc};
 
-use super::issues::{date, find, full, own};
+use super::issues::{body as issue_body, date, find, full, own};
 use super::teams::{not_found, own_workspace};
 use super::{Answer, Refusal};
 use crate::Stores;
@@ -126,6 +126,51 @@ pub struct LogQuery {
 #[derive(serde::Deserialize)]
 pub struct ClaimQuery {
     claim: uuid::Uuid,
+}
+
+#[derive(serde::Deserialize)]
+pub struct AgentSessionsQuery {
+    status: Option<SessionStatus>,
+}
+
+/// List the sessions of the agent whose key calls
+///
+/// With the agent's key: its sessions, the oldest first, with their issues: the open ones (pending, running, waiting),
+/// or those in `status`. An interactive runner lists the pending
+/// ones for a person to pick, then claims that one.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("status" = Option<SessionStatus>, Query, description = "Only those in this status. Left out: the open ones"),
+), responses(
+    (status = 200, description = "The oldest first, 100 at most", body = Vec<SessionWithIssue>),
+    (status = 403, description = "Not an agent's key", body = Problem),
+    (status = 404, description = "No such workspace", body = Problem),
+), security(("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/agent-sessions")]
+pub async fn read_own_sessions(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<WorkspaceId>,
+    query: actix_web::web::Query<AgentSessionsQuery>,
+) -> Answer<Vec<SessionWithIssue>> {
+    let workspace = own_workspace(&req, &stores, path.into_inner()).await?;
+    let agent = agent(&stores, &workspace).await?;
+    let status = query.status.map(status_of);
+    let sessions = stores.sessions.agent_sessions(workspace.id, agent.id, status).await.map_err(|e| refusal(&e))?;
+    let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
+    let teams: Vec<TeamId> = teams.iter().map(|team| team.id).collect();
+    let mut listed = Vec::with_capacity(sessions.len());
+    // shortcut: one read per session, fine for the few an agent has open; a join when it shows in the times.
+    for session in sessions {
+        let issue = match stores.issues.read(workspace.id, &IssueRef::Id(session.issue)).await {
+            Err(StoreError::NotFound) => continue,
+            read => read.map_err(|e| refusal(&e))?.0,
+        };
+        if teams.contains(&issue.team) && issue.trashed_at.is_none() {
+            listed.push(SessionWithIssue { session: body(session), issue: issue_body(issue) });
+        }
+    }
+    Ok(Json(listed))
 }
 
 #[derive(serde::Deserialize)]

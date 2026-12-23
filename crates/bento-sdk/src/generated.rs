@@ -17,6 +17,21 @@ impl Client {
         Self::json(request).await
     }
 
+    /// List the sessions of the agent whose key calls
+    ///
+    /// With the agent's key: its sessions, the oldest first, with their issues: the open ones (pending, running, waiting),
+    /// or those in `status`. An interactive runner lists the pending
+    /// ones for a person to pick, then claims that one.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `status`: Only those in this status. Left out: the open ones
+    ///
+    /// `GET /api/v1/workspaces/{id}/agent-sessions`
+    pub async fn read_own_sessions(&self, id: &str, status: Option<bento_api::SessionStatus>) -> Result<Vec<bento_api::SessionWithIssue>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/agent-sessions", id = segment(id))).query(&[status.map(|v| ("status", crate::name(&v)))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
     /// Take a session to run
     ///
     /// With the agent's key. Every later call about the session sends the `claim` of the answer: a runner that lost the

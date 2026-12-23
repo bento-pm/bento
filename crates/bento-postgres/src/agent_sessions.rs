@@ -236,6 +236,26 @@ impl AgentSessionStore for Postgres {
         rows.into_iter().map(session).collect()
     }
 
+    async fn agent_sessions(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        status: Option<SessionStatus>,
+    ) -> Result<Vec<AgentSession>> {
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT * FROM agent_sessions WHERE workspace_id = $1 AND agent_id = $2 AND coalesce(status = $3, status IN ('pending', 'running', 'waiting'))
+             ORDER BY created_at, id LIMIT $4",
+        )
+        .bind(workspace.0)
+        .bind(agent.0)
+        .bind(status.map(SessionStatus::as_str))
+        .bind(i64::from(bento_domain::AGENT_SESSIONS_MAX))
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?;
+        rows.into_iter().map(session).collect()
+    }
+
     async fn launch(
         &self,
         workspace: WorkspaceId,
@@ -638,6 +658,11 @@ mod tests {
         let laptop = RunnerSign { name: "laptop".into(), labels: vec!["linux".into()] };
         let big = RunnerSign { name: "big".into(), labels: vec!["linux".into(), "gpu".into()] };
 
+        let pending = pg.agent_sessions(ws, reviewer, Some(SessionStatus::Pending)).await.unwrap();
+        assert_eq!(pending.iter().map(|s| s.id).collect::<Vec<_>>(), [gpu], "what a person may pick");
+        assert!(pg.agent_sessions(ws, other, None).await.unwrap().is_empty(), "another agent's");
+        let nobody = AgentSessionId::new();
+        assert!(pg.claim(ws, reviewer, &laptop, Some(nobody), 60).await.unwrap().is_none(), "seen, takes nothing");
         assert!(pg.claim(ws, reviewer, &laptop, None, 60).await.unwrap().is_none(), "no gpu");
         assert!(pg.claim(ws, other, &big, None, 60).await.unwrap().is_none(), "another agent's");
         let (claimed, token) = pg.claim(ws, reviewer, &big, None, 60).await.unwrap().unwrap();
@@ -650,6 +675,9 @@ mod tests {
         assert!(
             matches!(pg.heartbeat(ws, reviewer, gpu, forged, 60).await, Err(StoreError::Invalid(w)) if w == "claim")
         );
+        assert!(pg.agent_sessions(ws, reviewer, Some(SessionStatus::Pending)).await.unwrap().is_empty());
+        assert_eq!(pg.agent_sessions(ws, reviewer, Some(SessionStatus::Running)).await.unwrap()[0].id, gpu);
+        assert_eq!(pg.agent_sessions(ws, reviewer, None).await.unwrap()[0].id, gpu, "open");
 
         let waiting = SessionReport {
             status: Some(SessionStatus::Waiting),
