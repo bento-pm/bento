@@ -19,7 +19,8 @@ impl Client {
 
     /// Take a session to run
     ///
-    /// With the agent's key. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its
+    /// With the agent's key. Every later call about the session sends the `claim` of the answer: a runner that lost the
+    /// session gets 409 and stops, and cannot hold it for the runner that took it next. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its
     /// labels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the
     /// session goes back to pending.
     ///
@@ -37,10 +38,11 @@ impl Client {
     ///
     /// - `id`: Id of the workspace
     /// - `session`: Id of the session
+    /// - `claim`: The `claim` the session was taken with
     ///
     /// `PATCH /api/v1/workspaces/{id}/agent-sessions/{session}`
-    pub async fn report_agent_session(&self, id: &str, session: &str, body: &bento_api::SessionReport) -> Result<bento_api::SessionState> {
-        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}", id = segment(id), session = segment(session))).json(body);
+    pub async fn report_agent_session(&self, id: &str, session: &str, claim: &str, body: &bento_api::SessionReport) -> Result<bento_api::SessionState> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}", id = segment(id), session = segment(session))).query(&[Some(("claim", claim.to_string()))].into_iter().flatten().collect::<Vec<_>>()).json(body);
         Self::json(request).await
     }
 
@@ -50,10 +52,11 @@ impl Client {
     ///
     /// - `id`: Id of the workspace
     /// - `session`: Id of the session
+    /// - `claim`: The `claim` the session was taken with
     ///
     /// `POST /api/v1/workspaces/{id}/agent-sessions/{session}/finish`
-    pub async fn finish_agent_session(&self, id: &str, session: &str, body: &bento_api::SessionEnd) -> Result<bento_api::SessionState> {
-        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/finish", id = segment(id), session = segment(session))).json(body);
+    pub async fn finish_agent_session(&self, id: &str, session: &str, claim: &str, body: &bento_api::SessionEnd) -> Result<bento_api::SessionState> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/finish", id = segment(id), session = segment(session))).query(&[Some(("claim", claim.to_string()))].into_iter().flatten().collect::<Vec<_>>()).json(body);
         Self::json(request).await
     }
 
@@ -63,10 +66,11 @@ impl Client {
     ///
     /// - `id`: Id of the workspace
     /// - `session`: Id of the session
+    /// - `claim`: The `claim` the session was taken with
     ///
     /// `POST /api/v1/workspaces/{id}/agent-sessions/{session}/heartbeat`
-    pub async fn hold_agent_session(&self, id: &str, session: &str) -> Result<bento_api::SessionState> {
-        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/heartbeat", id = segment(id), session = segment(session)));
+    pub async fn hold_agent_session(&self, id: &str, session: &str, claim: &str) -> Result<bento_api::SessionState> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/heartbeat", id = segment(id), session = segment(session))).query(&[Some(("claim", claim.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -76,10 +80,11 @@ impl Client {
     ///
     /// - `id`: Id of the workspace
     /// - `session`: Id of the session
+    /// - `claim`: The `claim` the session was taken with
     ///
     /// `POST /api/v1/workspaces/{id}/agent-sessions/{session}/steps`
-    pub async fn add_session_steps(&self, id: &str, session: &str, body: &bento_api::SessionSteps) -> Result<bento_api::SessionState> {
-        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/steps", id = segment(id), session = segment(session))).json(body);
+    pub async fn add_session_steps(&self, id: &str, session: &str, claim: &str, body: &bento_api::SessionSteps) -> Result<bento_api::SessionState> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/steps", id = segment(id), session = segment(session))).query(&[Some(("claim", claim.to_string()))].into_iter().flatten().collect::<Vec<_>>()).json(body);
         Self::json(request).await
     }
 

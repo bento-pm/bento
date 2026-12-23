@@ -30,6 +30,7 @@ async function fake(answer: (call: string, sent: unknown) => { status?: number; 
 }
 
 const taken = (lease: number) => ({
+  claim: "c1",
   session: { id: "s1", status: "running" },
   issue: { identifier: "ENG-1", title: "Fix it" },
   settings: { model: "x" },
@@ -57,9 +58,9 @@ test("a runner takes a session, reports on it and finishes it", async () => {
   assert.equal(ran, true);
   assert.deepEqual(bento.calls, [
     ["POST /agent-sessions/claim", { name: "laptop", labels: ["linux"], wait: 0 }],
-    ["PATCH /agent-sessions/s1", { status: "running", external_url: "https://h.example/s/1" }],
-    ["POST /agent-sessions/s1/steps", { steps: [{ kind: "message", text: "Reading" }], usage: { input_tokens: 5 } }],
-    ["POST /agent-sessions/s1/finish", { status: "succeeded", summary: "Fixed", branch: "fix/it" }],
+    ["PATCH /agent-sessions/s1?claim=c1", { status: "running", external_url: "https://h.example/s/1" }],
+    ["POST /agent-sessions/s1/steps?claim=c1", { steps: [{ kind: "message", text: "Reading" }], usage: { input_tokens: 5 } }],
+    ["POST /agent-sessions/s1/finish?claim=c1", { status: "succeeded", summary: "Fixed", branch: "fix/it" }],
   ]);
   bento.close();
 });
@@ -82,8 +83,8 @@ test("a cancel aborts the run, and a throw fails it", async () => {
     wait: 0,
     handle: (run) => new Promise((resolve) => run.signal.addEventListener("abort", () => resolve())),
   });
-  assert.ok(bento.calls.some(([call]) => call === "POST /agent-sessions/s1/heartbeat"));
-  assert.ok(!bento.calls.some(([call]) => call.endsWith("/finish")), "canceled: Bento already ended it");
+  assert.ok(bento.calls.some(([call]) => call === "POST /agent-sessions/s1/heartbeat?claim=c1"));
+  assert.ok(!bento.calls.some(([call]) => call.includes("/finish")), "canceled: Bento already ended it");
   bento.close();
 
   const failing = await fake((call) =>
@@ -93,6 +94,6 @@ test("a cancel aborts the run, and a throw fails it", async () => {
     throw new Error("No such repository");
   };
   await runOnce({ client: failing.client, workspace: "w1", name: "laptop", wait: 0, handle });
-  assert.deepEqual(failing.calls.at(-1), ["POST /agent-sessions/s1/finish", { status: "failed", summary: "No such repository" }]);
+  assert.deepEqual(failing.calls.at(-1), ["POST /agent-sessions/s1/finish?claim=c1", { status: "failed", summary: "No such repository" }]);
   failing.close();
 });

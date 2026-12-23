@@ -34,9 +34,11 @@ export async function runOnce(options: RunnerOptions & { wait?: number }): Promi
   if (claimed.status === 204 || !claimed.data) return false;
   const taken = claimed.data;
   const path = { id, session: taken.session.id };
+  // Every call carries the claim: once Bento gave the session to another runner, this one's calls are refused.
+  const query = { claim: taken.claim };
   const canceled = new AbortController();
   const hold = async () => {
-    const { data } = await holdAgentSession({ client, path });
+    const { data } = await holdAgentSession({ client, path, query });
     if (data?.status === "canceled") canceled.abort();
   };
   // Three calls a lease: one may fail without losing the session.
@@ -47,10 +49,10 @@ export async function runOnce(options: RunnerOptions & { wait?: number }): Promi
       ...taken,
       signal: canceled.signal,
       steps: async (steps, usage) => {
-        await addSessionSteps({ client, path, body: { steps, usage } });
+        await addSessionSteps({ client, path, query, body: { steps, usage } });
       },
       report: async (report) => {
-        await reportAgentSession({ client, path, body: report });
+        await reportAgentSession({ client, path, query, body: report });
       },
     });
     end = { status: "succeeded", ...outcome };
@@ -59,7 +61,7 @@ export async function runOnce(options: RunnerOptions & { wait?: number }): Promi
   } finally {
     clearInterval(timer);
   }
-  if (!canceled.signal.aborted) await finishAgentSession({ client, path, body: end });
+  if (!canceled.signal.aborted) await finishAgentSession({ client, path, query, body: end });
   return true;
 }
 

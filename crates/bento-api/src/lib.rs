@@ -493,6 +493,8 @@ pub struct Claim {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ClaimedSession {
+    /// Send it as `claim` with every call about the session: only this claim may report on it.
+    pub claim: String,
     pub session: AgentSession,
     pub issue: Issue,
     /// The agent's settings, for the runner.

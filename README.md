@@ -107,7 +107,8 @@ runners. Each one has a key that reads and writes as it, shown once, and setting
 
 Assigning an issue to an agent opens a **session** for one of its runners. A runner calls with the agent's key:
 `POST …/agent-sessions/claim` takes a session (waiting up to 30 s), and each later call (`heartbeat`, `steps`, `PATCH`,
-`finish`) holds it a minute more, or says it was canceled. `runAgent` in the TypeScript SDK is that loop
+`finish`), with the `claim` it got (`?claim=`), holds it a minute more, or says it was canceled. A runner whose claim is
+no longer the one holding the session gets 409, and stops. `runAgent` in the TypeScript SDK is that loop
 ([ADR-0011](docs/adr/0011-runners-pull-agent-sessions-with-a-lease.md)). The runners seen are listed by
 `GET …/runners`.
 
