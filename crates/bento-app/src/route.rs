@@ -62,6 +62,8 @@ pub enum Route {
     ApiKeys,
     /// Where the events of the current workspace are sent.
     Webhooks,
+    /// The members of the current workspace that are programs.
+    Agents,
     Storage,
     /// How the server sends email.
     Email,
@@ -119,6 +121,7 @@ impl Route {
             ["settings", "members"] => Self::Members,
             ["settings", "api-keys"] => Self::ApiKeys,
             ["settings", "webhooks"] => Self::Webhooks,
+            ["settings", "agents"] => Self::Agents,
             ["settings", "storage"] => Self::Storage,
             ["settings", "email"] => Self::Email,
             ["settings", "sign-in"] => Self::SignIn,
@@ -226,6 +229,7 @@ impl Route {
             Self::Members => "/settings/members",
             Self::ApiKeys => "/settings/api-keys",
             Self::Webhooks => "/settings/webhooks",
+            Self::Agents => "/settings/agents",
             Self::Storage => "/settings/storage",
             Self::Email => "/settings/email",
             Self::SignIn => "/settings/sign-in",
@@ -261,6 +265,7 @@ impl Route {
             Self::Members => "Members",
             Self::ApiKeys => "API keys",
             Self::Webhooks => "Webhooks",
+            Self::Agents => "Agents",
             Self::Storage => "Storage",
             Self::Email => "Email",
             Self::SignIn => "Sign-in",
@@ -328,6 +333,7 @@ mod tests {
             Route::Members,
             Route::ApiKeys,
             Route::Webhooks,
+            Route::Agents,
             Route::Storage,
             Route::Email,
             Route::Invite("abc_DEF-123".into()),

@@ -412,6 +412,9 @@ impl Page<'_> {
             (false, true) => ("Join", Tone::Secondary),
             (false, false) => ("Add", Tone::Secondary),
         };
+        if person.user.is_none() {
+            line = line.child(pill(t, "Agent"));
+        }
         if person.joined {
             line = line.child(pill(t, "Member"));
         }

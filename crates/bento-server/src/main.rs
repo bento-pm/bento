@@ -26,9 +26,9 @@ use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
-    AccountStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore,
-    IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, MemberStore, OpenIdClient, ProjectStore,
-    TeamStore, WebhookStore, WorkspaceStore,
+    AccountStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore,
+    EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, MemberStore, OpenIdClient,
+    ProjectStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -57,6 +57,7 @@ pub struct Stores {
     pub identities: Arc<dyn IdentityStore>,
     pub keys: Arc<dyn ApiKeyStore>,
     pub webhooks: Arc<dyn WebhookStore>,
+    pub agents: Arc<dyn AgentStore>,
     pub openid: Arc<dyn OpenIdClient>,
 }
 
@@ -131,6 +132,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         identities: postgres.clone(),
         keys: postgres.clone(),
         webhooks: postgres.clone(),
+        agents: postgres.clone(),
         openid: Arc::new(OpenId::new()?),
     });
     auth::ensure_admin(&stores).await?;

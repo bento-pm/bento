@@ -7,30 +7,47 @@ use crate::{Postgres, error, teams};
 
 type WorkspaceRow = (Uuid, String, String, String, bool, i64, Uuid, String, i64, i64);
 
+/// A workspace as one of its members sees it: join `workspace_members m` after it.
+macro_rules! workspaces {
+    () => {
+        "SELECT w.id, w.name, w.url_key, w.color, w.icon_key IS NOT NULL,
+        extract(epoch FROM w.updated_at)::bigint, m.id, m.role,
+        (SELECT count(*) FROM workspace_members x
+         WHERE x.workspace_id = w.id AND x.kind = 'user' AND x.deactivated_at IS NULL),
+        w.change_seq
+    FROM workspaces w"
+    };
+}
+
+fn workspace(
+    (id, name, url_key, color, has_icon, version, member, role, members, last_change): WorkspaceRow,
+) -> Result<Workspace> {
+    let role = Role::parse(&role).ok_or_else(|| StoreError::backend(format!("unknown role {role}")))?;
+    let (id, member) = (WorkspaceId(id), MemberId(member));
+    Ok(Workspace { id, name, url_key, color, has_icon, version, member, role, members, last_change })
+}
+
 #[async_trait]
 impl WorkspaceStore for Postgres {
     async fn of(&self, user: UserId) -> Result<Vec<Workspace>> {
-        let rows: Vec<WorkspaceRow> = sqlx::query_as(
-            "SELECT w.id, w.name, w.url_key, w.color, w.icon_key IS NOT NULL,
-                    extract(epoch FROM w.updated_at)::bigint, m.id, m.role,
-                    (SELECT count(*) FROM workspace_members x
-                     WHERE x.workspace_id = w.id AND x.kind = 'user' AND x.deactivated_at IS NULL),
-                    w.change_seq
-             FROM workspaces w
-             JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $1 AND m.deactivated_at IS NULL
-             ORDER BY lower(w.name)",
-        )
-        .bind(user.0)
-        .fetch_all(&self.0)
-        .await
-        .map_err(error)?;
-        rows.into_iter()
-            .map(|(id, name, url_key, color, has_icon, version, member, role, members, last_change)| {
-                let role = Role::parse(&role).ok_or_else(|| StoreError::backend(format!("unknown role {role}")))?;
-                let (id, member) = (WorkspaceId(id), MemberId(member));
-                Ok(Workspace { id, name, url_key, color, has_icon, version, member, role, members, last_change })
-            })
-            .collect()
+        let sql = concat!(
+            workspaces!(),
+            " JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $1
+             AND m.deactivated_at IS NULL ORDER BY lower(w.name)"
+        );
+        let rows: Vec<WorkspaceRow> = sqlx::query_as(sql).bind(user.0).fetch_all(&self.0).await.map_err(error)?;
+        rows.into_iter().map(workspace).collect()
+    }
+
+    async fn of_member(&self, member: MemberId) -> Result<Option<Workspace>> {
+        let sql = concat!(
+            workspaces!(),
+            " JOIN workspace_members m ON m.workspace_id = w.id AND m.id = $1
+             AND m.deactivated_at IS NULL"
+        );
+        let row: Option<WorkspaceRow> =
+            sqlx::query_as(sql).bind(member.0).fetch_optional(&self.0).await.map_err(error)?;
+        row.map(workspace).transpose()
     }
 
     async fn create(&self, details: &WorkspaceDetails, team: &TeamDetails, admin: UserId) -> Result<WorkspaceId> {

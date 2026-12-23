@@ -9,8 +9,8 @@ use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
-    self, Refusal, api_keys, attachments, comments, cycles, identity, inbox, issues, labels, live, mail, members,
-    projects, teams, webhooks,
+    self, Refusal, agents, api_keys, attachments, comments, cycles, identity, inbox, issues, labels, live, mail,
+    members, projects, teams, webhooks,
 };
 
 #[derive(OpenApi)]
@@ -23,6 +23,7 @@ use crate::api::{
         (name = "members", description = "Who is in a workspace, their roles, and invitations to join"),
         (name = "api-keys", description = "Keys for programs to call this API with"),
         (name = "webhooks", description = "Where the events of a workspace are sent"),
+        (name = "agents", description = "Members of a workspace that are programs"),
         (name = "teams", description = "Teams of a workspace, and who is in them"),
         (name = "issues", description = "Issues of a team, and its trash"),
         (name = "comments", description = "What people say about an issue"),
@@ -101,6 +102,11 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(webhooks::create_webhook)
         .service(webhooks::delete_webhook)
         .service(webhooks::read_deliveries)
+        .service(agents::read_agents)
+        .service(agents::create_agent)
+        .service(agents::change_agent)
+        .service(agents::deactivate_agent)
+        .service(agents::replace_agent_key)
         .service(live::follow)
         .service(teams::read_teams)
         .service(teams::create_team)

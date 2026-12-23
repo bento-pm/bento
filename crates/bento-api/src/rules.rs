@@ -15,6 +15,10 @@ pub const WEBHOOK_URL_MAX: usize = 2048;
 pub const WEBHOOK_URL_INVALID: &str = "Enter a full URL, starting with https://, of 2048 characters at most.";
 pub const WEBHOOK_EVENTS_MAX: usize = 50;
 pub const WEBHOOK_EVENTS_INVALID: &str = "Name up to 50 events, such as issue.created, or none to send them all.";
+pub const AGENT_SETTINGS_MAX: usize = 16 * 1024;
+pub const RUNS_ON_MAX: usize = 16;
+pub const AGENT_SETTINGS_INVALID: &str =
+    "Settings must be a JSON object of 16 KB at most, and runs_on a list of up to 16 labels without spaces.";
 pub const NAME_INVALID: &str = "Name must be between 1 and 64 characters.";
 pub const TITLE_INVALID: &str = "Title must be between 1 and 255 characters, on one line.";
 pub const URL_KEY_INVALID: &str =
@@ -69,6 +73,19 @@ pub fn valid_issuer(issuer: &str) -> bool {
 pub fn valid_event_name(name: &str) -> bool {
     let part = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c == '_');
     name.len() <= 64 && name.split_once('.').is_some_and(|(subject, what)| part(subject) && part(what))
+}
+
+/// What an agent's runners are handed. `runs_on` names the labels, or the runner, that may take its sessions.
+pub fn valid_agent_settings(settings: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let label = |l: &serde_json::Value| {
+        l.as_str().is_some_and(|l| (1..=64).contains(&l.len()) && !l.contains(char::is_whitespace))
+    };
+    let runs_on = match settings.get("runs_on") {
+        None => true,
+        Some(serde_json::Value::Array(labels)) => labels.len() <= RUNS_ON_MAX && labels.iter().all(label),
+        Some(_) => false,
+    };
+    runs_on && serde_json::to_vec(settings).is_ok_and(|bytes| bytes.len() <= AGENT_SETTINGS_MAX)
 }
 
 /// `url` is already trimmed. The server also refuses addresses of a private network.
@@ -224,6 +241,18 @@ pub fn check_image(data: &[u8]) -> Result<&'static str, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_settings_are_an_object_whose_runs_on_lists_labels() {
+        let settings = |v: serde_json::Value| v.as_object().cloned().unwrap_or_default();
+        assert!(valid_agent_settings(&settings(serde_json::json!({}))));
+        assert!(valid_agent_settings(&settings(serde_json::json!({ "runs_on": ["linux", "gpu"], "pipeline": "x" }))));
+        assert!(!valid_agent_settings(&settings(serde_json::json!({ "runs_on": "linux" }))));
+        assert!(!valid_agent_settings(&settings(serde_json::json!({ "runs_on": ["two words"] }))));
+        assert!(!valid_agent_settings(&settings(serde_json::json!({ "runs_on": [""] }))));
+        assert!(!valid_agent_settings(&settings(serde_json::json!({ "runs_on": vec!["a"; 17] }))));
+        assert!(!valid_agent_settings(&settings(serde_json::json!({ "big": "x".repeat(AGENT_SETTINGS_MAX) }))));
+    }
 
     #[test]
     fn webhooks_name_events_and_full_urls() {

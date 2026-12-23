@@ -21,6 +21,7 @@ use crate::mail::Mail;
 use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
 use crate::workspace;
 
+pub mod agents;
 pub mod api_keys;
 pub mod attachments;
 pub mod comments;
@@ -123,21 +124,22 @@ async fn account_body(user: &User, stores: &Stores) -> Answer<Account> {
         is_admin: user.is_admin,
         avatar: user.avatar_key.as_deref().map(|key| auth::avatar_path(user.id, key)),
         current_workspace: workspace::current(&list, user).map(|w| w.id.to_string()),
-        workspaces: list
-            .into_iter()
-            .map(|w| Workspace {
-                id: w.id.to_string(),
-                icon: w.has_icon.then(|| workspace::icon_path(&w)),
-                role: members::role(w.role),
-                name: w.name,
-                url_key: w.url_key,
-                color: w.color,
-                member: w.member.to_string(),
-                members: w.members,
-                last_change: w.last_change,
-            })
-            .collect(),
+        workspaces: list.into_iter().map(workspace_body).collect(),
     }))
+}
+
+fn workspace_body(w: bento_domain::Workspace) -> Workspace {
+    Workspace {
+        id: w.id.to_string(),
+        icon: w.has_icon.then(|| workspace::icon_path(&w)),
+        role: members::role(w.role),
+        name: w.name,
+        url_key: w.url_key,
+        color: w.color,
+        member: w.member.to_string(),
+        members: w.members,
+        last_change: w.last_change,
+    }
 }
 
 /// Describe this server
@@ -202,7 +204,8 @@ pub async fn sign_out(req: HttpRequest, stores: Data<Stores>) -> HttpResponse {
 
 /// Read the signed-in account and its workspaces
 ///
-/// With an API key: the member it acts as, and its workspace only.
+/// With an API key: the member it acts as, and its workspace only. An agent has no account: `id` is its membership
+/// and `email` is empty.
 #[utoipa::path(tag = "account", responses(
     (status = 200, description = "The account", body = Account),
     (status = 401, description = "Not signed in", body = Problem),
@@ -213,7 +216,21 @@ pub async fn read_account(req: HttpRequest, stores: Data<Stores>) -> Answer<Acco
         Caller::Person(user) => return account_body(&user, &stores).await,
         Caller::Key(bearer) => bearer,
     };
-    let Json(mut account) = account_body(&bearer.user, &stores).await?;
+    let workspace = stores.workspaces.of_member(bearer.member).await.map_err(|e| Refusal::failed(&e))?;
+    let workspace = workspace.ok_or_else(|| Refusal::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
+    let Some(user) = bearer.user else {
+        // An agent: no account of its own, only its membership.
+        return Ok(Json(Account {
+            id: bearer.member.to_string(),
+            email: String::new(),
+            name: bearer.name,
+            is_admin: false,
+            avatar: None,
+            current_workspace: Some(workspace.id.to_string()),
+            workspaces: vec![workspace_body(workspace)],
+        }));
+    };
+    let Json(mut account) = account_body(&user, &stores).await?;
     let workspace = bearer.workspace.to_string();
     account.workspaces.retain(|w| w.id == workspace);
     account.current_workspace = Some(workspace);
