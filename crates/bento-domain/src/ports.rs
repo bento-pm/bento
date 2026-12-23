@@ -158,6 +158,14 @@ pub trait AgentStore: Send + Sync {
 pub trait AgentSessionStore: Send + Sync {
     /// Of one issue, the last first.
     async fn sessions(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<AgentSession>>;
+    /// Of one agent, in `status`, or open (pending, running, waiting) when none is given, the oldest first: the first
+    /// `AGENT_SESSIONS_MAX`.
+    async fn agent_sessions(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        status: Option<SessionStatus>,
+    ) -> Result<Vec<AgentSession>>;
     /// A pending session. `runs_on` empty: the agent's own. `Conflict`: one of this agent is open on the issue;
     /// `Invalid("agent")`: no such agent in use, or it does not see the issue.
     async fn launch(

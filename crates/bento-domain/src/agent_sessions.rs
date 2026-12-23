@@ -2,6 +2,9 @@ use chrono::{DateTime, Utc};
 
 use crate::{AgentSessionId, IssueId, MemberId};
 
+/// The most sessions of one agent listed at once.
+pub const AGENT_SESSIONS_MAX: u16 = 100;
+
 /// Where a session is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionStatus {
