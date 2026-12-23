@@ -95,7 +95,7 @@ async fn visible_group(
 #[utoipa::path(tag = "labels", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "The shared ones and those of the teams one sees", body = Labels),
     (status = 404, description = "Not a member of this workspace", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/labels")]
 pub async fn read_labels(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Labels> {
     all(&stores, &own_workspace(&req, &stores, *id).await?).await
@@ -119,7 +119,7 @@ async fn all(stores: &Stores, workspace: &Workspace) -> Answer<Labels> {
     (status = 404, description = "No such team", body = Problem),
     (status = 409, description = "The name is taken there", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/labels")]
 pub async fn create_label(
     req: HttpRequest,
@@ -152,7 +152,7 @@ pub async fn create_label(
     (status = 404, description = "No such label", body = Problem),
     (status = 409, description = "The name is taken there, or an issue holds another label of the group", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/labels/{label}")]
 pub async fn change_label(
     req: HttpRequest,
@@ -186,7 +186,7 @@ pub async fn change_label(
     (status = 200, description = "Deleted: the labels left", body = Labels),
     (status = 403, description = "Not a member of its team, or not an admin for a shared one", body = Problem),
     (status = 404, description = "No such label", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/labels/{label}")]
 pub async fn delete_label(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, Uuid)>) -> Answer<Labels> {
     let (workspace, label_id) = path.into_inner();
@@ -206,7 +206,7 @@ pub async fn delete_label(req: HttpRequest, stores: Data<Stores>, path: Path<(Wo
     (status = 404, description = "No such team", body = Problem),
     (status = 409, description = "The name is taken there", body = Problem),
     (status = 422, description = "The name is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/label-groups")]
 pub async fn create_label_group(
     req: HttpRequest,
@@ -234,7 +234,7 @@ pub async fn create_label_group(
     (status = 404, description = "No such group", body = Problem),
     (status = 409, description = "The name is taken there", body = Problem),
     (status = 422, description = "The name is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/label-groups/{group}")]
 pub async fn rename_label_group(
     req: HttpRequest,
@@ -261,7 +261,7 @@ pub async fn rename_label_group(
     (status = 200, description = "Deleted: the labels left", body = Labels),
     (status = 403, description = "Not a member of its team, or not an admin for a shared one", body = Problem),
     (status = 404, description = "No such group", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/label-groups/{group}")]
 pub async fn delete_label_group(
     req: HttpRequest,

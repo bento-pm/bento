@@ -15,12 +15,13 @@ use bento_domain::ports::StoreError;
 use bento_domain::{User, WorkspaceId};
 
 use crate::Stores;
-use crate::auth::{self, SignInError};
+use crate::auth::{self, Caller, SignInError};
 use crate::limits::{self, Limiter};
 use crate::mail::Mail;
 use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
 use crate::workspace;
 
+pub mod api_keys;
 pub mod attachments;
 pub mod comments;
 pub mod cycles;
@@ -76,8 +77,16 @@ fn too_many(left: std::time::Duration) -> Refusal {
     Refusal::new(StatusCode::TOO_MANY_REQUESTS, limits::wait(left))
 }
 
+async fn caller(req: &HttpRequest, stores: &Stores) -> Result<Caller, Refusal> {
+    auth::caller(req, stores).await.ok_or_else(|| Refusal::new(StatusCode::UNAUTHORIZED, "Sign in first."))
+}
+
+/// A person. API keys only go where `teams::own_workspace` lets them (ADR-0009).
 async fn signed_in(req: &HttpRequest, stores: &Stores) -> Result<User, Refusal> {
-    auth::current_user(req, stores).await.ok_or_else(|| Refusal::new(StatusCode::UNAUTHORIZED, "Sign in first."))
+    match caller(req, stores).await? {
+        Caller::Person(user) => Ok(user),
+        Caller::Key(_) => Err(Refusal::new(StatusCode::FORBIDDEN, "An API key cannot do this.")),
+    }
 }
 
 /// Instance admins only; anyone else gets the same 404 as an unknown page.
@@ -191,13 +200,25 @@ pub async fn sign_out(req: HttpRequest, stores: Data<Stores>) -> HttpResponse {
 }
 
 /// Read the signed-in account and its workspaces
+///
+/// With an API key: the member it acts as, and its workspace only.
 #[utoipa::path(tag = "account", responses(
     (status = 200, description = "The account", body = Account),
     (status = 401, description = "Not signed in", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/me")]
 pub async fn read_account(req: HttpRequest, stores: Data<Stores>) -> Answer<Account> {
-    account_of(&req, &stores).await
+    let bearer = match caller(&req, &stores).await? {
+        Caller::Person(user) => return account_body(&user, &stores).await,
+        Caller::Key(bearer) => bearer,
+    };
+    let Json(mut account) = account_body(&bearer.user, &stores).await?;
+    let workspace = bearer.workspace.to_string();
+    account.workspaces.retain(|w| w.id == workspace);
+    account.current_workspace = Some(workspace);
+    // The key cannot manage the instance.
+    account.is_admin = false;
+    Ok(Json(account))
 }
 
 /// Change the signed-in account's name

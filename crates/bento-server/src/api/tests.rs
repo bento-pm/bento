@@ -10,19 +10,19 @@ use actix_web::test::{TestRequest, init_service, read_body};
 use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
-    AccountStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore, IdentityStore,
-    InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore, OpenIdClient, ProjectStore, Result,
-    TeamStore, WorkspaceStore,
+    AccountStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore,
+    IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore, OpenIdClient, ProjectStore,
+    Result, TeamStore, WorkspaceStore,
 };
 use bento_domain::{
-    Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
+    ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
     CycleSettings, Description, DocumentId, Event, EventId, EventSubject, ExternalIdentity, IdentityProvider,
     IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
-    IssueFilter, IssueId, IssueRef, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId, Milestone,
-    MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange, ProjectDetails,
-    ProjectId, PurgedIssues, Relation, Role, Sign, SignInAttempt, StateCategory, StoredImage, Team, TeamDetails,
-    TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId,
-    attachment_key,
+    IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId,
+    Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange,
+    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Sign, SignInAttempt, StateCategory, StoredImage, Team,
+    TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails,
+    WorkspaceId, attachment_key,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -69,6 +69,7 @@ struct Rows {
     /// Who signs in at the provider: the issuer and subject, once they are linked to an account.
     links: Vec<(String, String, UserId)>,
     codes: Vec<(String, UserId, String)>,
+    keys: Vec<(WorkspaceId, bento_domain::ApiKey, String)>,
     /// The links to choose a new password, by the hash of their token.
     resets: Vec<(String, UserId)>,
     /// Who the provider says came back.
@@ -996,6 +997,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         documents: memory.clone(),
         instance: memory.clone(),
         identities: memory.clone(),
+        keys: memory.clone(),
         openid: memory.clone(),
     });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
@@ -2503,6 +2505,40 @@ async fn cycles_are_scheduled_by_the_team_and_named_by_anyone_but_guests() {
 }
 
 #[async_trait]
+impl ApiKeyStore for Memory {
+    async fn keys(&self, workspace: WorkspaceId, of: Option<MemberId>) -> Result<Vec<bento_domain::ApiKey>> {
+        let data = self.data();
+        let theirs = data.keys.iter().rev().filter(|k| k.0 == workspace && of.is_none_or(|of| of == k.1.member));
+        Ok(theirs.map(|k| k.1.clone()).collect())
+    }
+    async fn add_key(&self, workspace: WorkspaceId, by: MemberId, new: &bento_domain::NewApiKey) -> Result<ApiKeyId> {
+        let key = bento_domain::ApiKey {
+            id: ApiKeyId::new(),
+            name: new.name.clone(),
+            member: by,
+            owner: "Ann".into(),
+            writes: new.writes,
+            created_at: DateTime::UNIX_EPOCH,
+            expires_at: new.expires_at,
+            last_used_at: None,
+        };
+        let id = key.id;
+        self.data().keys.push((workspace, key, new.token_hash.clone()));
+        Ok(id)
+    }
+    async fn revoke_key(&self, _: WorkspaceId, _: MemberId, key: ApiKeyId) -> Result<()> {
+        self.data().keys.retain(|k| k.1.id != key);
+        Ok(())
+    }
+    async fn key_bearer(&self, token_hash: &str) -> Result<Option<KeyBearer>> {
+        let data = self.data();
+        let Some((workspace, key, _)) = data.keys.iter().find(|k| k.2 == token_hash) else { return Ok(None) };
+        let user = data.users.iter().find(|(u, _)| u.id.0 == key.member.0).map(|(u, _)| u.clone());
+        Ok(user.map(|user| KeyBearer { user, workspace: *workspace, writes: key.writes }))
+    }
+}
+
+#[async_trait]
 impl IdentityStore for Memory {
     async fn providers(&self) -> Result<Vec<IdentityProvider>> {
         Ok(self.data().providers.clone())
@@ -2762,4 +2798,159 @@ async fn a_provider_signs_in_the_desktop_app_through_the_browser() {
     let bob = Client { app: &app, cookie: session };
     assert_eq!(bob.send(TestRequest::with_uri("/api/v1/me")).await.1["email"], "bob@b.c");
     assert_eq!(trade(&code, "mine").await.status(), 401, "used");
+}
+
+/// The status and what is said, for a request with this key.
+async fn with_key<S, B>(app: &S, token: &str, request: TestRequest) -> (u16, Value)
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = Error>,
+    B: MessageBody,
+{
+    let request = request.insert_header(("Authorization", format!("Bearer {token}")));
+    let response = app.call(request.to_request()).await.unwrap();
+    let status = response.status().as_u16();
+    (status, serde_json::from_slice(&read_body(response).await).unwrap_or(Value::Null))
+}
+
+#[actix_web::test]
+async fn a_key_acts_as_its_member_in_its_workspace_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let make = async |url: &str| {
+        let body = json!({ "name": "W", "url_key": url, "color": bento_api::rules::COLORS[0] });
+        let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+        made["workspaces"].as_array().unwrap().iter().find(|w| w["url_key"] == url).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (one, two) = (make("one").await, make("two").await);
+    let keys = format!("/api/v1/workspaces/{one}/api-keys");
+    let create = async |scope: &str| {
+        let (status, made) = ann.json(Method::POST, &keys, json!({ "name": " CI ", "scope": scope, "days": 30 })).await;
+        assert_eq!((status, &made["key"]["name"], &made["key"]["expired"]), (200, &json!("CI"), &json!(false)));
+        made["token"].as_str().unwrap().to_owned()
+    };
+    for days in [0, 366] {
+        assert_eq!(ann.json(Method::POST, &keys, json!({ "name": "CI", "scope": "read", "days": days })).await.0, 422);
+    }
+    assert_eq!(ann.json(Method::POST, &keys, json!({ "name": " ", "scope": "read" })).await.0, 422);
+    let (read, write) = (create("read").await, create("write").await);
+    assert!(read.starts_with("bento_") && read.len() == 70);
+    assert!(memory.data().keys.iter().all(|k| k.2 != read && !k.2.contains("bento_")), "only the hash is kept");
+    let listed = ann.send(TestRequest::with_uri(&keys)).await.1;
+    assert!(!listed.to_string().contains(&read) && listed.as_array().unwrap().len() == 2);
+
+    // It reads who it is: nothing of the other workspace, nor of the instance.
+    let me = with_key(&app, &read, TestRequest::with_uri("/api/v1/me")).await.1;
+    assert_eq!((me["workspaces"].as_array().unwrap().len(), &me["current_workspace"]), (1, &json!(one)));
+    assert_eq!((&me["is_admin"], &me["email"]), (&json!(false), &json!("ann@b.c")));
+
+    let labels = |workspace: &str| format!("/api/v1/workspaces/{workspace}/labels");
+    let bug = || TestRequest::post().set_json(json!({ "name": "Bug", "color": "#eb5757" }));
+    assert_eq!(with_key(&app, &read, TestRequest::with_uri(&labels(&one))).await.0, 200);
+    assert_eq!(with_key(&app, &read, bug().uri(&labels(&one))).await.0, 403);
+    assert_eq!(with_key(&app, &write, bug().uri(&labels(&one))).await.0, 200);
+    for token in [&read, &write] {
+        assert_eq!(with_key(&app, token, TestRequest::with_uri(&labels(&two))).await.0, 404);
+    }
+    // No key makes another one, which could outlive it, nor invites.
+    let more = TestRequest::post().uri(&keys).set_json(json!({ "name": "CI", "scope": "write" }));
+    assert_eq!(with_key(&app, &write, more).await.0, 403);
+    let invite = TestRequest::post().uri(&format!("/api/v1/workspaces/{one}/invitations"));
+    let invite = invite.set_json(json!({ "email": "eve@b.c", "role": "admin" }));
+    assert_eq!(with_key(&app, &write, invite).await.0, 403);
+
+    // A wrong key is refused, even next to a good cookie. The header of a proxy is not a key.
+    let next_to_cookie = |header: &str| {
+        TestRequest::with_uri("/api/v1/me")
+            .cookie(ann.cookie.clone())
+            .insert_header(("Authorization", header.to_owned()))
+    };
+    for (header, status) in [("Bearer bento_wrong", 401), ("Basic YTpi", 200), ("Bearer of-a-proxy", 200)] {
+        assert_eq!(app.call(next_to_cookie(header).to_request()).await.unwrap().status(), status, "{header}");
+    }
+
+    let id = listed[1]["id"].as_str().unwrap();
+    let (status, left) = ann.send(TestRequest::delete().uri(&format!("{keys}/{id}"))).await;
+    assert_eq!((status, left.as_array().unwrap().len()), (200, 1));
+    assert_eq!(with_key(&app, &read, TestRequest::with_uri("/api/v1/me")).await.0, 401, "revoked");
+}
+
+#[actix_web::test]
+async fn a_member_sees_and_revokes_their_keys_and_an_admin_everyones() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let (ann, bob) = (sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await);
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+    let keys = format!("/api/v1/workspaces/{}/api-keys", made["workspaces"][0]["id"].as_str().unwrap());
+    assert_eq!(bob.send(TestRequest::with_uri(&keys)).await.0, 404);
+    {
+        let mut data = memory.data();
+        let bob = data.users[1].0.id;
+        data.workspaces[0].1.push((bob, Role::Member));
+    }
+    let create = async |who: &Client<'_, _>| {
+        let made = who.json(Method::POST, &keys, json!({ "name": "CI", "scope": "read" })).await.1;
+        made["key"]["id"].as_str().unwrap().to_owned()
+    };
+    let (anns, bobs) = (create(&ann).await, create(&bob).await);
+    let count = async |who: &Client<'_, _>| who.send(TestRequest::with_uri(&keys)).await.1.as_array().unwrap().len();
+    assert_eq!((count(&ann).await, count(&bob).await), (2, 1));
+    let revoke = |id: &str| TestRequest::delete().uri(&format!("{keys}/{id}"));
+    assert_eq!(bob.send(revoke(&anns)).await.0, 404);
+    assert_eq!(ann.send(revoke(&bobs)).await.0, 200);
+    assert_eq!((count(&ann).await, count(&bob).await), (1, 0));
+}
+
+/// Asks every route that needs no body, with a key that only reads.
+#[actix_web::test]
+async fn keys_go_where_the_document_says_and_nowhere_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+    let workspace = made["workspaces"][0]["id"].as_str().unwrap().to_owned();
+    let made = json!({ "name": "CI", "scope": "read" });
+    let made = ann.json(Method::POST, &format!("/api/v1/workspaces/{workspace}/api-keys"), made).await.1;
+    let token = made["token"].as_str().unwrap();
+
+    let doc = serde_json::to_value(crate::openapi::document()).unwrap();
+    let mut asked = [vec![], vec![], vec![]];
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        for (method, op) in item.as_object().unwrap() {
+            let ways = op["security"].as_array().unwrap();
+            let by = |name: &str| ways.iter().any(|way| way.get(name).is_some());
+            // Signing out asks nothing of who does it.
+            if !by("session") || op.get("requestBody").is_some() || op["operationId"] == "sign_out" {
+                continue;
+            }
+            let uri = path.replacen("/workspaces/{id}", &format!("/workspaces/{workspace}"), 1);
+            let uri = uri.replace("{kind}", "blocks");
+            let uri: Vec<_> = uri
+                .split('/')
+                .map(|part| if part.starts_with('{') { "0199a298-e62e-7b76-8fa3-bec16c03325a" } else { part })
+                .collect();
+            let request = TestRequest::with_uri(&uri.join("/")).method(method.to_uppercase().parse().unwrap());
+            let (status, said) = with_key(&app, token, request).await;
+            let said = said["message"].as_str().unwrap_or_default();
+            if !by("api_key") {
+                assert_eq!((status, said), (403, "An API key cannot do this."), "{method} {path}");
+                asked[0].push(path);
+            } else if method == "get" {
+                assert!(status != 401 && status != 403, "{method} {path}: {status} {said}");
+                asked[1].push(path);
+            } else {
+                assert_eq!((status, said), (403, "This API key only reads."), "{method} {path}");
+                asked[2].push(path);
+            }
+        }
+    }
+    assert!(asked[0].len() >= 10 && asked[1].len() >= 15 && asked[2].len() >= 8, "{asked:?}");
 }

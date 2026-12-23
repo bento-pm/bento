@@ -1,9 +1,10 @@
 use actix_web::cookie::{Cookie, SameSite, time::Duration};
+use actix_web::http::header::AUTHORIZATION;
 use actix_web::{HttpRequest, HttpResponse, get, web};
 use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use argon2::Argon2;
 use bento_domain::ports::StoreError;
-use bento_domain::{User, UserId};
+use bento_domain::{KeyBearer, User, UserId};
 use chrono::{TimeDelta, Utc};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -49,10 +50,37 @@ pub async fn ensure_admin(stores: &Stores) -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
+/// How the token of an API key starts, for secret scanners to find a leaked one.
+pub const KEY_PREFIX: &str = "bento_";
+
+/// Who a request comes from.
+pub enum Caller {
+    Person(User),
+    /// A program, acting as someone in one workspace.
+    Key(KeyBearer),
+}
+
+/// The token of an API key. Another `Authorization` is none of ours: a proxy in front may have its own.
+fn key_token(req: &HttpRequest) -> Option<&str> {
+    let (scheme, token) = req.headers().get(AUTHORIZATION)?.to_str().ok()?.split_once(' ')?;
+    Some(token.trim()).filter(|token| scheme.eq_ignore_ascii_case("bearer") && token.starts_with(KEY_PREFIX))
+}
+
+/// A request with a key is its key's, whatever its cookies.
+pub async fn caller(req: &HttpRequest, stores: &Stores) -> Option<Caller> {
+    let found = match key_token(req) {
+        Some(token) => stores.keys.key_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
+        None => stores.accounts.session_user(&sha256(req.cookie(COOKIE)?.value())).await.map(|user| user.map(Caller::Person)),
+    };
+    found.inspect_err(|e| tracing::error!(error = ?e, "cannot read who is asking")).ok()?
+}
+
+/// The person signed in; never an API key.
 pub async fn current_user(req: &HttpRequest, stores: &Stores) -> Option<User> {
-    let token = req.cookie(COOKIE)?;
-    stores.accounts.session_user(&sha256(token.value())).await
-        .inspect_err(|e| tracing::error!(error = ?e, "cannot read the session")).ok()?
+    match caller(req, stores).await? {
+        Caller::Person(user) => Some(user),
+        Caller::Key(_) => None,
+    }
 }
 
 fn session_cookie(value: String, max_age: Duration) -> Cookie<'static> {

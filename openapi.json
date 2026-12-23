@@ -613,6 +613,7 @@
           "account"
         ],
         "summary": "Read the signed-in account and its workspaces",
+        "description": "With an API key: the member it acts as, and its workspace only.",
         "operationId": "read_account",
         "responses": {
           "200": {
@@ -639,6 +640,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -1304,6 +1308,183 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/api-keys": {
+      "get": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "List the API keys",
+        "description": "Yours; an admin of the workspace sees everyone's.",
+        "operationId": "read_api_keys",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Those not revoked, the last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiKey"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "Create an API key",
+        "description": "It acts as you, in this workspace only, and stops working if you leave it. It cannot manage members, invitations,\nAPI keys, the workspace itself or your account.",
+        "operationId": "create_api_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewApiKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created, with its token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyCreated"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/api-keys/{key}": {
+      "delete": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "Revoke an API key",
+        "description": "It stops working at once. Yours, or anyone's for an admin of the workspace.",
+        "operationId": "revoke_api_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "description": "Id of the key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked: the keys left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiKey"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/attachments/{attachment}": {
       "get": {
         "tags": [
@@ -1366,6 +1547,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -1430,6 +1614,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -1493,6 +1680,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -1579,6 +1769,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -1644,6 +1837,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -2034,6 +2230,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -2099,6 +2298,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -2194,6 +2396,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -2259,6 +2464,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -2318,6 +2526,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -2447,6 +2658,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -2506,6 +2720,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -2590,6 +2807,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -2666,6 +2886,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -2759,6 +2982,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -2815,6 +3041,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -2902,6 +3131,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -2986,6 +3218,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -3052,6 +3287,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -3109,6 +3347,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -3173,6 +3414,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -3261,6 +3505,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -3328,6 +3575,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -3422,6 +3672,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -3469,6 +3722,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -3554,6 +3810,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -3621,6 +3880,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -3715,6 +3977,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -3833,6 +4098,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -4076,6 +4344,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -4219,6 +4490,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -4303,6 +4577,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -4369,6 +4646,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -4419,6 +4699,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -4459,6 +4742,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -4518,6 +4804,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -4585,6 +4874,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -4635,6 +4927,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -4710,6 +5005,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -4766,6 +5064,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -4834,6 +5135,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -4929,6 +5233,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -4994,6 +5301,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -5080,6 +5390,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -5156,6 +5469,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -5207,6 +5523,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -5296,6 +5615,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -5396,6 +5718,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -5452,6 +5777,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -5543,6 +5871,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -5626,6 +5957,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -5710,6 +6044,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -5769,6 +6106,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -5847,6 +6187,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -5923,6 +6266,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -5982,6 +6328,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -6205,6 +6554,76 @@
               "null"
             ],
             "description": "Send it as `after` to get the following ones. None on the last page."
+          }
+        }
+      },
+      "ApiKey": {
+        "type": "object",
+        "description": "A key a program calls the API with. It acts as its member, in this workspace only.",
+        "required": [
+          "id",
+          "name",
+          "scope",
+          "member",
+          "owner",
+          "created_at",
+          "expired"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, in UTC. None: it works until it is revoked."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, in UTC, to the minute."
+          },
+          "member": {
+            "type": "string",
+            "description": "Id of the membership it acts as."
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Their name."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/KeyScope"
+          }
+        }
+      },
+      "ApiKeyCreated": {
+        "type": "object",
+        "description": "A key just made. Its token is only given here.",
+        "required": [
+          "key",
+          "token"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ApiKey"
+          },
+          "token": {
+            "type": "string",
+            "description": "To send as `Authorization: Bearer <token>`."
           }
         }
       },
@@ -7305,6 +7724,14 @@
           }
         }
       },
+      "KeyScope": {
+        "type": "string",
+        "description": "What a key may do.",
+        "enum": [
+          "read",
+          "write"
+        ]
+      },
       "Label": {
         "type": "object",
         "description": "A tag on issues.",
@@ -7799,6 +8226,31 @@
           }
         },
         "additionalProperties": false
+      },
+      "NewApiKey": {
+        "type": "object",
+        "required": [
+          "name",
+          "scope"
+        ],
+        "properties": {
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many days it works, from 1 to 365. None: until it is revoked.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "What will use it."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/KeyScope"
+          }
+        }
       },
       "NewComment": {
         "type": "object",
@@ -9079,6 +9531,10 @@
       }
     },
     "securitySchemes": {
+      "api_key": {
+        "type": "http",
+        "scheme": "bearer"
+      },
       "session": {
         "type": "apiKey",
         "in": "cookie",
@@ -9102,6 +9558,10 @@
     {
       "name": "members",
       "description": "Who is in a workspace, their roles, and invitations to join"
+    },
+    {
+      "name": "api-keys",
+      "description": "Keys for programs to call this API with"
     },
     {
       "name": "teams",

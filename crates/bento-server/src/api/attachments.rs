@@ -71,7 +71,7 @@ fn disposition(name: &str) -> String {
 ), responses(
     (status = 200, description = "The oldest first", body = Vec<Attachment>),
     (status = 404, description = "No such issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/issues/{issue}/attachments")]
 pub async fn read_attachments(
     req: HttpRequest,
@@ -144,7 +144,7 @@ fn pieces(from: mpsc::Receiver<bento_domain::ports::Result<Bytes>>) -> ByteStrea
     (status = 413, description = "Over the size limit", body = Problem),
     (status = 422, description = "The file name is not valid", body = Problem),
     (status = 502, description = "The file storage refused it", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/issues/{issue}/attachments")]
 pub async fn create_attachment(
     req: HttpRequest,
@@ -219,7 +219,7 @@ pub async fn create_attachment(
     (status = 303, description = "Where to get it: a link to the bucket, signed for 5 minutes, when direct downloads are on"),
     (status = 404, description = "No such attachment, or on an issue they cannot see", body = Problem),
     (status = 502, description = "The file storage did not give it", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/attachments/{attachment}")]
 pub async fn download_attachment(
     req: HttpRequest,
@@ -267,7 +267,7 @@ pub async fn download_attachment(
     (status = 200, description = "The image", content_type = "image/*"),
     (status = 404, description = "No such attachment, on an issue they cannot see, or not an image shown", body = Problem),
     (status = 502, description = "The file storage did not give it", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/attachments/{attachment}/preview")]
 pub async fn preview_attachment(
     req: HttpRequest,
@@ -303,7 +303,7 @@ pub async fn preview_attachment(
     (status = 200, description = "Deleted: what it was", body = Attachment),
     (status = 403, description = "Not a member of this team, or the issue is in the trash", body = Problem),
     (status = 404, description = "No such attachment", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/attachments/{attachment}")]
 pub async fn delete_attachment(
     req: HttpRequest,

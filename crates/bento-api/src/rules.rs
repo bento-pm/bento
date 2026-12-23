@@ -9,6 +9,8 @@ pub const COLORS: [&str; 8] = ["indigo", "blue", "teal", "green", "yellow", "ora
 pub const LABEL_COLORS: [&str; 9] =
     ["#95a2b3", "#5e6ad2", "#26b5ce", "#4cb782", "#f2c94c", "#f2994a", "#eb5757", "#f7c8c1", "#bb87fc"];
 
+pub const KEY_DAYS_MAX: u16 = 365;
+pub const KEY_DAYS_INVALID: &str = "A key works from 1 to 365 days, or until it is revoked.";
 pub const NAME_INVALID: &str = "Name must be between 1 and 64 characters.";
 pub const TITLE_INVALID: &str = "Title must be between 1 and 255 characters, on one line.";
 pub const URL_KEY_INVALID: &str =

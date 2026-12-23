@@ -86,7 +86,7 @@ async fn team_of(stores: &Stores, workspace: &Workspace, id: CycleId) -> Result<
 ), responses(
     (status = 200, description = "How it schedules them, and its cycles, first first", body = TeamCycles),
     (status = 404, description = "No such team", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/teams/{team}/cycles")]
 pub async fn read_cycles(
     req: HttpRequest,
@@ -109,7 +109,7 @@ responses(
     (status = 403, description = "Not a member of the team, nor an admin, or a guest", body = Problem),
     (status = 404, description = "No such team", body = Problem),
     (status = 422, description = "A setting is out of its range", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[put("/api/v1/workspaces/{id}/teams/{team}/cycles")]
 pub async fn set_cycles(
     req: HttpRequest,
@@ -147,7 +147,7 @@ pub async fn set_cycles(
     (status = 403, description = "A guest", body = Problem),
     (status = 404, description = "No such cycle", body = Problem),
     (status = 422, description = "The name is not valid", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/cycles/{cycle}")]
 pub async fn change_cycle(
     req: HttpRequest,
@@ -177,7 +177,7 @@ pub async fn change_cycle(
 ), responses(
     (status = 200, description = "The last created first", body = IssuePage),
     (status = 404, description = "No such cycle", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/cycles/{cycle}/issues")]
 pub async fn read_cycle_issues(
     req: HttpRequest,

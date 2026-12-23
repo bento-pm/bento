@@ -1,10 +1,10 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
 use bento_api::{
-    Account, Action, Activity, ActivityPage, Bytes, Change, Comment, Email, IdentityProvider, IdentityProviders,
-    Instance, Issue, IssuePage, Label, Labels, LiveMessage, LiveRequest, Notification, NotificationActor,
-    NotificationIssue, NotificationKind, Priority, Role, SignInProvider, StateCategory, Storage, StorageSetting, Team,
-    TeamPerson, Workspace,
+    Account, Action, Activity, ActivityPage, ApiKey, ApiKeyCreated, Bytes, Change, Comment, Email, IdentityProvider,
+    IdentityProviders, Instance, Issue, IssuePage, KeyScope, Label, Labels, LiveMessage, LiveRequest, Notification,
+    NotificationActor, NotificationIssue, NotificationKind, Priority, Role, SignInProvider, StateCategory, Storage,
+    StorageSetting, Team, TeamPerson, Workspace,
 };
 use bento_collab::Document;
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
@@ -2516,6 +2516,43 @@ fn the_pages_no_other_test_opens_are_accessible() {
         let mut app = App::signed_in(route, account(true));
         app.frame();
     }
+}
+
+#[test]
+fn a_key_is_made_shown_once_and_revoked() {
+    let mut app = App::open_sized(Route::ApiKeys, 1400.0);
+    app.0.update(|s, tx| s.sign_in(account(false), tx));
+    app.frame();
+    app.0.state.client.sent.retain(|(r, _)| r.path.ends_with("/api-keys"));
+    let path = app.0.state.client.sent[0].0.path.clone();
+    let key = |id: &str, name: &str, member: &str| ApiKey {
+        id: id.into(),
+        name: name.into(),
+        scope: KeyScope::Write,
+        member: member.into(),
+        owner: "Bob".into(),
+        created_at: "2026-12-21T10:00:00Z".into(),
+        expires_at: Some("2027-03-21T10:00:00Z".into()),
+        expired: false,
+        last_used_at: None,
+    };
+    app.answer(&format!("GET {path}"), Ok(&json(&[key("k1", "Bot", "someone")])));
+    assert!(app.0.find("api-key-k1").is_some());
+    app.click("save");
+    assert_eq!(app.0.state.notice, Some(Notice::Error(bento_api::rules::NAME_INVALID.into())));
+    app.type_in("key-name", "CI");
+    app.click("save");
+    let mine = app.0.state.account().unwrap().current().unwrap().member.clone();
+    let made = ApiKeyCreated { key: key("k2", "CI", &mine), token: "bento_abc".into() };
+    let sent = app.answer(&format!("POST {path}"), Ok(&json(&made)));
+    assert_eq!(sent, r#"{"name":"CI","scope":"read","days":90}"#);
+    assert!(app.0.find("new-key").is_some());
+    app.click("key-done");
+    assert!(app.0.find("new-key").is_none() && app.0.find("revoke-key-k2").is_some());
+
+    app.click("revoke-key-k2");
+    app.answer(&format!("DELETE {path}/k2"), Ok(&json(&[key("k1", "Bot", "someone")])));
+    assert!(app.0.find("revoke-key-k2").is_none() && app.0.find("revoke-key-k1").is_some());
 }
 
 #[test]

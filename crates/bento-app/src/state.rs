@@ -72,6 +72,7 @@ pub struct State {
     pub storage: StorageForm,
     pub email: EmailForm,
     pub providers: crate::providers::Providers,
+    pub keys: crate::api_keys::Keys,
     pub images: Images,
     /// A newer desktop app, once GitHub said so.
     #[cfg(not(target_arch = "wasm32"))]
@@ -112,6 +113,7 @@ impl Default for State {
             storage: StorageForm::default(),
             email: EmailForm::default(),
             providers: crate::providers::Providers::default(),
+            keys: crate::api_keys::Keys::default(),
             images: Images::default(),
             #[cfg(not(target_arch = "wasm32"))]
             update: None,
@@ -224,7 +226,9 @@ impl State {
             }
             _ if route.in_shell() && account.current().is_none() => Route::Workspaces,
             Route::Workspace(id) if !administers(id) => Route::Workspaces,
-            Route::Teams | Route::NewTeam | Route::Team(_) | Route::Labels if account.current().is_none() => {
+            Route::Teams | Route::NewTeam | Route::Team(_) | Route::Labels | Route::ApiKeys
+                if account.current().is_none() =>
+            {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
@@ -288,6 +292,7 @@ impl State {
                 self.load_storage();
             }
             Route::SignIn => self.open_providers(),
+            Route::ApiKeys => self.open_keys(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),
             Route::Members => {

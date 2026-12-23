@@ -59,6 +59,7 @@ async fn among(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Wo
 }
 
 async fn admin(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
+    signed_in(req, stores).await?;
     let workspace = among(req, stores, id).await?;
     if workspace.is_admin() {
         Ok(workspace)
@@ -116,7 +117,7 @@ async fn role_of(stores: &Stores, id: WorkspaceId, member: MemberId) -> Result<b
 #[utoipa::path(tag = "members", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "Everyone in it, by name", body = Vec<Member>),
     (status = 404, description = "Not a member of this workspace, or a guest", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/members")]
 pub async fn read_members(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<Member>> {
     among(&req, &stores, *id).await?;
@@ -187,6 +188,7 @@ pub async fn remove_member(
 ), security(("session" = [])))]
 #[delete("/api/v1/workspaces/{id}/membership")]
 pub async fn leave_workspace(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Account> {
+    signed_in(&req, &stores).await?;
     let workspace = own_workspace(&req, &stores, *id).await?;
     stores.members.remove(*id, workspace.member, workspace.member).await.map_err(|e| refusal(&e))?;
     account_of(&req, &stores).await

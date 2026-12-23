@@ -58,6 +58,8 @@ pub enum Route {
     Labels,
     /// The people of the current workspace.
     Members,
+    /// The keys programs use the current workspace with.
+    ApiKeys,
     Storage,
     /// How the server sends email.
     Email,
@@ -113,6 +115,7 @@ impl Route {
             ["settings", "teams", id] => Self::Team((*id).to_owned()),
             ["settings", "labels"] => Self::Labels,
             ["settings", "members"] => Self::Members,
+            ["settings", "api-keys"] => Self::ApiKeys,
             ["settings", "storage"] => Self::Storage,
             ["settings", "email"] => Self::Email,
             ["settings", "sign-in"] => Self::SignIn,
@@ -218,6 +221,7 @@ impl Route {
             Self::Team(id) => return format!("/settings/teams/{id}"),
             Self::Labels => "/settings/labels",
             Self::Members => "/settings/members",
+            Self::ApiKeys => "/settings/api-keys",
             Self::Storage => "/settings/storage",
             Self::Email => "/settings/email",
             Self::SignIn => "/settings/sign-in",
@@ -251,6 +255,7 @@ impl Route {
             Self::Team(_) => "Team",
             Self::Labels => "Labels",
             Self::Members => "Members",
+            Self::ApiKeys => "API keys",
             Self::Storage => "Storage",
             Self::Email => "Email",
             Self::SignIn => "Sign-in",
@@ -316,6 +321,7 @@ mod tests {
             Route::Team("0199".into()),
             Route::Labels,
             Route::Members,
+            Route::ApiKeys,
             Route::Storage,
             Route::Email,
             Route::Invite("abc_DEF-123".into()),

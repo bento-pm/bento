@@ -67,7 +67,7 @@ async fn list(stores: &Stores, workspace: &Workspace) -> Answer<Vec<Notification
 #[utoipa::path(tag = "inbox", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "Not archived, the last first, 200 at most", body = Vec<Notification>),
     (status = 404, description = "Not a member of this workspace", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/notifications")]
 pub async fn read_inbox(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<Notification>> {
     list(&stores, &own_workspace(&req, &stores, *id).await?).await
@@ -76,7 +76,7 @@ pub async fn read_inbox(req: HttpRequest, stores: Data<Stores>, id: Path<Workspa
 /// Mark everything in one's inbox as read
 #[utoipa::path(tag = "inbox", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "The inbox", body = Vec<Notification>),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[put("/api/v1/workspaces/{id}/notifications/read")]
 pub async fn read_all(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<Notification>> {
     let workspace = own_workspace(&req, &stores, *id).await?;
@@ -91,7 +91,7 @@ pub async fn read_all(req: HttpRequest, stores: Data<Stores>, id: Path<Workspace
 ), responses(
     (status = 200, description = "The inbox", body = Vec<Notification>),
     (status = 404, description = "Not in their inbox", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/notifications/{notification}")]
 pub async fn change_notification(
     req: HttpRequest,
@@ -112,7 +112,7 @@ pub async fn change_notification(
 ), responses(
     (status = 200, description = "The inbox", body = Vec<Notification>),
     (status = 404, description = "Not in their inbox", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/notifications/{notification}")]
 pub async fn archive_notification(
     req: HttpRequest,
@@ -134,7 +134,7 @@ pub async fn archive_notification(
 ), responses(
     (status = 200, description = "Whether they follow it", body = Subscription),
     (status = 404, description = "No such issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/issues/{issue}/subscription")]
 pub async fn read_subscription(
     req: HttpRequest,
@@ -155,7 +155,7 @@ pub async fn read_subscription(
 ), responses(
     (status = 200, description = "Saved", body = Subscription),
     (status = 404, description = "No such issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[put("/api/v1/workspaces/{id}/issues/{issue}/subscription")]
 pub async fn change_subscription(
     req: HttpRequest,

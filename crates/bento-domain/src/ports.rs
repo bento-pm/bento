@@ -11,13 +11,14 @@ use chrono::{DateTime, NaiveDate, Utc};
 use futures_core::Stream;
 
 use crate::{
-    Attachment, AttachmentId, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Description,
-    DocumentId, Event, EventId, ExternalIdentity, IdentityProvider, IdentityProviderDetails, IdentityProviderId,
-    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Label,
-    LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId,
-    NewInvitation, NewIssue, Notice, Notification, NotificationId, Presence, Project, ProjectChange, ProjectDetails,
-    ProjectId, PurgedIssues, Relation, Role, SignInAttempt, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User,
-    UserId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    ApiKey, ApiKeyId, Attachment, AttachmentId, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
+    CycleSettings, Description, DocumentId, Event, EventId, ExternalIdentity, IdentityProvider,
+    IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
+    IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member,
+    MemberId, Milestone, MilestoneChange, MilestoneId, NewApiKey, NewInvitation, NewIssue, Notice, Notification,
+    NotificationId, Presence, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role,
+    SignInAttempt, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace,
+    WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -107,6 +108,18 @@ pub trait MemberStore: Send + Sync {
     /// Creates the account with the email of the invitation, then accepts it, all or nothing. `Conflict`: an account
     /// has this email.
     async fn sign_up(&self, token_hash: &str, name: &str, password_hash: &str) -> Result<UserId>;
+}
+
+/// The keys programs act as a member with. Each change writes `events` (ADR-0004). The caller checks first that `by` may
+/// do it.
+#[async_trait]
+pub trait ApiKeyStore: Send + Sync {
+    /// Those not revoked, of one member or of everyone, the last first. Expired ones are there too.
+    async fn keys(&self, workspace: WorkspaceId, of: Option<MemberId>) -> Result<Vec<ApiKey>>;
+    async fn add_key(&self, workspace: WorkspaceId, by: MemberId, key: &NewApiKey) -> Result<ApiKeyId>;
+    async fn revoke_key(&self, workspace: WorkspaceId, by: MemberId, key: ApiKeyId) -> Result<()>;
+    /// Who a request comes from, and that the key was used. `None`: no such key, revoked, expired, or its member left.
+    async fn key_bearer(&self, token_hash: &str) -> Result<Option<KeyBearer>>;
 }
 
 /// The providers people sign in with, and who their accounts are there. Each change writes `events` (ADR-0004).
