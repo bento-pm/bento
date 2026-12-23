@@ -65,6 +65,10 @@ pub struct AgentSession {
     pub pull_request: Option<String>,
     /// What it waits for, while `Waiting`.
     pub waiting_for: Option<String>,
+    /// What a person may answer, while `Waiting`. Empty: any text.
+    pub choices: Vec<String>,
+    /// A person's answer, until the runner takes it up by saying where the session is.
+    pub answer: Option<String>,
     /// Until when its runner holds it, while it runs.
     pub lease_until: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -118,7 +122,17 @@ pub struct SessionReport {
     pub status: Option<SessionStatus>,
     /// What it waits for, while `Waiting`.
     pub waiting_for: Option<String>,
+    /// What a person may answer, while `Waiting`. `None` with a status: any text.
+    pub choices: Option<Vec<String>>,
     pub external_url: Option<String>,
+}
+
+/// Where a session is, as a heartbeat tells its runner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub status: SessionStatus,
+    /// A person's answer to what it waits for.
+    pub answer: Option<String>,
 }
 
 /// How a session ended, as its runner says.

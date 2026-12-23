@@ -2,7 +2,7 @@
 // does, finish it. The caffeine and hooked runners use it, or copy it.
 import type { Client } from "./client/client/index.ts";
 import { addSessionSteps, claimAgentSession, finishAgentSession, holdAgentSession, reportAgentSession } from "./client/sdk.gen.ts";
-import type { ClaimedSession, SessionEnd, SessionReport, SessionStep, SessionUsage } from "./client/types.gen.ts";
+import type { ClaimedSession, SessionEnd, SessionReport, SessionState, SessionStep, SessionUsage } from "./client/types.gen.ts";
 
 /** What `handle` gets: the session, its issue, the agent's settings, and how to report. */
 export interface RunContext extends ClaimedSession {
@@ -10,6 +10,11 @@ export interface RunContext extends ClaimedSession {
   signal: AbortSignal;
   steps(steps: SessionStep[], usage?: SessionUsage): Promise<void>;
   report(report: SessionReport): Promise<void>;
+  /**
+   * Waits for a person to answer in Bento (#137): `waiting`, with what for and the `choices` they may pick (left out:
+   * any text), then `running` again once they did. Rejects if the session is canceled meanwhile.
+   */
+  ask(waitingFor: string, choices?: string[]): Promise<string>;
 }
 
 /** How it ended. Left out: `succeeded`. A `handle` that throws fails the session with the error as its summary. */
@@ -37,22 +42,42 @@ export async function runOnce(options: RunnerOptions & { wait?: number }): Promi
   // Every call carries the claim: once Bento gave the session to another runner, this one's calls are refused.
   const query = { claim: taken.claim };
   const canceled = new AbortController();
-  const hold = async () => {
-    const { data } = await holdAgentSession({ client, path, query });
-    if (data?.status === "canceled") canceled.abort();
+  let answered: ((answer: string) => void) | undefined;
+  // What every call answers: canceled, or a person's answer.
+  const heard = (state: SessionState | undefined) => {
+    if (state?.status === "canceled") canceled.abort();
+    if (state?.answer && answered) answered(state.answer);
   };
+  const hold = async () => heard((await holdAgentSession({ client, path, query })).data);
+  const report = async (body: SessionReport) => heard((await reportAgentSession({ client, path, query, body })).data);
   // Three calls a lease: one may fail without losing the session.
-  const timer = setInterval(() => void hold().catch(() => {}), (taken.lease_seconds * 1000) / 3);
+  const every = (taken.lease_seconds * 1000) / 3;
+  const timer = setInterval(() => void hold().catch(() => {}), every);
   let end: SessionEnd;
   try {
     const outcome = await handle({
       ...taken,
       signal: canceled.signal,
       steps: async (steps, usage) => {
-        await addSessionSteps({ client, path, query, body: { steps, usage } });
+        heard((await addSessionSteps({ client, path, query, body: { steps, usage } })).data);
       },
-      report: async (report) => {
-        await reportAgentSession({ client, path, query, body: report });
+      report,
+      ask: async (waiting_for, choices) => {
+        const answer = new Promise<string>((resolve, reject) => {
+          answered = resolve;
+          canceled.signal.addEventListener("abort", () => reject(new Error("The session was canceled.")), { once: true });
+        });
+        await report({ status: "waiting", waiting_for, choices });
+        // A person waits on the answer: look more often than the lease needs.
+        const asking = setInterval(() => void hold().catch(() => {}), Math.min(2000, every));
+        try {
+          const got = await answer;
+          await report({ status: "running" });
+          return got;
+        } finally {
+          clearInterval(asking);
+          answered = undefined;
+        }
       },
     });
     end = { status: "succeeded", ...outcome };

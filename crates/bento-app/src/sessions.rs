@@ -1,10 +1,11 @@
 //! The runs of agents on an issue, on its page (#51): who runs it, where, what it does as it does it, and what it
-//! made. Members of its team launch an agent, on any of its runners or on one, and cancel a run.
+//! made. Members of its team launch an agent, on any of its runners or on one, and cancel a run. Who started a run,
+//! or an admin, answers it when it waits for them (#137).
 
 use std::collections::HashMap;
 
-use bento_api::{AgentSession, NewAgentSession, Runner, SessionLogEntry, SessionLogPage, SessionStatus};
-use rune::{El, Tx, col, row};
+use bento_api::{AgentSession, NewAgentSession, Runner, SessionAnswer, SessionLogEntry, SessionLogPage, SessionStatus};
+use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Menu, MenuItem, MenuState};
 
 use crate::client::{Body, Failure};
@@ -12,7 +13,7 @@ use crate::icons;
 use crate::issue::moment;
 use crate::state::{State, request};
 use crate::theme::{MINI, SECTION, Theme, UI, UI_MEDIUM, radius};
-use crate::ui::{Tone, label, pill, small_button};
+use crate::ui::{Tone, field, label, pill, small_button};
 
 #[derive(Default)]
 pub struct Sessions {
@@ -30,6 +31,8 @@ pub struct Sessions {
     closed: Vec<String>,
     pub runners: Vec<Runner>,
     pub launch_menu: MenuState,
+    /// What they type to a run that waits for any text, per run.
+    replies: HashMap<String, TextEdit>,
     error: Option<String>,
 }
 
@@ -207,6 +210,37 @@ impl State {
         });
     }
 
+    /// Who started the run, or an admin, answers it.
+    fn may_answer(&self, session: &AgentSession) -> bool {
+        self.account()
+            .and_then(|account| account.current())
+            .is_some_and(|w| w.member == session.started_by || w.is_admin())
+    }
+
+    fn answer_session(&mut self, session: &str, answer: String) {
+        let Some(path) = self.sessions_path() else { return };
+        if answer.trim().is_empty() {
+            return;
+        }
+        let asked = path.clone();
+        let url = format!("{path}/{session}/answer");
+        let id = session.to_owned();
+        let body = Body::json(&SessionAnswer { answer });
+        self.change(request("POST", &url, body), move |s, list: Result<Vec<AgentSession>, Failure>, _| {
+            if s.sessions_path() != Some(asked) {
+                return;
+            }
+            match list {
+                Ok(list) => {
+                    s.detail.sessions.list = list;
+                    s.detail.sessions.replies.remove(&id);
+                    s.done("Answer sent. The agent gets it next.");
+                }
+                Err(failure) => s.fail(failure.message),
+            }
+        });
+    }
+
     fn cancel_session(&mut self, session: &str) {
         let Some(path) = self.sessions_path() else { return };
         let asked = path.clone();
@@ -336,8 +370,8 @@ fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool) -> El {
         .border(crate::theme::HAIRLINE, t.border)
         .role("listitem")
         .child(head);
-    if let (SessionStatus::Waiting, Some(what)) = (session.status, &session.waiting_for) {
-        card = card.child(label(format!("Waiting for: {what}"), UI, t.text).wrap());
+    if session.status == SessionStatus::Waiting {
+        card = card.child(waiting(s, t, session, editable));
     }
     if let Some(summary) = &session.summary {
         card = card.child(label(summary.clone(), UI, t.text).wrap());
@@ -385,6 +419,56 @@ fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool) -> El {
     card
 }
 
+/// What a waiting run waits for, and the answer: its choices, or a field; once answered, the answer until the agent
+/// takes it up.
+fn waiting(s: &State, t: &Theme, session: &AgentSession, editable: bool) -> El {
+    let what = session.waiting_for.as_deref().unwrap_or("An answer");
+    let mut part = col().gap(8.0).child(label(format!("Waiting for: {what}"), UI, t.text).wrap());
+    if let Some(answer) = &session.answer {
+        let sent = format!("Answered “{answer}”: the agent gets it next.");
+        return part.child(label(sent, MINI, t.text_secondary).key(format!("agent-answered-{}", session.id)).wrap());
+    }
+    if !editable || !s.may_answer(session) {
+        return part;
+    }
+    if session.choices.is_empty() {
+        let id = session.id.clone();
+        let typed = s.detail.sessions.replies.get(&session.id).cloned().unwrap_or_default();
+        let reply = field(t, &format!("agent-reply-{}", session.id), "Answer the agent", &typed)
+            .placeholder("Your answer", t.text_tertiary)
+            .grow(1.0)
+            .min_w(0.0)
+            .on_edit(move |s: &mut State| s.detail.sessions.replies.entry(id.clone()).or_default());
+        let id = session.id.clone();
+        let reply = reply.on_submit(move |s: &mut State, _: &mut Tx| s.send_reply(&id));
+        let id = session.id.clone();
+        let send = small_button(t, "Send", Tone::Primary).key(format!("agent-send-{}", session.id));
+        return part.child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(reply)
+                .child(send.on_press(move |s: &mut State, _: &mut Tx| s.send_reply(&id))),
+        );
+    }
+    let mut choices = row().gap(8.0).wrap().role("group").label("Answers");
+    for (at, choice) in session.choices.iter().enumerate() {
+        let (id, answer) = (session.id.clone(), choice.clone());
+        let tone = if at == 0 { Tone::Primary } else { Tone::Secondary };
+        let pick = small_button(t, choice, tone).key(format!("agent-choice-{}-{at}", session.id));
+        choices = choices.child(pick.on_press(move |s: &mut State, _: &mut Tx| s.answer_session(&id, answer.clone())));
+    }
+    part = part.child(choices);
+    part
+}
+
+impl State {
+    fn send_reply(&mut self, session: &str) {
+        let typed = self.detail.sessions.replies.get(session).map(|r| r.text.clone()).unwrap_or_default();
+        self.answer_session(session, typed);
+    }
+}
+
 /// The section of the page; nothing when no agent ran here and none may.
 pub fn view(s: &State, t: &Theme, editable: bool, layer: &mut Vec<El>) -> Option<El> {
     let sessions = &s.detail.sessions;
@@ -430,6 +514,8 @@ mod tests {
             branch: None,
             pull_request: None,
             waiting_for: None,
+            choices: vec![],
+            answer: None,
             lease_until: None,
             created_at: "2026-12-23T10:00:00.000Z".into(),
             updated_at: "2026-12-23T10:00:00.000Z".into(),

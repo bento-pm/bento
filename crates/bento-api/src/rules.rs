@@ -98,6 +98,9 @@ pub const STEP_TEXT_MAX: usize = 16 * 1024;
 pub const SESSION_TEXT_MAX: usize = 4096;
 pub const STEPS_INVALID: &str = "Send 1 to 100 steps, each with a kind and at most 16 KiB of text.";
 pub const SESSION_REPORT_INVALID: &str = "A field is too long, or not valid.";
+/// Choices a waiting session offers, and the length of one.
+pub const CHOICES_MAX: usize = 16;
+pub const CHOICE_MAX: usize = 200;
 
 /// A step: a kind such as `message` or `tool`, and its text.
 pub fn valid_step(kind: &str, text: Option<&str>, tool: Option<&str>) -> bool {

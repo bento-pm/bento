@@ -3557,6 +3557,118 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/answer": {
+      "post": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Answer a waiting agent",
+        "description": "By the person who started the session, or an admin. Its runner gets the answer at its next call.",
+        "operationId": "answer_agent_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as ENG-123",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Answered: the sessions of the issue, the last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSession"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Neither who started it nor an admin, or a key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session on this issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is not waiting, or was answered already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Empty, too long, or not one of its choices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/cancel": {
       "post": {
         "tags": [
@@ -6738,6 +6850,67 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/runners/presence": {
+      "post": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Say a runner is there",
+        "description": "With the agent's key, at least every 90 seconds, by a runner that waits for a person to pick a session rather than\nclaiming: it stays listed online.",
+        "operationId": "runner_presence",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerPresence"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Seen"
+          },
+          "403": {
+            "description": "Not an agent's key, or one that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A name or a label is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/search": {
       "get": {
         "tags": [
@@ -8273,11 +8446,25 @@
             "type": "string",
             "description": "Id of the agent's membership."
           },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A person's answer, until the runner takes it up."
+          },
           "branch": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a person may answer, while `waiting`. Empty: any text."
           },
           "cost_micros": {
             "type": "integer",
@@ -11027,6 +11214,24 @@
           }
         }
       },
+      "RunnerPresence": {
+        "type": "object",
+        "description": "A runner that says it is there, without taking a session.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Selection": {
         "type": "object",
         "description": "Where someone writes. Both ends are Yjs relative positions, encoded as v1; `focus` is the one with the caret.\nEmpty: the start of the document.",
@@ -11040,6 +11245,19 @@
           },
           "focus": {
             "$ref": "#/components/schemas/Bytes"
+          }
+        }
+      },
+      "SessionAnswer": {
+        "type": "object",
+        "description": "A person's answer to a waiting session.",
+        "required": [
+          "answer"
+        ],
+        "properties": {
+          "answer": {
+            "type": "string",
+            "description": "One of its `choices`, or any text when it has none."
           }
         }
       },
@@ -11145,6 +11363,16 @@
         "type": "object",
         "description": "What a runner says of a session while it runs. A field left out stays.",
         "properties": {
+          "choices": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "What a person may answer from Bento, with `waiting`, such as `[\"Allow\", \"Deny\"]`. Left out: any text."
+          },
           "external_url": {
             "type": [
               "string",
@@ -11180,6 +11408,13 @@
           "lease_seconds"
         ],
         "properties": {
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A person's answer to what it waits for: hand it to the agent, then say where the session is (`PATCH`), which\ntakes it up."
+          },
           "lease_seconds": {
             "type": "integer",
             "format": "int32",

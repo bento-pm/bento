@@ -111,7 +111,9 @@ Assigning an issue to an agent opens a **session** for one of its runners. A run
 no longer the one holding the session gets 409, and stops. `runAgent` in the TypeScript SDK is that loop
 ([ADR-0011](docs/adr/0011-runners-pull-agent-sessions-with-a-lease.md)). The runners seen are listed by
 `GET …/runners`. `GET …/agent-sessions` lists the agent's own open sessions with their issues, for a runner where a
-person picks the one to run, and claims it with `session`.
+person picks the one to run, and claims it with `session`; such a runner stays listed with `POST …/runners/presence`.
+A session `waiting` for a person, with its `choices`, is answered on the issue by who started it or an admin, and its
+runner gets the answer with its next call (`ask` in `runAgent`).
 
 ### An agent with hooked
 
