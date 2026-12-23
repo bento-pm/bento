@@ -1,0 +1,22 @@
+[package]
+name = "bento-sdk"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+description = "Call the API of a Bento server with an API key"
+
+[lints]
+workspace = true
+
+[dependencies]
+bento-api.workspace = true
+bytes.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+actix-web = { version = "4.24.2", default-features = false, features = ["macros"] }
+tokio.workspace = true

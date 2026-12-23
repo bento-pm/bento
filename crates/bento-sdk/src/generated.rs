@@ -1,0 +1,687 @@
+// Written by tests/generated.rs from openapi.json. Do not edit: run `task sdk`.
+
+use bytes::Bytes;
+use reqwest::Method;
+
+use crate::{Client, Result, segment};
+
+impl Client {
+    /// Read the signed-in account and its workspaces
+    ///
+    /// With an API key: the member it acts as, and its workspace only.
+    ///
+    /// `GET /api/v1/me`
+    pub async fn read_account(&self) -> Result<bento_api::Account> {
+        let request = self.request(Method::GET, "/api/v1/me");
+        Self::json(request).await
+    }
+
+    /// Delete an attachment
+    ///
+    /// - `id`: Id of the workspace
+    /// - `attachment`: Id of the attachment
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/attachments/{attachment}`
+    pub async fn delete_attachment(&self, id: &str, attachment: &str) -> Result<bento_api::Attachment> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/attachments/{attachment}", id = segment(id), attachment = segment(attachment)));
+        Self::json(request).await
+    }
+
+    /// Download an attachment
+    ///
+    /// Always as a file to save, never shown in the browser.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `attachment`: Id of the attachment
+    ///
+    /// `GET /api/v1/workspaces/{id}/attachments/{attachment}`
+    pub async fn download_attachment(&self, id: &str, attachment: &str) -> Result<Bytes> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/attachments/{attachment}", id = segment(id), attachment = segment(attachment)));
+        Self::bytes(request).await
+    }
+
+    /// Show an image attachment
+    ///
+    /// Only a PNG, JPEG, GIF or WebP image of 4 MB at most (`rules::has_preview`), whose bytes are one.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `attachment`: Id of the attachment
+    ///
+    /// `GET /api/v1/workspaces/{id}/attachments/{attachment}/preview`
+    pub async fn preview_attachment(&self, id: &str, attachment: &str) -> Result<Bytes> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/attachments/{attachment}/preview", id = segment(id), attachment = segment(attachment)));
+        Self::bytes(request).await
+    }
+
+    /// Name a cycle
+    ///
+    /// - `id`: Id of the workspace
+    /// - `cycle`: Id of the cycle
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/cycles/{cycle}`
+    pub async fn change_cycle(&self, id: &str, cycle: &str, body: &bento_api::CycleChange) -> Result<bento_api::TeamCycles> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/cycles/{cycle}", id = segment(id), cycle = segment(cycle))).json(body);
+        Self::json(request).await
+    }
+
+    /// List the issues of a cycle
+    ///
+    /// - `id`: Id of the workspace
+    /// - `cycle`: Id of the cycle
+    /// - `before`: The `next` of the page before
+    ///
+    /// `GET /api/v1/workspaces/{id}/cycles/{cycle}/issues`
+    pub async fn read_cycle_issues(&self, id: &str, cycle: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/cycles/{cycle}/issues", id = segment(id), cycle = segment(cycle))).query(&[before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Put an issue in the trash
+    ///
+    /// It can be restored for 30 days, then it is deleted with its files.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/issues/{issue}`
+    pub async fn trash_issue(&self, id: &str, issue: &str) -> Result<bento_api::Issue> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/issues/{issue}", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Read an issue
+    ///
+    /// An identifier it had in another team, or under another key of its team, finds it too.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}`
+    pub async fn read_issue(&self, id: &str, issue: &str) -> Result<bento_api::Issue> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Change an issue, or move it to another team
+    ///
+    /// A new description is merged with what others wrote since `description_version`: the answer has the result.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/issues/{issue}`
+    pub async fn change_issue(&self, id: &str, issue: &str, body: &bento_api::IssueChange) -> Result<bento_api::Issue> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/issues/{issue}", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
+    /// Read what happened to an issue
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    /// - `after`: The `next` of the page before, or the id of the last one known
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/activity`
+    pub async fn read_activity(&self, id: &str, issue: &str, after: Option<&str>) -> Result<bento_api::ActivityPage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/activity", id = segment(id), issue = segment(issue))).query(&[after.map(|v| ("after", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// List the attachments of an issue
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/attachments`
+    pub async fn read_attachments(&self, id: &str, issue: &str) -> Result<Vec<bento_api::Attachment>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/attachments", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Attach a file to an issue
+    ///
+    /// The body is the file itself. Its size limit is set by the instance admins, in Settings → Storage.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    /// - `name`: Its file name, without a folder
+    /// - `comment`: Id of a comment of theirs on this issue, to add it to
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/attachments`
+    pub async fn create_attachment(&self, id: &str, issue: &str, name: &str, comment: Option<&str>, body: impl Into<reqwest::Body>) -> Result<bento_api::Attachment> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/attachments", id = segment(id), issue = segment(issue))).query(&[Some(("name", name.to_string())), comment.map(|v| ("comment", v.to_string()))].into_iter().flatten().collect::<Vec<_>>()).body(body);
+        Self::json(request).await
+    }
+
+    /// Read the comments of an issue
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/comments`
+    pub async fn read_comments(&self, id: &str, issue: &str) -> Result<Vec<bento_api::Comment>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/comments", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Comment an issue, or answer a comment
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/comments`
+    pub async fn create_comment(&self, id: &str, issue: &str, body: &bento_api::NewComment) -> Result<bento_api::Comment> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/comments", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete one's comment
+    ///
+    /// Its text is gone for good. If someone answered it, it stays in the thread, empty.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    /// - `comment`: Id of the comment
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/issues/{issue}/comments/{comment}`
+    pub async fn delete_comment(&self, id: &str, issue: &str, comment: &str) -> Result<bento_api::Comment> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/issues/{issue}/comments/{comment}", id = segment(id), issue = segment(issue), comment = segment(comment)));
+        Self::json(request).await
+    }
+
+    /// Change the text of one's comment
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    /// - `comment`: Id of the comment
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/issues/{issue}/comments/{comment}`
+    pub async fn change_comment(&self, id: &str, issue: &str, comment: &str, body: &bento_api::CommentChange) -> Result<bento_api::Comment> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/issues/{issue}/comments/{comment}", id = segment(id), issue = segment(issue), comment = segment(comment))).json(body);
+        Self::json(request).await
+    }
+
+    /// Read the parent, sub-issues and relations of an issue
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/links`
+    pub async fn read_links(&self, id: &str, issue: &str) -> Result<bento_api::IssueLinks> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/links", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Relate an issue to another
+    ///
+    /// The other issue may be in any team they see. Nothing changes when the relation is there already.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/relations`
+    pub async fn relate(&self, id: &str, issue: &str, body: &bento_api::NewRelation) -> Result<bento_api::IssueLinks> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/relations", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
+    /// Take a relation off
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    /// - `kind`: As the issue says it, such as `blocked_by`
+    /// - `other`: Id of the other issue
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/issues/{issue}/relations/{kind}/{other}`
+    pub async fn unrelate(&self, id: &str, issue: &str, kind: bento_api::RelationKind, other: &str) -> Result<bento_api::IssueLinks> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/issues/{issue}/relations/{kind}/{other}", id = segment(id), issue = segment(issue), kind = segment(&crate::name(&kind)), other = segment(other)));
+        Self::json(request).await
+    }
+
+    /// Take an issue out of the trash
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `PUT /api/v1/workspaces/{id}/issues/{issue}/restore`
+    pub async fn restore_issue(&self, id: &str, issue: &str) -> Result<bento_api::Issue> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/issues/{issue}/restore", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Whether one follows an issue
+    ///
+    /// Its creator, its assignee and who commented follow it until they stop.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/subscription`
+    pub async fn read_subscription(&self, id: &str, issue: &str) -> Result<bento_api::Subscription> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/subscription", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Follow an issue, or stop
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `PUT /api/v1/workspaces/{id}/issues/{issue}/subscription`
+    pub async fn change_subscription(&self, id: &str, issue: &str, body: &bento_api::Subscription) -> Result<bento_api::Subscription> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/issues/{issue}/subscription", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
+    /// Create a group of labels
+    ///
+    /// An issue holds one label of a group at most.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `POST /api/v1/workspaces/{id}/label-groups`
+    pub async fn create_label_group(&self, id: &str, body: &bento_api::NewLabelGroup) -> Result<bento_api::LabelGroup> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/label-groups", id = segment(id))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete a group of labels
+    ///
+    /// Its labels stay, out of any group.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `group`: Id of the group
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/label-groups/{group}`
+    pub async fn delete_label_group(&self, id: &str, group: &str) -> Result<bento_api::Labels> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/label-groups/{group}", id = segment(id), group = segment(group)));
+        Self::json(request).await
+    }
+
+    /// Rename a group of labels
+    ///
+    /// - `id`: Id of the workspace
+    /// - `group`: Id of the group
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/label-groups/{group}`
+    pub async fn rename_label_group(&self, id: &str, group: &str, body: &bento_api::LabelGroupChange) -> Result<bento_api::LabelGroup> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/label-groups/{group}", id = segment(id), group = segment(group))).json(body);
+        Self::json(request).await
+    }
+
+    /// Read the labels and their groups
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/labels`
+    pub async fn read_labels(&self, id: &str) -> Result<bento_api::Labels> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/labels", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// Create a label
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `POST /api/v1/workspaces/{id}/labels`
+    pub async fn create_label(&self, id: &str, body: &bento_api::NewLabel) -> Result<bento_api::Label> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/labels", id = segment(id))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete a label
+    ///
+    /// It is taken off its issues too.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `label`: Id of the label
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/labels/{label}`
+    pub async fn delete_label(&self, id: &str, label: &str) -> Result<bento_api::Labels> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/labels/{label}", id = segment(id), label = segment(label)));
+        Self::json(request).await
+    }
+
+    /// Change a label
+    ///
+    /// - `id`: Id of the workspace
+    /// - `label`: Id of the label
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/labels/{label}`
+    pub async fn change_label(&self, id: &str, label: &str, body: &bento_api::LabelChange) -> Result<bento_api::Label> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/labels/{label}", id = segment(id), label = segment(label))).json(body);
+        Self::json(request).await
+    }
+
+    /// List the people of a workspace
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/members`
+    pub async fn read_members(&self, id: &str) -> Result<Vec<bento_api::Member>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/members", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// List someone's issues
+    ///
+    /// Those assigned to a member of the workspace, or created by them, across the teams the signed-in person sees,
+    /// without the trash.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `member`: Id of their membership
+    /// - `role`: `assignee`: assigned to them. `creator`: created by them. `mentioned`: `@` and their name is in the description or a comment
+    /// - `before`: The `next` of the page before
+    ///
+    /// `GET /api/v1/workspaces/{id}/members/{member}/issues`
+    pub async fn read_member_issues(&self, id: &str, member: &str, role: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/members/{member}/issues", id = segment(id), member = segment(member))).query(&[Some(("role", role.to_string())), before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Delete a milestone
+    ///
+    /// Its issues move to `move_to`, or out of any milestone.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `milestone`: Id of the milestone
+    /// - `move_to`: Id of another milestone of the project, for its issues
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/milestones/{milestone}`
+    pub async fn delete_milestone(&self, id: &str, milestone: &str, move_to: Option<&str>) -> Result<bento_api::Project> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/milestones/{milestone}", id = segment(id), milestone = segment(milestone))).query(&[move_to.map(|v| ("move_to", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Change a milestone, or move it in the list
+    ///
+    /// - `id`: Id of the workspace
+    /// - `milestone`: Id of the milestone
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/milestones/{milestone}`
+    pub async fn change_milestone(&self, id: &str, milestone: &str, body: &bento_api::MilestoneChange) -> Result<bento_api::Project> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/milestones/{milestone}", id = segment(id), milestone = segment(milestone))).json(body);
+        Self::json(request).await
+    }
+
+    /// List the signed-in person's issues
+    ///
+    /// Across the teams they see in this workspace, without the trash.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `role`: `assignee`: assigned to them. `creator`: created by them
+    /// - `before`: The `next` of the page before
+    ///
+    /// `GET /api/v1/workspaces/{id}/my-issues`
+    pub async fn read_my_issues(&self, id: &str, role: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/my-issues", id = segment(id))).query(&[Some(("role", role.to_string())), before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Read one's inbox
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/notifications`
+    pub async fn read_inbox(&self, id: &str) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/notifications", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// Mark everything in one's inbox as read
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `PUT /api/v1/workspaces/{id}/notifications/read`
+    pub async fn read_all(&self, id: &str) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/notifications/read", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// Take a notification out of one's inbox
+    ///
+    /// - `id`: Id of the workspace
+    /// - `notification`: Id of the notification
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/notifications/{notification}`
+    pub async fn archive_notification(&self, id: &str, notification: &str) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/notifications/{notification}", id = segment(id), notification = segment(notification)));
+        Self::json(request).await
+    }
+
+    /// Mark a notification as read, or unread
+    ///
+    /// - `id`: Id of the workspace
+    /// - `notification`: Id of the notification
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/notifications/{notification}`
+    pub async fn change_notification(&self, id: &str, notification: &str, body: &bento_api::ReadChange) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/notifications/{notification}", id = segment(id), notification = segment(notification))).json(body);
+        Self::json(request).await
+    }
+
+    /// List the projects
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/projects`
+    pub async fn read_projects(&self, id: &str) -> Result<Vec<bento_api::Project>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/projects", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// Create a project
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `POST /api/v1/workspaces/{id}/projects`
+    pub async fn create_project(&self, id: &str, body: &bento_api::NewProject) -> Result<bento_api::Project> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/projects", id = segment(id))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete a project
+    ///
+    /// Its issues stay, out of any project. Its milestones go.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `project`: Id of the project
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/projects/{project}`
+    pub async fn delete_project(&self, id: &str, project: &str) -> Result<Vec<bento_api::Project>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/projects/{project}", id = segment(id), project = segment(project)));
+        Self::json(request).await
+    }
+
+    /// Read a project
+    ///
+    /// - `id`: Id of the workspace
+    /// - `project`: Id of the project
+    ///
+    /// `GET /api/v1/workspaces/{id}/projects/{project}`
+    pub async fn read_project(&self, id: &str, project: &str) -> Result<bento_api::Project> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/projects/{project}", id = segment(id), project = segment(project)));
+        Self::json(request).await
+    }
+
+    /// Change a project
+    ///
+    /// A new description is merged with what others wrote since `description_version`: the answer has the result.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `project`: Id of the project
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/projects/{project}`
+    pub async fn change_project(&self, id: &str, project: &str, body: &bento_api::ProjectChange) -> Result<bento_api::Project> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/projects/{project}", id = segment(id), project = segment(project))).json(body);
+        Self::json(request).await
+    }
+
+    /// List the issues of a project
+    ///
+    /// - `id`: Id of the workspace
+    /// - `project`: Id of the project
+    /// - `before`: The `next` of the page before
+    ///
+    /// `GET /api/v1/workspaces/{id}/projects/{project}/issues`
+    pub async fn read_project_issues(&self, id: &str, project: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/projects/{project}/issues", id = segment(id), project = segment(project))).query(&[before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Add a milestone to a project
+    ///
+    /// - `id`: Id of the workspace
+    /// - `project`: Id of the project
+    ///
+    /// `POST /api/v1/workspaces/{id}/projects/{project}/milestones`
+    pub async fn create_milestone(&self, id: &str, project: &str, body: &bento_api::NewMilestone) -> Result<bento_api::Project> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/projects/{project}/milestones", id = segment(id), project = segment(project))).json(body);
+        Self::json(request).await
+    }
+
+    /// Search the issues
+    ///
+    /// Those whose identifier, title, description or a comment holds the text, whatever the case, across the teams
+    /// the signed-in person sees in this workspace, without the trash.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `q`: What to look for, 1 to 200 characters
+    /// - `before`: The `next` of the page before
+    ///
+    /// `GET /api/v1/workspaces/{id}/search`
+    pub async fn search_issues(&self, id: &str, q: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/search", id = segment(id))).query(&[Some(("q", q.to_string())), before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// List the teams of a workspace
+    ///
+    /// A private team is only there for its members and the admins of the workspace.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams`
+    pub async fn read_teams(&self, id: &str) -> Result<Vec<bento_api::Team>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// Create a team
+    ///
+    /// Everyone in the workspace joins it, or only its creator when it is private.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `POST /api/v1/workspaces/{id}/teams`
+    pub async fn create_team(&self, id: &str, body: &bento_api::TeamDetails) -> Result<Vec<bento_api::Team>> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/teams", id = segment(id))).json(body);
+        Self::json(request).await
+    }
+
+    /// Change a team
+    ///
+    /// Issues can still be found with the identifiers they had under the old key.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/teams/{team}`
+    pub async fn change_team(&self, id: &str, team: &str, body: &bento_api::TeamDetails) -> Result<Vec<bento_api::Team>> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/teams/{team}", id = segment(id), team = segment(team))).json(body);
+        Self::json(request).await
+    }
+
+    /// Read the cycles of a team
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/cycles`
+    pub async fn read_cycles(&self, id: &str, team: &str) -> Result<bento_api::TeamCycles> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/cycles", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+
+    /// Turn cycles on, schedule them, or turn them off
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `PUT /api/v1/workspaces/{id}/teams/{team}/cycles`
+    pub async fn set_cycles(&self, id: &str, team: &str, body: Option<&bento_api::CycleSettings>) -> Result<bento_api::TeamCycles> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/cycles", id = segment(id), team = segment(team))).json(&body);
+        Self::json(request).await
+    }
+
+    /// List the issues of a team, or its trash
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `trashed`: The trash instead of the issues
+    /// - `before`: The `next` of the page before
+    /// - `label`: Only those with this label
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/issues`
+    pub async fn read_issues(&self, id: &str, team: &str, trashed: Option<bool>, before: Option<&str>, label: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/issues", id = segment(id), team = segment(team))).query(&[trashed.map(|v| ("trashed", v.to_string())), before.map(|v| ("before", v.to_string())), label.map(|v| ("label", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Create an issue
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `POST /api/v1/workspaces/{id}/teams/{team}/issues`
+    pub async fn create_issue(&self, id: &str, team: &str, body: &bento_api::NewIssue) -> Result<bento_api::Issue> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/teams/{team}/issues", id = segment(id), team = segment(team))).json(body);
+        Self::json(request).await
+    }
+
+    /// List the people of a workspace, and who is in the team
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/members`
+    pub async fn read_people(&self, id: &str, team: &str) -> Result<Vec<bento_api::TeamPerson>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/members", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+
+    /// Take someone out of a team
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `member`: Id of their membership in the workspace
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/teams/{team}/members/{member}`
+    pub async fn remove_from_team(&self, id: &str, team: &str, member: &str) -> Result<Vec<bento_api::Team>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/teams/{team}/members/{member}", id = segment(id), team = segment(team), member = segment(member)));
+        Self::json(request).await
+    }
+
+    /// Add someone to a team
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `member`: Id of their membership in the workspace
+    ///
+    /// `PUT /api/v1/workspaces/{id}/teams/{team}/members/{member}`
+    pub async fn add_to_team(&self, id: &str, team: &str, member: &str) -> Result<Vec<bento_api::Team>> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/members/{member}", id = segment(id), team = segment(team), member = segment(member)));
+        Self::json(request).await
+    }
+
+    /// List the states the issues of a team go through
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/states`
+    pub async fn read_states(&self, id: &str, team: &str) -> Result<Vec<bento_api::WorkflowState>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/states", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+}

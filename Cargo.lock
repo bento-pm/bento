@@ -482,6 +482,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bento-sdk"
+version = "0.1.0-beta.1"
+dependencies = [
+ "actix-web",
+ "bento-api",
+ "bytes",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "bento-server"
 version = "0.1.0-beta.1"
 dependencies = [
@@ -2959,6 +2973,9 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",

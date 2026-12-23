@@ -70,6 +70,15 @@ Make a key in **Settings → API keys**. It acts as you, in one workspace, and o
 curl -H "Authorization: Bearer bento_…" https://bento.example.com/api/v1/me
 ```
 
+From Rust, `crates/bento-sdk` has a method for each route a key may use, written from `openapi.json`, with the types
+the server uses:
+
+```rust
+let bento = bento_sdk::Client::new("https://bento.example.com", "bento_…")?;
+let workspace = bento.read_account().await?.current_workspace.unwrap_or_default();
+let teams = bento.read_teams(&workspace).await?;
+```
+
 An admin of a workspace sends its events to other services in **Settings → Webhooks**: Bento posts each one as JSON,
 signed with HMAC-SHA256 in `Bento-Signature`, and tries again for an hour. Webhooks need `server.instance_key` in
 `bento.toml` (`openssl rand -base64 32`), which seals their secrets.

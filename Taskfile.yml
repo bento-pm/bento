@@ -20,6 +20,7 @@ tasks:
     desc: "Regenerate tracked files (run by the pre-commit hook)"
     cmds:
       - task: openapi
+      - task: sdk
 
   changelog:
     desc: "Write CHANGELOG.md from the commits: what is not tagged yet goes under the version in Cargo.toml"
