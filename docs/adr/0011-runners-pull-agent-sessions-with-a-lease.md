@@ -20,7 +20,11 @@ sessions, headless or interactive. A runner calls Bento with the agent's API key
   labels, or its name), waiting up to 30 seconds for one, woken by Postgres when one is opened. The session is held for a 60-second lease.
 - Every later call (`heartbeat`, `steps`, `PATCH`, `finish`) holds it one more lease, and answers its status:
   `canceled` tells the runner to stop.
-- A job takes back every 15 seconds the sessions whose lease ran out: back to pending, failed after the third claim.
+- Each claim gets a token, and every later call sends it (`?claim=`). Bento only takes the calls of the claim that
+  holds the session: a runner whose lease ran out gets 409 and stops, even once another runner took the session, and
+  can no longer hold it for that one. Without the token, two machines would run the same session.
+- A job takes back every 15 seconds the sessions whose lease ran out: back to pending, its token cleared, failed after
+  the third claim.
 
 Claims use `FOR UPDATE SKIP LOCKED`, so runners of the same agent never take the same session. Steps are
 `agent_session.step` events of the session, in the transaction that keeps them (ADR-0004). They are many, so they go
@@ -38,6 +42,8 @@ last seen, so people pick a machine that is online.
 
 ## Consequences
 
+- The token is a fence, not a secret: the agent's key is still what lets a runner in. It only tells two claims of the
+  same session apart.
 - A waiting claim holds no database connection: opening a session, or taking one back, sends
   `pg_notify('bento_pending_sessions', agent)` at the commit, and the one listener of each server wakes only the
   claims of that agent. Hundreds of idle runners cost one claim each per 30 seconds.

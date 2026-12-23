@@ -23,6 +23,7 @@ const OPEN: &str = "This agent already has a session open on this issue.";
 const ENDED: &str = "This session has already ended.";
 const NOT_RUNNING: &str = "This session is not running: canceled, ended, or taken back after its lease ran out.";
 const AGENTS_ONLY: &str = "Only an agent's API key runs sessions.";
+const LOST: &str = "Another runner holds this session now, or this claim's lease ran out: stop.";
 const RUNNER_INVALID: &str = "A runner has a name and up to 16 labels, without spaces.";
 
 /// How long a runner holds a session between two calls.
@@ -119,6 +120,12 @@ pub async fn read_agent_sessions(
 pub struct LogQuery {
     after: Option<bento_domain::EventId>,
     before: Option<bento_domain::EventId>,
+}
+
+/// The token of the claim that holds the session, on every call of its runner.
+#[derive(serde::Deserialize)]
+pub struct ClaimQuery {
+    claim: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize)]
@@ -260,17 +267,23 @@ async fn agent(stores: &Stores, workspace: &Workspace) -> Result<bento_domain::A
 fn running(e: &StoreError) -> Refusal {
     match e {
         StoreError::Invalid(what) if what == "status" => Refusal::new(StatusCode::CONFLICT, NOT_RUNNING),
+        StoreError::Invalid(what) if what == "claim" => Refusal::new(StatusCode::CONFLICT, LOST),
         e => refusal(e),
     }
 }
 
 /// Every call of a runner holds the session a lease more, and tells it where the session is.
-async fn state(stores: &Stores, workspace: &Workspace, session: AgentSessionId) -> Answer<SessionState> {
+async fn state(
+    stores: &Stores,
+    workspace: &Workspace,
+    session: AgentSessionId,
+    claim: uuid::Uuid,
+) -> Answer<SessionState> {
     let status = stores
         .sessions
-        .heartbeat(workspace.id, workspace.member, session, LEASE_SECONDS)
+        .heartbeat(workspace.id, workspace.member, session, claim, LEASE_SECONDS)
         .await
-        .map_err(|e| refusal(&e))?;
+        .map_err(|e| running(&e))?;
     Ok(Json(SessionState { status: status_body(status), lease_seconds: LEASE_SECONDS }))
 }
 
@@ -299,7 +312,8 @@ fn usage(u: bento_api::SessionUsage) -> bento_domain::Usage {
 
 /// Take a session to run
 ///
-/// With the agent's key. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its
+/// With the agent's key. Every later call about the session sends the `claim` of the answer: a runner that lost the
+/// session gets 409 and stops, and cannot hold it for the runner that took it next. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its
 /// labels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the
 /// session goes back to pending.
 #[utoipa::path(tag = "agent-sessions", params(("id" = String, Path, description = "Id of the workspace")), responses(
@@ -348,8 +362,10 @@ pub async fn claim_agent_session(
             return Ok(actix_web::HttpResponse::NoContent().finish());
         }
     };
+    let (claimed, claim) = claimed;
     let (issue, description, _) = find(&stores, &workspace, &claimed.issue.to_string()).await?;
     let taken = ClaimedSession {
+        claim: claim.to_string(),
         session: body(claimed),
         issue: full(issue, description),
         settings: agent.settings,
@@ -364,20 +380,23 @@ pub async fn claim_agent_session(
 #[utoipa::path(tag = "agent-sessions", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("session" = String, Path, description = "Id of the session"),
+    ("claim" = String, Query, description = "The `claim` the session was taken with"),
 ), responses(
     (status = 200, description = "Held while it runs", body = SessionState),
     (status = 403, description = "Not an agent's key, or one that only reads", body = Problem),
     (status = 404, description = "Not a session of this agent", body = Problem),
+    (status = 409, description = "Not this claim's any more, or not running", body = Problem),
 ), security(("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/agent-sessions/{session}/heartbeat")]
 pub async fn hold_agent_session(
     req: HttpRequest,
     stores: Data<Stores>,
     path: Path<(WorkspaceId, AgentSessionId)>,
+    claim: actix_web::web::Query<ClaimQuery>,
 ) -> Answer<SessionState> {
     let (id, session) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    state(&stores, &workspace, session).await
+    state(&stores, &workspace, session, claim.claim).await
 }
 
 /// Report the steps of a session
@@ -386,11 +405,12 @@ pub async fn hold_agent_session(
 #[utoipa::path(tag = "agent-sessions", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("session" = String, Path, description = "Id of the session"),
+    ("claim" = String, Query, description = "The `claim` the session was taken with"),
 ), responses(
     (status = 200, description = "Kept, and the session held", body = SessionState),
     (status = 403, description = "Not an agent's key, or one that only reads", body = Problem),
     (status = 404, description = "Not a session of this agent", body = Problem),
-    (status = 409, description = "It is not running any more", body = Problem),
+    (status = 409, description = "Not this claim's any more, or not running", body = Problem),
     (status = 422, description = "A step is not valid", body = Problem),
 ), security(("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/agent-sessions/{session}/steps")]
@@ -398,6 +418,7 @@ pub async fn add_session_steps(
     req: HttpRequest,
     stores: Data<Stores>,
     path: Path<(WorkspaceId, AgentSessionId)>,
+    claim: actix_web::web::Query<ClaimQuery>,
     sent: Json<SessionSteps>,
 ) -> Answer<SessionState> {
     let (id, session) = path.into_inner();
@@ -418,8 +439,12 @@ pub async fn add_session_steps(
             .map_err(|_| Refusal::invalid(rules::STEPS_INVALID))?;
         kept.push(bento_domain::Step { kind: step.kind, text: step.text, tool: step.tool, at });
     }
-    stores.sessions.add_steps(id, workspace.member, session, &kept, usage(used)).await.map_err(|e| running(&e))?;
-    state(&stores, &workspace, session).await
+    stores
+        .sessions
+        .add_steps(id, workspace.member, session, claim.claim, &kept, usage(used))
+        .await
+        .map_err(|e| running(&e))?;
+    state(&stores, &workspace, session, claim.claim).await
 }
 
 /// Tell where a session is
@@ -428,11 +453,12 @@ pub async fn add_session_steps(
 #[utoipa::path(tag = "agent-sessions", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("session" = String, Path, description = "Id of the session"),
+    ("claim" = String, Query, description = "The `claim` the session was taken with"),
 ), responses(
     (status = 200, description = "Saved, and the session held", body = SessionState),
     (status = 403, description = "Not an agent's key, or one that only reads", body = Problem),
     (status = 404, description = "Not a session of this agent", body = Problem),
-    (status = 409, description = "It is not running any more", body = Problem),
+    (status = 409, description = "Not this claim's any more, or not running", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
 ), security(("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/agent-sessions/{session}")]
@@ -440,6 +466,7 @@ pub async fn report_agent_session(
     req: HttpRequest,
     stores: Data<Stores>,
     path: Path<(WorkspaceId, AgentSessionId)>,
+    claim: actix_web::web::Query<ClaimQuery>,
     sent: Json<SessionReport>,
 ) -> Answer<SessionState> {
     let (id, session) = path.into_inner();
@@ -454,8 +481,8 @@ pub async fn report_agent_session(
         waiting_for: text(sent.waiting_for.as_ref(), rules::SESSION_TEXT_MAX)?,
         external_url: link(sent.external_url.as_ref())?,
     };
-    stores.sessions.report(id, workspace.member, session, &report).await.map_err(|e| running(&e))?;
-    state(&stores, &workspace, session).await
+    stores.sessions.report(id, workspace.member, session, claim.claim, &report).await.map_err(|e| running(&e))?;
+    state(&stores, &workspace, session, claim.claim).await
 }
 
 /// Finish a session
@@ -464,11 +491,12 @@ pub async fn report_agent_session(
 #[utoipa::path(tag = "agent-sessions", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("session" = String, Path, description = "Id of the session"),
+    ("claim" = String, Query, description = "The `claim` the session was taken with"),
 ), responses(
     (status = 200, description = "Ended", body = SessionState),
     (status = 403, description = "Not an agent's key, or one that only reads", body = Problem),
     (status = 404, description = "Not a session of this agent", body = Problem),
-    (status = 409, description = "It is not running any more", body = Problem),
+    (status = 409, description = "Not this claim's any more, or not running", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
 ), security(("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/agent-sessions/{session}/finish")]
@@ -476,6 +504,7 @@ pub async fn finish_agent_session(
     req: HttpRequest,
     stores: Data<Stores>,
     path: Path<(WorkspaceId, AgentSessionId)>,
+    claim: actix_web::web::Query<ClaimQuery>,
     sent: Json<SessionEnd>,
 ) -> Answer<SessionState> {
     let (id, session) = path.into_inner();
@@ -491,8 +520,8 @@ pub async fn finish_agent_session(
         pull_request: link(pull_request.as_ref())?,
         usage: usage(used),
     };
-    stores.sessions.finish(id, workspace.member, session, &end).await.map_err(|e| running(&e))?;
-    state(&stores, &workspace, session).await
+    stores.sessions.finish(id, workspace.member, session, claim.claim, &end).await.map_err(|e| running(&e))?;
+    state(&stores, &workspace, session, claim.claim).await
 }
 
 /// List the runners of a workspace

@@ -1314,7 +1314,7 @@
           "agent-sessions"
         ],
         "summary": "Take a session to run",
-        "description": "With the agent's key. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its\nlabels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the\nsession goes back to pending.",
+        "description": "With the agent's key. Every later call about the session sends the `claim` of the answer: a runner that lost the\nsession gets 409 and stops, and cannot hold it for the runner that took it next. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its\nlabels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the\nsession goes back to pending.",
         "operationId": "claim_agent_session",
         "parameters": [
           {
@@ -1405,6 +1405,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "claim",
+            "in": "query",
+            "description": "The `claim` the session was taken with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -1449,7 +1458,7 @@
             }
           },
           "409": {
-            "description": "It is not running any more",
+            "description": "Not this claim's any more, or not running",
             "content": {
               "application/json": {
                 "schema": {
@@ -1502,6 +1511,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "claim",
+            "in": "query",
+            "description": "The `claim` the session was taken with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -1546,7 +1564,7 @@
             }
           },
           "409": {
-            "description": "It is not running any more",
+            "description": "Not this claim's any more, or not running",
             "content": {
               "application/json": {
                 "schema": {
@@ -1599,6 +1617,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "claim",
+            "in": "query",
+            "description": "The `claim` the session was taken with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1624,6 +1651,16 @@
           },
           "404": {
             "description": "Not a session of this agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not this claim's any more, or not running",
             "content": {
               "application/json": {
                 "schema": {
@@ -1662,6 +1699,15 @@
             "name": "session",
             "in": "path",
             "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "claim",
+            "in": "query",
+            "description": "The `claim` the session was taken with",
             "required": true,
             "schema": {
               "type": "string"
@@ -1710,7 +1756,7 @@
             }
           },
           "409": {
-            "description": "It is not running any more",
+            "description": "Not this claim's any more, or not running",
             "content": {
               "application/json": {
                 "schema": {
@@ -8539,12 +8585,17 @@
         "type": "object",
         "description": "A session a runner took, and what it needs to run it.",
         "required": [
+          "claim",
           "session",
           "issue",
           "settings",
           "lease_seconds"
         ],
         "properties": {
+          "claim": {
+            "type": "string",
+            "description": "Send it as `claim` with every call about the session: only this claim may report on it."
+          },
           "issue": {
             "$ref": "#/components/schemas/Issue"
           },

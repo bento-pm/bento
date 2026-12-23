@@ -158,15 +158,18 @@ pub(crate) async fn assigned(
     Ok(())
 }
 
-/// Locks a session of `agent`, and tells where it is. `NotFound`: not one of its sessions.
+/// Locks a session of `agent` that `claim` holds, and tells where it is. `NotFound`: not one of its sessions.
+/// `Invalid("claim")`: another claim took it since, or this one's lease ran out.
 async fn held(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
     agent: MemberId,
     session: AgentSessionId,
+    claim: Uuid,
 ) -> Result<(SessionStatus, Uuid)> {
-    let (status, issue): (String, Uuid) = sqlx::query_as(
-        "SELECT status, issue_id FROM agent_sessions WHERE workspace_id = $1 AND id = $2 AND agent_id = $3 FOR UPDATE",
+    let (status, issue, holder): (String, Uuid, Option<Uuid>) = sqlx::query_as(
+        "SELECT status, issue_id, claim_id FROM agent_sessions
+         WHERE workspace_id = $1 AND id = $2 AND agent_id = $3 FOR UPDATE",
     )
     .bind(workspace.0)
     .bind(session.0)
@@ -174,6 +177,9 @@ async fn held(
     .fetch_one(&mut *tx)
     .await
     .map_err(error)?;
+    if holder != Some(claim) {
+        return Err(StoreError::Invalid("claim".into()));
+    }
     let status =
         SessionStatus::parse(&status).ok_or_else(|| StoreError::backend(format!("unknown status {status}")))?;
     Ok((status, issue))
@@ -185,8 +191,9 @@ async fn running(
     workspace: WorkspaceId,
     agent: MemberId,
     session: AgentSessionId,
+    claim: Uuid,
 ) -> Result<Uuid> {
-    match held(tx, workspace, agent, session).await? {
+    match held(tx, workspace, agent, session, claim).await? {
         (SessionStatus::Running | SessionStatus::Waiting, issue) => Ok(issue),
         _ => Err(StoreError::Invalid("status".into())),
     }
@@ -320,7 +327,7 @@ impl AgentSessionStore for Postgres {
         runner: &RunnerSign,
         only: Option<AgentSessionId>,
         lease: u16,
-    ) -> Result<Option<AgentSession>> {
+    ) -> Result<Option<(AgentSession, Uuid)>> {
         let mut tx = self.0.begin().await.map_err(error)?;
         sqlx::query(
             "INSERT INTO agent_runners (workspace_id, agent_id, name, labels) VALUES ($1, $2, $3, $4)
@@ -333,6 +340,7 @@ impl AgentSessionStore for Postgres {
         .execute(&mut *tx)
         .await
         .map_err(error)?;
+        let token = Uuid::new_v4();
         let matches: Vec<&str> = runner.labels.iter().map(String::as_str).chain([runner.name.as_str()]).collect();
         let row: Option<Row> = sqlx::query_as(
             "WITH next AS (
@@ -342,7 +350,7 @@ impl AgentSessionStore for Postgres {
                  ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
              UPDATE agent_sessions s
              SET status = 'running', runner = $5, lease_until = now() + make_interval(secs => $6),
-                 claims = s.claims + 1, waiting_for = NULL, updated_at = now()
+                 claims = s.claims + 1, waiting_for = NULL, updated_at = now(), claim_id = $7
              FROM next WHERE s.id = next.id RETURNING s.*",
         )
         .bind(workspace.0)
@@ -351,6 +359,7 @@ impl AgentSessionStore for Postgres {
         .bind(only.map(|id| id.0))
         .bind(&runner.name)
         .bind(seconds(lease))
+        .bind(token)
         .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
@@ -364,7 +373,7 @@ impl AgentSessionStore for Postgres {
             .await?;
         changed(&mut tx, workspace, claimed.id.0, payload).await?;
         tx.commit().await.map_err(error)?;
-        Ok(Some(claimed))
+        Ok(Some((claimed, token)))
     }
 
     async fn heartbeat(
@@ -372,10 +381,11 @@ impl AgentSessionStore for Postgres {
         workspace: WorkspaceId,
         agent: MemberId,
         session: AgentSessionId,
+        claim: Uuid,
         lease: u16,
     ) -> Result<SessionStatus> {
         let mut tx = self.0.begin().await.map_err(error)?;
-        let (status, _) = held(&mut tx, workspace, agent, session).await?;
+        let (status, _) = held(&mut tx, workspace, agent, session, claim).await?;
         if matches!(status, SessionStatus::Running | SessionStatus::Waiting) {
             sqlx::query(
                 "WITH s AS (UPDATE agent_sessions SET lease_until = now() + make_interval(secs => $2)
@@ -398,10 +408,11 @@ impl AgentSessionStore for Postgres {
         workspace: WorkspaceId,
         agent: MemberId,
         session: AgentSessionId,
+        claim: Uuid,
         report: &SessionReport,
     ) -> Result<()> {
         let mut tx = self.0.begin().await.map_err(error)?;
-        let issue = running(&mut tx, workspace, agent, session).await?;
+        let issue = running(&mut tx, workspace, agent, session, claim).await?;
         let (status, waiting_for, external_url): (String, Option<String>, Option<String>) = sqlx::query_as(
             "UPDATE agent_sessions
              SET status = coalesce($2, status),
@@ -429,11 +440,12 @@ impl AgentSessionStore for Postgres {
         workspace: WorkspaceId,
         agent: MemberId,
         session: AgentSessionId,
+        claim: Uuid,
         steps: &[Step],
         usage: Usage,
     ) -> Result<()> {
         let mut tx = self.0.begin().await.map_err(error)?;
-        let issue = running(&mut tx, workspace, agent, session).await?;
+        let issue = running(&mut tx, workspace, agent, session, claim).await?;
         for step in steps {
             let payload =
                 json!({ "issue": issue, "kind": step.kind, "text": step.text, "tool": step.tool, "at": step.at });
@@ -450,10 +462,11 @@ impl AgentSessionStore for Postgres {
         workspace: WorkspaceId,
         agent: MemberId,
         session: AgentSessionId,
+        claim: Uuid,
         end: &SessionEnd,
     ) -> Result<()> {
         let mut tx = self.0.begin().await.map_err(error)?;
-        let issue = running(&mut tx, workspace, agent, session).await?;
+        let issue = running(&mut tx, workspace, agent, session, claim).await?;
         add_usage(&mut tx, session, end.usage).await?;
         sqlx::query(
             "UPDATE agent_sessions
@@ -486,7 +499,7 @@ impl AgentSessionStore for Postgres {
                  ended_at = CASE WHEN claims >= $1 THEN now() END,
                  summary = CASE WHEN claims >= $1 THEN 'Its runner stopped answering.' ELSE summary END,
                  runner = CASE WHEN claims >= $1 THEN runner END,
-                 lease_until = NULL, waiting_for = NULL, updated_at = now()
+                 lease_until = NULL, waiting_for = NULL, updated_at = now(), claim_id = NULL
              WHERE status IN ('running', 'waiting') AND lease_until < now()
              RETURNING id, workspace_id, issue_id, agent_id, status",
         )
@@ -627,22 +640,26 @@ mod tests {
 
         assert!(pg.claim(ws, reviewer, &laptop, None, 60).await.unwrap().is_none(), "no gpu");
         assert!(pg.claim(ws, other, &big, None, 60).await.unwrap().is_none(), "another agent's");
-        let claimed = pg.claim(ws, reviewer, &big, None, 60).await.unwrap().unwrap();
+        let (claimed, token) = pg.claim(ws, reviewer, &big, None, 60).await.unwrap().unwrap();
         assert_eq!((claimed.id, claimed.status, claimed.runner.as_deref()), (gpu, SessionStatus::Running, Some("big")));
         assert!(claimed.lease_until.is_some());
         assert!(pg.claim(ws, reviewer, &big, None, 60).await.unwrap().is_none(), "taken");
-        assert!(matches!(pg.heartbeat(ws, other, gpu, 60).await, Err(StoreError::NotFound)));
-        assert_eq!(pg.heartbeat(ws, reviewer, gpu, 60).await.unwrap(), SessionStatus::Running);
+        assert!(matches!(pg.heartbeat(ws, other, gpu, token, 60).await, Err(StoreError::NotFound)));
+        assert_eq!(pg.heartbeat(ws, reviewer, gpu, token, 60).await.unwrap(), SessionStatus::Running);
+        let forged = Uuid::new_v4();
+        assert!(
+            matches!(pg.heartbeat(ws, reviewer, gpu, forged, 60).await, Err(StoreError::Invalid(w)) if w == "claim")
+        );
 
         let waiting = SessionReport {
             status: Some(SessionStatus::Waiting),
             waiting_for: Some("A plan to approve".into()),
             external_url: Some("http://hooked/s/1".into()),
         };
-        pg.report(ws, reviewer, gpu, &waiting).await.unwrap();
+        pg.report(ws, reviewer, gpu, token, &waiting).await.unwrap();
         let step = Step { kind: "message".into(), text: Some("Reading the code".into()), tool: None, at: None };
         let usage = Usage { input_tokens: 100, output_tokens: 20, cost_micros: 1500 };
-        pg.add_steps(ws, reviewer, gpu, &[step.clone(), step], usage).await.unwrap();
+        pg.add_steps(ws, reviewer, gpu, token, &[step.clone(), step], usage).await.unwrap();
         let now = &pg.sessions(ws, issue).await.unwrap()[0];
         assert_eq!((now.status, now.waiting_for.as_deref()), (SessionStatus::Waiting, Some("A plan to approve")));
         assert_eq!(
@@ -653,6 +670,7 @@ mod tests {
             ws,
             reviewer,
             gpu,
+            token,
             &SessionReport { status: Some(SessionStatus::Running), ..SessionReport::default() },
         )
         .await
@@ -686,17 +704,42 @@ mod tests {
             pull_request: Some("https://github.com/o/r/pull/1".into()),
             usage: Usage { input_tokens: 1, ..Usage::default() },
         };
-        pg.finish(ws, reviewer, gpu, &end).await.unwrap();
+        pg.finish(ws, reviewer, gpu, token, &end).await.unwrap();
         let done = &pg.sessions(ws, issue).await.unwrap()[0];
         assert_eq!((done.status, done.input_tokens, done.lease_until), (SessionStatus::Succeeded, 101, None));
-        assert_eq!(pg.heartbeat(ws, reviewer, gpu, 60).await.unwrap(), SessionStatus::Succeeded);
-        assert!(matches!(pg.finish(ws, reviewer, gpu, &end).await, Err(StoreError::Invalid(what)) if what == "status"));
+        assert_eq!(pg.heartbeat(ws, reviewer, gpu, token, 60).await.unwrap(), SessionStatus::Succeeded);
+        assert!(
+            matches!(pg.finish(ws, reviewer, gpu, token, &end).await, Err(StoreError::Invalid(w)) if w == "status")
+        );
 
         // Canceled while it runs: the heartbeat says so.
         let next = pg.launch(ws, admin, issue, reviewer, &[]).await.unwrap();
-        assert_eq!(pg.claim(ws, reviewer, &laptop, Some(next), 60).await.unwrap().map(|s| s.id), Some(next));
+        let (taken, held) = pg.claim(ws, reviewer, &laptop, Some(next), 60).await.unwrap().unwrap();
+        assert_eq!(taken.id, next);
         pg.cancel(ws, admin, next).await.unwrap();
-        assert_eq!(pg.heartbeat(ws, reviewer, next, 60).await.unwrap(), SessionStatus::Canceled);
+        assert_eq!(pg.heartbeat(ws, reviewer, next, held, 60).await.unwrap(), SessionStatus::Canceled);
+
+        // Lost, then taken by another runner: the first one's calls are refused, and do not hold it for the second.
+        let shared = pg.launch(ws, admin, issue, reviewer, &[]).await.unwrap();
+        let (_, first) = pg.claim(ws, reviewer, &laptop, Some(shared), 0).await.unwrap().unwrap();
+        assert_eq!(pg.release_expired(3).await.unwrap(), 1);
+        let stale = |w: &str| w == "claim";
+        assert!(
+            matches!(pg.heartbeat(ws, reviewer, shared, first, 60).await, Err(StoreError::Invalid(w)) if stale(&w))
+        );
+        let (_, second) = pg.claim(ws, reviewer, &big, Some(shared), 60).await.unwrap().unwrap();
+        assert_ne!(first, second);
+        assert!(
+            matches!(pg.heartbeat(ws, reviewer, shared, first, 60).await, Err(StoreError::Invalid(w)) if stale(&w))
+        );
+        let one = [Step { kind: "message".into(), text: None, tool: None, at: None }];
+        let refused = pg.add_steps(ws, reviewer, shared, first, &one, Usage::default()).await;
+        assert!(matches!(refused, Err(StoreError::Invalid(w)) if stale(&w)));
+        let refused = pg.report(ws, reviewer, shared, first, &SessionReport::default()).await;
+        assert!(matches!(refused, Err(StoreError::Invalid(w)) if stale(&w)));
+        assert!(matches!(pg.finish(ws, reviewer, shared, first, &end).await, Err(StoreError::Invalid(w)) if stale(&w)));
+        assert_eq!(pg.heartbeat(ws, reviewer, shared, second, 60).await.unwrap(), SessionStatus::Running);
+        pg.finish(ws, reviewer, shared, second, &end).await.unwrap();
 
         // A lease that runs out: back to pending, then failed at the third.
         let lost = pg.launch(ws, admin, issue, reviewer, &[]).await.unwrap();

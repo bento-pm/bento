@@ -173,11 +173,12 @@ pub trait AgentSessionStore: Send + Sync {
     /// The runners heard from, the last seen first.
     async fn runners(&self, workspace: WorkspaceId) -> Result<Vec<Runner>>;
 
-    // What runners do, with the agent's key (#135). `NotFound`: not a session of this agent. `Invalid("status")`: it
-    // is not running any more (canceled, ended, or taken back after its lease ran out).
+    // What runners do, with the agent's key (#135), and the token of their claim (#145). `NotFound`: not a session of
+    // this agent. `Invalid("claim")`: another claim holds it now, or none: the lease of this one ran out.
+    // `Invalid("status")`: it is not running any more (canceled, ended).
 
     /// Takes the oldest pending session of `agent` whose `runs_on` the runner matches (its labels and its name), or
-    /// `only` that one, for `lease` seconds. `None`: none to take.
+    /// `only` that one, for `lease` seconds, with the token of this claim. `None`: none to take.
     async fn claim(
         &self,
         workspace: WorkspaceId,
@@ -185,13 +186,14 @@ pub trait AgentSessionStore: Send + Sync {
         runner: &RunnerSign,
         only: Option<AgentSessionId>,
         lease: u16,
-    ) -> Result<Option<AgentSession>>;
+    ) -> Result<Option<(AgentSession, uuid::Uuid)>>;
     /// Holds it `lease` seconds more. Returns its status: `Canceled` tells the runner to stop.
     async fn heartbeat(
         &self,
         workspace: WorkspaceId,
         agent: MemberId,
         session: AgentSessionId,
+        claim: uuid::Uuid,
         lease: u16,
     ) -> Result<SessionStatus>;
     async fn report(
@@ -199,6 +201,7 @@ pub trait AgentSessionStore: Send + Sync {
         workspace: WorkspaceId,
         agent: MemberId,
         session: AgentSessionId,
+        claim: uuid::Uuid,
         report: &SessionReport,
     ) -> Result<()>;
     /// Each step is an `agent_session.step` event; `usage` adds up.
@@ -207,6 +210,7 @@ pub trait AgentSessionStore: Send + Sync {
         workspace: WorkspaceId,
         agent: MemberId,
         session: AgentSessionId,
+        claim: uuid::Uuid,
         steps: &[Step],
         usage: Usage,
     ) -> Result<()>;
@@ -215,6 +219,7 @@ pub trait AgentSessionStore: Send + Sync {
         workspace: WorkspaceId,
         agent: MemberId,
         session: AgentSessionId,
+        claim: uuid::Uuid,
         end: &SessionEnd,
     ) -> Result<()>;
     /// Sessions whose lease ran out go back to pending, or fail after `tries` claims. Returns how many.
