@@ -1,6 +1,9 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AgentSessionStore, Result, StoreError};
-use bento_domain::{AgentSession, AgentSessionId, ChangeOp, IssueId, MemberId, SessionStatus, WorkspaceId};
+use bento_domain::{
+    AgentSession, AgentSessionId, ChangeOp, IssueId, MemberId, Runner, RunnerSign, SessionEnd, SessionReport,
+    SessionStatus, Step, Usage, WorkspaceId,
+};
 use chrono::{DateTime, Utc};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -24,6 +27,8 @@ struct Row {
     summary: Option<String>,
     branch: Option<String>,
     pull_request: Option<String>,
+    waiting_for: Option<String>,
+    lease_until: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     ended_at: Option<DateTime<Utc>>,
@@ -47,6 +52,8 @@ fn session(row: Row) -> Result<AgentSession> {
         summary: row.summary,
         branch: row.branch,
         pull_request: row.pull_request,
+        waiting_for: row.waiting_for,
+        lease_until: row.lease_until,
         created_at: row.created_at,
         updated_at: row.updated_at,
         ended_at: row.ended_at,
@@ -136,19 +143,74 @@ pub(crate) async fn assigned(
     Ok(())
 }
 
+/// Locks a session of `agent`, and tells where it is. `NotFound`: not one of its sessions.
+async fn held(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    agent: MemberId,
+    session: AgentSessionId,
+) -> Result<(SessionStatus, Uuid)> {
+    let (status, issue): (String, Uuid) = sqlx::query_as(
+        "SELECT status, issue_id FROM agent_sessions WHERE workspace_id = $1 AND id = $2 AND agent_id = $3 FOR UPDATE",
+    )
+    .bind(workspace.0)
+    .bind(session.0)
+    .bind(agent.0)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(error)?;
+    let status =
+        SessionStatus::parse(&status).ok_or_else(|| StoreError::backend(format!("unknown status {status}")))?;
+    Ok((status, issue))
+}
+
+/// Locks a session its runner still holds: running or waiting.
+async fn running(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    agent: MemberId,
+    session: AgentSessionId,
+) -> Result<Uuid> {
+    match held(tx, workspace, agent, session).await? {
+        (SessionStatus::Running | SessionStatus::Waiting, issue) => Ok(issue),
+        _ => Err(StoreError::Invalid("status".into())),
+    }
+}
+
+async fn add_usage(tx: &mut PgConnection, session: AgentSessionId, usage: Usage) -> Result<()> {
+    if usage == Usage::default() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE agent_sessions SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3,
+                cost_micros = cost_micros + $4, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(session.0)
+    .bind(usage.input_tokens)
+    .bind(usage.output_tokens)
+    .bind(usage.cost_micros)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    Ok(())
+}
+
+/// Seconds as a Postgres interval.
+fn seconds(lease: u16) -> f64 {
+    f64::from(lease)
+}
+
 #[async_trait]
 impl AgentSessionStore for Postgres {
     async fn sessions(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<AgentSession>> {
-        let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, issue_id, agent_id, started_by, status, runs_on, runner, external_url, input_tokens,
-                    output_tokens, cost_micros, summary, branch, pull_request, created_at, updated_at, ended_at
-             FROM agent_sessions WHERE workspace_id = $1 AND issue_id = $2 ORDER BY id DESC",
-        )
-        .bind(workspace.0)
-        .bind(issue.0)
-        .fetch_all(&self.0)
-        .await
-        .map_err(error)?;
+        let rows: Vec<Row> =
+            sqlx::query_as("SELECT * FROM agent_sessions WHERE workspace_id = $1 AND issue_id = $2 ORDER BY id DESC")
+                .bind(workspace.0)
+                .bind(issue.0)
+                .fetch_all(&self.0)
+                .await
+                .map_err(error)?;
         rows.into_iter().map(session).collect()
     }
 
@@ -209,6 +271,221 @@ impl AgentSessionStore for Postgres {
         let what = (session.0, issue, agent);
         log_status(&mut tx, workspace, by, "agent_session.canceled", what, SessionStatus::Canceled).await?;
         tx.commit().await.map_err(error)
+    }
+
+    async fn runners(&self, workspace: WorkspaceId) -> Result<Vec<Runner>> {
+        let rows: Vec<(Uuid, String, Vec<String>, DateTime<Utc>, i64)> = sqlx::query_as(
+            "SELECT r.agent_id, r.name, r.labels, r.last_seen_at,
+                    (SELECT count(*) FROM agent_sessions s
+                     WHERE s.agent_id = r.agent_id AND s.runner = r.name AND s.status IN ('running', 'waiting'))
+             FROM agent_runners r WHERE r.workspace_id = $1 ORDER BY r.last_seen_at DESC, r.name",
+        )
+        .bind(workspace.0)
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?;
+        Ok(rows
+            .into_iter()
+            .map(|(agent, name, labels, last_seen_at, running)| Runner {
+                agent: MemberId(agent),
+                name,
+                labels,
+                last_seen_at,
+                running,
+            })
+            .collect())
+    }
+
+    async fn claim(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        runner: &RunnerSign,
+        only: Option<AgentSessionId>,
+        lease: u16,
+    ) -> Result<Option<AgentSession>> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        sqlx::query(
+            "INSERT INTO agent_runners (workspace_id, agent_id, name, labels) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (agent_id, name) DO UPDATE SET labels = excluded.labels, last_seen_at = now()",
+        )
+        .bind(workspace.0)
+        .bind(agent.0)
+        .bind(&runner.name)
+        .bind(&runner.labels)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        let matches: Vec<&str> = runner.labels.iter().map(String::as_str).chain([runner.name.as_str()]).collect();
+        let row: Option<Row> = sqlx::query_as(
+            "WITH next AS (
+                 SELECT id FROM agent_sessions
+                 WHERE workspace_id = $1 AND agent_id = $2 AND status = 'pending' AND runs_on <@ $3::text[]
+                   AND ($4::uuid IS NULL OR id = $4)
+                 ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+             UPDATE agent_sessions s
+             SET status = 'running', runner = $5, lease_until = now() + make_interval(secs => $6),
+                 claims = s.claims + 1, waiting_for = NULL, updated_at = now()
+             FROM next WHERE s.id = next.id RETURNING s.*",
+        )
+        .bind(workspace.0)
+        .bind(agent.0)
+        .bind(&matches)
+        .bind(only.map(|id| id.0))
+        .bind(&runner.name)
+        .bind(seconds(lease))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error)?;
+        let Some(row) = row else {
+            tx.commit().await.map_err(error)?;
+            return Ok(None);
+        };
+        let claimed = session(row)?;
+        let payload = json!({ "issue": claimed.issue, "agent": agent, "status": "running", "runner": runner.name });
+        log::event(&mut tx, workspace, agent, "agent_session.claimed", ("agent_session", claimed.id.0), &payload)
+            .await?;
+        log::change(&mut tx, workspace, ("agent_session", claimed.id.0), ChangeOp::Upsert, &payload).await?;
+        tx.commit().await.map_err(error)?;
+        Ok(Some(claimed))
+    }
+
+    async fn heartbeat(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: AgentSessionId,
+        lease: u16,
+    ) -> Result<SessionStatus> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let (status, _) = held(&mut tx, workspace, agent, session).await?;
+        if matches!(status, SessionStatus::Running | SessionStatus::Waiting) {
+            sqlx::query(
+                "WITH s AS (UPDATE agent_sessions SET lease_until = now() + make_interval(secs => $2)
+                            WHERE id = $1 RETURNING agent_id, runner)
+                 UPDATE agent_runners r SET last_seen_at = now() FROM s
+                 WHERE r.agent_id = s.agent_id AND r.name = s.runner",
+            )
+            .bind(session.0)
+            .bind(seconds(lease))
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        }
+        tx.commit().await.map_err(error)?;
+        Ok(status)
+    }
+
+    async fn report(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: AgentSessionId,
+        report: &SessionReport,
+    ) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let issue = running(&mut tx, workspace, agent, session).await?;
+        let (status, waiting_for, external_url): (String, Option<String>, Option<String>) = sqlx::query_as(
+            "UPDATE agent_sessions
+             SET status = coalesce($2, status),
+                 waiting_for = CASE coalesce($2, status) WHEN 'waiting' THEN coalesce($3, waiting_for) END,
+                 external_url = coalesce($4, external_url), updated_at = now()
+             WHERE id = $1 RETURNING status, waiting_for, external_url",
+        )
+        .bind(session.0)
+        .bind(report.status.map(SessionStatus::as_str))
+        .bind(&report.waiting_for)
+        .bind(&report.external_url)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+        let payload = json!({
+            "issue": issue, "agent": agent, "status": status, "waiting_for": waiting_for, "external_url": external_url,
+        });
+        log::event(&mut tx, workspace, agent, "agent_session.updated", ("agent_session", session.0), &payload).await?;
+        log::change(&mut tx, workspace, ("agent_session", session.0), ChangeOp::Upsert, &payload).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn add_steps(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: AgentSessionId,
+        steps: &[Step],
+        usage: Usage,
+    ) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let issue = running(&mut tx, workspace, agent, session).await?;
+        for step in steps {
+            let payload =
+                json!({ "issue": issue, "kind": step.kind, "text": step.text, "tool": step.tool, "at": step.at });
+            log::event(&mut tx, workspace, agent, "agent_session.step", ("agent_session", session.0), &payload).await?;
+        }
+        add_usage(&mut tx, session, usage).await?;
+        let payload = json!({ "issue": issue, "agent": agent, "steps": steps.len() });
+        log::change(&mut tx, workspace, ("agent_session", session.0), ChangeOp::Upsert, &payload).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn finish(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: AgentSessionId,
+        end: &SessionEnd,
+    ) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let issue = running(&mut tx, workspace, agent, session).await?;
+        add_usage(&mut tx, session, end.usage).await?;
+        sqlx::query(
+            "UPDATE agent_sessions
+             SET status = $2, summary = $3, branch = $4, pull_request = $5, ended_at = now(), updated_at = now(),
+                 lease_until = NULL, waiting_for = NULL
+             WHERE id = $1",
+        )
+        .bind(session.0)
+        .bind(end.status.as_str())
+        .bind(&end.summary)
+        .bind(&end.branch)
+        .bind(&end.pull_request)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        let payload = json!({
+            "issue": issue, "agent": agent, "status": end.status.as_str(), "summary": end.summary,
+            "branch": end.branch, "pull_request": end.pull_request,
+        });
+        log::event(&mut tx, workspace, agent, "agent_session.finished", ("agent_session", session.0), &payload).await?;
+        log::change(&mut tx, workspace, ("agent_session", session.0), ChangeOp::Upsert, &payload).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn release_expired(&self, tries: i32) -> Result<u64> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let released: Vec<(Uuid, Uuid, Uuid, Uuid, String)> = sqlx::query_as(
+            "UPDATE agent_sessions
+             SET status = CASE WHEN claims >= $1 THEN 'failed' ELSE 'pending' END,
+                 ended_at = CASE WHEN claims >= $1 THEN now() END,
+                 summary = CASE WHEN claims >= $1 THEN 'Its runner stopped answering.' ELSE summary END,
+                 runner = CASE WHEN claims >= $1 THEN runner END,
+                 lease_until = NULL, waiting_for = NULL, updated_at = now()
+             WHERE status IN ('running', 'waiting') AND lease_until < now()
+             RETURNING id, workspace_id, issue_id, agent_id, status",
+        )
+        .bind(tries)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(error)?;
+        for (id, workspace, issue, agent, status) in &released {
+            let name = if status == "failed" { "agent_session.finished" } else { "agent_session.released" };
+            let payload = json!({ "issue": issue, "agent": agent, "status": status });
+            let workspace = WorkspaceId(*workspace);
+            log::event(&mut tx, workspace, None, name, ("agent_session", *id), &payload).await?;
+            log::change(&mut tx, workspace, ("agent_session", *id), ChangeOp::Upsert, &payload).await?;
+        }
+        tx.commit().await.map_err(error)?;
+        Ok(u64::try_from(released.len()).unwrap_or(u64::MAX))
     }
 }
 
@@ -291,5 +568,112 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(changes, 6);
+    }
+
+    #[sqlx::test]
+    async fn a_runner_claims_reports_and_finishes(pool: PgPool) {
+        use bento_domain::ports::WebhookStore;
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0).id;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
+        let agent = |name: &str, hash: &str| {
+            let details = AgentDetails { name: name.into(), mode: LaunchMode::Headless, settings: Default::default() };
+            let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: hash.into(), expires_at: None };
+            NewAgent { details, key }
+        };
+        let (reviewer, other) = (
+            pg.add_agent(ws, admin, &agent("Reviewer", "h1")).await.unwrap(),
+            pg.add_agent(ws, admin, &agent("O", "h2")).await.unwrap(),
+        );
+        let hook =
+            bento_domain::NewWebhook { url: "https://x.example".into(), event_names: vec![], sealed_secret: vec![1] };
+        pg.add_webhook(ws, admin, &hook).await.unwrap();
+        let issue = IssueStore::create(&pg, ws, admin, team, &NewIssue { title: "T".into(), ..NewIssue::default() })
+            .await
+            .unwrap();
+        let gpu = pg.launch(ws, admin, issue, reviewer, &["gpu".to_owned()]).await.unwrap();
+        let laptop = RunnerSign { name: "laptop".into(), labels: vec!["linux".into()] };
+        let big = RunnerSign { name: "big".into(), labels: vec!["linux".into(), "gpu".into()] };
+
+        assert!(pg.claim(ws, reviewer, &laptop, None, 60).await.unwrap().is_none(), "no gpu");
+        assert!(pg.claim(ws, other, &big, None, 60).await.unwrap().is_none(), "another agent's");
+        let claimed = pg.claim(ws, reviewer, &big, None, 60).await.unwrap().unwrap();
+        assert_eq!((claimed.id, claimed.status, claimed.runner.as_deref()), (gpu, SessionStatus::Running, Some("big")));
+        assert!(claimed.lease_until.is_some());
+        assert!(pg.claim(ws, reviewer, &big, None, 60).await.unwrap().is_none(), "taken");
+        assert!(matches!(pg.heartbeat(ws, other, gpu, 60).await, Err(StoreError::NotFound)));
+        assert_eq!(pg.heartbeat(ws, reviewer, gpu, 60).await.unwrap(), SessionStatus::Running);
+
+        let waiting = SessionReport {
+            status: Some(SessionStatus::Waiting),
+            waiting_for: Some("A plan to approve".into()),
+            external_url: Some("http://hooked/s/1".into()),
+        };
+        pg.report(ws, reviewer, gpu, &waiting).await.unwrap();
+        let step = Step { kind: "message".into(), text: Some("Reading the code".into()), tool: None, at: None };
+        let usage = Usage { input_tokens: 100, output_tokens: 20, cost_micros: 1500 };
+        pg.add_steps(ws, reviewer, gpu, &[step.clone(), step], usage).await.unwrap();
+        let now = &pg.sessions(ws, issue).await.unwrap()[0];
+        assert_eq!((now.status, now.waiting_for.as_deref()), (SessionStatus::Waiting, Some("A plan to approve")));
+        assert_eq!(
+            (now.input_tokens, now.cost_micros, now.external_url.as_deref()),
+            (100, 1500, Some("http://hooked/s/1"))
+        );
+        pg.report(
+            ws,
+            reviewer,
+            gpu,
+            &SessionReport { status: Some(SessionStatus::Running), ..SessionReport::default() },
+        )
+        .await
+        .unwrap();
+        assert_eq!(pg.sessions(ws, issue).await.unwrap()[0].waiting_for, None, "no longer waiting");
+
+        let runners = pg.runners(ws).await.unwrap();
+        assert_eq!(runners.len(), 3, "laptop and big for the reviewer, big for the other");
+        let big_one = runners.iter().find(|r| r.agent == reviewer && r.name == "big").unwrap();
+        assert_eq!((big_one.running, big_one.labels.len()), (1, 2));
+
+        let end = SessionEnd {
+            status: SessionStatus::Succeeded,
+            summary: Some("Done".into()),
+            branch: Some("fix/x".into()),
+            pull_request: Some("https://github.com/o/r/pull/1".into()),
+            usage: Usage { input_tokens: 1, ..Usage::default() },
+        };
+        pg.finish(ws, reviewer, gpu, &end).await.unwrap();
+        let done = &pg.sessions(ws, issue).await.unwrap()[0];
+        assert_eq!((done.status, done.input_tokens, done.lease_until), (SessionStatus::Succeeded, 101, None));
+        assert_eq!(pg.heartbeat(ws, reviewer, gpu, 60).await.unwrap(), SessionStatus::Succeeded);
+        assert!(matches!(pg.finish(ws, reviewer, gpu, &end).await, Err(StoreError::Invalid(what)) if what == "status"));
+
+        // Canceled while it runs: the heartbeat says so.
+        let next = pg.launch(ws, admin, issue, reviewer, &[]).await.unwrap();
+        assert_eq!(pg.claim(ws, reviewer, &laptop, Some(next), 60).await.unwrap().map(|s| s.id), Some(next));
+        pg.cancel(ws, admin, next).await.unwrap();
+        assert_eq!(pg.heartbeat(ws, reviewer, next, 60).await.unwrap(), SessionStatus::Canceled);
+
+        // A lease that runs out: back to pending, then failed at the third.
+        let lost = pg.launch(ws, admin, issue, reviewer, &[]).await.unwrap();
+        for round in 1..=3 {
+            assert!(pg.claim(ws, reviewer, &laptop, None, 0).await.unwrap().is_some());
+            assert_eq!(pg.release_expired(3).await.unwrap(), 1);
+            let after = pg.sessions(ws, issue).await.unwrap().into_iter().find(|s| s.id == lost).unwrap();
+            let expected = if round < 3 { SessionStatus::Pending } else { SessionStatus::Failed };
+            assert_eq!(after.status, expected, "round {round}");
+        }
+        assert_eq!(pg.release_expired(3).await.unwrap(), 0);
+
+        let steps: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE name = 'agent_session.step'")
+            .fetch_one(&pg.0)
+            .await
+            .unwrap();
+        let sent: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM webhook_deliveries WHERE event_name = 'agent_session.step'")
+                .fetch_one(&pg.0)
+                .await
+                .unwrap();
+        assert_eq!((steps, sent), (2, 0), "steps are kept, not sent to a webhook that names no event");
     }
 }

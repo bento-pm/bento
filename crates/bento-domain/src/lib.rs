@@ -22,7 +22,7 @@ mod webhooks;
 mod workflow;
 
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
-pub use agent_sessions::{AgentSession, SessionStatus};
+pub use agent_sessions::{AgentSession, Runner, RunnerSign, SessionEnd, SessionReport, SessionStatus, Step, Usage};
 pub use agents::{Agent, AgentDetails, LaunchMode, NewAgent};
 pub use api_keys::{ApiKey, KeyBearer, NewApiKey};
 pub use attachments::{Attachment, attachment_key};

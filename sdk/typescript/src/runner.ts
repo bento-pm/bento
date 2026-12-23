@@ -1,0 +1,69 @@
+// The loop of a runner (#135, ADR-0011): claim a session of the agent, hold it while `handle` runs, report what it
+// does, finish it. The caffeine and hooked runners use it, or copy it.
+import type { Client } from "./client/client/index.ts";
+import { addSessionSteps, claimAgentSession, finishAgentSession, holdAgentSession, reportAgentSession } from "./client/sdk.gen.ts";
+import type { ClaimedSession, SessionEnd, SessionReport, SessionStep, SessionUsage } from "./client/types.gen.ts";
+
+/** What `handle` gets: the session, its issue, the agent's settings, and how to report. */
+export interface RunContext extends ClaimedSession {
+  /** Aborted when someone cancels the session in Bento: stop the agent. */
+  signal: AbortSignal;
+  steps(steps: SessionStep[], usage?: SessionUsage): Promise<void>;
+  report(report: SessionReport): Promise<void>;
+}
+
+/** How it ended. Left out: `succeeded`. A `handle` that throws fails the session with the error as its summary. */
+export type Outcome = Partial<SessionEnd>;
+
+export interface RunnerOptions {
+  /** Made with `createBento` and the agent's key. */
+  client: Client;
+  workspace: string;
+  /** This runner's name, such as the machine's. */
+  name: string;
+  labels?: string[];
+  /** Only this session, such as the one a person picked. */
+  session?: string;
+  handle(run: RunContext): Promise<Outcome | void>;
+}
+
+/** Claims one session and runs it, waiting up to `wait` seconds for one. False: none came. */
+export async function runOnce(options: RunnerOptions & { wait?: number }): Promise<boolean> {
+  const { client, workspace: id, name, labels = [], session: only, handle, wait } = options;
+  const claimed = await claimAgentSession({ client, path: { id }, body: { name, labels, session: only, wait } });
+  if (claimed.status === 204 || !claimed.data) return false;
+  const taken = claimed.data;
+  const path = { id, session: taken.session.id };
+  const canceled = new AbortController();
+  const hold = async () => {
+    const { data } = await holdAgentSession({ client, path });
+    if (data?.status === "canceled") canceled.abort();
+  };
+  // Three calls a lease: one may fail without losing the session.
+  const timer = setInterval(() => void hold().catch(() => {}), (taken.lease_seconds * 1000) / 3);
+  let end: SessionEnd;
+  try {
+    const outcome = await handle({
+      ...taken,
+      signal: canceled.signal,
+      steps: async (steps, usage) => {
+        await addSessionSteps({ client, path, body: { steps, usage } });
+      },
+      report: async (report) => {
+        await reportAgentSession({ client, path, body: report });
+      },
+    });
+    end = { status: "succeeded", ...outcome };
+  } catch (e) {
+    end = { status: "failed", summary: e instanceof Error ? e.message : String(e) };
+  } finally {
+    clearInterval(timer);
+  }
+  if (!canceled.signal.aborted) await finishAgentSession({ client, path, body: end });
+  return true;
+}
+
+/** Runs sessions one after the other until `signal` is aborted. */
+export async function runAgent(options: RunnerOptions & { signal?: AbortSignal }): Promise<void> {
+  while (!options.signal?.aborted) await runOnce(options);
+}

@@ -92,6 +92,21 @@ pub fn valid_agent_settings(settings: &serde_json::Map<String, serde_json::Value
     runs_on && serde_json::to_vec(settings).is_ok_and(|bytes| bytes.len() <= AGENT_SETTINGS_MAX)
 }
 
+/// Steps a runner sends at once, and the text of one.
+pub const STEPS_MAX: usize = 100;
+pub const STEP_TEXT_MAX: usize = 16 * 1024;
+pub const SESSION_TEXT_MAX: usize = 4096;
+pub const STEPS_INVALID: &str = "Send 1 to 100 steps, each with a kind and at most 16 KiB of text.";
+pub const SESSION_REPORT_INVALID: &str = "A field is too long, or not valid.";
+
+/// A step: a kind such as `message` or `tool`, and its text.
+pub fn valid_step(kind: &str, text: Option<&str>, tool: Option<&str>) -> bool {
+    (1..=32).contains(&kind.len())
+        && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        && text.is_none_or(|t| t.len() <= STEP_TEXT_MAX)
+        && tool.is_none_or(|t| (1..=128).contains(&t.len()))
+}
+
 /// `url` is already trimmed. The server also refuses addresses of a private network.
 pub fn valid_webhook_url(url: &str) -> bool {
     url.len() <= WEBHOOK_URL_MAX

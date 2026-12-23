@@ -5,6 +5,7 @@ import { type Client, createClient, createConfig } from "./client/client/index.t
 export * from "./client/sdk.gen.ts";
 export type * from "./client/types.gen.ts";
 export { type BentoDocument, type DocumentOptions, openDocument } from "./documents.ts";
+export { type Outcome, type RunContext, type RunnerOptions, runAgent, runOnce } from "./runner.ts";
 
 /** A client for one server and one key: pass it as `client` to each function. Errors are thrown, with the `Problem`
  * of the server as their `response.data`. */

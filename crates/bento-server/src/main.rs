@@ -153,6 +153,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let seal = Data::new(seal);
     tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
     tokio::spawn(jobs::roll_cycles(stores.clone()));
+    tokio::spawn(jobs::release_sessions(stores.clone()));
     let mail = Data::new(mail::Mail::start(stores.instance.as_ref()).await?);
     let limiter = Data::new(limits::Limiter::default());
     let live = Data::new(Live::new());

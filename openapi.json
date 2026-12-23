@@ -1308,6 +1308,435 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/agent-sessions/claim": {
+      "post": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Take a session to run",
+        "description": "With the agent's key. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its\nlabels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the\nsession goes back to pending.",
+        "operationId": "claim_agent_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Claim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimedSession"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "None to take in time: claim again"
+          },
+          "403": {
+            "description": "Not an agent's key, or one that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name or a label is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/agent-sessions/{session}": {
+      "patch": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Tell where a session is",
+        "description": "With the agent's key: `running`, or `waiting` for a person, and the session's page in the runner.",
+        "operationId": "report_agent_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved, and the session held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionState"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an agent's key, or one that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a session of this agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is not running any more",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/agent-sessions/{session}/finish": {
+      "post": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Finish a session",
+        "description": "With the agent's key: `succeeded` or `failed`, what it did, and the branch and pull request it made.",
+        "operationId": "finish_agent_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionEnd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionState"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an agent's key, or one that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a session of this agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is not running any more",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/agent-sessions/{session}/heartbeat": {
+      "post": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Hold a session",
+        "description": "With the agent's key, within its lease. `canceled` in the answer: stop the agent.",
+        "operationId": "hold_agent_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Held while it runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionState"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an agent's key, or one that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a session of this agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/agent-sessions/{session}/steps": {
+      "post": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Report the steps of a session",
+        "description": "With the agent's key. Each step is an `agent_session.step` event of the session, and its usage adds up.",
+        "operationId": "add_session_steps",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionSteps"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kept, and the session held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionState"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an agent's key, or one that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a session of this agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is not running any more",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A step is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/agents": {
       "get": {
         "tags": [
@@ -6033,6 +6462,60 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/runners": {
+      "get": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "List the runners of a workspace",
+        "description": "Every runner that claimed for one of its agents, the last seen first.",
+        "operationId": "read_runners",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The last seen first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Runner"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/search": {
       "get": {
         "tags": [
@@ -7606,6 +8089,13 @@
           "issue": {
             "type": "string"
           },
+          "lease_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when its runner holds it, while it runs. RFC 3339, in UTC."
+          },
           "output_tokens": {
             "type": "integer",
             "format": "int64"
@@ -7645,6 +8135,13 @@
           },
           "updated_at": {
             "type": "string"
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it waits for, while `waiting`."
           }
         }
       },
@@ -7875,6 +8372,69 @@
             }
           }
         ]
+      },
+      "Claim": {
+        "type": "object",
+        "description": "Who claims a session: a runner gives its name and labels, and Bento lists it among the agent's runners.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string",
+            "description": "The runner's name, such as the machine's: a session whose `runs_on` names it goes to it."
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this session, such as the one a person picked in an editor."
+          },
+          "wait": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds to wait for a session when there is none, up to 30. Left out: 30.",
+            "minimum": 0
+          }
+        }
+      },
+      "ClaimedSession": {
+        "type": "object",
+        "description": "A session a runner took, and what it needs to run it.",
+        "required": [
+          "session",
+          "issue",
+          "settings",
+          "lease_seconds"
+        ],
+        "properties": {
+          "issue": {
+            "$ref": "#/components/schemas/Issue"
+          },
+          "lease_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Call again within this many seconds, or the session goes back to pending.",
+            "minimum": 0
+          },
+          "session": {
+            "$ref": "#/components/schemas/AgentSession"
+          },
+          "settings": {
+            "type": "object",
+            "description": "The agent's settings, for the runner."
+          }
+        }
       },
       "Comment": {
         "type": "object",
@@ -10179,6 +10739,41 @@
           }
         }
       },
+      "Runner": {
+        "type": "object",
+        "description": "A runner Bento heard from.",
+        "required": [
+          "agent",
+          "name",
+          "labels",
+          "last_seen_at",
+          "running"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "Id of the agent's membership."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "last_seen_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "name": {
+            "type": "string"
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its sessions running or waiting."
+          }
+        }
+      },
       "Selection": {
         "type": "object",
         "description": "Where someone writes. Both ends are Yjs relative positions, encoded as v1; `focus` is the one with the caret.\nEmpty: the start of the document.",
@@ -10195,6 +10790,90 @@
           }
         }
       },
+      "SessionEnd": {
+        "type": "object",
+        "description": "How a session ended.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pull_request": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/SessionStatus",
+            "description": "`succeeded` or `failed` only."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usage": {
+            "$ref": "#/components/schemas/SessionUsage",
+            "description": "Added to what the steps used."
+          }
+        }
+      },
+      "SessionReport": {
+        "type": "object",
+        "description": "What a runner says of a session while it runs. A field left out stays.",
+        "properties": {
+          "external_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session in the runner, such as hooked's page for it."
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionStatus",
+                "description": "`running` or `waiting` only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it waits for, such as a question, while `waiting`."
+          }
+        }
+      },
+      "SessionState": {
+        "type": "object",
+        "description": "Where a session is, after a runner's call. `canceled`: stop.",
+        "required": [
+          "status",
+          "lease_seconds"
+        ],
+        "properties": {
+          "lease_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/SessionStatus"
+          }
+        }
+      },
       "SessionStatus": {
         "type": "string",
         "description": "Where a session is.",
@@ -10206,6 +10885,79 @@
           "failed",
           "canceled"
         ]
+      },
+      "SessionStep": {
+        "type": "object",
+        "description": "One thing the agent did.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it happened, RFC 3339. Left out: when Bento got it."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Lowercase, such as `message`, `tool` or `error`."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tool it called, for a `tool` step."
+          }
+        }
+      },
+      "SessionSteps": {
+        "type": "object",
+        "description": "Steps of a session, with what they used.",
+        "required": [
+          "steps"
+        ],
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionStep"
+            }
+          },
+          "usage": {
+            "$ref": "#/components/schemas/SessionUsage"
+          }
+        }
+      },
+      "SessionUsage": {
+        "type": "object",
+        "description": "Tokens and cost to add to a session's.",
+        "properties": {
+          "cost_micros": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Millionths of a US dollar.",
+            "minimum": 0
+          },
+          "input_tokens": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
       },
       "SignInCode": {
         "type": "object",

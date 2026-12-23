@@ -439,10 +439,135 @@ pub struct AgentSession {
     pub summary: Option<String>,
     pub branch: Option<String>,
     pub pull_request: Option<String>,
+    /// What it waits for, while `waiting`.
+    pub waiting_for: Option<String>,
+    /// Until when its runner holds it, while it runs. RFC 3339, in UTC.
+    pub lease_until: Option<String>,
     /// RFC 3339, in UTC.
     pub created_at: String,
     pub updated_at: String,
     pub ended_at: Option<String>,
+}
+
+/// Who claims a session: a runner gives its name and labels, and Bento lists it among the agent's runners.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Claim {
+    /// The runner's name, such as the machine's: a session whose `runs_on` names it goes to it.
+    pub name: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// Only this session, such as the one a person picked in an editor.
+    #[serde(default)]
+    pub session: Option<String>,
+    /// Seconds to wait for a session when there is none, up to 30. Left out: 30.
+    #[serde(default)]
+    pub wait: Option<u8>,
+}
+
+/// A session a runner took, and what it needs to run it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ClaimedSession {
+    pub session: AgentSession,
+    pub issue: Issue,
+    /// The agent's settings, for the runner.
+    #[cfg_attr(feature = "openapi", schema(value_type = Object))]
+    pub settings: serde_json::Map<String, serde_json::Value>,
+    /// Call again within this many seconds, or the session goes back to pending.
+    pub lease_seconds: u16,
+}
+
+/// Where a session is, after a runner's call. `canceled`: stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionState {
+    pub status: SessionStatus,
+    pub lease_seconds: u16,
+}
+
+/// One thing the agent did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionStep {
+    /// Lowercase, such as `message`, `tool` or `error`.
+    pub kind: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    /// The tool it called, for a `tool` step.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// When it happened, RFC 3339. Left out: when Bento got it.
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+/// Tokens and cost to add to a session's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionUsage {
+    #[serde(default)]
+    pub input_tokens: u32,
+    #[serde(default)]
+    pub output_tokens: u32,
+    /// Millionths of a US dollar.
+    #[serde(default)]
+    pub cost_micros: u32,
+}
+
+/// Steps of a session, with what they used.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionSteps {
+    pub steps: Vec<SessionStep>,
+    #[serde(default)]
+    pub usage: SessionUsage,
+}
+
+/// What a runner says of a session while it runs. A field left out stays.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionReport {
+    /// `running` or `waiting` only.
+    #[serde(default)]
+    pub status: Option<SessionStatus>,
+    /// What it waits for, such as a question, while `waiting`.
+    #[serde(default)]
+    pub waiting_for: Option<String>,
+    /// The session in the runner, such as hooked's page for it.
+    #[serde(default)]
+    pub external_url: Option<String>,
+}
+
+/// How a session ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionEnd {
+    /// `succeeded` or `failed` only.
+    pub status: SessionStatus,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub pull_request: Option<String>,
+    /// Added to what the steps used.
+    #[serde(default)]
+    pub usage: SessionUsage,
+}
+
+/// A runner Bento heard from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Runner {
+    /// Id of the agent's membership.
+    pub agent: String,
+    pub name: String,
+    pub labels: Vec<String>,
+    /// RFC 3339, in UTC.
+    pub last_seen_at: String,
+    /// Its sessions running or waiting.
+    pub running: i64,
 }
 
 /// A session to open by hand: to run an issue again, or with another agent.

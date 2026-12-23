@@ -38,8 +38,9 @@ pub async fn event(
              'id', e.id, 'name', e.name, 'occurred_at', e.occurred_at, 'workspace', e.workspace_id, 'actor', e.actor_id,
              'subject', jsonb_build_object('kind', e.subject_kind, 'id', e.subject_id), 'payload', e.payload)
          FROM e JOIN webhooks w ON w.workspace_id = e.workspace_id
-         WHERE w.enabled AND (cardinality(w.event_names) = 0 OR e.name = ANY(w.event_names))
-           AND e.name NOT LIKE 'notification.%'",
+         WHERE w.enabled AND e.name NOT LIKE 'notification.%'
+           -- The steps of agents are many: only sent to the webhooks that name them.
+           AND (e.name = ANY(w.event_names) OR (cardinality(w.event_names) = 0 AND e.name <> 'agent_session.step'))",
     )
     .bind(EventId::new().0)
     .bind(workspace.into().map(|workspace| workspace.0))
