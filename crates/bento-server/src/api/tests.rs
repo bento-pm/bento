@@ -2990,7 +2990,8 @@ async fn keys_go_where_the_document_says_and_nowhere_else() {
             if !by("api_key") {
                 assert_eq!((status, said), (403, "An API key cannot do this."), "{method} {path}");
                 asked[0].push(path);
-            } else if method == "get" {
+            // The live connection writes in documents: a key that only reads cannot open it.
+            } else if method == "get" && op["operationId"] != "follow" {
                 assert!(status != 401 && status != 403, "{method} {path}: {status} {said}");
                 asked[1].push(path);
             } else {
@@ -3000,6 +3001,12 @@ async fn keys_go_where_the_document_says_and_nowhere_else() {
         }
     }
     assert!(asked[0].len() >= 10 && asked[1].len() >= 15 && asked[2].len() >= 8, "{asked:?}");
+
+    let made = json!({ "name": "Docs", "scope": "write" });
+    let made = ann.json(Method::POST, &format!("/api/v1/workspaces/{workspace}/api-keys"), made).await.1;
+    let live = TestRequest::with_uri(&format!("/api/v1/workspaces/{workspace}/live"));
+    let (status, said) = with_key(&app, made["token"].as_str().unwrap(), live).await;
+    assert_eq!(status, 400, "let in, then refused for not asking for a WebSocket: {said}");
 }
 
 #[actix_web::test]

@@ -1,0 +1,4 @@
+node_modules
+dist
+# Written by `pnpm run generate` from openapi.json.
+src/client

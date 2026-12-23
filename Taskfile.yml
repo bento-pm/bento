@@ -5,6 +5,7 @@ includes:
   mise: .tasks/mise.yaml
   rust: { taskfile: .tasks/rust.yaml, flatten: true }
   app: { taskfile: .tasks/app.yaml, flatten: true }
+  typescript: { taskfile: .tasks/typescript.yaml, flatten: true }
 
 dotenv: [ .env ]
 

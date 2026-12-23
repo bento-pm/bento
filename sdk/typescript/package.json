@@ -1,0 +1,39 @@
+{
+  "name": "@bento-pm/sdk",
+  "version": "0.1.0-beta.1",
+  "description": "Call the API of a Bento server with an API key, and write descriptions with Yjs",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "generate": "openapi-ts",
+    "build": "pnpm run generate && tsc -p tsconfig.build.json",
+    "typecheck": "pnpm run generate && tsc --noEmit",
+    "test": "pnpm run generate && node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "axios": "^1.22.0",
+    "ws": "^8.23.4",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@hey-api/openapi-ts": "^0.99.0",
+    "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.2",
+    "typescript": "^6.0.3"
+  }
+}

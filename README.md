@@ -79,6 +79,24 @@ let workspace = bento.read_account().await?.current_workspace.unwrap_or_default(
 let teams = bento.read_teams(&workspace).await?;
 ```
 
+From TypeScript, `sdk/typescript` has the same functions, written by HeyApi from `openapi.json`, and `openDocument` to
+write the description of an issue with others, in Yjs, from Node:
+
+```ts
+import { createBento, openDocument, readTeams } from "@bento-pm/sdk";
+
+const client = createBento({ baseUrl: "https://bento.example.com", token: "bento_…" });
+const { data: teams } = await readTeams({ client, path: { id: workspace } });
+
+const plan = openDocument({ baseUrl: "https://bento.example.com", token: "bento_…", workspace, issue: "ENG-123" });
+await plan.ready;
+plan.text.insert(plan.text.length, "Done by a script.\n");
+await plan.saved();
+plan.close();
+```
+
+Writing a description takes a key that reads and writes.
+
 An admin of a workspace sends its events to other services in **Settings → Webhooks**: Bento posts each one as JSON,
 signed with HMAC-SHA256 in `Bento-Signature`, and tries again for an hour. Webhooks need `server.instance_key` in
 `bento.toml` (`openssl rand -base64 32`), which seals their secrets.

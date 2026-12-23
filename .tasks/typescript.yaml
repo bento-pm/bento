@@ -1,0 +1,17 @@
+version: "3"
+
+tasks:
+  sdk:typescript:
+    desc: Build the TypeScript SDK into sdk/typescript/dist, from openapi.json
+    dir: sdk/typescript
+    cmds:
+      - pnpm install --frozen-lockfile
+      - pnpm run build
+
+  sdk:typescript:test:
+    desc: Type-check and test the TypeScript SDK
+    dir: sdk/typescript
+    cmds:
+      - pnpm install --frozen-lockfile
+      - pnpm run typecheck
+      - pnpm test
