@@ -54,6 +54,7 @@ impl Page<'_> {
             Route::Email => self.email(),
             Route::SignIn => self.providers(),
             Route::ApiKeys => self.api_keys(),
+            Route::Webhooks => self.webhooks(),
             Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
             _ => self.preferences(),
         };
@@ -156,6 +157,9 @@ impl Page<'_> {
         }
         if self.account.current().is_some() {
             sidebar = sidebar.child(item(&icons::API, "API keys", Route::ApiKeys, *route == Route::ApiKeys));
+        }
+        if self.account.current().is_some_and(Workspace::is_admin) {
+            sidebar = sidebar.child(item(&icons::WEBHOOK, "Webhooks", Route::Webhooks, *route == Route::Webhooks));
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;

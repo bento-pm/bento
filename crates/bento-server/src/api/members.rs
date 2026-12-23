@@ -58,7 +58,7 @@ async fn among(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Wo
     if workspace.is_guest() { Err(not_found()) } else { Ok(workspace) }
 }
 
-async fn admin(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
+pub(super) async fn admin(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
     signed_in(req, stores).await?;
     let workspace = among(req, stores, id).await?;
     if workspace.is_admin() {

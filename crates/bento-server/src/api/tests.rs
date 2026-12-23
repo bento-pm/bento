@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore,
     IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore, OpenIdClient, ProjectStore,
-    Result, TeamStore, WorkspaceStore,
+    Result, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -21,8 +21,8 @@ use bento_domain::{
     IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId,
     Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange,
     ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Sign, SignInAttempt, StateCategory, StoredImage, Team,
-    TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails,
-    WorkspaceId, attachment_key,
+    TeamDetails, TeamId, TeamPerson, User, UserId, WebhookId, WorkflowState, WorkflowStateId, Workspace,
+    WorkspaceDetails, WorkspaceId, attachment_key,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -33,6 +33,8 @@ use bento_api::{Bytes, LiveRequest};
 use super::*;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+/// 32 bytes of zeros, in base64.
+const TEST_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 type WorkspaceRow = (Workspace, Vec<(UserId, Role)>, Option<StoredImage>);
 
@@ -70,6 +72,8 @@ struct Rows {
     links: Vec<(String, String, UserId)>,
     codes: Vec<(String, UserId, String)>,
     keys: Vec<(WorkspaceId, bento_domain::ApiKey, String)>,
+    /// With their sealed secret.
+    webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
     /// The links to choose a new password, by the hash of their token.
     resets: Vec<(String, UserId)>,
     /// Who the provider says came back.
@@ -998,6 +1002,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         instance: memory.clone(),
         identities: memory.clone(),
         keys: memory.clone(),
+        webhooks: memory.clone(),
         openid: memory.clone(),
     });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
@@ -1034,7 +1039,8 @@ macro_rules! app {
                 .app_data($files.clone())
                 .app_data(Data::new($mail))
                 .app_data(Data::new(crate::limits::Limiter::default()))
-                .app_data(Data::new(live::Live::new())),
+                .app_data(Data::new(live::Live::new()))
+                .app_data(Data::new(Some(crate::webhooks::Seal::new(TEST_KEY).unwrap()))),
         )
         .await
     };
@@ -2539,6 +2545,47 @@ impl ApiKeyStore for Memory {
 }
 
 #[async_trait]
+impl WebhookStore for Memory {
+    async fn webhooks(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Webhook>> {
+        Ok(self.data().webhooks.iter().rev().filter(|w| w.0 == workspace).map(|w| w.1.clone()).collect())
+    }
+    async fn add_webhook(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        new: &bento_domain::NewWebhook,
+    ) -> Result<WebhookId> {
+        let id = WebhookId::new();
+        let hook = bento_domain::Webhook {
+            id,
+            url: new.url.clone(),
+            event_names: new.event_names.clone(),
+            created_at: DateTime::UNIX_EPOCH,
+        };
+        self.data().webhooks.push((workspace, hook, new.sealed_secret.clone()));
+        Ok(id)
+    }
+    async fn delete_webhook(&self, workspace: WorkspaceId, _: MemberId, hook: WebhookId) -> Result<()> {
+        let mut data = self.data();
+        let before = data.webhooks.len();
+        data.webhooks.retain(|w| !(w.0 == workspace && w.1.id == hook));
+        if data.webhooks.len() == before { Err(StoreError::NotFound) } else { Ok(()) }
+    }
+    async fn deliveries(&self, _: WorkspaceId, _: WebhookId, _: u16) -> Result<Vec<bento_domain::Delivery>> {
+        Ok(Vec::new())
+    }
+    async fn take_due(&self, _: u16, _: u16) -> Result<Vec<bento_domain::DueDelivery>> {
+        Ok(Vec::new())
+    }
+    async fn record(&self, _: bento_domain::WebhookDeliveryId, _: &bento_domain::Outcome) -> Result<()> {
+        Ok(())
+    }
+    async fn purge_deliveries_before(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
+    }
+}
+
+#[async_trait]
 impl IdentityStore for Memory {
     async fn providers(&self) -> Result<Vec<IdentityProvider>> {
         Ok(self.data().providers.clone())
@@ -2953,4 +3000,64 @@ async fn keys_go_where_the_document_says_and_nowhere_else() {
         }
     }
     assert!(asked[0].len() >= 10 && asked[1].len() >= 15 && asked[2].len() >= 8, "{asked:?}");
+}
+
+#[actix_web::test]
+async fn an_admin_makes_webhooks_whose_secret_is_sealed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let (ann, bob) = (sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await);
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+    let one = made["workspaces"].as_array().unwrap().iter().find(|w| w["url_key"] == "one").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let hooks = format!("/api/v1/workspaces/{one}/webhooks");
+    let create =
+        async |url: &str, events: Value| ann.json(Method::POST, &hooks, json!({ "url": url, "events": events })).await;
+
+    for url in ["http://169.254.169.254/latest", "http://localhost:3000/", "ftp://example.com/", "example.com"] {
+        assert_eq!(create(url, json!([])).await.0, 422, "{url}");
+    }
+    assert_eq!(create("https://example.com/", json!(["issue"])).await.0, 422);
+    let (status, made) = create(" https://example.com/hook ", json!(["issue.created", "issue.created"])).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        (&made["webhook"]["url"], &made["webhook"]["events"]),
+        (&json!("https://example.com/hook"), &json!(["issue.created"]))
+    );
+    let secret = made["secret"].as_str().unwrap();
+    assert!(secret.starts_with("whsec_"));
+    let sealed = memory.data().webhooks[0].2.clone();
+    let seal = crate::webhooks::Seal::new(TEST_KEY).unwrap();
+    assert_eq!(seal.open(&sealed).unwrap(), secret.as_bytes(), "kept sealed, not in clear");
+    assert!(!sealed.windows(secret.len()).any(|w| w == secret.as_bytes()));
+
+    let (status, list) = ann.send(TestRequest::with_uri(&hooks)).await;
+    assert_eq!((status, list.as_array().unwrap().len()), (200, 1));
+    assert!(list[0].get("secret").is_none(), "given once");
+    let id = list[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(ann.send(TestRequest::with_uri(&format!("{hooks}/{id}/deliveries"))).await.0, 200);
+    let other = WebhookId::new();
+    assert_eq!(ann.send(TestRequest::with_uri(&format!("{hooks}/{other}/deliveries"))).await.0, 404);
+
+    // A stranger, then a plain member, then a key: none of them.
+    assert_eq!(bob.send(TestRequest::with_uri(&hooks)).await.0, 404);
+    let bob_id = memory.data().users.iter().find(|(u, _)| u.email == "bob@b.c").unwrap().0.id;
+    let workspace = WorkspaceId(one.parse().unwrap());
+    memory.data().workspaces.iter_mut().find(|(w, _, _)| w.id == workspace).unwrap().1.push((bob_id, Role::Member));
+    assert_eq!(bob.send(TestRequest::with_uri(&hooks)).await.0, 403);
+    assert_eq!(bob.bytes(Method::DELETE, &format!("{hooks}/{id}"), b"").await.0, 403);
+    let keys = format!("/api/v1/workspaces/{one}/api-keys");
+    let token = ann.json(Method::POST, &keys, json!({ "name": "CI", "scope": "write" })).await.1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(with_key(&app, &token, TestRequest::with_uri(&hooks)).await.0, 403);
+
+    let (status, left) = ann.bytes(Method::DELETE, &format!("{hooks}/{id}"), b"").await;
+    assert_eq!((status, left), (200, json!([])));
+    assert_eq!(ann.bytes(Method::DELETE, &format!("{hooks}/{id}"), b"").await.0, 404);
 }

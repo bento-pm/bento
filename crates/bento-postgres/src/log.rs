@@ -19,8 +19,8 @@ const DOCUMENTS: &str = "bento_documents";
 const PRESENCE: &str = "bento_presence";
 const PURGE_BATCH: i64 = 10_000;
 
-/// Writes an event in the transaction of the operation it tells about. No actor: the server did it. No workspace: it is about the
-/// instance.
+/// Writes an event in the transaction of the operation it tells about, and queues it for the webhooks of its workspace
+/// (ADR-0010), but for what changes in someone's inbox. No actor: the server did it. No workspace: it is about the instance.
 pub async fn event(
     tx: &mut PgConnection,
     workspace: impl Into<Option<WorkspaceId>>,
@@ -30,8 +30,16 @@ pub async fn event(
     payload: &Value,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO events (id, workspace_id, occurred_at, actor_id, name, subject_kind, subject_id, payload)
-         VALUES ($1, $2, now(), $3, $4, $5, $6, $7)",
+        "WITH e AS (
+             INSERT INTO events (id, workspace_id, occurred_at, actor_id, name, subject_kind, subject_id, payload)
+             VALUES ($1, $2, now(), $3, $4, $5, $6, $7) RETURNING *)
+         INSERT INTO webhook_deliveries (id, webhook_id, event_id, event_name, body)
+         SELECT gen_random_uuid(), w.id, e.id, e.name, jsonb_build_object(
+             'id', e.id, 'name', e.name, 'occurred_at', e.occurred_at, 'workspace', e.workspace_id, 'actor', e.actor_id,
+             'subject', jsonb_build_object('kind', e.subject_kind, 'id', e.subject_id), 'payload', e.payload)
+         FROM e JOIN webhooks w ON w.workspace_id = e.workspace_id
+         WHERE w.enabled AND (cardinality(w.event_names) = 0 OR e.name = ANY(w.event_names))
+           AND e.name NOT LIKE 'notification.%'",
     )
     .bind(EventId::new().0)
     .bind(workspace.into().map(|workspace| workspace.0))

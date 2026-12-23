@@ -15,6 +15,7 @@ mod log;
 mod members;
 mod projects;
 mod teams;
+mod webhooks;
 mod workspaces;
 
 use bento_domain::ports::{Result, StoreError};

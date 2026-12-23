@@ -11,6 +11,7 @@ mod openapi;
 mod reference;
 #[rustfmt::skip]
 mod storage;
+mod webhooks;
 #[rustfmt::skip]
 mod workspace;
 
@@ -27,7 +28,7 @@ use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
     AccountStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore, DocumentStore, EventStore,
     IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, MemberStore, OpenIdClient, ProjectStore,
-    TeamStore, WorkspaceStore,
+    TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -55,6 +56,7 @@ pub struct Stores {
     pub instance: Arc<dyn InstanceStore>,
     pub identities: Arc<dyn IdentityStore>,
     pub keys: Arc<dyn ApiKeyStore>,
+    pub webhooks: Arc<dyn WebhookStore>,
     pub openid: Arc<dyn OpenIdClient>,
 }
 
@@ -128,6 +130,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         instance: postgres.clone(),
         identities: postgres.clone(),
         keys: postgres.clone(),
+        webhooks: postgres.clone(),
         openid: Arc::new(OpenId::new()?),
     });
     auth::ensure_admin(&stores).await?;
@@ -135,7 +138,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return reset_password(&stores, std::env::args().nth(2)).await;
     }
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
-    tokio::spawn(jobs::purge(postgres.clone(), postgres, config.retention));
+    tokio::spawn(jobs::purge(postgres.clone(), postgres.clone(), postgres.clone(), config.retention));
+    let seal = config.server.instance_key.as_deref().map(webhooks::Seal::new).transpose()?;
+    match &seal {
+        Some(seal) => {
+            tokio::spawn(webhooks::deliver(postgres, webhooks::Sender::new()?, seal.clone()));
+        }
+        None => tracing::warn!("server.instance_key is not set: webhooks cannot be made, and none are sent"),
+    }
+    let seal = Data::new(seal);
     tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
     tokio::spawn(jobs::roll_cycles(stores.clone()));
     let mail = Data::new(mail::Mail::start(stores.instance.as_ref()).await?);
@@ -165,6 +176,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(limiter.clone())
             .app_data(live.clone())
             .app_data(reference.clone())
+            .app_data(seal.clone())
             .configure(reference::routes)
             .app_data(Data::new(WebDir(web_dir.clone())))
             .wrap(headers)
