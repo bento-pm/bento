@@ -243,6 +243,7 @@ pub async fn claim_agent_session(
     req: HttpRequest,
     stores: Data<Stores>,
     path: Path<WorkspaceId>,
+    live: Data<super::live::Live>,
     sent: Json<Claim>,
 ) -> Result<actix_web::HttpResponse, Refusal> {
     let workspace = own_workspace(&req, &stores, path.into_inner()).await?;
@@ -259,21 +260,22 @@ pub async fn claim_agent_session(
         return Err(Refusal::invalid(RUNNER_INVALID));
     }
     let only = session.map(|s| s.parse().map(AgentSessionId)).transpose().map_err(|_| not_found())?;
-    // shortcut: polls every second; wake waiting claims from the change log when many runners wait at once.
-    let mut left = wait.unwrap_or(WAIT_MAX).min(WAIT_MAX);
+    // Listening before looking: a session opened in between still wakes it. A waiting claim holds no connection to
+    // the database, and looks again only when a session of its agent is pending, whichever server opened it.
+    let mut heard = live.hear();
+    let wait = std::time::Duration::from_secs(u64::from(wait.unwrap_or(WAIT_MAX).min(WAIT_MAX)));
+    let until = tokio::time::Instant::now().checked_add(wait).unwrap_or_else(tokio::time::Instant::now);
     let claimed = loop {
         let found = stores
             .sessions
             .claim(workspace.id, agent.id, &runner, only, LEASE_SECONDS)
             .await
             .map_err(|e| refusal(&e))?;
-        match found {
-            Some(claimed) => break claimed,
-            None if left == 0 => return Ok(actix_web::HttpResponse::NoContent().finish()),
-            None => {
-                left = left.saturating_sub(1);
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            }
+        if let Some(claimed) = found {
+            break claimed;
+        }
+        if !woken(&mut heard, agent.id, until).await {
+            return Ok(actix_web::HttpResponse::NoContent().finish());
         }
     };
     let (issue, description, _) = find(&stores, &workspace, &claimed.issue.to_string()).await?;
@@ -446,4 +448,48 @@ pub async fn read_runners(req: HttpRequest, stores: Data<Stores>, path: Path<Wor
             })
             .collect(),
     ))
+}
+
+/// Waits until a session of `agent` may be pending, or `until`. False: time is up.
+async fn woken(
+    heard: &mut tokio::sync::broadcast::Receiver<bento_domain::Notice>,
+    agent: MemberId,
+    until: tokio::time::Instant,
+) -> bool {
+    use bento_domain::Notice;
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match tokio::time::timeout_at(until, heard.recv()).await {
+            Err(_) | Ok(Err(RecvError::Closed)) => return false,
+            Ok(Ok(Notice::Pending(pending))) if pending == agent => return true,
+            Ok(Ok(Notice::Missed) | Err(RecvError::Lagged(_))) => return true,
+            Ok(Ok(_)) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bento_domain::Notice;
+    use tokio::sync::broadcast::channel;
+    use tokio::time::{Duration, Instant};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_waiting_claim_wakes_for_its_agent_only() {
+        let (tell, mut heard) = channel(4);
+        let (mine, other) = (MemberId::new(), MemberId::new());
+        let soon = Instant::now() + Duration::from_millis(50);
+        assert!(!woken(&mut heard, mine, soon).await, "nothing: time is up");
+
+        tell.send(Notice::Pending(other)).unwrap();
+        tell.send(Notice::Workspace(WorkspaceId::new())).unwrap();
+        tell.send(Notice::Pending(mine)).unwrap();
+        assert!(woken(&mut heard, mine, Instant::now() + Duration::from_secs(5)).await);
+        tell.send(Notice::Missed).unwrap();
+        assert!(woken(&mut heard, mine, Instant::now() + Duration::from_secs(5)).await, "may have missed one");
+        drop(tell);
+        assert!(!woken(&mut heard, mine, Instant::now() + Duration::from_secs(5)).await, "the server stops");
+    }
 }

@@ -17,6 +17,8 @@ const CHANNEL: &str = "bento_changes";
 const DOCUMENTS: &str = "bento_documents";
 /// Where the people who have one open are. A message takes 8000 bytes at most.
 const PRESENCE: &str = "bento_presence";
+/// Wakes the runners of an agent that wait for a session.
+const PENDING: &str = "bento_pending_sessions";
 const PURGE_BATCH: i64 = 10_000;
 
 /// Writes an event in the transaction of the operation it tells about, and queues it for the webhooks of its workspace
@@ -88,6 +90,11 @@ pub async fn written(tx: &mut PgConnection, document: DocumentId) -> Result<()> 
     notify(tx, DOCUMENTS, document.to_string()).await
 }
 
+/// Tells the servers that a session of `agent` waits for a runner.
+pub async fn pending(tx: &mut PgConnection, agent: MemberId) -> Result<()> {
+    notify(tx, PENDING, agent.to_string()).await
+}
+
 /// Postgres sends it at the commit, once if it is the same.
 async fn notify(tx: &mut PgConnection, channel: &str, message: String) -> Result<()> {
     sqlx::query("SELECT pg_notify($1, $2)").bind(channel).bind(message).execute(tx).await.map_err(error)?;
@@ -144,7 +151,7 @@ impl ChangeLog for Postgres {
 
     async fn watch(&self, heard: &(dyn Fn(Notice) + Send + Sync)) -> Result<()> {
         let mut listener = PgListener::connect_with(&self.0).await.map_err(error)?;
-        listener.listen_all([CHANNEL, DOCUMENTS, PRESENCE]).await.map_err(error)?;
+        listener.listen_all([CHANNEL, DOCUMENTS, PRESENCE, PENDING]).await.map_err(error)?;
         heard(Notice::Missed);
         loop {
             // None: the connection was lost, and is open again.
@@ -154,6 +161,7 @@ impl ChangeLog for Postgres {
                 Some(match told.channel() {
                     PRESENCE => Notice::Presence(serde_json::from_str(message).ok()?),
                     DOCUMENTS => Notice::Document(DocumentId(message.parse().ok()?)),
+                    PENDING => Notice::Pending(MemberId(message.parse().ok()?)),
                     _ => Notice::Workspace(WorkspaceId(message.parse().ok()?)),
                 })
             });

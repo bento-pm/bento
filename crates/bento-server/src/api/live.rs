@@ -50,6 +50,11 @@ impl Live {
         Self(channel(1024).0)
     }
 
+    /// What every server hears from now on.
+    pub fn hear(&self) -> Receiver<Notice> {
+        self.0.subscribe()
+    }
+
     /// For as long as the server runs.
     pub async fn follow(&self, changes: Arc<dyn ChangeLog>) {
         loop {
@@ -283,6 +288,7 @@ impl Connection {
             Ok(Notice::Document(document)) => {
                 heard.documents.extend(self.rooms.contains_key(&document).then_some(document));
             }
+            Ok(Notice::Pending(_)) => {}
             Ok(Notice::Presence(told)) => {
                 if told.connection != self.me && self.rooms.contains_key(&told.document) {
                     heard.presences.push(*told);

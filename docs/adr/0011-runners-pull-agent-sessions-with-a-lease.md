@@ -17,7 +17,7 @@ Bento is the control plane and runners are adapters of one port, the runner prot
 sessions, headless or interactive. A runner calls Bento with the agent's API key, and with nothing more:
 
 - `POST /agent-sessions/claim` takes the oldest pending session of the agent whose `runs_on` the runner matches (its
-  labels, or its name), waiting up to 30 seconds for one. The session is held for a 60-second lease.
+  labels, or its name), waiting up to 30 seconds for one, woken by Postgres when one is opened. The session is held for a 60-second lease.
 - Every later call (`heartbeat`, `steps`, `PATCH`, `finish`) holds it one more lease, and answers its status:
   `canceled` tells the runner to stop.
 - A job takes back every 15 seconds the sessions whose lease ran out: back to pending, failed after the third claim.
@@ -38,8 +38,11 @@ last seen, so people pick a machine that is online.
 
 ## Consequences
 
-- A session waits up to a second after it is opened before a waiting claim sees it: the claim polls.
-  Revisit with a notification from the change log when many runners wait at once.
+- A waiting claim holds no database connection: opening a session, or taking one back, sends
+  `pg_notify('bento_pending_sessions', agent)` at the commit, and the one listener of each server wakes only the
+  claims of that agent. Hundreds of idle runners cost one claim each per 30 seconds.
+- Every waiting runner of an agent wakes for its new session, and one takes it. An agent with hundreds of runners
+  would rather wake one at a time.
 - A runner that loses the network for more than a lease loses its session: its next call gets 409 and it must stop.
 - Revoking the agent's key, or deactivating it, stops its runners at their next call.
 - Anything that holds the agent's key can claim its sessions: the key is the runner's whole secret.

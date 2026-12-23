@@ -108,6 +108,7 @@ async fn open(
     }
     let what = (id.0, issue.0, agent.0);
     log_status(tx, workspace, by, "agent_session.created", what, SessionStatus::Pending).await?;
+    log::pending(tx, agent).await?;
     Ok(Some(id))
 }
 
@@ -483,6 +484,9 @@ impl AgentSessionStore for Postgres {
             let workspace = WorkspaceId(*workspace);
             log::event(&mut tx, workspace, None, name, ("agent_session", *id), &payload).await?;
             log::change(&mut tx, workspace, ("agent_session", *id), ChangeOp::Upsert, &payload).await?;
+            if status == "pending" {
+                log::pending(&mut tx, MemberId(*agent)).await?;
+            }
         }
         tx.commit().await.map_err(error)?;
         Ok(u64::try_from(released.len()).unwrap_or(u64::MAX))
@@ -592,7 +596,10 @@ mod tests {
         let issue = IssueStore::create(&pg, ws, admin, team, &NewIssue { title: "T".into(), ..NewIssue::default() })
             .await
             .unwrap();
+        let mut told = sqlx::postgres::PgListener::connect_with(&pg.0).await.unwrap();
+        told.listen("bento_pending_sessions").await.unwrap();
         let gpu = pg.launch(ws, admin, issue, reviewer, &["gpu".to_owned()]).await.unwrap();
+        assert_eq!(told.recv().await.unwrap().payload(), reviewer.to_string(), "its runners wake");
         let laptop = RunnerSign { name: "laptop".into(), labels: vec!["linux".into()] };
         let big = RunnerSign { name: "big".into(), labels: vec!["linux".into(), "gpu".into()] };
 
@@ -659,6 +666,9 @@ mod tests {
         for round in 1..=3 {
             assert!(pg.claim(ws, reviewer, &laptop, None, 0).await.unwrap().is_some());
             assert_eq!(pg.release_expired(3).await.unwrap(), 1);
+            if round < 3 {
+                assert_eq!(told.recv().await.unwrap().payload(), reviewer.to_string(), "pending again: wakes them");
+            }
             let after = pg.sessions(ws, issue).await.unwrap().into_iter().find(|s| s.id == lost).unwrap();
             let expected = if round < 3 { SessionStatus::Pending } else { SessionStatus::Failed };
             assert_eq!(after.status, expected, "round {round}");

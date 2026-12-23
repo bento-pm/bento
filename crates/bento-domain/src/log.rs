@@ -46,6 +46,8 @@ pub enum Notice {
     /// Someone wrote in it.
     Document(DocumentId),
     Presence(Box<Presence>),
+    /// A session of this agent waits for a runner.
+    Pending(MemberId),
     /// Some may have been missed, about anything.
     Missed,
 }
