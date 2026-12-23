@@ -25,6 +25,12 @@ sessions, headless or interactive. A runner calls Bento with the agent's API key
   can no longer hold it for that one. Without the token, two machines would run the same session.
 - A job takes back every 15 seconds the sessions whose lease ran out: back to pending, its token cleared, failed after
   the third claim.
+- A runner that waits for a person says so (`PATCH`, `waiting`, with what for and the `choices` they may pick). Who
+  started the session, or an admin, answers on the issue; the answer comes back in the next call's state, and the
+  runner takes it up by saying where the session is. The answer is a field of the session, not a call to the runner:
+  the runner still only pulls.
+- A runner that waits for a person to pick a session, rather than claiming, says it is there with
+  `POST /runners/presence`, so it stays listed online.
 
 Claims use `FOR UPDATE SKIP LOCKED`, so runners of the same agent never take the same session. Steps are
 `agent_session.step` events of the session, in the transaction that keeps them (ADR-0004). They are many, so they go

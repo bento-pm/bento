@@ -97,3 +97,28 @@ test("a cancel aborts the run, and a throw fails it", async () => {
   assert.deepEqual(failing.calls.at(-1), ["POST /agent-sessions/s1/finish?claim=c1", { status: "failed", summary: "No such repository" }]);
   failing.close();
 });
+
+test("a run waits for a person's answer, then goes on", async () => {
+  let asked = 0;
+  const bento = await fake((call) => {
+    if (call === "POST /agent-sessions/claim") return { json: taken(0.03) };
+    // The second heartbeat after the question carries the answer.
+    if (call.includes("/heartbeat") && asked > 0 && ++asked > 2) return { json: { status: "waiting", lease_seconds: 60, answer: "Approve" } };
+    if (call.startsWith("PATCH") && asked === 0) asked = 1;
+    return { json: { status: "running", lease_seconds: 60 } };
+  });
+  let got = "";
+  await runOnce({
+    client: bento.client,
+    workspace: "w1",
+    name: "laptop",
+    wait: 0,
+    handle: async (run) => {
+      got = await run.ask("A plan to approve", ["Approve", "Reject"]);
+    },
+  });
+  assert.equal(got, "Approve");
+  const reports = bento.calls.filter(([call]) => call.startsWith("PATCH")).map(([, sent]) => sent);
+  assert.deepEqual(reports, [{ status: "waiting", waiting_for: "A plan to approve", choices: ["Approve", "Reject"] }, { status: "running" }]);
+  bento.close();
+});

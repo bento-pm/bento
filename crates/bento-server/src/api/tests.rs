@@ -2669,6 +2669,8 @@ impl AgentSessionStore for Memory {
                 branch: None,
                 pull_request: None,
                 waiting_for: None,
+                choices: vec![],
+                answer: None,
                 lease_until: None,
                 created_at: DateTime::UNIX_EPOCH,
                 updated_at: DateTime::UNIX_EPOCH,
@@ -2685,6 +2687,42 @@ impl AgentSessionStore for Memory {
             return Err(StoreError::Invalid("status".into()));
         }
         (found.status, found.ended_at) = (bento_domain::SessionStatus::Canceled, Some(DateTime::UNIX_EPOCH));
+        Ok(())
+    }
+    async fn answer(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        session: bento_domain::AgentSessionId,
+        answer: &str,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let (_, found) =
+            data.runs.iter_mut().find(|(w, s)| *w == workspace && s.id == session).ok_or(StoreError::NotFound)?;
+        if found.status != bento_domain::SessionStatus::Waiting {
+            return Err(StoreError::Invalid("status".into()));
+        }
+        if found.answer.is_some() {
+            return Err(StoreError::Invalid("answered".into()));
+        }
+        if !found.choices.is_empty() && !found.choices.iter().any(|c| c == answer) {
+            return Err(StoreError::Invalid("choice".into()));
+        }
+        found.answer = Some(answer.to_owned());
+        Ok(())
+    }
+    async fn seen(&self, workspace: WorkspaceId, agent: MemberId, runner: &bento_domain::RunnerSign) -> Result<()> {
+        let mut data = self.data();
+        data.runners.retain(|(_, r)| !(r.agent == agent && r.name == runner.name));
+        let seen = bento_domain::Runner {
+            agent,
+            name: runner.name.clone(),
+            labels: runner.labels.clone(),
+            last_seen_at: DateTime::UNIX_EPOCH,
+            running: 0,
+            online: true,
+        };
+        data.runners.push((workspace, seen));
         Ok(())
     }
     async fn runners(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Runner>> {
@@ -2732,7 +2770,7 @@ impl AgentSessionStore for Memory {
         session: bento_domain::AgentSessionId,
         claim: uuid::Uuid,
         _: u16,
-    ) -> Result<bento_domain::SessionStatus> {
+    ) -> Result<bento_domain::Held> {
         let data = self.data();
         if data.claims.get(&session) != Some(&claim)
             && data.runs.iter().any(|(_, s)| s.id == session && s.agent == agent)
@@ -2744,7 +2782,7 @@ impl AgentSessionStore for Memory {
             .iter()
             .find(|(w, s)| *w == workspace && s.id == session && s.agent == agent)
             .ok_or(StoreError::NotFound)?;
-        Ok(found.status)
+        Ok(bento_domain::Held { status: found.status, answer: found.answer.clone() })
     }
     async fn report(
         &self,
@@ -2755,6 +2793,10 @@ impl AgentSessionStore for Memory {
         report: &bento_domain::SessionReport,
     ) -> Result<()> {
         self.running(workspace, agent, session, claim, |s| {
+            if report.status.is_some() {
+                s.answer = None;
+                s.choices = report.choices.clone().unwrap_or_default();
+            }
             s.status = report.status.unwrap_or(s.status);
             s.waiting_for = report.waiting_for.clone();
             s.external_url = report.external_url.clone().or(s.external_url.take());
@@ -3548,10 +3590,11 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     assert_eq!((status, &listed[0]["issue"]["identifier"]), (200, &json!(issue)));
     assert_eq!((&listed[0]["session"]["runs_on"], &listed[0]["issue"]["title"]), (&json!(["gpu"]), &json!("Fix it")));
     let picked = listed[0]["session"]["id"].as_str().unwrap().to_owned();
-    // A runner is seen when it claims, even a session it cannot take: an interactive one claims none to show up.
-    let nobody = bento_domain::AgentSessionId::new().to_string();
-    let seen = json!({ "name": "big", "labels": ["gpu"], "session": nobody, "wait": 0 });
-    assert_eq!(call(Method::POST, claim, seen).await.0, 204);
+    // An interactive runner says it is there without claiming, to be listed online while a person picks.
+    let here = json!({ "name": "big", "labels": ["gpu"] });
+    assert_eq!(ann.json(Method::POST, &format!("{ws}/runners/presence"), here.clone()).await.0, 403);
+    assert_eq!(call(Method::POST, "/runners/presence", json!({ "name": "two words" })).await.0, 422);
+    assert_eq!(call(Method::POST, "/runners/presence", here).await.0, 204);
     assert_eq!(with_key(&app, &token, TestRequest::with_uri(&format!("{ws}/agent-sessions?status=nope"))).await.0, 400);
     let pick = json!({ "name": "big", "labels": ["gpu"], "session": picked, "wait": 0 });
     let (status, taken) = call(Method::POST, claim, pick).await;
@@ -3589,6 +3632,25 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     let waiting =
         json!({ "status": "waiting", "waiting_for": "Approve the plan", "external_url": "https://h.example/s/1" });
     assert_eq!(call(Method::PATCH, &format!("{at}{q}"), waiting).await.1["status"], "waiting");
+
+    // Who started it answers from Bento, among its choices; the runner gets it with its next call, and takes it up.
+    let choices = json!({ "status": "waiting", "choices": ["Approve", "Reject"] });
+    assert_eq!(call(Method::PATCH, &format!("{at}{q}"), choices).await.0, 200);
+    let answer = format!("/issues/{issue}/agent-sessions/{session}/answer");
+    assert_eq!(call(Method::POST, &answer, json!({ "answer": "Approve" })).await.0, 403, "not who started it");
+    let say = async |text: &str| ann.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": text })).await;
+    assert_eq!(say("Maybe").await.0, 422, "not one of its choices");
+    assert_eq!(say(" ").await.0, 422);
+    let (status, listed) = say("Approve").await;
+    assert_eq!(
+        (status, &listed[0]["answer"], &listed[0]["choices"]),
+        (200, &json!("Approve"), &json!(["Approve", "Reject"]))
+    );
+    assert_eq!(say("Reject").await.0, 409, "answered already");
+    assert_eq!(call(Method::POST, &format!("{at}/heartbeat{q}"), Value::Null).await.1["answer"], "Approve");
+    let taken_up = call(Method::PATCH, &format!("{at}{q}"), json!({ "status": "running" })).await.1;
+    assert_eq!((&taken_up["status"], &taken_up["answer"]), (&json!("running"), &Value::Null));
+    assert_eq!(say("Approve").await.0, 409, "not waiting");
     assert_eq!(
         call(Method::PATCH, &format!("{at}{q}"), json!({ "status": "succeeded" })).await.0,
         422,

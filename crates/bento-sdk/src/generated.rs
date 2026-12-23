@@ -239,6 +239,20 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Answer a waiting agent
+    ///
+    /// By the person who started the session, or an admin. Its runner gets the answer at its next call.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as ENG-123
+    /// - `session`: Id of the session
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/answer`
+    pub async fn answer_agent_session(&self, id: &str, issue: &str, session: &str, body: &bento_api::SessionAnswer) -> Result<Vec<bento_api::AgentSession>> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/answer", id = segment(id), issue = segment(issue), session = segment(session))).json(body);
+        Self::json(request).await
+    }
+
     /// Cancel an agent session
     ///
     /// Its runner sees it at its next heartbeat, and stops.
@@ -694,6 +708,19 @@ impl Client {
     pub async fn read_runners(&self, id: &str, online: Option<bool>) -> Result<Vec<bento_api::Runner>> {
         let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/runners", id = segment(id))).query(&[online.map(|v| ("online", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
+    }
+
+    /// Say a runner is there
+    ///
+    /// With the agent's key, at least every 90 seconds, by a runner that waits for a person to pick a session rather than
+    /// claiming: it stays listed online.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `POST /api/v1/workspaces/{id}/runners/presence`
+    pub async fn runner_presence(&self, id: &str, body: &bento_api::RunnerPresence) -> Result<()> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/runners/presence", id = segment(id))).json(body);
+        Self::bytes(request).await.map(drop)
     }
 
     /// Search the issues

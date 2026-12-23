@@ -441,6 +441,12 @@ pub struct AgentSession {
     pub pull_request: Option<String>,
     /// What it waits for, while `waiting`.
     pub waiting_for: Option<String>,
+    /// What a person may answer, while `waiting`. Empty: any text.
+    #[serde(default)]
+    pub choices: Vec<String>,
+    /// A person's answer, until the runner takes it up.
+    #[serde(default)]
+    pub answer: Option<String>,
     /// Until when its runner holds it, while it runs. RFC 3339, in UTC.
     pub lease_until: Option<String>,
     /// RFC 3339, in UTC.
@@ -513,11 +519,32 @@ pub struct SessionWithIssue {
 }
 
 /// Where a session is, after a runner's call. `canceled`: stop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SessionState {
     pub status: SessionStatus,
     pub lease_seconds: u16,
+    /// A person's answer to what it waits for: hand it to the agent, then say where the session is (`PATCH`), which
+    /// takes it up.
+    #[serde(default)]
+    pub answer: Option<String>,
+}
+
+/// A person's answer to a waiting session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionAnswer {
+    /// One of its `choices`, or any text when it has none.
+    pub answer: String,
+}
+
+/// A runner that says it is there, without taking a session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerPresence {
+    pub name: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
 }
 
 /// One thing the agent did.
@@ -568,6 +595,9 @@ pub struct SessionReport {
     /// What it waits for, such as a question, while `waiting`.
     #[serde(default)]
     pub waiting_for: Option<String>,
+    /// What a person may answer from Bento, with `waiting`, such as `["Allow", "Deny"]`. Left out: any text.
+    #[serde(default)]
+    pub choices: Option<Vec<String>>,
     /// The session in the runner, such as hooked's page for it.
     #[serde(default)]
     pub external_url: Option<String>,

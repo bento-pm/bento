@@ -13,11 +13,11 @@ use futures_core::Stream;
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, ApiKey, ApiKeyId, Attachment, AttachmentId, Changes, Comment,
     CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description, DocumentId, DueDelivery, Event,
-    EventId, ExternalIdentity, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId,
-    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
-    LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey,
-    NewInvitation, NewIssue, NewWebhook, Notice, Notification, NotificationId, Outcome, Presence, Project,
-    ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Runner, RunnerSign, SessionEnd,
+    EventId, ExternalIdentity, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation,
+    InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId,
+    NewAgent, NewApiKey, NewInvitation, NewIssue, NewWebhook, Notice, Notification, NotificationId, Outcome, Presence,
+    Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Runner, RunnerSign, SessionEnd,
     SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Team, TeamDetails, TeamId, TeamPerson, Usage, User,
     UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
@@ -177,6 +177,12 @@ pub trait AgentSessionStore: Send + Sync {
         runs_on: &[String],
     ) -> Result<AgentSessionId>;
     /// `Invalid("status")`: it already ended.
+    /// Answers what a waiting session waits for, `by` a person; its runner gets it at its next heartbeat.
+    /// `Invalid("status")`: not waiting. `Invalid("answered")`: answered already. `Invalid("choice")`: not one of its
+    /// choices.
+    async fn answer(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId, answer: &str) -> Result<()>;
+    /// A runner says it is there, without taking a session.
+    async fn seen(&self, workspace: WorkspaceId, agent: MemberId, runner: &RunnerSign) -> Result<()>;
     async fn cancel(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId) -> Result<()>;
     /// The runners heard from, the last seen first.
     async fn runners(&self, workspace: WorkspaceId) -> Result<Vec<Runner>>;
@@ -203,7 +209,7 @@ pub trait AgentSessionStore: Send + Sync {
         session: AgentSessionId,
         claim: uuid::Uuid,
         lease: u16,
-    ) -> Result<SessionStatus>;
+    ) -> Result<Held>;
     async fn report(
         &self,
         workspace: WorkspaceId,

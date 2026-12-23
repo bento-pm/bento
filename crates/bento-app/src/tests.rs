@@ -2599,6 +2599,8 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         branch: Some("fix/it".into()),
         pull_request: None,
         waiting_for: Some("A plan to approve".into()),
+        choices: vec!["Approve".into(), "Reject".into()],
+        answer: None,
         lease_until: None,
         created_at: "2026-12-23T10:00:00.000Z".into(),
         updated_at: "2026-12-23T10:01:00.000Z".into(),
@@ -2655,6 +2657,22 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
     let log: Vec<&str> = app.0.state.detail.sessions_log("s1").iter().map(|e| e.id.as_str()).collect();
     assert_eq!(log, ["e0", "e1", "e2", "e3"]);
     assert!(app.0.find("agent-earlier-s1").is_none(), "nothing before");
+
+    // An admin answers it: one of its choices, then the answer shows until the agent takes it up.
+    app.click("agent-choice-s1-0");
+    let answered = bento_api::AgentSession { answer: Some("Approve".into()), ..run.clone() };
+    let sent = app.answer(&format!("POST {ISSUE}/agent-sessions/s1/answer"), Ok(&json(&vec![answered])));
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&sent).unwrap(), serde_json::json!({ "answer": "Approve" }));
+    assert!(app.0.find("agent-answered-s1").is_some() && app.0.find("agent-choice-s1-0").is_none());
+    // A question with no choices: any text.
+    let asked = bento_api::AgentSession { choices: vec![], waiting_for: Some("Which branch?".into()), ..run.clone() };
+    app.changes(10, vec![Change::AgentSessions { issue: "1".into() }]);
+    app.answer(&format!("GET {ISSUE}/agent-sessions"), Ok(&json(&vec![asked.clone()])));
+    app.answer(&format!("GET {ISSUE}/agent-sessions/s1/log?after=e3"), Ok(&json(&more)));
+    app.type_in("agent-reply-s1", "main");
+    app.click("agent-send-s1");
+    let sent = app.answer(&format!("POST {ISSUE}/agent-sessions/s1/answer"), Ok(&json(&vec![asked])));
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&sent).unwrap(), serde_json::json!({ "answer": "main" }));
 
     app.click("agent-cancel-s1");
     let canceled = bento_api::AgentSession { status: bento_api::SessionStatus::Canceled, ..run.clone() };
