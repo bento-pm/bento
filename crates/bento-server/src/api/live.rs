@@ -681,6 +681,16 @@ pub(super) async fn next(
                     changes.push(Change::Inbox);
                 }
             }
+            ("agent_session", _) if seen(named("team")).is_some() => {
+                let issue = payload.get("issue").and_then(serde_json::Value::as_str).map(str::to_owned);
+                if let Some(issue) = issue {
+                    let change = Change::AgentSessions { issue };
+                    if !changes.contains(&change) {
+                        changes.push(change);
+                    }
+                }
+            }
+            ("agent_session", _) => {}
             // Nobody gets what this does not know how to hide.
             (entity, _) => tracing::warn!("changes of {entity} are not sent"),
         }

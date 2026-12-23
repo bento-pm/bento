@@ -85,6 +85,8 @@ pub struct Runner {
     pub last_seen_at: DateTime<Utc>,
     /// Its sessions running or waiting.
     pub running: i64,
+    /// Heard from in the last 90 seconds: a runner claims at least every 30, or holds what it runs every 20.
+    pub online: bool,
 }
 
 /// One thing the agent did, written to `events`.

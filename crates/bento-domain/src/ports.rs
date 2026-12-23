@@ -396,6 +396,14 @@ pub trait EventStore: Send + Sync {
         after: Option<EventId>,
         limit: u16,
     ) -> Result<Vec<Event>>;
+    /// The `limit` events about `subject` just before `before`, or the last ones; oldest first.
+    async fn before(
+        &self,
+        workspace: WorkspaceId,
+        subject: uuid::Uuid,
+        before: Option<EventId>,
+        limit: u16,
+    ) -> Result<Vec<Event>>;
     /// Returns how many events were deleted.
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64>;
 }

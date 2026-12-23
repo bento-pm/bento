@@ -192,6 +192,17 @@ impl ChangeLog for Postgres {
 
 type EventRow = (Uuid, DateTime<Utc>, String, Option<Uuid>, String, Uuid, Value);
 
+fn event_of((id, occurred_at, name, actor, kind, subject, payload): EventRow) -> Event {
+    Event {
+        id: EventId(id),
+        occurred_at,
+        name,
+        actor: actor.map(MemberId),
+        subject: EventSubject { kind, id: subject },
+        payload,
+    }
+}
+
 #[async_trait]
 impl EventStore for Postgres {
     async fn about(
@@ -212,17 +223,29 @@ impl EventStore for Postgres {
         .fetch_all(&self.0)
         .await
         .map_err(error)?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, occurred_at, name, actor, kind, subject, payload)| Event {
-                id: EventId(id),
-                occurred_at,
-                name,
-                actor: actor.map(MemberId),
-                subject: EventSubject { kind, id: subject },
-                payload,
-            })
-            .collect())
+        Ok(rows.into_iter().map(event_of).collect())
+    }
+
+    async fn before(
+        &self,
+        workspace: WorkspaceId,
+        subject: Uuid,
+        before: Option<EventId>,
+        limit: u16,
+    ) -> Result<Vec<Event>> {
+        let mut rows: Vec<EventRow> = sqlx::query_as(
+            "SELECT id, occurred_at, name, actor_id, subject_kind, subject_id, payload FROM events
+             WHERE workspace_id = $1 AND subject_id = $2 AND ($3::uuid IS NULL OR id < $3) ORDER BY id DESC LIMIT $4",
+        )
+        .bind(workspace.0)
+        .bind(subject)
+        .bind(before.map(|id| id.0))
+        .bind(i64::from(limit))
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?;
+        rows.reverse();
+        Ok(rows.into_iter().map(event_of).collect())
     }
 
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64> {

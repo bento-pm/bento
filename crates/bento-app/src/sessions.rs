@@ -1,0 +1,447 @@
+//! The runs of agents on an issue, on its page (#51): who runs it, where, what it does as it does it, and what it
+//! made. Members of its team launch an agent, on any of its runners or on one, and cancel a run.
+
+use std::collections::HashMap;
+
+use bento_api::{AgentSession, NewAgentSession, Runner, SessionLogEntry, SessionLogPage, SessionStatus};
+use rune::{El, Tx, col, row};
+use rune_kit::{Menu, MenuItem, MenuState};
+
+use crate::client::{Body, Failure};
+use crate::icons;
+use crate::issue::moment;
+use crate::state::{State, request};
+use crate::theme::{MINI, SECTION, Theme, UI, UI_MEDIUM, radius};
+use crate::ui::{Tone, label, pill, small_button};
+
+#[derive(Default)]
+pub struct Sessions {
+    /// The last first.
+    pub list: Vec<AgentSession>,
+    /// What each run did, the oldest first, for the runs that are open on the page: its last page, and the pages
+    /// before it they asked for.
+    log: HashMap<String, Vec<SessionLogEntry>>,
+    /// Where the steps not loaded end, per run: `None` once its first step is.
+    earlier: HashMap<String, Option<String>>,
+    /// The launch menu offers the machines not heard from lately too.
+    pub offline: bool,
+    /// Runs whose steps are shown. The last one is, until they close it.
+    shown: Vec<String>,
+    closed: Vec<String>,
+    pub runners: Vec<Runner>,
+    pub launch_menu: MenuState,
+    error: Option<String>,
+}
+
+pub fn status_name(status: SessionStatus) -> &'static str {
+    match status {
+        SessionStatus::Pending => "Waiting for a runner",
+        SessionStatus::Running => "Running",
+        SessionStatus::Waiting => "Needs you",
+        SessionStatus::Succeeded => "Done",
+        SessionStatus::Failed => "Failed",
+        SessionStatus::Canceled => "Canceled",
+    }
+}
+
+fn is_open(status: SessionStatus) -> bool {
+    matches!(status, SessionStatus::Pending | SessionStatus::Running | SessionStatus::Waiting)
+}
+
+/// `12,345 tokens · $0.42`; nothing before a runner reports.
+pub fn usage(session: &AgentSession) -> Option<String> {
+    let tokens = session.input_tokens.saturating_add(session.output_tokens);
+    if tokens == 0 && session.cost_micros == 0 {
+        return None;
+    }
+    let digits = tokens.to_string();
+    let mut grouped = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && digits.len().saturating_sub(at).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    let cost = match session.cost_micros {
+        0 => String::new(),
+        micros if micros < 10_000 => " · under $0.01".to_owned(),
+        micros => format!(" · ${:.2}", micros as f64 / 1_000_000.0),
+    };
+    Some(format!("{grouped} tokens{cost}"))
+}
+
+#[cfg(test)]
+impl crate::issue::Detail {
+    pub fn sessions_log(&self, session: &str) -> &[SessionLogEntry] {
+        self.sessions.log.get(session).map(Vec::as_slice).unwrap_or_default()
+    }
+}
+
+impl State {
+    fn sessions_path(&self) -> Option<String> {
+        let (workspace, issue) = (self.workspace_path()?, self.detail.issue()?);
+        Some(format!("{workspace}/issues/{}/agent-sessions", issue.id))
+    }
+
+    /// The runs of the open issue, and the steps of those shown.
+    pub fn load_sessions(&mut self) {
+        let Some(path) = self.sessions_path() else { return };
+        let asked = path.clone();
+        self.get(&path, move |s, list: Result<Vec<AgentSession>, Failure>, _| {
+            if s.sessions_path() != Some(asked) {
+                return;
+            }
+            match list {
+                Ok(list) => {
+                    let sessions = &mut s.detail.sessions;
+                    let last = list.first().map(|session| session.id.clone());
+                    sessions.list = list;
+                    sessions.error = None;
+                    if let Some(last) =
+                        last.filter(|last| !sessions.closed.contains(last) && !sessions.shown.contains(last))
+                    {
+                        sessions.shown.push(last);
+                    }
+                    for id in sessions.shown.clone() {
+                        s.load_log(&id);
+                    }
+                }
+                Err(failure) => s.detail.sessions.error = Some(failure.message),
+            }
+        });
+    }
+
+    /// The machines that took runs of the workspace's agents, to launch one there.
+    pub fn load_runners(&mut self) {
+        let Some(workspace) = self.workspace_path() else { return };
+        self.get(&format!("{workspace}/runners"), move |s, runners: Result<Vec<Runner>, Failure>, _| {
+            // Without them, an agent still runs on any of its runners.
+            if let Ok(runners) = runners {
+                s.detail.sessions.runners = runners;
+            }
+        });
+    }
+
+    /// The last page of what the run did, then what it does next, page after page.
+    fn load_log(&mut self, session: &str) {
+        let Some(path) = self.sessions_path() else { return };
+        let last = self.detail.sessions.log.get(session).and_then(|log| log.last()).map(|entry| entry.id.clone());
+        let after = last.map(|last| format!("?after={last}")).unwrap_or_default();
+        let first = after.is_empty();
+        let (id, asked) = (session.to_owned(), path.clone());
+        self.get(&format!("{path}/{session}/log{after}"), move |s, page: Result<SessionLogPage, Failure>, _| {
+            if s.sessions_path() != Some(asked) {
+                return;
+            }
+            let page = match page {
+                Ok(page) => page,
+                Err(failure) => return s.detail.sessions.error = Some(failure.message),
+            };
+            let sessions = &mut s.detail.sessions;
+            if first {
+                sessions.earlier.insert(id.clone(), page.earlier);
+            }
+            let log = sessions.log.entry(id.clone()).or_default();
+            let known = log.last().map(|entry| entry.id.clone()).unwrap_or_default();
+            log.extend(page.entries.into_iter().filter(|entry| entry.id > known));
+            if page.next.is_some() {
+                s.load_log(&id);
+            }
+        });
+    }
+
+    /// The page before the first step loaded.
+    fn load_earlier(&mut self, session: &str) {
+        let Some(path) = self.sessions_path() else { return };
+        let Some(Some(before)) = self.detail.sessions.earlier.get(session).cloned() else { return };
+        let (id, asked) = (session.to_owned(), path.clone());
+        let url = format!("{path}/{session}/log?before={before}");
+        self.get(&url, move |s, page: Result<SessionLogPage, Failure>, _| {
+            if s.sessions_path() != Some(asked) {
+                return;
+            }
+            let page = match page {
+                Ok(page) => page,
+                Err(failure) => return s.detail.sessions.error = Some(failure.message),
+            };
+            let sessions = &mut s.detail.sessions;
+            // Asked twice before the first answer: the second page is already there.
+            if sessions.earlier.get(&id) != Some(&Some(before)) {
+                return;
+            }
+            sessions.earlier.insert(id.clone(), page.earlier);
+            let log = sessions.log.entry(id).or_default();
+            let first = log.first().map(|entry| entry.id.clone());
+            let older = page.entries.into_iter().filter(|entry| first.as_ref().is_none_or(|first| entry.id < *first));
+            log.splice(0..0, older);
+        });
+    }
+
+    fn show_steps(&mut self, session: &str, shown: bool) {
+        let sessions = &mut self.detail.sessions;
+        sessions.shown.retain(|id| id != session);
+        sessions.closed.retain(|id| id != session);
+        if shown {
+            sessions.shown.push(session.to_owned());
+            self.load_log(session);
+        } else {
+            sessions.closed.push(session.to_owned());
+        }
+    }
+
+    pub fn launch_agent(&mut self, agent: String, runs_on: Vec<String>) {
+        let Some(path) = self.sessions_path() else { return };
+        let body = Body::json(&NewAgentSession { agent, runs_on });
+        let asked = path.clone();
+        self.change(request("POST", &path, body), move |s, list: Result<Vec<AgentSession>, Failure>, _| {
+            if s.sessions_path() != Some(asked) {
+                return;
+            }
+            match list {
+                Ok(list) => {
+                    s.detail.sessions.list = list;
+                    s.done("Agent launched. A runner takes it next.");
+                }
+                Err(failure) => s.fail(failure.message),
+            }
+        });
+    }
+
+    fn cancel_session(&mut self, session: &str) {
+        let Some(path) = self.sessions_path() else { return };
+        let asked = path.clone();
+        let url = format!("{path}/{session}/cancel");
+        self.change(request("POST", &url, Body::None), move |s, list: Result<Vec<AgentSession>, Failure>, _| {
+            if s.sessions_path() != Some(asked) {
+                return;
+            }
+            match list {
+                Ok(list) => {
+                    s.detail.sessions.list = list;
+                    s.done("Run canceled.");
+                }
+                Err(failure) => s.fail(failure.message),
+            }
+        });
+    }
+}
+
+/// Launch: each agent of the team on any of its runners, then on each runner it has.
+fn launcher(s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
+    let agents: Vec<_> = s.detail.agents().collect();
+    if agents.is_empty() {
+        return None;
+    }
+    let mut menu = Menu::new("agent-launch")
+        .label("Launch an agent")
+        .gutter(4.0)
+        .min_width(240.0)
+        .open_state(&s.detail.sessions.launch_menu, |s: &mut State| &mut s.detail.sessions.launch_menu);
+    let runners = &s.detail.sessions.runners;
+    let offline = runners.iter().filter(|runner| !runner.online).count();
+    for (at, agent) in agents.into_iter().enumerate() {
+        if at > 0 {
+            menu = menu.separator();
+        }
+        let id = agent.id.clone();
+        let item = MenuItem::new(format!("{} on any runner", agent.name)).key(format!("agent-launch-{}", agent.id));
+        menu = menu.item(item.icon(&icons::AGENT).on_select(move |s: &mut State| s.launch_agent(id.clone(), vec![])));
+        let shown =
+            runners.iter().filter(|runner| runner.agent == agent.id && (runner.online || s.detail.sessions.offline));
+        for runner in shown {
+            let (id, name) = (agent.id.clone(), runner.name.clone());
+            let off = if runner.online { "" } else { " (offline)" };
+            let item = MenuItem::new(format!("{} on {}{off}", agent.name, runner.name))
+                .key(format!("agent-launch-{}-{}", agent.id, runner.name));
+            menu = menu.item(item.on_select(move |s: &mut State| s.launch_agent(id.clone(), vec![name.clone()])));
+        }
+    }
+    if offline > 0 {
+        let (name, on) = if s.detail.sessions.offline {
+            ("Hide offline machines".to_owned(), false)
+        } else {
+            (format!("Show offline machines ({offline})"), true)
+        };
+        let item = MenuItem::new(name).key("agent-launch-offline");
+        menu = menu.separator().item(item.on_select(move |s: &mut State| {
+            s.detail.sessions.offline = on;
+            // The list changes in place: the menu stays open.
+            s.detail.sessions.launch_menu.open();
+        }));
+    }
+    Some(menu.trigger(small_button(t, "Launch", Tone::Secondary).key("agent-launch-button")).build(&t.kit, layer))
+}
+
+fn step(t: &Theme, entry: &SessionLogEntry) -> El {
+    let what = match (entry.kind.as_str(), &entry.text, &entry.tool) {
+        ("status", Some(status), _) => {
+            let status = serde_json::from_value(serde_json::Value::String(status.clone()));
+            status.map_or_else(|_| "Moved".to_owned(), |status| format!("→ {}", status_name(status)))
+        }
+        (_, Some(text), Some(tool)) => format!("{tool}: {text}"),
+        (_, None, Some(tool)) => tool.clone(),
+        (_, Some(text), None) => text.clone(),
+        (kind, None, None) => kind.to_owned(),
+    };
+    let tone = if entry.kind == "error" { t.danger_text } else { t.text };
+    row()
+        .key(format!("agent-step-{}", entry.id))
+        .gap(8.0)
+        .items_start()
+        .role("listitem")
+        .child(label(entry.at.get(11..19).unwrap_or_default().to_owned(), MINI, t.text_secondary).w(56.0))
+        .child(label(what, MINI, tone).wrap().grow(1.0).min_w(0.0))
+}
+
+fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool) -> El {
+    let sessions = &s.detail.sessions;
+    let agent = s.issues.person_name(Some(&session.agent));
+    let mut head = row()
+        .gap(8.0)
+        .center_y()
+        .child(rune::icon(&icons::AGENT, 16.0).color(t.text_secondary).a11y_hidden())
+        .child(label(agent, UI_MEDIUM, t.text))
+        .child(pill(t, status_name(session.status)).key(format!("agent-status-{}", session.id)));
+    let place = match (&session.runner, session.runs_on.as_slice()) {
+        (Some(runner), _) => format!("on {runner} · {}", moment(&session.created_at)),
+        (None, []) => moment(&session.created_at),
+        (None, labels) => format!("for {} · {}", labels.join(", "), moment(&session.created_at)),
+    };
+    head = head.child(label(place, MINI, t.text_secondary).grow(1.0).min_w(0.0));
+    if let Some(url) = session.external_url.clone() {
+        let open = small_button(t, "Open", Tone::Secondary).key(format!("agent-open-{}", session.id));
+        head = head.child(open.on_press(move |s: &mut State, tx: &mut Tx| {
+            if tx.open_url(&url).is_err() {
+                s.fail("The run could not be opened.");
+            }
+        }));
+    }
+    if editable && is_open(session.status) {
+        let id = session.id.clone();
+        let cancel = small_button(t, "Cancel", Tone::Secondary).key(format!("agent-cancel-{}", session.id));
+        head = head.child(cancel.on_press(move |s: &mut State, _: &mut Tx| s.cancel_session(&id)));
+    }
+    let shown = sessions.shown.contains(&session.id);
+    let id = session.id.clone();
+    let toggle = small_button(t, if shown { "Hide steps" } else { "Steps" }, Tone::Secondary)
+        .key(format!("agent-steps-{}", session.id));
+    head = head.child(toggle.on_press(move |s: &mut State, _: &mut Tx| s.show_steps(&id, !shown)));
+
+    let mut card = col()
+        .key(format!("agent-session-{}", session.id))
+        .gap(8.0)
+        .px(12.0)
+        .py(12.0)
+        .radius(radius::CONTROL)
+        .border(crate::theme::HAIRLINE, t.border)
+        .role("listitem")
+        .child(head);
+    if let (SessionStatus::Waiting, Some(what)) = (session.status, &session.waiting_for) {
+        card = card.child(label(format!("Waiting for: {what}"), UI, t.text).wrap());
+    }
+    if let Some(summary) = &session.summary {
+        card = card.child(label(summary.clone(), UI, t.text).wrap());
+    }
+    let made: Vec<String> =
+        [session.branch.as_ref().map(|b| format!("Branch {b}")), usage(session)].into_iter().flatten().collect();
+    if !made.is_empty() {
+        card = card.child(label(made.join(" · "), MINI, t.text_secondary));
+    }
+    if let Some(url) = session.pull_request.clone() {
+        let open = small_button(t, "Pull request", Tone::Secondary).key(format!("agent-pr-{}", session.id));
+        card = card.child(row().child(open.on_press(move |s: &mut State, tx: &mut Tx| {
+            if tx.open_url(&url).is_err() {
+                s.fail("The pull request could not be opened.");
+            }
+        })));
+    }
+    if shown {
+        let log = sessions.log.get(&session.id).map(Vec::as_slice).unwrap_or_default();
+        // A runner may say twice where it is: once is enough.
+        let moves =
+            |a: &SessionLogEntry, b: &SessionLogEntry| a.kind == "status" && b.kind == "status" && a.text == b.text;
+        let kept: Vec<&SessionLogEntry> = log
+            .iter()
+            .enumerate()
+            .filter(|(at, entry)| {
+                at.checked_sub(1).and_then(|before| log.get(before)).is_none_or(|before| !moves(before, entry))
+            })
+            .map(|(_, entry)| entry)
+            .collect();
+        let lines = kept.iter().map(|entry| step(t, entry));
+        let mut steps = col().key(format!("agent-log-{}", session.id)).gap(4.0).role("list").label("Steps");
+        if sessions.earlier.get(&session.id).is_some_and(Option::is_some) {
+            let id = session.id.clone();
+            let more = small_button(t, "Earlier steps", Tone::Secondary).key(format!("agent-earlier-{}", session.id));
+            steps = steps.child(row().child(more.on_press(move |s: &mut State, _: &mut Tx| s.load_earlier(&id))));
+        }
+        let steps = if log.is_empty() {
+            steps.child(label("Nothing yet.", MINI, t.text_secondary))
+        } else {
+            steps.children(lines)
+        };
+        card = card.child(steps);
+    }
+    card
+}
+
+/// The section of the page; nothing when no agent ran here and none may.
+pub fn view(s: &State, t: &Theme, editable: bool, layer: &mut Vec<El>) -> Option<El> {
+    let sessions = &s.detail.sessions;
+    let launcher = editable.then(|| launcher(s, t, layer)).flatten();
+    if sessions.list.is_empty() && launcher.is_none() {
+        return None;
+    }
+    let heading = row()
+        .gap(8.0)
+        .center_y()
+        .child(label("Agents", SECTION, t.title).role("heading").level(2).grow(1.0))
+        .children(launcher);
+    let mut section = col().key("agent-sessions").mt(24.0).gap(12.0).child(heading);
+    if let Some(error) = &sessions.error {
+        section = section.child(label(error.clone(), UI, t.danger_text).wrap().role("alert"));
+    }
+    if sessions.list.is_empty() {
+        let none = label("No agent ran on this issue. Assign it to one, or launch one.", UI, t.text_secondary);
+        return Some(section.child(none.wrap()));
+    }
+    let list = col().gap(8.0).role("list").label("Agent runs");
+    Some(section.child(list.children(sessions.list.iter().map(|session| card(s, t, session, editable)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(input: i64, output: i64, cost: i64) -> AgentSession {
+        AgentSession {
+            id: "s1".into(),
+            issue: "i1".into(),
+            agent: "a1".into(),
+            started_by: "m1".into(),
+            status: SessionStatus::Running,
+            runs_on: vec![],
+            runner: None,
+            external_url: None,
+            input_tokens: input,
+            output_tokens: output,
+            cost_micros: cost,
+            summary: None,
+            branch: None,
+            pull_request: None,
+            waiting_for: None,
+            lease_until: None,
+            created_at: "2026-12-23T10:00:00.000Z".into(),
+            updated_at: "2026-12-23T10:00:00.000Z".into(),
+            ended_at: None,
+        }
+    }
+
+    #[test]
+    fn usage_reads_as_tokens_and_dollars() {
+        assert_eq!(usage(&session(0, 0, 0)), None);
+        assert_eq!(usage(&session(1000, 234, 0)).as_deref(), Some("1,234 tokens"));
+        assert_eq!(usage(&session(120, 3, 420_000)).as_deref(), Some("123 tokens · $0.42"));
+        assert_eq!(usage(&session(1_234_000, 567, 5)).as_deref(), Some("1,234,567 tokens · under $0.01"));
+    }
+}

@@ -819,6 +819,12 @@ impl EventStore for Memory {
         let events = data.events.iter().filter(|e| e.subject.id == id && after.is_none_or(|after| e.id.0 > after.0));
         Ok(events.take(n.into()).cloned().collect())
     }
+    async fn before(&self, _: WorkspaceId, id: uuid::Uuid, before: Option<EventId>, n: u16) -> Result<Vec<Event>> {
+        let data = self.data();
+        let events: Vec<Event> =
+            data.events.iter().filter(|e| e.subject.id == id && before.is_none_or(|b| e.id.0 < b.0)).cloned().collect();
+        Ok(events[events.len().saturating_sub(n.into())..].to_vec())
+    }
     async fn purge_before(&self, _: DateTime<Utc>) -> Result<u64> {
         Ok(0)
     }
@@ -2676,6 +2682,7 @@ impl AgentSessionStore for Memory {
             labels: runner.labels.clone(),
             last_seen_at: DateTime::UNIX_EPOCH,
             running: 0,
+            online: runner.name != "laptop",
         };
         data.runners.push((workspace, seen));
         let fits = |l: &String| runner.labels.contains(l) || *l == runner.name;
@@ -3539,9 +3546,18 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
         (&json!("Fixed"), &json!(10), &json!(3))
     );
     assert_eq!((&done["cost_micros"], &done["external_url"]), (&json!(5), &json!("https://h.example/s/1")));
+    let log = format!("{ws}/issues/{issue}/agent-sessions/{session}/log");
+    assert_eq!(ann.send(TestRequest::with_uri(&log)).await.0, 200);
+    let unknown = format!("{ws}/issues/{issue}/agent-sessions/{other}/log");
+    assert_eq!(ann.send(TestRequest::with_uri(&unknown)).await.0, 404);
     let runners = ann.send(TestRequest::with_uri(&format!("{ws}/runners"))).await.1;
     let mut names: Vec<&str> = runners.as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
     names.sort_unstable();
     assert_eq!(names, ["big", "laptop"]);
+    let online = ann.send(TestRequest::with_uri(&format!("{ws}/runners?online=true"))).await.1;
+    assert_eq!((online.as_array().unwrap().len(), &online[0]["name"]), (1, &json!("big")));
+    let offline = ann.send(TestRequest::with_uri(&format!("{ws}/runners?online=false"))).await.1;
+    assert_eq!(offline[0]["name"], "laptop");
+    assert_eq!(ann.send(TestRequest::with_uri(&format!("{log}?after={other}&before={other}"))).await.0, 422);
     assert_eq!(memory.data().runners.len(), 2);
 }
