@@ -284,9 +284,12 @@ mod tests {
         let bucket = format!("{address}/bucket/plan.csv?X-Amz-Signature=x");
         let serve = std::thread::spawn(move || {
             let mut heard = Vec::new();
+            // One request per connection, as it says: a client that kept the first one for the redirect hit its close.
             for answer in [
-                format!("HTTP/1.1 303 See Other\r\nLocation: {bucket}\r\nContent-Length: 0\r\n\r\n"),
-                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nbytes".to_owned(),
+                format!(
+                    "HTTP/1.1 303 See Other\r\nLocation: {bucket}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                ),
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nbytes".to_owned(),
             ] {
                 let (mut stream, _) = server.accept().unwrap();
                 let mut request = Vec::new();
