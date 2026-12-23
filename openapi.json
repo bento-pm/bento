@@ -3990,7 +3990,7 @@
           "workspaces"
         ],
         "summary": "Follow the changes of a workspace",
-        "description": "A WebSocket. The server sends `LiveMessage`s, as JSON texts. The first connection is answered by a `reload`,\nwhich gives the number to start from; load the workspace after it. When the connection is lost, open another\none with the `last` number received. Changes of a private team only reach those who see it.\n\nTo write the description of an issue with others, send `LiveRequest`s, as JSON texts too. Whoever sees the issue\nmay follow it; only the members of its team write, and not in the trash. An edit is saved before anyone gets it.\nAfter a lost connection, open the document again with the state vector of one's copy, and send what `has` lacks.\nEveryone who has it open is told who else does, and where they are in it.\n\nA connection closed with the code 1008 must not be opened again before signing in.",
+        "description": "A WebSocket. The server sends `LiveMessage`s, as JSON texts. The first connection is answered by a `reload`,\nwhich gives the number to start from; load the workspace after it. When the connection is lost, open another\none with the `last` number received. Changes of a private team only reach those who see it.\n\nTo write the description of an issue with others, send `LiveRequest`s, as JSON texts too. Whoever sees the issue\nmay follow it; only the members of its team write, and not in the trash. An edit is saved before anyone gets it.\nAfter a lost connection, open the document again with the state vector of one's copy, and send what `has` lacks.\nEveryone who has it open is told who else does, and where they are in it.\n\nAn API key that reads and writes may connect too (ADR-0009): its member's name is the one the others see.\n\nA connection closed with the code 1008 must not be opened again before signing in.",
         "operationId": "follow",
         "parameters": [
           {
@@ -4025,7 +4025,7 @@
             }
           },
           "403": {
-            "description": "Opened by the page of another site",
+            "description": "Opened by the page of another site, or with an API key that only reads",
             "content": {
               "application/json": {
                 "schema": {
@@ -4048,6 +4048,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }

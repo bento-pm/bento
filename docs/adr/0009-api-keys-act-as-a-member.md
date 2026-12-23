@@ -34,5 +34,6 @@ A key is `bento_` and 244 random bits, shown once. Only its SHA-256 is stored.
 ## Consequences
 
 - What a key writes shows under the name of its member. Agents, which are members of their own, will have their own keys.
-- The live WebSocket takes people only: it writes in documents, whatever the scope.
+- The live WebSocket takes people and keys that write: it writes in documents. A program edits a description there,
+  as the TypeScript SDK does.
 - Browsers of other sites cannot use a key: CORS is never granted.

@@ -21,8 +21,9 @@ use tokio::time::{Instant, interval, sleep, timeout};
 use uuid::Uuid;
 
 use super::teams::{self, own_workspace};
-use super::{Refusal, comments, issues, projects, signed_in};
+use super::{Refusal, caller, comments, issues, projects};
 use crate::Stores;
+use crate::auth::Caller;
 use crate::config::PUBLIC_URL;
 
 /// Changes in one message.
@@ -87,15 +88,17 @@ pub struct LiveQuery {
 /// After a lost connection, open the document again with the state vector of one's copy, and send what `has` lacks.
 /// Everyone who has it open is told who else does, and where they are in it.
 ///
+/// An API key that reads and writes may connect too (ADR-0009): its member's name is the one the others see.
+///
 /// A connection closed with the code 1008 must not be opened again before signing in.
 #[utoipa::path(tag = "workspaces", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("after" = Option<i64>, Query, description = "The `last` number received. Left out: start from now"),
 ), responses(
     (status = 101, description = "Connected. The messages that follow", body = LiveMessage),
-    (status = 403, description = "Opened by the page of another site", body = Problem),
+    (status = 403, description = "Opened by the page of another site, or with an API key that only reads", body = Problem),
     (status = 404, description = "Not a member of this workspace", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/live")]
 pub async fn follow(
     req: HttpRequest,
@@ -111,8 +114,12 @@ pub async fn follow(
             return Err(Refusal::new(StatusCode::FORBIDDEN, "Another site cannot connect here.").into());
         }
     }
-    // A person: one that only reads could write in the documents.
-    let name = signed_in(&req, &stores).await?.name;
+    // A key that only reads could write in the documents.
+    let name = match caller(&req, &stores).await? {
+        Caller::Person(user) => user.name,
+        Caller::Key(key) if key.writes => key.user.name,
+        Caller::Key(_) => return Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads.").into()),
+    };
     let member = own_workspace(&req, &stores, *id).await?.member;
     // Before the first read: a change made in between is not missed.
     let changed = live.0.subscribe();

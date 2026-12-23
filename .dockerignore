@@ -5,3 +5,4 @@ target
 data
 docs
 *.md
+node_modules
