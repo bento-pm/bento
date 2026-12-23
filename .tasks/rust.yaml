@@ -37,6 +37,11 @@ tasks:
       - cargo run -q -p bento-server -- dump-spec > .task/openapi.json
       - cmp -s .task/openapi.json openapi.json || cp .task/openapi.json openapi.json
 
+  sdk:
+    desc: Write the methods of the Rust SDK from openapi.json
+    cmds:
+      - BENTO_SDK_WRITE=1 cargo test -q -p bento-sdk --test generated
+
   rust:lint:
     desc: Run clippy and the format check, and check that shared crates build for the browser
     cmds:
