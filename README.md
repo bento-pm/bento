@@ -70,6 +70,10 @@ Make a key in **Settings → API keys**. It acts as you, in one workspace, and o
 curl -H "Authorization: Bearer bento_…" https://bento.example.com/api/v1/me
 ```
 
+An admin of a workspace sends its events to other services in **Settings → Webhooks**: Bento posts each one as JSON,
+signed with HMAC-SHA256 in `Bento-Signature`, and tries again for an hour. Webhooks need `server.instance_key` in
+`bento.toml` (`openssl rand -base64 32`), which seals their secrets.
+
 ## Desktop app
 
 Each version tag publishes the app on the [releases page](https://github.com/bento-pm/bento/releases): a `.dmg` for

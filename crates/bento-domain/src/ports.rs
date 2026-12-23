@@ -12,13 +12,13 @@ use futures_core::Stream;
 
 use crate::{
     ApiKey, ApiKeyId, Attachment, AttachmentId, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
-    CycleSettings, Description, DocumentId, Event, EventId, ExternalIdentity, IdentityProvider,
+    CycleSettings, Delivery, Description, DocumentId, DueDelivery, Event, EventId, ExternalIdentity, IdentityProvider,
     IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
     IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member,
-    MemberId, Milestone, MilestoneChange, MilestoneId, NewApiKey, NewInvitation, NewIssue, Notice, Notification,
-    NotificationId, Presence, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role,
-    SignInAttempt, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WorkflowState, Workspace,
-    WorkspaceDetails, WorkspaceId,
+    MemberId, Milestone, MilestoneChange, MilestoneId, NewApiKey, NewInvitation, NewIssue, NewWebhook, Notice,
+    Notification, NotificationId, Outcome, Presence, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues,
+    Relation, Role, SignInAttempt, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, Webhook,
+    WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -120,6 +120,24 @@ pub trait ApiKeyStore: Send + Sync {
     async fn revoke_key(&self, workspace: WorkspaceId, by: MemberId, key: ApiKeyId) -> Result<()>;
     /// Who a request comes from, and that the key was used. `None`: no such key, revoked, expired, or its member left.
     async fn key_bearer(&self, token_hash: &str) -> Result<Option<KeyBearer>>;
+}
+
+/// Where the events of a workspace go out (ADR-0010). Each change writes `events` (ADR-0004); the caller checks first that
+/// `by` may do it. Deliveries are queued by the transaction that writes the event.
+#[async_trait]
+pub trait WebhookStore: Send + Sync {
+    /// The last first.
+    async fn webhooks(&self, workspace: WorkspaceId) -> Result<Vec<Webhook>>;
+    async fn add_webhook(&self, workspace: WorkspaceId, by: MemberId, hook: &NewWebhook) -> Result<WebhookId>;
+    /// Its deliveries go with it.
+    async fn delete_webhook(&self, workspace: WorkspaceId, by: MemberId, hook: WebhookId) -> Result<()>;
+    /// The last first.
+    async fn deliveries(&self, workspace: WorkspaceId, hook: WebhookId, limit: u16) -> Result<Vec<Delivery>>;
+    /// Takes up to `limit` deliveries due now, for `lease` seconds: another server does not take them meanwhile.
+    async fn take_due(&self, limit: u16, lease: u16) -> Result<Vec<DueDelivery>>;
+    async fn record(&self, delivery: WebhookDeliveryId, outcome: &Outcome) -> Result<()>;
+    /// Those no longer pending. Returns how many were deleted.
+    async fn purge_deliveries_before(&self, before: DateTime<Utc>) -> Result<u64>;
 }
 
 /// The providers people sign in with, and who their accounts are there. Each change writes `events` (ADR-0004).

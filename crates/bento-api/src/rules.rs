@@ -11,6 +11,10 @@ pub const LABEL_COLORS: [&str; 9] =
 
 pub const KEY_DAYS_MAX: u16 = 365;
 pub const KEY_DAYS_INVALID: &str = "A key works from 1 to 365 days, or until it is revoked.";
+pub const WEBHOOK_URL_MAX: usize = 2048;
+pub const WEBHOOK_URL_INVALID: &str = "Enter a full URL, starting with https://, of 2048 characters at most.";
+pub const WEBHOOK_EVENTS_MAX: usize = 50;
+pub const WEBHOOK_EVENTS_INVALID: &str = "Name up to 50 events, such as issue.created, or none to send them all.";
 pub const NAME_INVALID: &str = "Name must be between 1 and 64 characters.";
 pub const TITLE_INVALID: &str = "Title must be between 1 and 255 characters, on one line.";
 pub const URL_KEY_INVALID: &str =
@@ -59,6 +63,19 @@ pub fn valid_issuer(issuer: &str) -> bool {
         _ => false,
     };
     safe && issuer.len() <= 255 && !issuer.contains(['?', '#', '@']) && !issuer.contains(char::is_whitespace)
+}
+
+/// `subject.what_happened`, such as `issue.created`.
+pub fn valid_event_name(name: &str) -> bool {
+    let part = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+    name.len() <= 64 && name.split_once('.').is_some_and(|(subject, what)| part(subject) && part(what))
+}
+
+/// `url` is already trimmed. The server also refuses addresses of a private network.
+pub fn valid_webhook_url(url: &str) -> bool {
+    url.len() <= WEBHOOK_URL_MAX
+        && (url.starts_with("https://") || url.starts_with("http://"))
+        && !url.contains(char::is_whitespace)
 }
 
 /// `name` is already trimmed: the last part of a path, as a browser or a file dialog gives it.
@@ -207,6 +224,18 @@ pub fn check_image(data: &[u8]) -> Result<&'static str, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webhooks_name_events_and_full_urls() {
+        assert!(valid_event_name("issue.created") && valid_event_name("api_key.revoked"));
+        for bad in ["issue", "issue.", ".created", "Issue.created", "issue.created.now", "issue.*", ""] {
+            assert!(!valid_event_name(bad), "{bad}");
+        }
+        assert!(valid_webhook_url("https://example.com/hook"));
+        for bad in ["example.com", "ftp://x", "https://a b", &format!("https://{}", "a".repeat(2048))] {
+            assert!(!valid_webhook_url(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn an_issuer_is_https_or_this_machine() {

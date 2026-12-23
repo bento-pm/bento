@@ -43,6 +43,8 @@ ids!(
     ProjectId,
     TeamId,
     UserId,
+    WebhookDeliveryId,
+    WebhookId,
     WorkflowStateId,
     WorkspaceId
 );

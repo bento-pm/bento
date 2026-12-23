@@ -19,6 +19,9 @@ actix-web = "4.24.2"
 actix-ws = "0.5"
 argon2 = "0.6.0"
 async-trait.workspace = true
+# Already there for rustls: seals the secrets of webhooks and signs their deliveries.
+aws-lc-rs = "1.20"
+base64.workspace = true
 bento-api = { workspace = true, features = ["openapi"] }
 bento-blob.workspace = true
 bento-collab.workspace = true
@@ -32,6 +35,8 @@ futures-util = "0.3"
 hex = "0.4.3"
 # The TLS of reqwest's: rustls on aws-lc-rs, with the system's certificates.
 lettre = { version = "0.11.26", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "rustls-platform-verifier", "smtp-transport", "tokio1-rustls"] }
+# The one of bento-oidc, for webhooks.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11.3"
@@ -39,6 +44,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = "0.3.24"
+url = "2.5"
 utoipa = { workspace = true, features = ["actix_extras"] }
 utoipa-actix-web = "0.2"
 uuid.workspace = true

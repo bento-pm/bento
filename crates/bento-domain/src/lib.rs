@@ -16,6 +16,7 @@ mod names;
 pub mod ports;
 mod projects;
 mod teams;
+mod webhooks;
 mod workflow;
 
 pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
@@ -26,8 +27,8 @@ pub use cycles::{Cycle, CycleSettings};
 pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, SignInAttempt};
 pub use ids::{
     ApiKeyId, AttachmentId, CommentId, CycleId, DocumentId, EventId, IdentityProviderId, InvitationId, IssueId,
-    LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, ProjectId, TeamId, UserId, WorkflowStateId,
-    WorkspaceId,
+    LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, ProjectId, TeamId, UserId, WebhookDeliveryId,
+    WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
 pub use issues::{
@@ -39,4 +40,5 @@ pub use members::{Invitation, InvitationPreview, Member, NewInvitation};
 pub use names::{InvalidTeamKey, TeamKey};
 pub use projects::{Milestone, MilestoneChange, Progress, Project, ProjectChange, ProjectDetails, ProjectStatus};
 pub use teams::{Team, TeamDetails, TeamPerson};
+pub use webhooks::{Delivery, DeliveryStatus, DueDelivery, NewWebhook, Outcome, Webhook};
 pub use workflow::{DEFAULT_STATES, DefaultState, StateCategory, WorkflowState};

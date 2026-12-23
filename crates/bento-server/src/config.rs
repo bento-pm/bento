@@ -42,6 +42,8 @@ pub struct Server {
     pub assets_dir: PathBuf,
     /// The Rune client compiled by `task app:web`.
     pub web_dir: PathBuf,
+    /// 32 bytes in base64, that seal the secrets of webhooks. Without it there are no webhooks.
+    pub instance_key: Option<String>,
 }
 
 impl Default for Server {
@@ -51,6 +53,7 @@ impl Default for Server {
             public_url: "http://localhost:8080".into(),
             assets_dir: "assets".into(),
             web_dir: "target/web".into(),
+            instance_key: None,
         }
     }
 }

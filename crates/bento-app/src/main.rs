@@ -43,6 +43,7 @@ mod theme;
 mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod update;
+mod webhooks;
 
 use std::rc::Rc;
 

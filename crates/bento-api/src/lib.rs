@@ -353,6 +353,72 @@ pub struct ApiKeyCreated {
     pub token: String,
 }
 
+/// Where the events of a workspace are sent, signed with its secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Webhook {
+    pub id: String,
+    pub url: String,
+    /// Empty: all of them.
+    pub events: Vec<String>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewWebhook {
+    /// `https://` or `http://`, outside of any private network.
+    pub url: String,
+    /// Names of events, such as `issue.created`. Empty or left out: all of them.
+    #[serde(default)]
+    pub events: Vec<String>,
+}
+
+/// A webhook just made. Its secret is only given here.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct WebhookCreated {
+    pub webhook: Webhook,
+    /// What `Bento-Signature` is signed with.
+    pub secret: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryStatus {
+    /// Not sent yet, or to be tried again.
+    Pending,
+    Delivered,
+    /// Every try failed.
+    Failed,
+}
+
+/// One event sent to a webhook.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct WebhookDelivery {
+    /// Also sent as `Bento-Delivery`.
+    pub id: String,
+    /// Id of the event.
+    pub event: String,
+    /// Such as `issue.created`.
+    pub event_name: String,
+    pub status: DeliveryStatus,
+    pub attempts: u16,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    /// RFC 3339, in UTC.
+    pub last_attempt_at: Option<String>,
+    /// RFC 3339, in UTC. Pending only.
+    pub next_attempt_at: Option<String>,
+    /// The HTTP status of the last answer.
+    pub response_status: Option<u16>,
+    /// Why the last try failed.
+    pub error: Option<String>,
+}
+
 /// What the link of an invitation shows to whoever opens it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
