@@ -1733,6 +1733,24 @@ pub struct Subscription {
     pub subscribed: bool,
 }
 
+/// Whether someone follows a recurring task, and how.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RecurringTaskSubscription {
+    /// Told when one of its issues closes by itself.
+    pub subscribed: bool,
+    /// Also follows every issue it creates, from the next one.
+    pub occurrences: bool,
+}
+
+/// How to follow a recurring task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RecurringTaskFollow {
+    /// Every issue it creates too, not only its auto-closes.
+    pub occurrences: bool,
+}
+
 /// Where uploaded files are kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

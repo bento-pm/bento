@@ -689,6 +689,21 @@ pub trait RecurringTaskStore: Send + Sync {
     /// Of a team, by name.
     async fn recurring_tasks(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<RecurringTask>>;
     async fn recurring_task(&self, workspace: WorkspaceId, id: RecurringTaskId) -> Result<RecurringTask>;
+    /// Whether `member` follows it: `Some(true)` every issue it creates too, `Some(false)` its auto-closes only.
+    async fn task_subscription(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: RecurringTaskId,
+    ) -> Result<Option<bool>>;
+    /// `member` follows it, as `task_subscription` says, or (`None`) stops.
+    async fn subscribe_task(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: RecurringTaskId,
+        occurrences: Option<bool>,
+    ) -> Result<()>;
     /// Its next run is the first after `now`, none when paused. `Invalid`: `schedule`, `projects` not all of the
     /// team, `assignee` not in the team, `labels` not shared nor of the team, `subscribers` not of the workspace.
     async fn create_recurring_task(

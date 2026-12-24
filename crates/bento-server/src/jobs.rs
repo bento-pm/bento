@@ -175,6 +175,12 @@ mod tests {
         async fn recurring_task(&self, _: WorkspaceId, _: RecurringTaskId) -> Result<RecurringTask> {
             Err(StoreError::NotFound)
         }
+        async fn task_subscription(&self, _: WorkspaceId, _: MemberId, _: RecurringTaskId) -> Result<Option<bool>> {
+            Err(StoreError::NotFound)
+        }
+        async fn subscribe_task(&self, _: WorkspaceId, _: MemberId, _: RecurringTaskId, _: Option<bool>) -> Result<()> {
+            Err(StoreError::NotFound)
+        }
         async fn create_recurring_task(
             &self,
             _: WorkspaceId,

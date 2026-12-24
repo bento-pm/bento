@@ -132,7 +132,7 @@ async fn check(
     if members { Ok(()) } else { Err(StoreError::Invalid("subscribers".into())) }
 }
 
-/// Replaces its projects, labels and subscribers.
+/// Replaces its projects, labels and subscribers. Those kept keep what they chose (a subscriber's `occurrences`).
 async fn set_lists(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
@@ -145,13 +145,14 @@ async fn set_lists(
         ("recurring_task_subscribers", "member_id", ids(&details.subscribers, |member| member.0)),
     ];
     for (table, column, ids) in lists {
-        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} WHERE task_id = $1")))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} WHERE task_id = $1 AND {column} <> ALL($2)")))
             .bind(id.0)
+            .bind(&ids)
             .execute(&mut *tx)
             .await
             .map_err(error)?;
         sqlx::query(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO {table} (workspace_id, task_id, {column}) SELECT $1, $2, unnest($3::uuid[])"
+            "INSERT INTO {table} (workspace_id, task_id, {column}) SELECT $1, $2, unnest($3::uuid[]) ON CONFLICT DO NOTHING"
         )))
         .bind(workspace.0)
         .bind(id.0)
@@ -285,6 +286,50 @@ impl RecurringTaskStore for Postgres {
             .await
             .map_err(error)?
             .try_into()
+    }
+
+    async fn task_subscription(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: RecurringTaskId,
+    ) -> Result<Option<bool>> {
+        sqlx::query_scalar(
+            "SELECT occurrences FROM recurring_task_subscribers WHERE workspace_id = $1 AND task_id = $2 AND member_id = $3",
+        )
+        .bind(workspace.0)
+        .bind(id.0)
+        .bind(member.0)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)
+    }
+
+    async fn subscribe_task(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: RecurringTaskId,
+        occurrences: Option<bool>,
+    ) -> Result<()> {
+        let query = match occurrences {
+            Some(occurrences) => sqlx::query(
+                "INSERT INTO recurring_task_subscribers (workspace_id, task_id, member_id, occurrences)
+                 VALUES ($1, $2, $3, $4) ON CONFLICT (task_id, member_id) DO UPDATE SET occurrences = excluded.occurrences",
+            )
+            .bind(workspace.0)
+            .bind(id.0)
+            .bind(member.0)
+            .bind(occurrences),
+            None => sqlx::query(
+                "DELETE FROM recurring_task_subscribers WHERE workspace_id = $1 AND task_id = $2 AND member_id = $3",
+            )
+            .bind(workspace.0)
+            .bind(id.0)
+            .bind(member.0),
+        };
+        query.execute(&self.0).await.map_err(error)?;
+        Ok(())
     }
 
     async fn create_recurring_task(
@@ -453,6 +498,17 @@ impl RecurringTaskStore for Postgres {
             Err(e) => return Err(e),
         };
         let no_project = projects.is_empty();
+        // Who chose to follow every issue it creates, not its auto-closes only.
+        let following: Vec<MemberId> = sqlx::query_scalar(
+            "SELECT member_id FROM recurring_task_subscribers WHERE task_id = $1 AND occurrences ORDER BY member_id",
+        )
+        .bind(id.0)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(error)?
+        .into_iter()
+        .map(MemberId)
+        .collect();
         let mut fired = Fired::default();
         let mut created = Vec::new();
         for project in projects {
@@ -471,6 +527,7 @@ impl RecurringTaskStore for Postgres {
                 ..NewIssue::default()
             };
             let issue = crate::issues::insert(&mut tx, workspace, by, task.team, &new).await?;
+            inbox::subscribe(&mut tx, workspace, issue, &following).await?;
             created.push(json!({ "project": project, "issue": issue }));
             fired.created.push(issue);
         }
@@ -947,6 +1004,39 @@ mod tests {
         assert_eq!(session().await.owner, None, "out of the team: only the admins, and who they invite");
         f.pg.invite(f.ws, f.root, first.id, carol, false).await.unwrap();
         assert!(session().await.invited.is_empty());
+    }
+
+    #[sqlx::test]
+    async fn a_follower_follows_every_occurrence_only_if_they_chose_to(pool: PgPool) {
+        use bento_domain::ports::InboxStore;
+        let f = Fixture::new(pool).await;
+        f.project("API", f.team).await;
+        let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
+        let mut sent = details(&[]);
+        sent.subscribers = vec![f.root, bob];
+        let id = f.create(&sent).await.unwrap();
+        assert_eq!(f.pg.task_subscription(f.ws, bob, id).await.unwrap(), Some(false), "closes only, by default");
+        f.pg.subscribe_task(f.ws, bob, id, Some(true)).await.unwrap();
+        // Saving the task again keeps what each kept follower chose.
+        let task = f.get(id).await;
+        f.pg.change_recurring_task(f.ws, Some(f.root), id, &task.details, Utc::now()).await.unwrap();
+        assert_eq!(f.pg.task_subscription(f.ws, bob, id).await.unwrap(), Some(true));
+
+        let issue = f.pg.fire(f.ws, Some(f.root), id, Trigger::RunNow).await.unwrap().created[0];
+        assert!(f.pg.subscribed(f.ws, bob, issue).await.unwrap(), "opted in");
+        let carol = new_member(&f.pg, f.ws, "carol@b.c").await;
+        f.pg.subscribe_task(f.ws, carol, id, Some(false)).await.unwrap();
+        f.pg.subscribe_task(f.ws, bob, id, None).await.unwrap();
+        let mut left = f.get(id).await.details.subscribers;
+        left.sort_by_key(|member| member.0);
+        let mut want = vec![f.root, carol];
+        want.sort_by_key(|member| member.0);
+        assert_eq!(left, want);
+        let without_root = RecurringTaskDetails { subscribers: vec![carol], ..f.get(id).await.details };
+        f.pg.change_recurring_task(f.ws, Some(f.root), id, &without_root, Utc::now()).await.unwrap();
+        assert_eq!(f.pg.task_subscription(f.ws, f.root, id).await.unwrap(), None);
+        let made = f.issue(issue).await;
+        assert_eq!(made.creator, Some(f.root));
     }
 
     #[sqlx::test]

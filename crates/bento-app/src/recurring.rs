@@ -1,8 +1,8 @@
 //! The recurring tasks of a team, in its settings (#154): issues that come back on a schedule, once per project.
 
 use bento_api::{
-    IssueTemplate, NewRecurringTask, Priority, RecurringTask, RecurringTaskChange, RecurringTaskRun, RunIssue,
-    RunTrigger, Schedule, TeamPerson, rules,
+    IssueTemplate, NewRecurringTask, Priority, RecurringTask, RecurringTaskChange, RecurringTaskFollow,
+    RecurringTaskRun, RecurringTaskSubscription, RunIssue, RunTrigger, Schedule, TeamPerson, rules,
 };
 use rune::{Autofill, El, LiveRegion, TextEdit, Tx, col, row};
 use rune_kit::SelectOption;
@@ -19,6 +19,9 @@ use crate::ui::{
 use crate::webhooks::moment;
 
 const NOBODY: &str = "nobody";
+/// How one follows a task: not at all, its auto-closes only, or each issue it creates too.
+const FOLLOWS: [(&str, &str); 3] =
+    [("none", "Not following"), ("closes", "Auto-closes only"), ("every", "Every occurrence")];
 const PRIORITIES: [Priority; 5] = [Priority::None, Priority::Urgent, Priority::High, Priority::Medium, Priority::Low];
 
 #[derive(Default)]
@@ -32,6 +35,8 @@ pub struct Recurring {
     deleting: Option<String>,
     /// The task whose runs are shown, and them once they come.
     history: Option<(String, Option<Vec<RecurringTaskRun>>)>,
+    /// Of the tasks they follow, whether they follow its every issue too.
+    every: std::collections::HashMap<String, bool>,
 }
 
 /// A task being written: a new one, or one being changed.
@@ -214,9 +219,70 @@ impl State {
 
     fn got_tasks(&mut self, list: Result<Vec<RecurringTask>, Failure>) {
         match list {
-            Ok(list) => self.recurring.list = Some(list),
+            Ok(list) => {
+                let me = self.account().and_then(|a| a.current()).map(|w| w.member.clone());
+                let followed: Vec<String> = list
+                    .iter()
+                    .filter(|task| me.as_ref().is_some_and(|me| task.subscribers.contains(me)))
+                    .map(|task| task.id.clone())
+                    .collect();
+                self.recurring.list = Some(list);
+                // Only the tasks they follow have a choice to read.
+                for id in followed {
+                    self.read_follow(id);
+                }
+            }
             Err(failure) => self.fail(failure.message),
         }
+    }
+
+    fn read_follow(&mut self, id: String) {
+        let Some(path) = self.recurring_path() else { return };
+        let asked = Some(path.clone());
+        self.get(&format!("{path}/{id}/subscription"), move |s, got: Result<RecurringTaskSubscription, Failure>, _| {
+            if s.recurring_path() == asked
+                && let Ok(got) = got
+            {
+                s.recurring.every.insert(id.clone(), got.occurrences);
+            }
+        });
+    }
+
+    /// They follow it for themselves, as one of `FOLLOWS` says.
+    pub(crate) fn follow_task(&mut self, id: &str, how: &str) {
+        let (Some(path), Some(me)) =
+            (self.recurring_path(), self.account().and_then(|a| a.current()).map(|w| w.member.clone()))
+        else {
+            return;
+        };
+        let url = format!("{path}/{id}/subscription");
+        let req = match how {
+            "none" => request("DELETE", &url, Body::None),
+            how => request("PUT", &url, Body::json(&RecurringTaskFollow { occurrences: how == "every" })),
+        };
+        let (asked, id) = (Some(path), id.to_owned());
+        self.change(req, move |s, got: Result<RecurringTaskSubscription, Failure>, _| {
+            if s.recurring_path() != asked {
+                return;
+            }
+            match got {
+                Ok(got) => {
+                    s.recurring.every.insert(id.clone(), got.occurrences);
+                    if let Some(task) = s.recurring.list.iter_mut().flatten().find(|task| task.id == id) {
+                        task.subscribers.retain(|member| *member != me);
+                        if got.subscribed {
+                            task.subscribers.push(me.clone());
+                        }
+                    }
+                    s.done(match (got.subscribed, got.occurrences) {
+                        (false, _) => "You no longer follow this task.",
+                        (true, false) => "You hear when one of its issues closes by itself.",
+                        (true, true) => "You follow every issue it creates, from the next one.",
+                    });
+                }
+                Err(failure) => s.fail(failure.message),
+            }
+        });
     }
 
     fn new_task(&mut self, tx: &mut Tx) {
@@ -448,23 +514,23 @@ impl Page<'_> {
         if list.is_empty() {
             return page.child(label("This team has no recurring task yet.", UI, t.text_secondary).key("no-tasks"));
         }
-        let rows = list.iter().flat_map(|task| {
-            let mut rows = vec![self.task_row(task, may_change)];
+        let mut rows = Vec::new();
+        for task in list {
+            rows.push(self.task_row(task, may_change));
             if let Some((open, shown)) = &s.recurring.history
                 && *open == task.id
             {
                 rows.push(self.runs(shown.as_deref()));
             }
-            rows
-        });
-        page.child(card(t, rows.collect::<Vec<_>>()))
+        }
+        page.child(card(t, rows))
     }
 
     fn person_name(&self, id: &str) -> String {
         person_name(&self.s.recurring.people, id)
     }
 
-    fn task_row(&self, task: &RecurringTask, may_change: bool) -> El {
+    fn task_row(&mut self, task: &RecurringTask, may_change: bool) -> El {
         let (s, t) = (self.s, self.t);
         let details = details(task, &s.recurring.people);
         let mut name = row().gap(8.0).center_y().child(label(task.name.clone(), UI_MEDIUM, t.text).truncate());
@@ -489,7 +555,7 @@ impl Page<'_> {
             .key(format!("task-runs-{id}"))
             .label(format!("{word} of {}", task.name))
             .on_press(move |s: &mut State| s.toggle_runs(&id));
-        let line = line.child(history);
+        let line = line.child(self.follow(task)).child(history);
         if !may_change {
             return line;
         }
@@ -522,6 +588,25 @@ impl Page<'_> {
         .child(pressable(action("Delete", "delete-task"), busy, move |b| {
             b.on_press(move |s: &mut State, tx: &mut Tx| s.ask_to_delete_task(&delete, tx))
         }))
+    }
+
+    /// How they follow it, for themselves.
+    fn follow(&mut self, task: &RecurringTask) -> El {
+        let (s, t) = (self.s, self.t);
+        let mine = self.account.current().is_some_and(|w| task.subscribers.contains(&w.member));
+        let current = match (mine, s.recurring.every.get(&task.id)) {
+            (false, _) => "none",
+            (true, Some(true)) => "every",
+            (true, _) => "closes",
+        };
+        let options = FOLLOWS.map(|(id, name)| SelectOption::new(id, name));
+        let id = task.id.clone();
+        let select = self
+            .select(&format!("task-follow-{}", task.id), &format!("Follow {}", task.name), &options, current, s.busy)
+            .width(170.0)
+            .on_choose(move |s: &mut State, how, _: &mut Tx| s.follow_task(&id, how))
+            .build(&t.kit, self.layer);
+        select_look(t, select)
     }
 
     fn project_name(&self, id: &str) -> String {

@@ -93,6 +93,8 @@ struct Rows {
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
     recurring: Vec<bento_domain::RecurringTask>,
+    /// The followers of a task who follow its every issue.
+    every_occurrence: Vec<(bento_domain::RecurringTaskId, MemberId)>,
     /// The links to choose a new password, by the hash of their token.
     resets: Vec<(String, UserId)>,
     /// Who the provider says came back.
@@ -4116,6 +4118,34 @@ impl RecurringTaskStore for Memory {
         let data = self.data();
         Ok(data.recurring.iter().filter(|t| t.workspace == workspace && t.team == team).cloned().collect())
     }
+    async fn task_subscription(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: bento_domain::RecurringTaskId,
+    ) -> Result<Option<bool>> {
+        let task = self.recurring_task(workspace, id).await?;
+        let every = self.data().every_occurrence.contains(&(id, member));
+        Ok(task.details.subscribers.contains(&member).then_some(every))
+    }
+    async fn subscribe_task(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: bento_domain::RecurringTaskId,
+        occurrences: Option<bool>,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let task =
+            data.recurring.iter_mut().find(|t| t.workspace == workspace && t.id == id).ok_or(StoreError::NotFound)?;
+        task.details.subscribers.retain(|m| *m != member);
+        task.details.subscribers.extend(occurrences.map(|_| member));
+        data.every_occurrence.retain(|follow| *follow != (id, member));
+        if occurrences == Some(true) {
+            data.every_occurrence.push((id, member));
+        }
+        Ok(())
+    }
     async fn recurring_task(
         &self,
         workspace: WorkspaceId,
@@ -4254,6 +4284,20 @@ async fn recurring_tasks_are_read_by_the_team_and_changed_by_its_members() {
     assert_eq!((&resumed["next_run_at"], &resumed["name"]), (&made["next_run_at"], &json!("Weekly deps")));
     let bad = json!({ "schedule": { "cron": "every monday", "time_zone": "UTC" } });
     assert_eq!(ann.json(Method::PATCH, &task, bad).await.0, 422);
+
+    // Each follower picks for themselves: its auto-closes only, or its every issue too; a save of the task keeps it.
+    let follow = format!("{task}/subscription");
+    let read = async || ann.send(TestRequest::with_uri(&follow)).await.1;
+    assert_eq!(read().await, json!({ "subscribed": true, "occurrences": false }));
+    let (status, every) = ann.json(Method::PUT, &follow, json!({ "occurrences": true })).await;
+    assert_eq!((status, every), (200, json!({ "subscribed": true, "occurrences": true })));
+    ann.json(Method::PATCH, &task, json!({ "name": "Weekly deps" })).await;
+    assert_eq!(read().await["occurrences"], true);
+    assert_eq!(ann.bytes(Method::DELETE, &follow, b"").await.1, json!({ "subscribed": false, "occurrences": false }));
+    assert_eq!(ann.json(Method::GET, &task, Value::Null).await.1["subscribers"], json!([]));
+    let elsewhere =
+        format!("{ws}/teams/{}/recurring-tasks/{}/subscription", uuid::Uuid::now_v7(), made["id"].as_str().unwrap());
+    assert_eq!(ann.send(TestRequest::with_uri(&elsewhere)).await.0, 404);
 
     // A key that reads reads; one that writes writes.
     let keys = format!("{ws}/api-keys");

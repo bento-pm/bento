@@ -8903,6 +8903,237 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription": {
+      "get": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Whether one follows a recurring task",
+        "operationId": "read_task_subscription",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether they follow it, and its every issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringTaskSubscription"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Follow a recurring task",
+        "description": "For oneself, whoever sees the team. Its followers hear when one of its issues closes by itself; with\n`occurrences`, they also follow every issue it creates from now on.",
+        "operationId": "follow_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecurringTaskFollow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringTaskSubscription"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Stop following a recurring task",
+        "operationId": "unfollow_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringTaskSubscription"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams/{team}/states": {
       "get": {
         "tags": [
@@ -13006,6 +13237,19 @@
         },
         "additionalProperties": false
       },
+      "RecurringTaskFollow": {
+        "type": "object",
+        "description": "How to follow a recurring task.",
+        "required": [
+          "occurrences"
+        ],
+        "properties": {
+          "occurrences": {
+            "type": "boolean",
+            "description": "Every issue it creates too, not only its auto-closes."
+          }
+        }
+      },
       "RecurringTaskRun": {
         "type": "object",
         "description": "One run of a recurring task: what it created, and the projects it skipped.",
@@ -13042,6 +13286,24 @@
           },
           "trigger": {
             "$ref": "#/components/schemas/RunTrigger"
+          }
+        }
+      },
+      "RecurringTaskSubscription": {
+        "type": "object",
+        "description": "Whether someone follows a recurring task, and how.",
+        "required": [
+          "subscribed",
+          "occurrences"
+        ],
+        "properties": {
+          "occurrences": {
+            "type": "boolean",
+            "description": "Also follows every issue it creates, from the next one."
+          },
+          "subscribed": {
+            "type": "boolean",
+            "description": "Told when one of its issues closes by itself."
           }
         }
       },

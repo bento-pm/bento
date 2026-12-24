@@ -30,6 +30,9 @@ while they are in the workspace and in the issue's team; otherwise it has none, 
 invite) answer. An invited member must see the issue: a guest, only in a team they are in. This holds for every
 agent session.
 
+A task's followers hear of its auto-closes. Each of them may choose, for themselves, to **follow every issue it
+creates** too: the fire subscribes them to each one. Saving the task keeps each kept follower's choice.
+
 Leaving the workspace or a team pauses nothing. Who leaves the workspace stops following every task and is no longer
 the assignee of any; who leaves a team is no longer the assignee of its tasks, and stops following them if the team is
 private. Otherwise the next save of those tasks would be refused.
@@ -57,6 +60,8 @@ A task whose projects are all in the trash or off the team still ticks, creates 
   on work they never asked for; and still one person to answer.
 - **Any member of the issue's team answers a scheduled session**: no one is in charge, and an agent asking whether to
   merge or deploy gets the first answer from anyone in the team. An owner who invites keeps it a choice.
+- **Every follower follows every occurrence**: a daily task fills the inbox of everyone who only wants to know when a
+  run found nothing to do.
 - **Bento running the work itself**: a second executor beside the runners, with its own machines and secrets.
 - **One issue per tick, piling up**: a week of a stuck daily task leaves seven issues saying the same thing, and seven
   agent sessions doing the same work. The open one already says it is to be done.
@@ -67,7 +72,7 @@ A task whose projects are all in the trash or off the team still ticks, creates 
 
 - An issue may have no creator, and a session no one who started it: the API says `null`, and a "created by" filter
   never matches them.
-- Nobody follows such an issue for having created it: only its assignee does, until someone subscribes.
+- Nobody follows such an issue for having created it: its assignee does, and the task's followers who chose to.
 - A task whose creator left the team has sessions only the admins answer, until one of them invites someone.
   Revisit if teams want to hand a task to a new owner.
 - A tick fires up to 30 seconds late.

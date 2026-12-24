@@ -2909,7 +2909,17 @@ fn recurring_tasks_are_listed_written_with_a_preview_run_and_deleted_once_confir
     app.answer(&format!("GET {path}"), Ok(&json(&[recurring_task("t1", "Deps", false)])));
     let agent = TeamPerson { id: "m2".into(), user: None, name: "Deps bot".into(), avatar: None, joined: true };
     app.answer(&format!("GET {ws}/teams/eng/members"), Ok(&json(&[agent])));
-    assert!(app.0.find("task-t1").is_some());
+    app.answer(&format!("GET {path}/t1/subscription"), Ok(r#"{"subscribed":true,"occurrences":false}"#));
+    assert!(app.0.find("task-t1").is_some() && app.0.find("task-follow-t1-trigger").is_some());
+    // They follow it for themselves: its every issue too, then not at all.
+    app.0.update(|s, _| s.follow_task("t1", "every"));
+    let sent = app.answer(&format!("PUT {path}/t1/subscription"), Ok(r#"{"subscribed":true,"occurrences":true}"#));
+    assert_eq!(sent, r#"{"occurrences":true}"#);
+    app.0.update(|s, _| s.follow_task("t1", "none"));
+    app.answer(&format!("DELETE {path}/t1/subscription"), Ok(r#"{"subscribed":false,"occurrences":false}"#));
+    app.0.update(|s, _| s.follow_task("t1", "closes"));
+    let sent = app.answer(&format!("PUT {path}/t1/subscription"), Ok(r#"{"subscribed":true,"occurrences":false}"#));
+    assert_eq!(sent, r#"{"occurrences":false}"#);
     let line = app.0.state.recurring_line("t1");
     assert!(line.contains("Every Monday at 09:00, Europe/Paris") && line.contains("Assigned to Deps bot"), "{line}");
 

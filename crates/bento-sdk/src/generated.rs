@@ -995,6 +995,45 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Stop following a recurring task
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `task`: Id of the recurring task
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription`
+    pub async fn unfollow_task(&self, id: &str, team: &str, task: &str) -> Result<bento_api::RecurringTaskSubscription> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription", id = segment(id), team = segment(team), task = segment(task)));
+        Self::json(request).await
+    }
+
+    /// Whether one follows a recurring task
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `task`: Id of the recurring task
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription`
+    pub async fn read_task_subscription(&self, id: &str, team: &str, task: &str) -> Result<bento_api::RecurringTaskSubscription> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription", id = segment(id), team = segment(team), task = segment(task)));
+        Self::json(request).await
+    }
+
+    /// Follow a recurring task
+    ///
+    /// For oneself, whoever sees the team. Its followers hear when one of its issues closes by itself; with
+    /// `occurrences`, they also follow every issue it creates from now on.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `task`: Id of the recurring task
+    ///
+    /// `PUT /api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription`
+    pub async fn follow_task(&self, id: &str, team: &str, task: &str, body: &bento_api::RecurringTaskFollow) -> Result<bento_api::RecurringTaskSubscription> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription", id = segment(id), team = segment(team), task = segment(task))).json(body);
+        Self::json(request).await
+    }
+
     /// List the states the issues of a team go through
     ///
     /// - `id`: Id of the workspace

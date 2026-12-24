@@ -5,10 +5,10 @@ use actix_web::http::StatusCode;
 use std::collections::HashMap;
 
 use actix_web::web::{Data, Json, Path, Query};
-use actix_web::{HttpRequest, delete, get, patch, post};
+use actix_web::{HttpRequest, delete, get, patch, post, put};
 use bento_api::{
-    IssueTemplate, NewRecurringTask, Problem, RecurringTask, RecurringTaskChange, RecurringTaskRun, RunIssue,
-    RunTrigger, Schedule, rules,
+    IssueTemplate, NewRecurringTask, Problem, RecurringTask, RecurringTaskChange, RecurringTaskFollow,
+    RecurringTaskRun, RecurringTaskSubscription, RunIssue, RunTrigger, Schedule, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
@@ -450,4 +450,88 @@ pub async fn read_recurring_task_runs(
     fired.truncate(PAST_RUNS);
     let issues = named_issues(&stores, &workspace, team, task).await?;
     Ok(Json(fired.iter().filter_map(|event| run(event, &issues)).collect()))
+}
+
+/// A task of a team they see, and how they follow it.
+async fn subscription(
+    stores: &Stores,
+    workspace: &Workspace,
+    (team, task): (TeamId, RecurringTaskId),
+) -> Answer<RecurringTaskSubscription> {
+    seen(stores, workspace, team).await?;
+    find(stores, workspace, team, task).await?;
+    let followed =
+        stores.recurring.task_subscription(workspace.id, workspace.member, task).await.map_err(|e| refusal(&e))?;
+    Ok(Json(RecurringTaskSubscription { subscribed: followed.is_some(), occurrences: followed.unwrap_or_default() }))
+}
+
+/// Whether one follows a recurring task
+#[utoipa::path(tag = "recurring-tasks", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+    ("task" = String, Path, description = "Id of the recurring task"),
+), responses(
+    (status = 200, description = "Whether they follow it, and its every issue", body = RecurringTaskSubscription),
+    (status = 404, description = "No such task in this team", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription")]
+pub async fn read_task_subscription(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId, RecurringTaskId)>,
+) -> Answer<RecurringTaskSubscription> {
+    let (id, team, task) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    subscription(&stores, &workspace, (team, task)).await
+}
+
+/// Follow a recurring task
+///
+/// For oneself, whoever sees the team. Its followers hear when one of its issues closes by itself; with
+/// `occurrences`, they also follow every issue it creates from now on.
+#[utoipa::path(tag = "recurring-tasks", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+    ("task" = String, Path, description = "Id of the recurring task"),
+), request_body = RecurringTaskFollow, responses(
+    (status = 200, description = "Saved", body = RecurringTaskSubscription),
+    (status = 403, description = "A key that only reads", body = Problem),
+    (status = 404, description = "No such task in this team", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[put("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription")]
+pub async fn follow_task(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId, RecurringTaskId)>,
+    sent: Json<RecurringTaskFollow>,
+) -> Answer<RecurringTaskSubscription> {
+    let (id, team, task) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    subscription(&stores, &workspace, (team, task)).await?;
+    let follow = stores.recurring.subscribe_task(id, workspace.member, task, Some(sent.occurrences));
+    follow.await.map_err(|e| refusal(&e))?;
+    subscription(&stores, &workspace, (team, task)).await
+}
+
+/// Stop following a recurring task
+#[utoipa::path(tag = "recurring-tasks", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+    ("task" = String, Path, description = "Id of the recurring task"),
+), responses(
+    (status = 200, description = "Saved", body = RecurringTaskSubscription),
+    (status = 403, description = "A key that only reads", body = Problem),
+    (status = 404, description = "No such task in this team", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[delete("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription")]
+pub async fn unfollow_task(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId, RecurringTaskId)>,
+) -> Answer<RecurringTaskSubscription> {
+    let (id, team, task) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    subscription(&stores, &workspace, (team, task)).await?;
+    stores.recurring.subscribe_task(id, workspace.member, task, None).await.map_err(|e| refusal(&e))?;
+    subscription(&stores, &workspace, (team, task)).await
 }
