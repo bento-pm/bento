@@ -219,6 +219,15 @@ pub trait AgentSessionStore: Send + Sync {
     /// `Invalid("status")`: not waiting. `Invalid("answered")`: answered already. `Invalid("choice")`: not one of its
     /// choices.
     async fn answer(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId, answer: &str) -> Result<()>;
+    /// Lets `member` answer it too, or (`on` false) no longer.
+    async fn invite(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        session: AgentSessionId,
+        member: MemberId,
+        on: bool,
+    ) -> Result<()>;
     /// A runner says it is there, without taking a session.
     async fn seen(&self, workspace: WorkspaceId, agent: MemberId, runner: &RunnerSign) -> Result<()>;
     async fn cancel(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId) -> Result<()>;
@@ -680,6 +689,21 @@ pub trait RecurringTaskStore: Send + Sync {
     /// Of a team, by name.
     async fn recurring_tasks(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<RecurringTask>>;
     async fn recurring_task(&self, workspace: WorkspaceId, id: RecurringTaskId) -> Result<RecurringTask>;
+    /// Whether `member` follows it: `Some(true)` every issue it creates too, `Some(false)` its auto-closes only.
+    async fn task_subscription(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: RecurringTaskId,
+    ) -> Result<Option<bool>>;
+    /// `member` follows it, as `task_subscription` says, or (`None`) stops.
+    async fn subscribe_task(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: RecurringTaskId,
+        occurrences: Option<bool>,
+    ) -> Result<()>;
     /// Its next run is the first after `now`, none when paused. `Invalid`: `schedule`, `projects` not all of the
     /// team, `assignee` not in the team, `labels` not shared nor of the team, `subscribers` not of the workspace.
     async fn create_recurring_task(
@@ -692,10 +716,11 @@ pub trait RecurringTaskStore: Send + Sync {
     ) -> Result<RecurringTaskId>;
     /// All of it. A new schedule, or a resume, moves its next run to the first after `now`; a pause takes it off.
     /// `Invalid` as for `create_recurring_task`.
+    /// `by` None: the scheduler did it.
     async fn change_recurring_task(
         &self,
         workspace: WorkspaceId,
-        by: MemberId,
+        by: Option<MemberId>,
         id: RecurringTaskId,
         details: &RecurringTaskDetails,
         now: DateTime<Utc>,
@@ -705,7 +730,7 @@ pub trait RecurringTaskStore: Send + Sync {
     /// Takes up to `limit` tasks due now, of every workspace, for `lease` seconds: another server does not take them
     /// meanwhile.
     async fn take_due(&self, limit: u16, lease: u16) -> Result<Vec<RecurringTask>>;
-    /// Creates an issue per project it covers from its template, as `by` or its creator, but where its last issue is
+    /// Creates an issue per project it covers from its template, as `by` or as no one, but where its last issue is
     /// still open; writes its next run and a `recurring_task.fired` event, all at once. `Conflict("not_due")`: on
     /// `Schedule`, it is paused or not due any more (another server fired it).
     async fn fire(

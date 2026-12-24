@@ -3723,7 +3723,7 @@
           "agent-sessions"
         ],
         "summary": "Answer a waiting agent",
-        "description": "By the person who started the session, or an admin. Its runner gets the answer at its next call.",
+        "description": "By its owner: who started the session, or for one a recurring task opened on its schedule, who created the task\nwhile they are in the issue's team. By an admin, or someone they invited to. Its runner gets the answer at its\nnext call.",
         "operationId": "answer_agent_session",
         "parameters": [
           {
@@ -3779,7 +3779,7 @@
             }
           },
           "403": {
-            "description": "Neither who started it nor an admin, or a key that only reads",
+            "description": "Not its owner, an admin, nor invited, or a key that only reads",
             "content": {
               "application/json": {
                 "schema": {
@@ -3902,6 +3902,199 @@
           },
           "409": {
             "description": "It has already ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/invited": {
+      "post": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Invite someone to answer a session",
+        "description": "By its owner or an admin. They must see the issue: a guest, only in a team they are in.",
+        "operationId": "invite_to_answer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as ENG-123",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Invited: the sessions of the issue, the last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSession"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not its owner nor an admin, or a key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session on this issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a member who sees the issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/invited/{member}": {
+      "delete": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "No longer let someone answer a session",
+        "description": "By its owner or an admin.",
+        "operationId": "uninvite_to_answer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as ENG-123",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "description": "Id of the membership invited",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sessions of the issue, the last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSession"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not its owner nor an admin, or a key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session on this issue",
             "content": {
               "application/json": {
                 "schema": {
@@ -8710,6 +8903,237 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/subscription": {
+      "get": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Whether one follows a recurring task",
+        "operationId": "read_task_subscription",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether they follow it, and its every issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringTaskSubscription"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Follow a recurring task",
+        "description": "For oneself, whoever sees the team. Its followers hear when one of its issues closes by itself; with\n`occurrences`, they also follow every issue it creates from now on.",
+        "operationId": "follow_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecurringTaskFollow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringTaskSubscription"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Stop following a recurring task",
+        "operationId": "unfollow_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringTaskSubscription"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams/{team}/states": {
       "get": {
         "tags": [
@@ -9712,7 +10136,7 @@
           "id",
           "issue",
           "agent",
-          "started_by",
+          "invited",
           "status",
           "runs_on",
           "input_tokens",
@@ -9775,6 +10199,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "invited": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the memberships its owner or an admin let answer it too."
+          },
           "issue": {
             "type": "string"
           },
@@ -9788,6 +10219,13 @@
           "output_tokens": {
             "type": "integer",
             "format": "int64"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who answers it, with the admins and those `invited`: `started_by`, or for one a scheduled tick opened, who\ncreated the recurring task while they are still in the issue's team. None: only the admins."
           },
           "pull_request": {
             "type": [
@@ -9810,8 +10248,11 @@
             "description": "The labels, or the name of the runner, that may take it. Empty: any runner of the agent."
           },
           "started_by": {
-            "type": "string",
-            "description": "Who assigned the issue, or launched it."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who assigned the issue, or launched it. None: a scheduled tick of a recurring task opened it."
           },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
@@ -10763,7 +11204,6 @@
           "title",
           "state",
           "priority",
-          "creator",
           "created_at",
           "updated_at"
         ],
@@ -10791,8 +11231,11 @@
             "type": "string"
           },
           "creator": {
-            "type": "string",
-            "description": "Id of a membership in the workspace."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a membership in the workspace. None: a scheduled tick of its recurring task created it."
           },
           "cycle": {
             "type": [
@@ -12158,13 +12601,6 @@
             ],
             "description": "None: unread."
           },
-          "task": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The name of the recurring task, for `task_paused`."
-          },
           "to": {
             "type": [
               "string",
@@ -12236,8 +12672,7 @@
           "assigned",
           "commented",
           "state_changed",
-          "auto_closed",
-          "task_paused"
+          "auto_closed"
         ]
       },
       "OAuthConsent": {
@@ -12802,6 +13237,19 @@
         },
         "additionalProperties": false
       },
+      "RecurringTaskFollow": {
+        "type": "object",
+        "description": "How to follow a recurring task.",
+        "required": [
+          "occurrences"
+        ],
+        "properties": {
+          "occurrences": {
+            "type": "boolean",
+            "description": "Every issue it creates too, not only its auto-closes."
+          }
+        }
+      },
       "RecurringTaskRun": {
         "type": "object",
         "description": "One run of a recurring task: what it created, and the projects it skipped.",
@@ -12838,6 +13286,24 @@
           },
           "trigger": {
             "$ref": "#/components/schemas/RunTrigger"
+          }
+        }
+      },
+      "RecurringTaskSubscription": {
+        "type": "object",
+        "description": "Whether someone follows a recurring task, and how.",
+        "required": [
+          "subscribed",
+          "occurrences"
+        ],
+        "properties": {
+          "occurrences": {
+            "type": "boolean",
+            "description": "Also follows every issue it creates, from the next one."
+          },
+          "subscribed": {
+            "type": "boolean",
+            "description": "Told when one of its issues closes by itself."
           }
         }
       },
@@ -13141,6 +13607,19 @@
           "usage": {
             "$ref": "#/components/schemas/SessionUsage",
             "description": "Added to what the steps used."
+          }
+        }
+      },
+      "SessionInvite": {
+        "type": "object",
+        "description": "Someone to let answer a session too.",
+        "required": [
+          "member"
+        ],
+        "properties": {
+          "member": {
+            "type": "string",
+            "description": "Id of a membership that sees the issue."
           }
         }
       },

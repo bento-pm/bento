@@ -132,7 +132,7 @@ async fn check(
     if members { Ok(()) } else { Err(StoreError::Invalid("subscribers".into())) }
 }
 
-/// Replaces its projects, labels and subscribers.
+/// Replaces its projects, labels and subscribers. Those kept keep what they chose (a subscriber's `occurrences`).
 async fn set_lists(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
@@ -145,13 +145,14 @@ async fn set_lists(
         ("recurring_task_subscribers", "member_id", ids(&details.subscribers, |member| member.0)),
     ];
     for (table, column, ids) in lists {
-        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} WHERE task_id = $1")))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} WHERE task_id = $1 AND {column} <> ALL($2)")))
             .bind(id.0)
+            .bind(&ids)
             .execute(&mut *tx)
             .await
             .map_err(error)?;
         sqlx::query(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO {table} (workspace_id, task_id, {column}) SELECT $1, $2, unnest($3::uuid[])"
+            "INSERT INTO {table} (workspace_id, task_id, {column}) SELECT $1, $2, unnest($3::uuid[]) ON CONFLICT DO NOTHING"
         )))
         .bind(workspace.0)
         .bind(id.0)
@@ -230,27 +231,9 @@ pub(crate) async fn finished(
     inbox::notify(tx, workspace, Some(agent), &subscribers, &closed).await
 }
 
-/// A member left the workspace: the tasks they created would go on firing as them, so they are paused, in the
-/// caller's transaction, and their subscribers and `by`, who removed them, are told. Whoever resumes one takes it on.
-/// They no longer follow any task nor are the assignee of one: a task naming them could not be saved again.
-pub(crate) async fn member_left(
-    tx: &mut PgConnection,
-    workspace: WorkspaceId,
-    by: MemberId,
-    member: MemberId,
-) -> Result<()> {
-    let tasks: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM recurring_tasks WHERE workspace_id = $1 AND created_by = $2 AND NOT paused ORDER BY id FOR UPDATE",
-    )
-    .bind(workspace.0)
-    .bind(member.0)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(error)?;
-    for task in tasks {
-        let task = lock(tx, workspace, RecurringTaskId(task)).await?;
-        pause_orphan(tx, workspace, Some(by), &task).await?;
-    }
+/// A member left the workspace: they no longer follow any task nor are the assignee of one, in the caller's
+/// transaction. A task naming them could not be saved again.
+pub(crate) async fn member_left(tx: &mut PgConnection, workspace: WorkspaceId, member: MemberId) -> Result<()> {
     for forget in [
         "DELETE FROM recurring_task_subscribers WHERE workspace_id = $1 AND member_id = $2",
         "UPDATE recurring_tasks SET assignee_id = NULL WHERE workspace_id = $1 AND assignee_id = $2",
@@ -260,44 +243,25 @@ pub(crate) async fn member_left(
     Ok(())
 }
 
-/// Pauses a task whose creator is gone, with a `recurring_task.changed` event, and tells its subscribers but the one
-/// who left, and `by` if someone did it.
-async fn pause_orphan(
-    tx: &mut PgConnection,
-    workspace: WorkspaceId,
-    by: Option<MemberId>,
-    task: &RecurringTask,
-) -> Result<()> {
-    sqlx::query("UPDATE recurring_tasks SET paused = TRUE, next_run_at = NULL, lease_until = NULL WHERE id = $1")
-        .bind(task.id.0)
+/// A member left a team: they are no longer the assignee of its tasks, nor follow them when it is private, as they
+/// no longer see it. In the caller's transaction.
+pub(crate) async fn left_team(tx: &mut PgConnection, team: TeamId, member: MemberId) -> Result<()> {
+    sqlx::query("UPDATE recurring_tasks SET assignee_id = NULL WHERE team_id = $1 AND assignee_id = $2")
+        .bind(team.0)
+        .bind(member.0)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
-    let paused = RecurringTaskDetails { paused: true, ..task.details.clone() };
-    let mut payload = payload(task.team, &paused, None);
-    if let Some(fields) = payload.as_object_mut() {
-        fields.insert("reason".into(), json!("creator_left"));
-    }
-    log::event(tx, workspace, by, "recurring_task.changed", ("recurring_task", task.id.0), &payload).await?;
-    let mut to: Vec<MemberId> =
-        task.details.subscribers.iter().copied().filter(|member| *member != task.created_by).collect();
-    to.extend(by);
-    let told = NewNotification {
-        kind: Kind::TaskPaused,
-        issue: None,
-        comment: None,
-        payload: json!({ "task": task.id, "team": task.team, "name": task.details.name, "reason": "creator_left" }),
-    };
-    inbox::notify(tx, workspace, None, &to, &told).await
-}
-
-/// Whether a member is still in the workspace.
-async fn active(tx: &mut PgConnection, member: MemberId) -> Result<bool> {
-    sqlx::query_scalar("SELECT deactivated_at IS NULL FROM workspace_members WHERE id = $1")
-        .bind(member.0)
-        .fetch_one(tx)
-        .await
-        .map_err(error)
+    sqlx::query(
+        "DELETE FROM recurring_task_subscribers s USING recurring_tasks r
+         WHERE s.task_id = r.id AND r.team_id = $1 AND s.member_id = $2 AND (SELECT private FROM teams WHERE id = $1)",
+    )
+    .bind(team.0)
+    .bind(member.0)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    Ok(())
 }
 
 #[async_trait]
@@ -322,6 +286,50 @@ impl RecurringTaskStore for Postgres {
             .await
             .map_err(error)?
             .try_into()
+    }
+
+    async fn task_subscription(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: RecurringTaskId,
+    ) -> Result<Option<bool>> {
+        sqlx::query_scalar(
+            "SELECT occurrences FROM recurring_task_subscribers WHERE workspace_id = $1 AND task_id = $2 AND member_id = $3",
+        )
+        .bind(workspace.0)
+        .bind(id.0)
+        .bind(member.0)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)
+    }
+
+    async fn subscribe_task(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: RecurringTaskId,
+        occurrences: Option<bool>,
+    ) -> Result<()> {
+        let query = match occurrences {
+            Some(occurrences) => sqlx::query(
+                "INSERT INTO recurring_task_subscribers (workspace_id, task_id, member_id, occurrences)
+                 VALUES ($1, $2, $3, $4) ON CONFLICT (task_id, member_id) DO UPDATE SET occurrences = excluded.occurrences",
+            )
+            .bind(workspace.0)
+            .bind(id.0)
+            .bind(member.0)
+            .bind(occurrences),
+            None => sqlx::query(
+                "DELETE FROM recurring_task_subscribers WHERE workspace_id = $1 AND task_id = $2 AND member_id = $3",
+            )
+            .bind(workspace.0)
+            .bind(id.0)
+            .bind(member.0),
+        };
+        query.execute(&self.0).await.map_err(error)?;
+        Ok(())
     }
 
     async fn create_recurring_task(
@@ -368,7 +376,7 @@ impl RecurringTaskStore for Postgres {
     async fn change_recurring_task(
         &self,
         workspace: WorkspaceId,
-        by: MemberId,
+        by: Option<MemberId>,
         id: RecurringTaskId,
         details: &RecurringTaskDetails,
         now: DateTime<Utc>,
@@ -381,9 +389,7 @@ impl RecurringTaskStore for Postgres {
         let template = &details.template;
         sqlx::query(
             "UPDATE recurring_tasks SET name = $2, title = $3, description = $4, priority = $5, assignee_id = $6,
-                    cron = $7, time_zone = $8, paused = $9, next_run_at = $10,
-                    created_by = CASE WHEN (SELECT deactivated_at FROM workspace_members WHERE id = created_by)
-                                      IS NULL THEN created_by ELSE $11 END
+                    cron = $7, time_zone = $8, paused = $9, next_run_at = $10
              WHERE id = $1",
         )
         .bind(id.0)
@@ -396,7 +402,6 @@ impl RecurringTaskStore for Postgres {
         .bind(&details.schedule.time_zone)
         .bind(details.paused)
         .bind(next_run_at)
-        .bind(by.0)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -450,12 +455,6 @@ impl RecurringTaskStore for Postgres {
     ) -> Result<Fired> {
         let mut tx = self.0.begin().await.map_err(error)?;
         let task = lock(&mut tx, workspace, id).await?;
-        if by.is_none() && !task.details.paused && !active(&mut tx, task.created_by).await? {
-            // Left before tasks were paused with their creator: it would fire as someone who is gone.
-            pause_orphan(&mut tx, workspace, None, &task).await?;
-            tx.commit().await.map_err(error)?;
-            return Ok(Fired::default());
-        }
         if let Trigger::Schedule(_) = trigger {
             let due: bool =
                 sqlx::query_scalar("SELECT NOT paused AND next_run_at <= now() FROM recurring_tasks WHERE id = $1")
@@ -498,8 +497,18 @@ impl RecurringTaskStore for Postgres {
             Err(StoreError::Invalid(_)) => None,
             Err(e) => return Err(e),
         };
-        let creator = by.unwrap_or(task.created_by);
         let no_project = projects.is_empty();
+        // Who chose to follow every issue it creates, not its auto-closes only.
+        let following: Vec<MemberId> = sqlx::query_scalar(
+            "SELECT member_id FROM recurring_task_subscribers WHERE task_id = $1 AND occurrences ORDER BY member_id",
+        )
+        .bind(id.0)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(error)?
+        .into_iter()
+        .map(MemberId)
+        .collect();
         let mut fired = Fired::default();
         let mut created = Vec::new();
         for project in projects {
@@ -517,7 +526,8 @@ impl RecurringTaskStore for Postgres {
                 recurring_task: Some(id),
                 ..NewIssue::default()
             };
-            let issue = crate::issues::insert(&mut tx, workspace, creator, task.team, &new).await?;
+            let issue = crate::issues::insert(&mut tx, workspace, by, task.team, &new).await?;
+            inbox::subscribe(&mut tx, workspace, issue, &following).await?;
             created.push(json!({ "project": project, "issue": issue }));
             fired.created.push(issue);
         }
@@ -652,16 +662,16 @@ mod tests {
 
         // Paused: no next run. Resumed: the first after now.
         let paused = RecurringTaskDetails { paused: true, name: "Deps".into(), ..sent.clone() };
-        f.pg.change_recurring_task(f.ws, f.root, id, &paused, Utc::now()).await.unwrap();
+        f.pg.change_recurring_task(f.ws, Some(f.root), id, &paused, Utc::now()).await.unwrap();
         assert_eq!((f.get(id).await.next_run_at, f.get(id).await.details.name.as_str()), (None, "Deps"));
-        f.pg.change_recurring_task(f.ws, f.root, id, &sent, Utc::now()).await.unwrap();
+        f.pg.change_recurring_task(f.ws, Some(f.root), id, &sent, Utc::now()).await.unwrap();
         assert_eq!(f.get(id).await.next_run_at, Some(next));
         // A new schedule moves it.
         let daily = RecurringTaskDetails {
             schedule: Schedule { cron: "0 3 * * *".into(), time_zone: "UTC".into() },
             ..sent.clone()
         };
-        f.pg.change_recurring_task(f.ws, f.root, id, &daily, Utc::now()).await.unwrap();
+        f.pg.change_recurring_task(f.ws, Some(f.root), id, &daily, Utc::now()).await.unwrap();
         assert!(f.get(id).await.next_run_at.unwrap() <= Utc::now().checked_add_signed(TimeDelta::days(1)).unwrap());
 
         f.pg.delete_recurring_task(f.ws, f.root, id).await.unwrap();
@@ -749,9 +759,11 @@ mod tests {
         let mut projects = Vec::new();
         for &issue in &fired.created {
             let made = f.issue(issue).await;
-            assert_eq!((made.recurring_task, made.assignee, made.creator), (Some(id), Some(agent), f.root));
+            // A scheduled tick acts as no one.
+            assert_eq!((made.recurring_task, made.assignee, made.creator), (Some(id), Some(agent), None));
             assert_eq!((made.title.as_str(), made.priority), ("Bump the dependencies", Priority::Low));
-            assert_eq!(f.pg.sessions(f.ws, issue).await.unwrap().len(), 1, "the agent's session");
+            let sessions = f.pg.sessions(f.ws, issue).await.unwrap();
+            assert_eq!(sessions.iter().map(|s| s.started_by).collect::<Vec<_>>(), [None], "the agent's session");
             projects.push(made.project.unwrap());
         }
         projects.sort_by_key(|p| p.0);
@@ -788,6 +800,10 @@ mod tests {
         assert_eq!((third.created.len(), third.skipped.len()), (2, 1));
         let made = projects_of(&f, &third.created).await;
         assert!(made.contains(&docs));
+        // Run now acts as whoever runs it.
+        assert_eq!(f.issue(third.created[0]).await.creator, Some(f.root));
+        let sessions = f.pg.sessions(f.ws, third.created[0]).await.unwrap();
+        assert_eq!(sessions.iter().map(|s| s.started_by).collect::<Vec<_>>(), [Some(f.root)]);
 
         // Its issues are listed by it, and outlive it.
         let filter = IssueFilter { teams: vec![f.team], recurring_task: Some(id), ..IssueFilter::default() };
@@ -905,8 +921,8 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn a_task_whose_creator_leaves_is_paused_and_its_followers_told(pool: PgPool) {
-        use bento_domain::ports::{InboxStore, MemberStore};
+    async fn a_task_whose_creator_leaves_goes_on_without_them(pool: PgPool) {
+        use bento_domain::ports::MemberStore;
         let f = Fixture::new(pool).await;
         f.project("API", f.team).await;
         let (bob, carol) = (new_member(&f.pg, f.ws, "bob@b.c").await, new_member(&f.pg, f.ws, "carol@b.c").await);
@@ -919,48 +935,108 @@ mod tests {
 
         MemberStore::remove(&f.pg, f.ws, f.root, bob).await.unwrap();
         let task = f.get(id).await;
-        assert!(task.details.paused && task.next_run_at.is_none());
-        assert!(f.pg.take_due(10, 60).await.unwrap().is_empty());
-        let later = Trigger::Schedule(Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap());
-        assert!(matches!(f.pg.fire(f.ws, None, id, later).await, Err(StoreError::Conflict(_))));
-        // Its follower and who removed bob hear of it, once each, with no issue.
-        for member in [carol, f.root] {
-            let told = f.pg.notifications(f.ws, member, 10).await.unwrap();
-            let paused: Vec<_> = told.iter().filter(|n| n.kind == Kind::TaskPaused).collect();
-            assert_eq!(paused.len(), 1, "{member:?}");
-            assert_eq!((paused[0].issue.is_none(), &paused[0].payload["name"]), (true, &json!("Bump deps")));
-        }
-
-        // Bob follows it no more; whoever resumes it takes it on: it fires as them, not as bob.
-        assert_eq!((&task.details.subscribers, task.details.template.assignee), (&vec![carol], None));
-        let resumed = RecurringTaskDetails { paused: false, ..task.details };
-        f.pg.change_recurring_task(f.ws, carol, id, &resumed, Utc::now()).await.unwrap();
-        assert_eq!(f.get(id).await.created_by, carol);
+        // Not paused; bob follows it no more and is not its assignee, so it can be saved again.
+        assert!(!task.details.paused);
+        assert_eq!(
+            (&task.details.subscribers, task.details.template.assignee, task.created_by),
+            (&vec![carol], None, bob)
+        );
+        f.pg.change_recurring_task(f.ws, Some(carol), id, &task.details, Utc::now()).await.unwrap();
+        let next = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
+        let fired = f.pg.fire(f.ws, None, id, Trigger::Schedule(next)).await.unwrap();
+        assert_eq!(fired.created.len(), 1);
+        assert_eq!(f.issue(fired.created[0]).await.creator, None);
     }
 
     #[sqlx::test]
-    async fn a_task_of_someone_gone_is_paused_when_it_comes_due(pool: PgPool) {
+    async fn a_member_who_leaves_a_team_leaves_its_tasks(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
+        let private =
+            bento_domain::TeamDetails { key: "OPS".to_owned().try_into().unwrap(), name: "Ops".into(), private: true };
+        let ops = TeamStore::create(&f.pg, f.ws, f.root, &private).await.unwrap();
+        for team in [f.team, ops] {
+            f.pg.join(f.ws, f.root, team, bob).await.unwrap();
+        }
+        let mut sent = details(&[]);
+        sent.subscribers = vec![bob];
+        sent.template.assignee = Some(bob);
+        let public = f.create(&sent).await.unwrap();
+        let hidden = f.pg.create_recurring_task(f.ws, f.root, ops, &sent, Utc::now()).await.unwrap();
+
+        for team in [f.team, ops] {
+            f.pg.leave(f.ws, f.root, team, bob).await.unwrap();
+        }
+        // Still sees the public team: still follows its task. No longer sees the private one.
+        let (public, hidden) = (f.get(public).await, f.get(hidden).await);
+        assert_eq!((&public.details.subscribers, public.details.template.assignee), (&vec![bob], None));
+        assert_eq!((hidden.details.subscribers.as_slice(), hidden.details.template.assignee), (&[][..], None));
+    }
+
+    async fn agent(f: &Fixture) -> MemberId {
+        let details = AgentDetails { name: "Deps".into(), mode: LaunchMode::Headless, settings: Default::default() };
+        let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
+        let agent = f.pg.add_agent(f.ws, f.root, &NewAgent { details, key }).await.unwrap();
+        f.pg.join(f.ws, f.root, f.team, agent).await.unwrap();
+        agent
+    }
+
+    #[sqlx::test]
+    async fn the_session_of_a_scheduled_occurrence_is_its_creators_while_they_are_in_the_team(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        f.project("API", f.team).await;
+        let (bob, carol) = (new_member(&f.pg, f.ws, "bob@b.c").await, new_member(&f.pg, f.ws, "carol@b.c").await);
+        f.pg.join(f.ws, f.root, f.team, bob).await.unwrap();
+        let mut sent = details(&[]);
+        sent.template.assignee = Some(agent(&f).await);
+        let id = f.pg.create_recurring_task(f.ws, bob, f.team, &sent, Utc::now()).await.unwrap();
+        f.due(id).await;
+        let next = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
+        let issue = f.pg.fire(f.ws, None, id, Trigger::Schedule(next)).await.unwrap().created[0];
+        let session = async || f.pg.sessions(f.ws, issue).await.unwrap().remove(0);
+        let first = session().await;
+        assert_eq!((first.started_by, first.owner), (None, Some(bob)));
+
+        f.pg.invite(f.ws, bob, first.id, carol, true).await.unwrap();
+        f.pg.invite(f.ws, bob, first.id, carol, true).await.unwrap();
+        assert_eq!(session().await.invited, [carol], "once");
+        f.pg.leave(f.ws, f.root, f.team, bob).await.unwrap();
+        assert_eq!(session().await.owner, None, "out of the team: only the admins, and who they invite");
+        f.pg.invite(f.ws, f.root, first.id, carol, false).await.unwrap();
+        assert!(session().await.invited.is_empty());
+    }
+
+    #[sqlx::test]
+    async fn a_follower_follows_every_occurrence_only_if_they_chose_to(pool: PgPool) {
+        use bento_domain::ports::InboxStore;
         let f = Fixture::new(pool).await;
         f.project("API", f.team).await;
         let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
-        f.pg.join(f.ws, f.root, f.team, bob).await.unwrap();
-        let id = f.pg.create_recurring_task(f.ws, bob, f.team, &details(&[]), Utc::now()).await.unwrap();
-        f.due(id).await;
-        // Gone before tasks were paused with their creator.
-        sqlx::query("UPDATE workspace_members SET deactivated_at = now() WHERE id = $1")
-            .bind(bob.0)
-            .execute(&f.pg.0)
-            .await
-            .unwrap();
+        let mut sent = details(&[]);
+        sent.subscribers = vec![f.root, bob];
+        let id = f.create(&sent).await.unwrap();
+        assert_eq!(f.pg.task_subscription(f.ws, bob, id).await.unwrap(), Some(false), "closes only, by default");
+        f.pg.subscribe_task(f.ws, bob, id, Some(true)).await.unwrap();
+        // Saving the task again keeps what each kept follower chose.
+        let task = f.get(id).await;
+        f.pg.change_recurring_task(f.ws, Some(f.root), id, &task.details, Utc::now()).await.unwrap();
+        assert_eq!(f.pg.task_subscription(f.ws, bob, id).await.unwrap(), Some(true));
 
-        let fired =
-            f.pg.fire(f.ws, None, id, Trigger::Schedule(Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap()))
-                .await
-                .unwrap();
-        assert!(fired.created.is_empty());
-        assert!(f.get(id).await.details.paused);
-        let made = IssueFilter { teams: vec![f.team], recurring_task: Some(id), ..IssueFilter::default() };
-        assert!(IssueStore::list(&f.pg, f.ws, &made, None, 10).await.unwrap().is_empty());
+        let issue = f.pg.fire(f.ws, Some(f.root), id, Trigger::RunNow).await.unwrap().created[0];
+        assert!(f.pg.subscribed(f.ws, bob, issue).await.unwrap(), "opted in");
+        let carol = new_member(&f.pg, f.ws, "carol@b.c").await;
+        f.pg.subscribe_task(f.ws, carol, id, Some(false)).await.unwrap();
+        f.pg.subscribe_task(f.ws, bob, id, None).await.unwrap();
+        let mut left = f.get(id).await.details.subscribers;
+        left.sort_by_key(|member| member.0);
+        let mut want = vec![f.root, carol];
+        want.sort_by_key(|member| member.0);
+        assert_eq!(left, want);
+        let without_root = RecurringTaskDetails { subscribers: vec![carol], ..f.get(id).await.details };
+        f.pg.change_recurring_task(f.ws, Some(f.root), id, &without_root, Utc::now()).await.unwrap();
+        assert_eq!(f.pg.task_subscription(f.ws, f.root, id).await.unwrap(), None);
+        let made = f.issue(issue).await;
+        assert_eq!(made.creator, Some(f.root));
     }
 
     #[sqlx::test]

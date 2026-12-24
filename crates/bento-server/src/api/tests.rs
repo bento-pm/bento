@@ -93,6 +93,8 @@ struct Rows {
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
     recurring: Vec<bento_domain::RecurringTask>,
+    /// The followers of a task who follow its every issue.
+    every_occurrence: Vec<(bento_domain::RecurringTaskId, MemberId)>,
     /// The links to choose a new password, by the hash of their token.
     resets: Vec<(String, UserId)>,
     /// Who the provider says came back.
@@ -711,7 +713,7 @@ impl IssueStore for Memory {
             priority: new.priority,
             estimate: new.estimate,
             due_date: new.due_date,
-            creator: by,
+            creator: Some(by),
             assignee: new.assignee,
             labels: new.labels.clone(),
             parent: new.parent,
@@ -755,7 +757,7 @@ impl IssueStore for Memory {
             f.teams.contains(&i.team)
                 && i.trashed_at.is_some() == f.trashed
                 && (f.assignee.is_none() || i.assignee == f.assignee)
-                && f.creator.is_none_or(|member| i.creator == member)
+                && f.creator.is_none_or(|member| i.creator == Some(member))
                 && f.project.is_none_or(|project| i.project == Some(project))
                 && f.cycle.is_none_or(|cycle| i.cycle == Some(cycle))
                 && f.recurring_task.is_none_or(|task| i.recurring_task == Some(task))
@@ -2959,7 +2961,9 @@ impl AgentSessionStore for Memory {
                 id,
                 issue,
                 agent,
-                started_by: by,
+                started_by: Some(by),
+                owner: Some(by),
+                invited: Vec::new(),
                 status: bento_domain::SessionStatus::Pending,
                 runs_on: runs_on.to_vec(),
                 runner: None,
@@ -3011,6 +3015,23 @@ impl AgentSessionStore for Memory {
             return Err(StoreError::Invalid("choice".into()));
         }
         found.answer = Some(answer.to_owned());
+        Ok(())
+    }
+    async fn invite(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        session: bento_domain::AgentSessionId,
+        member: MemberId,
+        on: bool,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let (_, found) =
+            data.runs.iter_mut().find(|(w, s)| *w == workspace && s.id == session).ok_or(StoreError::NotFound)?;
+        found.invited.retain(|m| *m != member);
+        if on {
+            found.invited.push(member);
+        }
         Ok(())
     }
     async fn seen(&self, workspace: WorkspaceId, agent: MemberId, runner: &bento_domain::RunnerSign) -> Result<()> {
@@ -3988,7 +4009,49 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     let say = async |text: &str| ann.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": text })).await;
     assert_eq!(say("Maybe").await.0, 422, "not one of its choices");
     assert_eq!(say(" ").await.0, 422);
-    let (status, listed) = say("Approve").await;
+    // Its owner or an admin lets others answer it: a member of the team, a guest only once in it (ADR-0015).
+    memory.add_user("gus@b.c", false);
+    let [bob, gus] = [sign_in_as(&app, "bob@b.c").await, sign_in_as(&app, "gus@b.c").await];
+    let mut ids = Vec::new();
+    for (email, role) in [("bob@b.c", Role::Member), ("gus@b.c", Role::Guest)] {
+        let user = memory.credentials(email).await.unwrap().unwrap().user;
+        memory
+            .data()
+            .workspaces
+            .iter_mut()
+            .find(|(w, _, _)| ws.ends_with(&w.id.to_string()))
+            .unwrap()
+            .1
+            .push((user, role));
+        ids.push(user.to_string());
+    }
+    let join = |who: &str| {
+        let mut data = memory.data();
+        data.teams
+            .iter_mut()
+            .find(|t| t.1.to_string() == team)
+            .unwrap()
+            .3
+            .push(MemberId(uuid::Uuid::parse_str(who).unwrap()));
+    };
+    join(&ids[0]);
+    let invited = format!("{ws}/issues/{issue}/agent-sessions/{session}/invited");
+    let bob_says = async || bob.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": "Approve" })).await.0;
+    assert_eq!(bob_says().await, 403, "not invited");
+    assert_eq!(bob.json(Method::POST, &invited, json!({ "member": ids[0] })).await.0, 403, "not its owner");
+    assert_eq!(ann.json(Method::POST, &invited, json!({ "member": "nope" })).await.0, 422);
+    assert_eq!(ann.json(Method::POST, &invited, json!({ "member": ids[1] })).await.0, 422, "a guest out of the team");
+    join(&ids[1]);
+    let (status, listed) = ann.json(Method::POST, &invited, json!({ "member": ids[1] })).await;
+    assert_eq!((status, &listed[0]["invited"]), (200, &json!([ids[1]])));
+    ann.json(Method::POST, &invited, json!({ "member": ids[0] })).await;
+    let gone = ann.bytes(Method::DELETE, &format!("{invited}/{}", ids[0]), b"").await;
+    assert_eq!((gone.0, &gone.1[0]["invited"]), (200, &json!([ids[1]])));
+    assert_eq!(bob_says().await, 403, "no longer invited");
+    // With no owner (its creator left the team), only the admins invite.
+    memory.data().runs.iter_mut().for_each(|(_, s)| s.owner = None);
+    assert_eq!(gus.json(Method::POST, &invited, json!({ "member": ids[0] })).await.0, 403);
+    let (status, listed) = gus.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": "Approve" })).await;
     assert_eq!(
         (status, &listed[0]["answer"], &listed[0]["choices"]),
         (200, &json!("Approve"), &json!(["Approve", "Reject"]))
@@ -4027,7 +4090,21 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     );
     assert_eq!((&done["cost_micros"], &done["external_url"]), (&json!(5), &json!("https://h.example/s/1")));
     let log = format!("{ws}/issues/{issue}/agent-sessions/{session}/log");
-    assert_eq!(ann.send(TestRequest::with_uri(&log)).await.0, 200);
+    let invited = Event {
+        id: EventId::new(),
+        occurred_at: Utc::now(),
+        name: "agent_session.invited".into(),
+        actor: None,
+        subject: EventSubject { kind: "agent_session".into(), id: session.parse().unwrap() },
+        payload: json!({}),
+    };
+    memory.data().events.push(invited.clone());
+    let (status, read) = ann.send(TestRequest::with_uri(&log)).await;
+    assert_eq!(status, 200);
+    assert!(
+        !read["entries"].as_array().unwrap().iter().any(|e| e["id"] == json!(invited.id.to_string())),
+        "not a step"
+    );
     let unknown = format!("{ws}/issues/{issue}/agent-sessions/{other}/log");
     assert_eq!(ann.send(TestRequest::with_uri(&unknown)).await.0, 404);
     let runners = ann.send(TestRequest::with_uri(&format!("{ws}/runners"))).await.1;
@@ -4054,6 +4131,34 @@ impl RecurringTaskStore for Memory {
     async fn recurring_tasks(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<bento_domain::RecurringTask>> {
         let data = self.data();
         Ok(data.recurring.iter().filter(|t| t.workspace == workspace && t.team == team).cloned().collect())
+    }
+    async fn task_subscription(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: bento_domain::RecurringTaskId,
+    ) -> Result<Option<bool>> {
+        let task = self.recurring_task(workspace, id).await?;
+        let every = self.data().every_occurrence.contains(&(id, member));
+        Ok(task.details.subscribers.contains(&member).then_some(every))
+    }
+    async fn subscribe_task(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: bento_domain::RecurringTaskId,
+        occurrences: Option<bool>,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let task =
+            data.recurring.iter_mut().find(|t| t.workspace == workspace && t.id == id).ok_or(StoreError::NotFound)?;
+        task.details.subscribers.retain(|m| *m != member);
+        task.details.subscribers.extend(occurrences.map(|_| member));
+        data.every_occurrence.retain(|follow| *follow != (id, member));
+        if occurrences == Some(true) {
+            data.every_occurrence.push((id, member));
+        }
+        Ok(())
     }
     async fn recurring_task(
         &self,
@@ -4088,7 +4193,7 @@ impl RecurringTaskStore for Memory {
     async fn change_recurring_task(
         &self,
         workspace: WorkspaceId,
-        _: MemberId,
+        _: Option<MemberId>,
         id: bento_domain::RecurringTaskId,
         details: &bento_domain::RecurringTaskDetails,
         now: DateTime<Utc>,
@@ -4193,6 +4298,20 @@ async fn recurring_tasks_are_read_by_the_team_and_changed_by_its_members() {
     assert_eq!((&resumed["next_run_at"], &resumed["name"]), (&made["next_run_at"], &json!("Weekly deps")));
     let bad = json!({ "schedule": { "cron": "every monday", "time_zone": "UTC" } });
     assert_eq!(ann.json(Method::PATCH, &task, bad).await.0, 422);
+
+    // Each follower picks for themselves: its auto-closes only, or its every issue too; a save of the task keeps it.
+    let follow = format!("{task}/subscription");
+    let read = async || ann.send(TestRequest::with_uri(&follow)).await.1;
+    assert_eq!(read().await, json!({ "subscribed": true, "occurrences": false }));
+    let (status, every) = ann.json(Method::PUT, &follow, json!({ "occurrences": true })).await;
+    assert_eq!((status, every), (200, json!({ "subscribed": true, "occurrences": true })));
+    ann.json(Method::PATCH, &task, json!({ "name": "Weekly deps" })).await;
+    assert_eq!(read().await["occurrences"], true);
+    assert_eq!(ann.bytes(Method::DELETE, &follow, b"").await.1, json!({ "subscribed": false, "occurrences": false }));
+    assert_eq!(ann.json(Method::GET, &task, Value::Null).await.1["subscribers"], json!([]));
+    let elsewhere =
+        format!("{ws}/teams/{}/recurring-tasks/{}/subscription", uuid::Uuid::now_v7(), made["id"].as_str().unwrap());
+    assert_eq!(ann.send(TestRequest::with_uri(&elsewhere)).await.0, 404);
 
     // A key that reads reads; one that writes writes.
     let keys = format!("{ws}/api-keys");

@@ -75,7 +75,6 @@ pub fn sentence(n: &Notification) -> String {
             _ => "changed the status".to_owned(),
         },
         NotificationKind::AutoClosed => "closed the issue: its run had nothing to do".to_owned(),
-        NotificationKind::TaskPaused => "paused the recurring task: who created it left the workspace".to_owned(),
     }
 }
 
@@ -348,10 +347,8 @@ fn line(s: &State, t: &Theme, n: &Notification, narrow: bool) -> El {
     let image = actor.and_then(|a| s.images.get(a.avatar.as_deref()?));
     let dot = el().size(6.0, 6.0).radius(3.0);
     let dot = if unread { dot.fill(t.accent) } else { dot };
-    let (identifier, title) = n.issue.as_ref().map_or_else(
-        || (String::new(), n.task.clone().unwrap_or_default()),
-        |i| (i.identifier.clone(), i.title.clone()),
-    );
+    let (identifier, title) =
+        n.issue.as_ref().map_or((String::new(), String::new()), |i| (i.identifier.clone(), i.title.clone()));
     let title_ink = if unread { t.title } else { t.text_secondary };
     let top =
         row().gap(6.0).center_y().min_w(0.0).child(
@@ -418,8 +415,6 @@ fn preview(s: &State, t: &Theme) -> El {
             .child(label("·", UI, t.text_tertiary))
             .child(label(issue.identifier.clone(), UI, t.text_secondary));
         body = body.child(crumb).child(label(issue.title.clone(), TITLE, t.title).wrap().role("heading").level(2));
-    } else if let Some(task) = &n.task {
-        body = body.child(label(task.clone(), TITLE, t.title).wrap().role("heading").level(2));
     }
     let who = row()
         .gap(8.0)

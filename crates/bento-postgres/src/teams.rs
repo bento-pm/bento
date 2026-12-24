@@ -240,6 +240,7 @@ impl TeamStore for Postgres {
         if removed.rows_affected() > 0 {
             let what = ("team.member_removed", ChangeOp::Delete);
             log_member(&mut tx, workspace, by, (team, member), what).await?;
+            crate::recurring_tasks::left_team(&mut tx, team, member).await?;
         }
         tx.commit().await.map_err(error)
     }

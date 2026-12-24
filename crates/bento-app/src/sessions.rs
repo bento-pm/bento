@@ -1,10 +1,12 @@
 //! The runs of agents on an issue, on its page (#51): who runs it, where, what it does as it does it, and what it
-//! made. Members of its team launch an agent, on any of its runners or on one, and cancel a run. Who started a run,
-//! or an admin, answers it when it waits for them (#137).
+//! made. Members of its team launch an agent, on any of its runners or on one, and cancel a run. Its owner, an admin,
+//! or those they invited answer it when it waits for them (#137, ADR-0015).
 
 use std::collections::HashMap;
 
-use bento_api::{AgentSession, NewAgentSession, Runner, SessionAnswer, SessionLogEntry, SessionLogPage, SessionStatus};
+use bento_api::{
+    AgentSession, NewAgentSession, Runner, SessionAnswer, SessionInvite, SessionLogEntry, SessionLogPage, SessionStatus,
+};
 use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Menu, MenuItem, MenuState};
 
@@ -31,6 +33,8 @@ pub struct Sessions {
     closed: Vec<String>,
     pub runners: Vec<Runner>,
     pub launch_menu: MenuState,
+    /// The "Invite to answer" menu, per run.
+    invite_menus: HashMap<String, MenuState>,
     /// What they type to a run that waits for any text, per run.
     replies: HashMap<String, TextEdit>,
     error: Option<String>,
@@ -210,11 +214,43 @@ impl State {
         });
     }
 
-    /// Who started the run, or an admin, answers it.
-    fn may_answer(&self, session: &AgentSession) -> bool {
-        self.account()
-            .and_then(|account| account.current())
-            .is_some_and(|w| w.member == session.started_by || w.is_admin())
+    /// The workspace they are in, and whether they own the run.
+    fn as_owner(&self, session: &AgentSession) -> Option<(bool, bool)> {
+        let w = self.account()?.current()?;
+        Some((w.is_admin(), session.owner.as_ref() == Some(&w.member)))
+    }
+
+    /// Its owner, an admin, or one they invited answers it (ADR-0015).
+    pub(crate) fn may_answer(&self, session: &AgentSession) -> bool {
+        let me = self.account().and_then(|account| account.current()).map(|w| &w.member);
+        self.may_invite(session) || me.is_some_and(|me| session.invited.contains(me))
+    }
+
+    /// Its owner or an admin lets others answer it.
+    pub(crate) fn may_invite(&self, session: &AgentSession) -> bool {
+        self.as_owner(session).is_some_and(|(admin, owner)| admin || owner)
+    }
+
+    fn invite(&mut self, session: &str, member: String, on: bool) {
+        let Some(path) = self.sessions_path() else { return };
+        let asked = path.clone();
+        let req = if on {
+            request("POST", &format!("{path}/{session}/invited"), Body::json(&SessionInvite { member }))
+        } else {
+            request("DELETE", &format!("{path}/{session}/invited/{member}"), Body::None)
+        };
+        self.change(req, move |s, list: Result<Vec<AgentSession>, Failure>, _| {
+            if s.sessions_path() != Some(asked) {
+                return;
+            }
+            match list {
+                Ok(list) => {
+                    s.detail.sessions.list = list;
+                    s.done(if on { "Invited to answer." } else { "No longer invited to answer." });
+                }
+                Err(failure) => s.fail(failure.message),
+            }
+        });
     }
 
     fn answer_session(&mut self, session: &str, answer: String) {
@@ -327,7 +363,7 @@ fn step(t: &Theme, entry: &SessionLogEntry) -> El {
         .child(label(what, MINI, tone).wrap().grow(1.0).min_w(0.0))
 }
 
-fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool) -> El {
+fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool, layer: &mut Vec<El>) -> El {
     let sessions = &s.detail.sessions;
     let agent = s.issues.person_name(Some(&session.agent));
     let mut head = row()
@@ -371,7 +407,7 @@ fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool) -> El {
         .role("listitem")
         .child(head);
     if session.status == SessionStatus::Waiting {
-        card = card.child(waiting(s, t, session, editable));
+        card = card.child(waiting(s, t, session, layer));
     }
     if let Some(summary) = &session.summary {
         card = card.child(label(summary.clone(), UI, t.text).wrap());
@@ -420,17 +456,19 @@ fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool) -> El {
 }
 
 /// What a waiting run waits for, and the answer: its choices, or a field; once answered, the answer until the agent
-/// takes it up.
-fn waiting(s: &State, t: &Theme, session: &AgentSession, editable: bool) -> El {
+/// takes it up. Its owner and the admins see who else may answer, and invite more.
+fn waiting(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El {
     let what = session.waiting_for.as_deref().unwrap_or("An answer");
-    let mut part = col().gap(8.0).child(label(format!("Waiting for: {what}"), UI, t.text).wrap());
+    let part = col().gap(8.0).child(label(format!("Waiting for: {what}"), UI, t.text).wrap());
     if let Some(answer) = &session.answer {
         let sent = format!("Answered “{answer}”: the agent gets it next.");
         return part.child(label(sent, MINI, t.text_secondary).key(format!("agent-answered-{}", session.id)).wrap());
     }
-    if !editable || !s.may_answer(session) {
-        return part;
-    }
+    let part = if s.may_answer(session) { part.child(answers(s, t, session)) } else { part };
+    if s.may_invite(session) { part.child(invited(s, t, session, layer)) } else { part }
+}
+
+fn answers(s: &State, t: &Theme, session: &AgentSession) -> El {
     if session.choices.is_empty() {
         let id = session.id.clone();
         let typed = s.detail.sessions.replies.get(&session.id).cloned().unwrap_or_default();
@@ -443,13 +481,11 @@ fn waiting(s: &State, t: &Theme, session: &AgentSession, editable: bool) -> El {
         let reply = reply.on_submit(move |s: &mut State, _: &mut Tx| s.send_reply(&id));
         let id = session.id.clone();
         let send = small_button(t, "Send", Tone::Primary).key(format!("agent-send-{}", session.id));
-        return part.child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(reply)
-                .child(send.on_press(move |s: &mut State, _: &mut Tx| s.send_reply(&id))),
-        );
+        return row()
+            .gap(8.0)
+            .center_y()
+            .child(reply)
+            .child(send.on_press(move |s: &mut State, _: &mut Tx| s.send_reply(&id)));
     }
     let mut choices = row().gap(8.0).wrap().role("group").label("Answers");
     for (at, choice) in session.choices.iter().enumerate() {
@@ -458,8 +494,46 @@ fn waiting(s: &State, t: &Theme, session: &AgentSession, editable: bool) -> El {
         let pick = small_button(t, choice, tone).key(format!("agent-choice-{}-{at}", session.id));
         choices = choices.child(pick.on_press(move |s: &mut State, _: &mut Tx| s.answer_session(&id, answer.clone())));
     }
-    part = part.child(choices);
-    part
+    choices
+}
+
+/// Who else may answer, each to take off, and the members of the team to invite.
+fn invited(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El {
+    let mut line = row().gap(8.0).wrap().center_y().role("group").label("Invited to answer");
+    if !session.invited.is_empty() {
+        line = line.child(label("Invited to answer:", MINI, t.text_secondary));
+    }
+    for member in &session.invited {
+        let name = s.issues.person_name(Some(member));
+        let (id, gone) = (session.id.clone(), member.clone());
+        let chip = small_button(t, &format!("{name} ×"), Tone::Secondary)
+            .key(format!("agent-uninvite-{}-{member}", session.id))
+            .label(format!("Stop letting {name} answer"));
+        line = line.child(chip.on_press(move |s: &mut State, _: &mut Tx| s.invite(&id, gone.clone(), false)));
+    }
+    let candidates: Vec<_> = s
+        .detail
+        .persons()
+        .filter(|p| session.owner.as_ref() != Some(&p.id) && !session.invited.contains(&p.id))
+        .collect();
+    if candidates.is_empty() {
+        return line;
+    }
+    let id = session.id.clone();
+    let open = s.detail.sessions.invite_menus.get(&session.id).cloned().unwrap_or_default();
+    let mut menu = Menu::new(format!("agent-invite-{}", session.id))
+        .label("Invite to answer")
+        .gutter(4.0)
+        .min_width(200.0)
+        .open_state(&open, move |s: &mut State| s.detail.sessions.invite_menus.entry(id.clone()).or_default());
+    for person in candidates {
+        let (id, member) = (session.id.clone(), person.id.clone());
+        let item = MenuItem::new(person.name.clone()).key(format!("agent-invite-{}-{}", session.id, person.id));
+        menu = menu.item(item.on_select(move |s: &mut State| s.invite(&id, member.clone(), true)));
+    }
+    let trigger =
+        small_button(t, "Invite to answer", Tone::Secondary).key(format!("agent-invite-button-{}", session.id));
+    line.child(menu.trigger(trigger).build(&t.kit, layer))
 }
 
 impl State {
@@ -490,7 +564,8 @@ pub fn view(s: &State, t: &Theme, editable: bool, layer: &mut Vec<El>) -> Option
         return Some(section.child(none.wrap()));
     }
     let list = col().gap(8.0).role("list").label("Agent runs");
-    Some(section.child(list.children(sessions.list.iter().map(|session| card(s, t, session, editable)))))
+    let cards: Vec<El> = sessions.list.iter().map(|session| card(s, t, session, editable, layer)).collect();
+    Some(section.child(list.children(cards)))
 }
 
 #[cfg(test)]
@@ -502,7 +577,9 @@ mod tests {
             id: "s1".into(),
             issue: "i1".into(),
             agent: "a1".into(),
-            started_by: "m1".into(),
+            started_by: Some("m1".into()),
+            owner: Some("m1".into()),
+            invited: vec![],
             status: SessionStatus::Running,
             runs_on: vec![],
             runner: None,

@@ -468,8 +468,13 @@ pub struct AgentSession {
     pub issue: String,
     /// Id of the agent's membership.
     pub agent: String,
-    /// Who assigned the issue, or launched it.
-    pub started_by: String,
+    /// Who assigned the issue, or launched it. None: a scheduled tick of a recurring task opened it.
+    pub started_by: Option<String>,
+    /// Who answers it, with the admins and those `invited`: `started_by`, or for one a scheduled tick opened, who
+    /// created the recurring task while they are still in the issue's team. None: only the admins.
+    pub owner: Option<String>,
+    /// Ids of the memberships its owner or an admin let answer it too.
+    pub invited: Vec<String>,
     pub status: SessionStatus,
     /// The labels, or the name of the runner, that may take it. Empty: any runner of the agent.
     pub runs_on: Vec<String>,
@@ -581,6 +586,14 @@ pub struct SessionState {
 pub struct SessionAnswer {
     /// One of its `choices`, or any text when it has none.
     pub answer: String,
+}
+
+/// Someone to let answer a session too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionInvite {
+    /// Id of a membership that sees the issue.
+    pub member: String,
 }
 
 /// A runner that says it is there, without taking a session.
@@ -878,8 +891,8 @@ pub struct Issue {
     pub estimate: Option<u8>,
     /// Such as `2026-12-31`.
     pub due_date: Option<String>,
-    /// Id of a membership in the workspace.
-    pub creator: String,
+    /// Id of a membership in the workspace. None: a scheduled tick of its recurring task created it.
+    pub creator: Option<String>,
     /// Id of a membership in the workspace.
     pub assignee: Option<String>,
     pub created_at: String,
@@ -1662,8 +1675,6 @@ pub enum NotificationKind {
     /// An issue of a recurring task they follow was closed by itself, its run having nothing to do: `comment` says
     /// what the run found.
     AutoClosed,
-    /// A recurring task they follow was paused, without an issue: `task` names it. Who created it left the workspace.
-    TaskPaused,
 }
 
 /// Something someone is told about, in their inbox.
@@ -1681,9 +1692,6 @@ pub struct Notification {
     pub from: Option<String>,
     /// The state after, for `state_changed`.
     pub to: Option<String>,
-    /// The name of the recurring task, for `task_paused`.
-    #[serde(default)]
-    pub task: Option<String>,
     /// RFC 3339, in UTC.
     pub created_at: String,
     /// None: unread.
@@ -1723,6 +1731,24 @@ pub struct ReadChange {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Subscription {
     pub subscribed: bool,
+}
+
+/// Whether someone follows a recurring task, and how.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RecurringTaskSubscription {
+    /// Told when one of its issues closes by itself.
+    pub subscribed: bool,
+    /// Also follows every issue it creates, from the next one.
+    pub occurrences: bool,
+}
+
+/// How to follow a recurring task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RecurringTaskFollow {
+    /// Every issue it creates too, not only its auto-closes.
+    pub occurrences: bool,
 }
 
 /// Where uploaded files are kept.

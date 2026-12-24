@@ -13,7 +13,7 @@ use crate::storage::Storage;
 const TRASH_DAYS: u16 = 30;
 const DELIVERY_DAYS: u16 = 30;
 const RECURRING_BATCH: u16 = 50;
-/// A task that failed is taken again when its lease ends, not at each pass (ADR-0014).
+/// A task that failed is taken again when its lease ends, not at each pass (ADR-0015).
 const RECURRING_LEASE_SECONDS: u16 = 60;
 
 /// Deletes what is past its retention, at start then every hour.
@@ -100,7 +100,7 @@ pub async fn release_sessions(stores: Data<Stores>) {
     }
 }
 
-/// Creates the issues of the recurring tasks that are due, every 30 seconds (ADR-0014).
+/// Creates the issues of the recurring tasks that are due, every 30 seconds (ADR-0015).
 pub async fn fire_recurring(tasks: Arc<dyn RecurringTaskStore>) {
     let mut every = tokio::time::interval(Duration::from_secs(30));
     loop {
@@ -140,10 +140,10 @@ async fn fire_one(tasks: &dyn RecurringTaskStore, task: &RecurringTask) {
     }
 }
 
-/// Its schedule has no run left (or no longer reads): paused, as its creator, so that it is not taken again.
+/// Its schedule has no run left (or no longer reads): paused, by no one, so that it is not taken again.
 async fn pause(tasks: &dyn RecurringTaskStore, task: &RecurringTask) {
     let paused = RecurringTaskDetails { paused: true, ..task.details.clone() };
-    match tasks.change_recurring_task(task.workspace, task.created_by, task.id, &paused, Utc::now()).await {
+    match tasks.change_recurring_task(task.workspace, None, task.id, &paused, Utc::now()).await {
         Ok(()) => tracing::warn!(task = %task.id.0, "a recurring task has no run left, it was paused"),
         Err(e) => tracing::error!(task = %task.id.0, error = ?e, "cannot pause a recurring task with no run left"),
     }
@@ -175,6 +175,12 @@ mod tests {
         async fn recurring_task(&self, _: WorkspaceId, _: RecurringTaskId) -> Result<RecurringTask> {
             Err(StoreError::NotFound)
         }
+        async fn task_subscription(&self, _: WorkspaceId, _: MemberId, _: RecurringTaskId) -> Result<Option<bool>> {
+            Err(StoreError::NotFound)
+        }
+        async fn subscribe_task(&self, _: WorkspaceId, _: MemberId, _: RecurringTaskId, _: Option<bool>) -> Result<()> {
+            Err(StoreError::NotFound)
+        }
         async fn create_recurring_task(
             &self,
             _: WorkspaceId,
@@ -188,7 +194,7 @@ mod tests {
         async fn change_recurring_task(
             &self,
             _: WorkspaceId,
-            _: MemberId,
+            _: Option<MemberId>,
             id: RecurringTaskId,
             details: &RecurringTaskDetails,
             _: DateTime<Utc>,
@@ -210,7 +216,7 @@ mod tests {
             id: RecurringTaskId,
             trigger: Trigger,
         ) -> Result<Fired> {
-            assert_eq!(by, None, "the scheduler fires as the creator");
+            assert_eq!(by, None, "the scheduler fires as no one");
             self.fired.lock().unwrap().push((id, trigger));
             if self.failing.contains(&id) {
                 return Err(StoreError::Invalid("labels".into()));

@@ -15,4 +15,4 @@
 | [0011](0011-runners-pull-agent-sessions-with-a-lease.md) | Runners pull agent sessions with a lease, with the agent's key | 2026-12-23 |
 | [0012](0012-mcp-hand-written-over-streamable-http.md) | MCP is a hand-written JSON-RPC route of the server, over Streamable HTTP | 2026-12-24 |
 | [0013](0013-bento-is-the-authorization-server-of-its-mcp.md) | Bento is the OAuth authorization server of its own `/mcp` | 2026-12-24 |
-| [0014](0014-recurring-tasks-only-create-issues.md) | A recurring task only creates issues, once per tick, claimed like a webhook delivery | 2026-12-24 |
+| [0015](0015-recurring-tasks-create-issues-as-no-one.md) | A recurring task only creates issues, once per tick, as no one in particular | 2026-12-24 |

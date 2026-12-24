@@ -1572,7 +1572,6 @@ fn told(id: &str, kind: NotificationKind, read: bool) -> Notification {
         comment: (kind == NotificationKind::Commented).then(|| "Looks good to me".into()),
         from: Some("Todo".into()),
         to: Some("In Progress".into()),
-        task: None,
         created_at: "2026-12-20T10:00:00.000Z".into(),
         read_at: read.then(|| "2026-12-20T11:00:00.000Z".into()),
     }
@@ -1707,26 +1706,6 @@ fn the_inbox_is_read_cleared_and_opens_the_issues() {
     app.changes(9, vec![Change::Inbox]);
     app.answer(&format!("GET {inbox}"), Ok(&json(&Vec::<Notification>::new())));
     assert!(app.0.find("empty-state").is_some());
-}
-
-#[test]
-fn a_paused_recurring_task_is_told_without_an_issue() {
-    let paused = Notification {
-        issue: None,
-        actor: None,
-        from: None,
-        to: None,
-        task: Some("Bump deps".into()),
-        ..told("n1", NotificationKind::TaskPaused, false)
-    };
-    let mut app = App::signed_in_told(Route::Inbox, account(false), std::slice::from_ref(&paused));
-    app.frame();
-    app.press(Key::Text("j".into()));
-    // Its name stands for the issue it has not: no issue to open.
-    assert_eq!(app.0.state.inbox.selected.as_deref(), Some("n1"));
-    assert!(app.0.find("inbox-preview").is_some() && app.0.find("inbox-toggle-read").is_some());
-    assert!(app.0.find("inbox-open").is_none());
-    assert_eq!(crate::inbox::sentence(&paused), "paused the recurring task: who created it left the workspace");
 }
 
 #[test]
@@ -2612,7 +2591,9 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         id: "s1".into(),
         issue: "1".into(),
         agent: "a1".into(),
-        started_by: "m1".into(),
+        started_by: Some("m1".into()),
+        owner: Some("m1".into()),
+        invited: vec![],
         status: bento_api::SessionStatus::Waiting,
         runs_on: vec![],
         runner: Some("big".into()),
@@ -2683,6 +2664,18 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
     assert_eq!(log, ["e0", "e1", "e2", "e3"]);
     assert!(app.0.find("agent-earlier-s1").is_none(), "nothing before");
 
+    // Its owner, or an admin, invites a member of the team to answer it too, and takes them off.
+    assert!(app.0.find("agent-invite-button-s1").is_some());
+    app.click("agent-invite-button-s1");
+    let bob = team.iter().find(|p| p.user.is_some() && p.id != "m1").map(|p| p.id.clone()).unwrap();
+    app.click(&format!("agent-invite-s1-{bob}"));
+    let with_bob = bento_api::AgentSession { invited: vec![bob.clone()], ..run.clone() };
+    let sent = app.answer(&format!("POST {ISSUE}/agent-sessions/s1/invited"), Ok(&json(&vec![with_bob])));
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&sent).unwrap(), serde_json::json!({ "member": bob }));
+    app.click(&format!("agent-uninvite-s1-{bob}"));
+    app.answer(&format!("DELETE {ISSUE}/agent-sessions/s1/invited/{bob}"), Ok(&json(&vec![run.clone()])));
+    assert!(app.0.find(&format!("agent-uninvite-s1-{bob}")).is_none());
+
     // An admin answers it: one of its choices, then the answer shows until the agent takes it up.
     app.click("agent-choice-s1-0");
     let answered = bento_api::AgentSession { answer: Some("Approve".into()), ..run.clone() };
@@ -2714,6 +2707,46 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
         serde_json::json!({ "agent": "a1", "runs_on": ["big"] })
     );
+}
+
+#[test]
+fn its_owner_an_admin_or_who_they_invited_answers_a_run() {
+    let run = |owner: Option<&str>, invited: &[&str]| bento_api::AgentSession {
+        id: "s1".into(),
+        issue: "1".into(),
+        agent: "a1".into(),
+        started_by: None,
+        owner: owner.map(Into::into),
+        invited: invited.iter().map(|&m| m.into()).collect(),
+        status: bento_api::SessionStatus::Waiting,
+        runs_on: vec![],
+        runner: None,
+        external_url: None,
+        input_tokens: 0,
+        output_tokens: 0,
+        cost_micros: 0,
+        summary: None,
+        branch: None,
+        pull_request: None,
+        waiting_for: Some("Approve?".into()),
+        choices: vec![],
+        answer: None,
+        lease_until: None,
+        created_at: "2026-12-23T10:00:00.000Z".into(),
+        updated_at: "2026-12-23T10:00:00.000Z".into(),
+        ended_at: None,
+    };
+    // `m1` is who signs in.
+    for (role, admin) in [(Role::Admin, true), (Role::Member, false), (Role::Guest, false)] {
+        let account = Account { workspaces: vec![workspace("a", role)], ..account(false) };
+        let app = App::signed_in(Route::Inbox, account);
+        let s = &app.0.state;
+        assert!(s.may_answer(&run(Some("m1"), &[])) && s.may_invite(&run(Some("m1"), &[])), "the owner, {role:?}");
+        assert_eq!(s.may_answer(&run(Some("m2"), &[])), admin, "{role:?}");
+        assert_eq!(s.may_answer(&run(None, &[])), admin, "no owner: the admins only, {role:?}");
+        assert!(s.may_answer(&run(None, &["m1"])), "invited, {role:?}");
+        assert_eq!(s.may_invite(&run(Some("m2"), &["m1"])), admin, "invited is not owning, {role:?}");
+    }
 }
 
 fn oauth_request() -> bento_api::OAuthRequest {
@@ -2876,7 +2909,17 @@ fn recurring_tasks_are_listed_written_with_a_preview_run_and_deleted_once_confir
     app.answer(&format!("GET {path}"), Ok(&json(&[recurring_task("t1", "Deps", false)])));
     let agent = TeamPerson { id: "m2".into(), user: None, name: "Deps bot".into(), avatar: None, joined: true };
     app.answer(&format!("GET {ws}/teams/eng/members"), Ok(&json(&[agent])));
-    assert!(app.0.find("task-t1").is_some());
+    app.answer(&format!("GET {path}/t1/subscription"), Ok(r#"{"subscribed":true,"occurrences":false}"#));
+    assert!(app.0.find("task-t1").is_some() && app.0.find("task-follow-t1-trigger").is_some());
+    // They follow it for themselves: its every issue too, then not at all.
+    app.0.update(|s, _| s.follow_task("t1", "every"));
+    let sent = app.answer(&format!("PUT {path}/t1/subscription"), Ok(r#"{"subscribed":true,"occurrences":true}"#));
+    assert_eq!(sent, r#"{"occurrences":true}"#);
+    app.0.update(|s, _| s.follow_task("t1", "none"));
+    app.answer(&format!("DELETE {path}/t1/subscription"), Ok(r#"{"subscribed":false,"occurrences":false}"#));
+    app.0.update(|s, _| s.follow_task("t1", "closes"));
+    let sent = app.answer(&format!("PUT {path}/t1/subscription"), Ok(r#"{"subscribed":true,"occurrences":false}"#));
+    assert_eq!(sent, r#"{"occurrences":false}"#);
     let line = app.0.state.recurring_line("t1");
     assert!(line.contains("Every Monday at 09:00, Europe/Paris") && line.contains("Assigned to Deps bot"), "{line}");
 
@@ -3021,6 +3064,27 @@ fn an_issue_of_a_recurring_task_names_it_and_shows_those_it_made_before() {
     assert!(app.0.find("occurrence-0").is_some());
     app.click("occurrence-0");
     assert_eq!(app.route(), &issue_route("ENG-0"));
+}
+
+#[test]
+fn an_issue_a_schedule_made_was_created_by_its_task() {
+    let made = Issue { creator: None, recurring_task: Some("deps".into()), ..issue("1", "eng-todo", Priority::None) };
+    let mut app = App::with_issue("ENG-1", &made);
+    let by_no_one = |action| Activity {
+        id: "e1".into(),
+        at: "2026-12-20T08:05:00.000Z".into(),
+        actor: None,
+        action,
+        changes: Vec::new(),
+    };
+    assert_eq!(crate::issue::no_one(&app.0.state, &by_no_one(Action::Created)), "A recurring task", "not read yet");
+    app.answer_any("GET /api/v1/workspaces/a/teams/eng/recurring-tasks", &recurring_tasks(&[("deps", "Weekly deps")]));
+    assert_eq!(crate::issue::no_one(&app.0.state, &by_no_one(Action::Created)), "Weekly deps");
+    assert_eq!(crate::issue::no_one(&app.0.state, &by_no_one(Action::Trashed)), "Bento");
+    // Its task deleted, the issue has none any more.
+    let gone = Issue { recurring_task: None, ..made };
+    let app = App::with_issue("ENG-1", &gone);
+    assert_eq!(crate::issue::no_one(&app.0.state, &by_no_one(Action::Created)), "Bento");
 }
 
 #[test]
