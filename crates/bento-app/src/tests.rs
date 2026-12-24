@@ -3003,6 +3003,15 @@ fn an_issue_of_a_recurring_task_names_it_and_shows_those_it_made_before() {
 }
 
 #[test]
+fn the_recurring_task_of_an_issue_leads_to_the_tasks_of_its_team() {
+    let deps = Issue { recurring_task: Some("deps".into()), ..issue("1", "eng-todo", Priority::None) };
+    let mut app = App::with_issue("ENG-1", &deps);
+    app.answer_any("GET /api/v1/workspaces/a/teams/eng/recurring-tasks", &recurring_tasks(&[("deps", "Weekly deps")]));
+    app.click("issue-recurring-task");
+    assert_eq!(app.route(), &Route::RecurringTasks("eng".into()));
+}
+
+#[test]
 fn an_issue_made_by_hand_shows_no_occurrences() {
     let app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
     assert!(app.0.find("occurrences").is_none() && app.0.find("issue-recurring-task").is_none());

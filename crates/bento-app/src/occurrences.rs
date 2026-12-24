@@ -6,6 +6,7 @@ use rune::{El, col, row};
 use crate::client::Failure;
 use crate::icons;
 use crate::list::state_icon;
+use crate::route::Route;
 use crate::state::State;
 use crate::theme::{MINI, SECTION, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{label, link};
@@ -118,10 +119,12 @@ pub fn property(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
     let name = task_name(s, issue.recurring_task.as_deref()?);
     let mark = rune::icon(&icons::RECURRING, 16.0).color(t.text_secondary).a11y_hidden();
     let line = row().key("issue-recurring-task").h(32.0).w_full().px(8.0).gap(10.0).center_y();
-    // shortcut: plain text, as no page shows a recurring task yet; a link to it once #154 adds one.
-    Some(
-        line.label(format!("Recurring task: {name}"))
-            .child(mark)
-            .child(label(name, UI, t.text).truncate().grow(1.0).min_w(0.0)),
-    )
+    let line = line
+        .radius(radius::CONTROL)
+        .hover_fill(t.tertiary_hover)
+        .label(format!("Recurring task: {name}"))
+        .child(mark)
+        .child(label(name, UI, t.text).truncate().grow(1.0).min_w(0.0));
+    // A task is of the team of its issues: its page is the team's list of them.
+    Some(link(line, Route::RecurringTasks(issue.team.clone())))
 }
