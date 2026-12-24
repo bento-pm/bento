@@ -278,6 +278,38 @@ fn filter_menu(s: &State, t: &Theme) -> Menu {
     } else {
         items.extend(labels.filter(|label| label.name.to_lowercase().contains(&query)).map(label_value));
     }
+    // The recurring tasks that made issues here, by name, after "any of them".
+    let mut tasks: Vec<(String, String)> =
+        list.tasks_held().into_iter().map(|id| (crate::occurrences::task_name(s, id), id.to_owned())).collect();
+    tasks.sort();
+    let task_value = |task: Option<String>, name: String| {
+        let key = format!("filter-task-{}", task.as_deref().unwrap_or("any"));
+        let glyph = icon(&icons::RECURRING, 16.0).color(t.text_secondary).a11y_hidden();
+        let item = MenuItem::new(name)
+            .key(key.clone())
+            .lead(glyph)
+            .checked(list.task_wanted.as_ref() == Some(&task))
+            .close_on_select(false);
+        (key, item.on_select(move |s: &mut State| s.issues.toggle_task(task.clone())))
+    };
+    if !tasks.is_empty() {
+        let any = (None, "Any recurring task".to_owned());
+        let values = std::iter::once(any).chain(tasks.into_iter().map(|(name, id)| (Some(id), name)));
+        if query.is_empty() {
+            let entries = values.map(|(task, name)| MenuEntry::item(task_value(task, name).1)).collect();
+            let kind = MenuItem::new("Recurring task").key("filter-tasks").icon(&icons::RECURRING);
+            items.push((
+                "filter-tasks".to_owned(),
+                kind.submenu_entries(entries).submenu_gutter(5.0).submenu_min_width(200.0),
+            ));
+        } else {
+            items.extend(
+                values
+                    .filter(|(_, name)| name.to_lowercase().contains(&query))
+                    .map(|(task, name)| task_value(task, name)),
+            );
+        }
+    }
     let first = items.first().map(|(key, _)| key.clone());
     let field = text_input(&list.filter_query, UI)
         .single_line()

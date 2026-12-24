@@ -229,6 +229,12 @@ pub struct Issues {
     wanted: BTreeMap<&'static str, BTreeSet<String>>,
     /// Ids of labels: an issue must hold one of them, if any.
     pub labels_wanted: BTreeSet<String>,
+    /// Only what recurring tasks made: `Some(None)` any of them, `Some(Some(id))` that one.
+    pub task_wanted: Option<Option<String>>,
+    /// Names of recurring tasks, by id.
+    pub tasks: HashMap<String, String>,
+    /// The teams whose recurring tasks were asked for.
+    pub tasks_asked: HashSet<String>,
     pub rows: Vec<Row>,
     /// Goes up when `rows` change.
     pub revision: u64,
@@ -344,6 +350,7 @@ impl Issues {
         self.whole.clear();
         self.gone.clear();
         self.states_asked.clear();
+        self.tasks_asked.clear();
     }
 
     /// Drops the issues of the teams that are out of their sight.
@@ -461,7 +468,18 @@ impl Issues {
     }
 
     pub fn filtered(&self) -> bool {
-        !self.wanted.is_empty() || !self.labels_wanted.is_empty()
+        !self.wanted.is_empty() || !self.labels_wanted.is_empty() || self.task_wanted.is_some()
+    }
+
+    /// The recurring tasks that made the issues, for the filter menu.
+    pub fn tasks_held(&self) -> BTreeSet<&str> {
+        self.all.iter().filter_map(|issue| issue.recurring_task.as_deref()).collect()
+    }
+
+    /// Keeps what this task made, or any (`None`); picked again, keeps everything.
+    pub fn toggle_task(&mut self, task: Option<String>) {
+        self.task_wanted = if self.task_wanted.as_ref() == Some(&task) { None } else { Some(task) };
+        self.arrange();
     }
 
     /// The labels the issues hold, for the filter menu.
@@ -484,6 +502,14 @@ impl Issues {
         if !self.labels_wanted.is_empty() && !issue.labels.iter().any(|id| self.labels_wanted.contains(id)) {
             return false;
         }
+        let made = match &self.task_wanted {
+            None => true,
+            Some(None) => issue.recurring_task.is_some(),
+            Some(task) => issue.recurring_task == *task,
+        };
+        if !made {
+            return false;
+        }
         [GroupBy::State, GroupBy::Priority, GroupBy::Assignee].into_iter().all(|by| {
             let Some(of) = self.trait_of(issue, by) else { return true };
             self.wanted.get(kind(&of)).is_none_or(|keys| keys.contains(&of.key()))
@@ -502,6 +528,7 @@ impl Issues {
     pub fn clear_filters(&mut self) {
         self.wanted.clear();
         self.labels_wanted.clear();
+        self.task_wanted = None;
         self.arrange();
     }
 
@@ -936,7 +963,10 @@ impl State {
         self.issues.gather_all();
         let list = &self.issues;
         let teams: BTreeSet<String> = list.all.iter().map(|issue| issue.team.clone()).collect();
+        let made: BTreeSet<String> =
+            list.all.iter().filter(|issue| issue.recurring_task.is_some()).map(|issue| issue.team.clone()).collect();
         self.load_states(teams);
+        self.load_tasks(made);
     }
 
     /// Asks once for the states of each of these teams.

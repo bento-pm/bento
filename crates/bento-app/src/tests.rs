@@ -2812,3 +2812,75 @@ fn a_connected_app_is_listed_and_revoked_once_confirmed() {
     app.answer(&format!("DELETE {path}/g2"), Ok("[]"));
     assert!(app.0.find("no-apps").is_some());
 }
+
+/// The recurring tasks of the team `eng`, by id and name.
+fn recurring_tasks(tasks: &[(&str, &str)]) -> String {
+    let task = |(id, name): &(&str, &str)| bento_api::RecurringTask {
+        id: (*id).into(),
+        team: "eng".into(),
+        name: (*name).into(),
+        projects: Vec::new(),
+        template: bento_api::IssueTemplate { title: (*name).into(), ..bento_api::IssueTemplate::default() },
+        schedule: bento_api::Schedule { cron: "0 9 * * 1".into(), time_zone: "UTC".into() },
+        paused: false,
+        next_run_at: None,
+        next_runs: Vec::new(),
+        subscribers: Vec::new(),
+        created_by: "m1".into(),
+        created_at: String::new(),
+    };
+    json(&tasks.iter().map(task).collect::<Vec<_>>())
+}
+
+#[test]
+fn the_list_is_filtered_by_recurring_task() {
+    let made = |id: &str, task: Option<&str>| Issue {
+        recurring_task: task.map(Into::into),
+        ..issue(id, "eng-todo", Priority::None)
+    };
+    let mut app = App::with_issues(vec![made("3", Some("deps")), made("2", Some("audit")), made("1", None)]);
+    app.answer(
+        "GET /api/v1/workspaces/a/teams/eng/recurring-tasks",
+        Ok(&recurring_tasks(&[("deps", "Weekly deps"), ("audit", "Audit")])),
+    );
+    app.click("filter-menu-trigger");
+    app.click("filter-tasks");
+    assert!(
+        app.0.find("filter-task-deps").is_some() && app.0.find("filter-task-gone").is_none(),
+        "those that made some"
+    );
+    app.click("filter-task-any");
+    assert!(app.0.find("issue-3").is_some() && app.0.find("issue-2").is_some() && app.0.find("issue-1").is_none());
+    app.click("filter-task-deps");
+    assert!(app.0.find("issue-3").is_some() && app.0.find("issue-2").is_none(), "one task instead of any");
+    app.click("filter-task-deps");
+    assert!(app.0.find("issue-1").is_some(), "picked again: all of them");
+
+    // Typed, the tasks are found by name.
+    app.type_in("filter-query", "weekly");
+    assert!(app.0.find("filter-task-deps").is_some() && app.0.find("filter-task-audit").is_none());
+}
+
+#[test]
+fn an_issue_of_a_recurring_task_names_it_and_shows_those_it_made_before() {
+    let deps =
+        |id: &str, state: &str| Issue { recurring_task: Some("deps".into()), ..issue(id, state, Priority::None) };
+    let mut app = App::with_issue("ENG-1", &deps("1", "eng-todo"));
+    app.answer_any("GET /api/v1/workspaces/a/teams/eng/recurring-tasks", &recurring_tasks(&[("deps", "Weekly deps")]));
+    assert!(app.0.find("occurrences").is_some(), "loading");
+    app.answer_any(
+        "GET /api/v1/workspaces/a/teams/eng/issues?recurring_task=deps&before=1",
+        &page(vec![deps("0", "eng-done")], None),
+    );
+    assert!(app.0.find("issue-recurring-task").is_some());
+    assert!(app.0.find("occurrence-0").is_some());
+    app.click("occurrence-0");
+    assert_eq!(app.route(), &issue_route("ENG-0"));
+}
+
+#[test]
+fn an_issue_made_by_hand_shows_no_occurrences() {
+    let app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    assert!(app.0.find("occurrences").is_none() && app.0.find("issue-recurring-task").is_none());
+    assert!(!app.0.state.client.sent.iter().any(|(r, _)| r.path.contains("recurring")));
+}

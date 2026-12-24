@@ -68,6 +68,8 @@ pub struct Detail {
     /// People or issues offered for the word typed at the caret.
     pub suggest: Option<crate::refs::Suggest>,
     pub sessions: crate::sessions::Sessions,
+    /// What its recurring task made before it; `None` until the server answers.
+    pub occurrences: Option<Vec<Issue>>,
 }
 
 impl Detail {
@@ -115,6 +117,7 @@ impl State {
                     s.load_links();
                     s.load_sessions();
                     s.load_runners();
+                    s.load_occurrences();
                 }
                 Err(failure) if failure.status == 401 => s.sign_out(tx),
                 Err(failure) if failure.status == 404 => s.show(Route::NotFound, tx),
@@ -397,6 +400,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     let content = content
         .child(blocks::view(s, t, &issue.id, issue.description.as_deref().unwrap_or_default(), editable))
         .child(crate::links::view(s, t, issue, editable, layer))
+        .children(crate::occurrences::view(s, t, issue))
         .child(crate::attachments::view(s, t, editable))
         .children(crate::sessions::view(s, t, editable, layer))
         .child(activity(s, t, editable));
@@ -736,6 +740,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     .into_iter()
     .chain(cycle_menu(s, t, issue, layer))
     .chain(project_menus(s, t, issue, layer))
+    .chain(crate::occurrences::property(s, t, issue))
     .collect()
 }
 
