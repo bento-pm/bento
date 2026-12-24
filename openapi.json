@@ -3723,7 +3723,7 @@
           "agent-sessions"
         ],
         "summary": "Answer a waiting agent",
-        "description": "By the person who started the session, or an admin; one a recurring task opened on its schedule, by any member of\nthe issue's team but a guest (ADR-0015). Its runner gets the answer at its next call.",
+        "description": "By its owner: who started the session, or for one a recurring task opened on its schedule, who created the task\nwhile they are in the issue's team. By an admin, or someone they invited to. Its runner gets the answer at its\nnext call.",
         "operationId": "answer_agent_session",
         "parameters": [
           {
@@ -3779,7 +3779,7 @@
             }
           },
           "403": {
-            "description": "Not one who may answer it, or a key that only reads",
+            "description": "Not its owner, an admin, nor invited, or a key that only reads",
             "content": {
               "application/json": {
                 "schema": {
@@ -3902,6 +3902,199 @@
           },
           "409": {
             "description": "It has already ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/invited": {
+      "post": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Invite someone to answer a session",
+        "description": "By its owner or an admin. They must see the issue: a guest, only in a team they are in.",
+        "operationId": "invite_to_answer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as ENG-123",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Invited: the sessions of the issue, the last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSession"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not its owner nor an admin, or a key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session on this issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a member who sees the issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/invited/{member}": {
+      "delete": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "No longer let someone answer a session",
+        "description": "By its owner or an admin.",
+        "operationId": "uninvite_to_answer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as ENG-123",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "description": "Id of the membership invited",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sessions of the issue, the last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSession"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not its owner nor an admin, or a key that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session on this issue",
             "content": {
               "application/json": {
                 "schema": {
@@ -9712,6 +9905,7 @@
           "id",
           "issue",
           "agent",
+          "invited",
           "status",
           "runs_on",
           "input_tokens",
@@ -9774,6 +9968,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "invited": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the memberships its owner or an admin let answer it too."
+          },
           "issue": {
             "type": "string"
           },
@@ -9787,6 +9988,13 @@
           "output_tokens": {
             "type": "integer",
             "format": "int64"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who answers it, with the admins and those `invited`: `started_by`, or for one a scheduled tick opened, who\ncreated the recurring task while they are still in the issue's team. None: only the admins."
           },
           "pull_request": {
             "type": [
@@ -9813,7 +10021,7 @@
               "string",
               "null"
             ],
-            "description": "Who assigned the issue, or launched it. None: a scheduled tick of a recurring task opened it, and any member\nof the issue's team but a guest may answer it."
+            "description": "Who assigned the issue, or launched it. None: a scheduled tick of a recurring task opened it."
           },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
@@ -13137,6 +13345,19 @@
           "usage": {
             "$ref": "#/components/schemas/SessionUsage",
             "description": "Added to what the steps used."
+          }
+        }
+      },
+      "SessionInvite": {
+        "type": "object",
+        "description": "Someone to let answer a session too.",
+        "required": [
+          "member"
+        ],
+        "properties": {
+          "member": {
+            "type": "string",
+            "description": "Id of a membership that sees the issue."
           }
         }
       },

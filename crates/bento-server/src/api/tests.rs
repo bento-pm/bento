@@ -2960,6 +2960,8 @@ impl AgentSessionStore for Memory {
                 issue,
                 agent,
                 started_by: Some(by),
+                owner: Some(by),
+                invited: Vec::new(),
                 status: bento_domain::SessionStatus::Pending,
                 runs_on: runs_on.to_vec(),
                 runner: None,
@@ -3011,6 +3013,23 @@ impl AgentSessionStore for Memory {
             return Err(StoreError::Invalid("choice".into()));
         }
         found.answer = Some(answer.to_owned());
+        Ok(())
+    }
+    async fn invite(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        session: bento_domain::AgentSessionId,
+        member: MemberId,
+        on: bool,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let (_, found) =
+            data.runs.iter_mut().find(|(w, s)| *w == workspace && s.id == session).ok_or(StoreError::NotFound)?;
+        found.invited.retain(|m| *m != member);
+        if on {
+            found.invited.push(member);
+        }
         Ok(())
     }
     async fn seen(&self, workspace: WorkspaceId, agent: MemberId, runner: &bento_domain::RunnerSign) -> Result<()> {
@@ -3988,22 +4007,49 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     let say = async |text: &str| ann.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": text })).await;
     assert_eq!(say("Maybe").await.0, 422, "not one of its choices");
     assert_eq!(say(" ").await.0, 422);
-    // A member of the team answers only one that a scheduled tick opened, and a guest of it never (ADR-0015).
+    // Its owner or an admin lets others answer it: a member of the team, a guest only once in it (ADR-0015).
     memory.add_user("gus@b.c", false);
     let [bob, gus] = [sign_in_as(&app, "bob@b.c").await, sign_in_as(&app, "gus@b.c").await];
+    let mut ids = Vec::new();
     for (email, role) in [("bob@b.c", Role::Member), ("gus@b.c", Role::Guest)] {
         let user = memory.credentials(email).await.unwrap().unwrap().user;
-        let mut data = memory.data();
-        data.workspaces.iter_mut().find(|(w, _, _)| ws.ends_with(&w.id.to_string())).unwrap().1.push((user, role));
-        data.teams.iter_mut().find(|t| t.1.to_string() == team).unwrap().3.push(MemberId(user.0));
+        memory
+            .data()
+            .workspaces
+            .iter_mut()
+            .find(|(w, _, _)| ws.ends_with(&w.id.to_string()))
+            .unwrap()
+            .1
+            .push((user, role));
+        ids.push(user.to_string());
     }
-    let they_say = async |who: &Client<'_, _>| {
-        who.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": "Approve" })).await.0
+    let join = |who: &str| {
+        let mut data = memory.data();
+        data.teams
+            .iter_mut()
+            .find(|t| t.1.to_string() == team)
+            .unwrap()
+            .3
+            .push(MemberId(uuid::Uuid::parse_str(who).unwrap()));
     };
-    assert_eq!(they_say(&bob).await, 403, "ann started it");
-    memory.data().runs.iter_mut().for_each(|(_, s)| s.started_by = None);
-    assert_eq!(they_say(&gus).await, 403, "a guest");
-    let (status, listed) = bob.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": "Approve" })).await;
+    join(&ids[0]);
+    let invited = format!("{ws}/issues/{issue}/agent-sessions/{session}/invited");
+    let bob_says = async || bob.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": "Approve" })).await.0;
+    assert_eq!(bob_says().await, 403, "not invited");
+    assert_eq!(bob.json(Method::POST, &invited, json!({ "member": ids[0] })).await.0, 403, "not its owner");
+    assert_eq!(ann.json(Method::POST, &invited, json!({ "member": "nope" })).await.0, 422);
+    assert_eq!(ann.json(Method::POST, &invited, json!({ "member": ids[1] })).await.0, 422, "a guest out of the team");
+    join(&ids[1]);
+    let (status, listed) = ann.json(Method::POST, &invited, json!({ "member": ids[1] })).await;
+    assert_eq!((status, &listed[0]["invited"]), (200, &json!([ids[1]])));
+    ann.json(Method::POST, &invited, json!({ "member": ids[0] })).await;
+    let gone = ann.bytes(Method::DELETE, &format!("{invited}/{}", ids[0]), b"").await;
+    assert_eq!((gone.0, &gone.1[0]["invited"]), (200, &json!([ids[1]])));
+    assert_eq!(bob_says().await, 403, "no longer invited");
+    // With no owner (its creator left the team), only the admins invite.
+    memory.data().runs.iter_mut().for_each(|(_, s)| s.owner = None);
+    assert_eq!(gus.json(Method::POST, &invited, json!({ "member": ids[0] })).await.0, 403);
+    let (status, listed) = gus.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": "Approve" })).await;
     assert_eq!(
         (status, &listed[0]["answer"], &listed[0]["choices"]),
         (200, &json!("Approve"), &json!(["Approve", "Reject"]))

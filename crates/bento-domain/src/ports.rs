@@ -219,6 +219,15 @@ pub trait AgentSessionStore: Send + Sync {
     /// `Invalid("status")`: not waiting. `Invalid("answered")`: answered already. `Invalid("choice")`: not one of its
     /// choices.
     async fn answer(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId, answer: &str) -> Result<()>;
+    /// Lets `member` answer it too, or (`on` false) no longer.
+    async fn invite(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        session: AgentSessionId,
+        member: MemberId,
+        on: bool,
+    ) -> Result<()>;
     /// A runner says it is there, without taking a session.
     async fn seen(&self, workspace: WorkspaceId, agent: MemberId, runner: &RunnerSign) -> Result<()>;
     async fn cancel(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId) -> Result<()>;

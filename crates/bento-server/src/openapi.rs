@@ -121,6 +121,8 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(agent_sessions::launch_agent)
         .service(agent_sessions::cancel_agent_session)
         .service(agent_sessions::answer_agent_session)
+        .service(agent_sessions::invite_to_answer)
+        .service(agent_sessions::uninvite_to_answer)
         .service(agent_sessions::runner_presence)
         .service(agent_sessions::claim_agent_session)
         .service(agent_sessions::hold_agent_session)

@@ -916,6 +916,39 @@ mod tests {
         assert_eq!((hidden.details.subscribers.as_slice(), hidden.details.template.assignee), (&[][..], None));
     }
 
+    async fn agent(f: &Fixture) -> MemberId {
+        let details = AgentDetails { name: "Deps".into(), mode: LaunchMode::Headless, settings: Default::default() };
+        let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
+        let agent = f.pg.add_agent(f.ws, f.root, &NewAgent { details, key }).await.unwrap();
+        f.pg.join(f.ws, f.root, f.team, agent).await.unwrap();
+        agent
+    }
+
+    #[sqlx::test]
+    async fn the_session_of_a_scheduled_occurrence_is_its_creators_while_they_are_in_the_team(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        f.project("API", f.team).await;
+        let (bob, carol) = (new_member(&f.pg, f.ws, "bob@b.c").await, new_member(&f.pg, f.ws, "carol@b.c").await);
+        f.pg.join(f.ws, f.root, f.team, bob).await.unwrap();
+        let mut sent = details(&[]);
+        sent.template.assignee = Some(agent(&f).await);
+        let id = f.pg.create_recurring_task(f.ws, bob, f.team, &sent, Utc::now()).await.unwrap();
+        f.due(id).await;
+        let next = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
+        let issue = f.pg.fire(f.ws, None, id, Trigger::Schedule(next)).await.unwrap().created[0];
+        let session = async || f.pg.sessions(f.ws, issue).await.unwrap().remove(0);
+        let first = session().await;
+        assert_eq!((first.started_by, first.owner), (None, Some(bob)));
+
+        f.pg.invite(f.ws, bob, first.id, carol, true).await.unwrap();
+        f.pg.invite(f.ws, bob, first.id, carol, true).await.unwrap();
+        assert_eq!(session().await.invited, [carol], "once");
+        f.pg.leave(f.ws, f.root, f.team, bob).await.unwrap();
+        assert_eq!(session().await.owner, None, "out of the team: only the admins, and who they invite");
+        f.pg.invite(f.ws, f.root, first.id, carol, false).await.unwrap();
+        assert!(session().await.invited.is_empty());
+    }
+
     #[sqlx::test]
     async fn a_task_with_no_project_left_says_why_it_made_nothing(pool: PgPool) {
         let f = Fixture::new(pool).await;

@@ -17,6 +17,11 @@ struct Row {
     issue_id: Uuid,
     agent_id: Uuid,
     started_by: Option<Uuid>,
+    // shortcut: not read on claim, where a runner has no use of them; read them there if it ever needs them.
+    #[sqlx(default)]
+    owner: Option<Uuid>,
+    #[sqlx(default)]
+    invited: Vec<Uuid>,
     status: String,
     runs_on: Vec<String>,
     runner: Option<String>,
@@ -44,6 +49,8 @@ fn session(row: Row) -> Result<AgentSession> {
         issue: IssueId(row.issue_id),
         agent: MemberId(row.agent_id),
         started_by: row.started_by.map(MemberId),
+        owner: row.owner.map(MemberId),
+        invited: row.invited.into_iter().map(MemberId).collect(),
         status,
         runs_on: row.runs_on,
         runner: row.runner,
@@ -62,6 +69,24 @@ fn session(row: Row) -> Result<AgentSession> {
         updated_at: row.updated_at,
         ended_at: row.ended_at,
     })
+}
+
+/// The columns of a session `s`, with who owns it (ADR-0015) and who was invited to answer it.
+macro_rules! select {
+    ($rest:literal) => {
+        concat!(
+            "SELECT s.*,
+                    coalesce(s.started_by, (SELECT r.created_by FROM issues i
+                         JOIN recurring_tasks r ON r.id = i.recurring_task_id
+                         JOIN workspace_members m ON m.id = r.created_by AND m.deactivated_at IS NULL
+                         JOIN team_members t ON t.team_id = i.team_id AND t.member_id = r.created_by
+                         WHERE i.id = s.issue_id)) AS owner,
+                    ARRAY(SELECT a.member_id FROM agent_session_answerers a WHERE a.session_id = s.id
+                          ORDER BY a.member_id) AS invited
+             FROM agent_sessions s ",
+            $rest
+        )
+    };
 }
 
 /// Notes that a runner of `agent` is there, with its labels now.
@@ -248,7 +273,7 @@ fn seconds(lease: u16) -> f64 {
 impl AgentSessionStore for Postgres {
     async fn sessions(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<AgentSession>> {
         let rows: Vec<Row> =
-            sqlx::query_as("SELECT * FROM agent_sessions WHERE workspace_id = $1 AND issue_id = $2 ORDER BY id DESC")
+            sqlx::query_as(select!("WHERE s.workspace_id = $1 AND s.issue_id = $2 ORDER BY s.id DESC"))
                 .bind(workspace.0)
                 .bind(issue.0)
                 .fetch_all(&self.0)
@@ -263,10 +288,11 @@ impl AgentSessionStore for Postgres {
         agent: MemberId,
         status: Option<SessionStatus>,
     ) -> Result<Vec<AgentSession>> {
-        let rows: Vec<Row> = sqlx::query_as(
-            "SELECT * FROM agent_sessions WHERE workspace_id = $1 AND agent_id = $2 AND coalesce(status = $3, status IN ('pending', 'running', 'waiting'))
-             ORDER BY created_at, id LIMIT $4",
-        )
+        let rows: Vec<Row> = sqlx::query_as(select!(
+            "WHERE s.workspace_id = $1 AND s.agent_id = $2
+                       AND coalesce(s.status = $3, s.status IN ('pending', 'running', 'waiting'))
+                     ORDER BY s.created_at, s.id LIMIT $4"
+        ))
         .bind(workspace.0)
         .bind(agent.0)
         .bind(status.map(SessionStatus::as_str))
@@ -339,6 +365,38 @@ impl AgentSessionStore for Postgres {
             .map_err(error)?;
         let payload = json!({ "issue": issue, "agent": agent, "status": status, "answer": answer });
         log::event(&mut tx, workspace, by, "agent_session.answered", ("agent_session", session.0), &payload).await?;
+        changed(&mut tx, workspace, session.0, payload).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn invite(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        session: AgentSessionId,
+        member: MemberId,
+        on: bool,
+    ) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let (issue, agent): (Uuid, Uuid) = sqlx::query_as(
+            "SELECT issue_id, agent_id FROM agent_sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(workspace.0)
+        .bind(session.0)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+        let query = if on {
+            "INSERT INTO agent_session_answerers (workspace_id, session_id, member_id) VALUES ($1, $2, $3)
+             ON CONFLICT DO NOTHING"
+        } else {
+            "DELETE FROM agent_session_answerers WHERE workspace_id = $1 AND session_id = $2 AND member_id = $3"
+        };
+        let done = sqlx::query(query).bind(workspace.0).bind(session.0).bind(member.0).execute(&mut *tx).await;
+        done.map_err(error)?;
+        let payload = json!({ "issue": issue, "agent": agent, "member": member });
+        let name = if on { "agent_session.invited" } else { "agent_session.uninvited" };
+        log::event(&mut tx, workspace, by, name, ("agent_session", session.0), &payload).await?;
         changed(&mut tx, workspace, session.0, payload).await?;
         tx.commit().await.map_err(error)
     }

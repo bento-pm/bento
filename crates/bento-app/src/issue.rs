@@ -82,6 +82,11 @@ impl Detail {
     pub fn agents(&self) -> impl Iterator<Item = &TeamPerson> {
         self.people.iter().filter(|person| person.user.is_none())
     }
+
+    /// The people of its team, not its agents.
+    pub fn persons(&self) -> impl Iterator<Item = &TeamPerson> {
+        self.people.iter().filter(|person| person.user.is_some())
+    }
 }
 
 fn text_of(issue: &Issue, field: IssueField) -> String {

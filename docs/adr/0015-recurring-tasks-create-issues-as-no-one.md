@@ -21,9 +21,14 @@ A tick only **creates issues**, one per project, from the template. Bento never 
 agent opens a session, which a runner claims and runs, as for any assignment (ADR-0011).
 
 A **scheduled tick acts as no one**: its issues have no creator (the app shows the task's name, or Bento once the task
-is gone), its agent sessions no one who started them, its events and notifications no actor. The question an agent
-asks on such a session is answered by **any member of the issue's team but a guest**, and by admins. **Run now** acts
-as whoever runs it. The task's `created_by` is kept for the record only.
+is gone), its agent sessions no one who started them, its events and notifications no actor. **Run now** acts as
+whoever runs it.
+
+The question an agent asks is answered by the session's **owner**, by the admins, and by those either of them
+**invited** to answer that session. The owner is who started it; for one a scheduled tick opened, who created the task,
+while they are in the workspace and in the issue's team; otherwise it has none, and only the admins (and those they
+invite) answer. An invited member must see the issue: a guest, only in a team they are in. This holds for every
+agent session.
 
 Leaving the workspace or a team pauses nothing. Who leaves the workspace stops following every task and is no longer
 the assignee of any; who leaves a team is no longer the assignee of its tasks, and stops following them if the team is
@@ -50,6 +55,8 @@ A task whose projects are all in the trash or off the team still ticks, creates 
   someone removed from the team. Handing the task to whoever resumes it only moved the problem.
 - **Fire as an admin, or a bot member of the workspace**: one more member to explain in every list, or an admin's name
   on work they never asked for; and still one person to answer.
+- **Any member of the issue's team answers a scheduled session**: no one is in charge, and an agent asking whether to
+  merge or deploy gets the first answer from anyone in the team. An owner who invites keeps it a choice.
 - **Bento running the work itself**: a second executor beside the runners, with its own machines and secrets.
 - **One issue per tick, piling up**: a week of a stuck daily task leaves seven issues saying the same thing, and seven
   agent sessions doing the same work. The open one already says it is to be done.
@@ -61,7 +68,7 @@ A task whose projects are all in the trash or off the team still ticks, creates 
 - An issue may have no creator, and a session no one who started it: the API says `null`, and a "created by" filter
   never matches them.
 - Nobody follows such an issue for having created it: only its assignee does, until someone subscribes.
-- Any member of the team can answer its agent, so a question with consequences (merge, deploy) is the team's call.
-  Revisit if teams need one owner per task.
+- A task whose creator left the team has sessions only the admins answer, until one of them invites someone.
+  Revisit if teams want to hand a task to a new owner.
 - A tick fires up to 30 seconds late.
 - A task that keeps failing is retried every minute, logged each time, until someone fixes it or pauses it.

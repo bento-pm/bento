@@ -242,8 +242,9 @@ impl Client {
 
     /// Answer a waiting agent
     ///
-    /// By the person who started the session, or an admin; one a recurring task opened on its schedule, by any member of
-    /// the issue's team but a guest (ADR-0015). Its runner gets the answer at its next call.
+    /// By its owner: who started the session, or for one a recurring task opened on its schedule, who created the task
+    /// while they are in the issue's team. By an admin, or someone they invited to. Its runner gets the answer at its
+    /// next call.
     ///
     /// - `id`: Id of the workspace
     /// - `issue`: Id or identifier of the issue, such as ENG-123
@@ -266,6 +267,35 @@ impl Client {
     /// `POST /api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/cancel`
     pub async fn cancel_agent_session(&self, id: &str, issue: &str, session: &str) -> Result<Vec<bento_api::AgentSession>> {
         let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/cancel", id = segment(id), issue = segment(issue), session = segment(session)));
+        Self::json(request).await
+    }
+
+    /// Invite someone to answer a session
+    ///
+    /// By its owner or an admin. They must see the issue: a guest, only in a team they are in.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as ENG-123
+    /// - `session`: Id of the session
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/invited`
+    pub async fn invite_to_answer(&self, id: &str, issue: &str, session: &str, body: &bento_api::SessionInvite) -> Result<Vec<bento_api::AgentSession>> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/invited", id = segment(id), issue = segment(issue), session = segment(session))).json(body);
+        Self::json(request).await
+    }
+
+    /// No longer let someone answer a session
+    ///
+    /// By its owner or an admin.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as ENG-123
+    /// - `session`: Id of the session
+    /// - `member`: Id of the membership invited
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/invited/{member}`
+    pub async fn uninvite_to_answer(&self, id: &str, issue: &str, session: &str, member: &str) -> Result<Vec<bento_api::AgentSession>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/invited/{member}", id = segment(id), issue = segment(issue), session = segment(session), member = segment(member)));
         Self::json(request).await
     }
 

@@ -2592,6 +2592,8 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         issue: "1".into(),
         agent: "a1".into(),
         started_by: Some("m1".into()),
+        owner: Some("m1".into()),
+        invited: vec![],
         status: bento_api::SessionStatus::Waiting,
         runs_on: vec![],
         runner: Some("big".into()),
@@ -2662,6 +2664,18 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
     assert_eq!(log, ["e0", "e1", "e2", "e3"]);
     assert!(app.0.find("agent-earlier-s1").is_none(), "nothing before");
 
+    // Its owner, or an admin, invites a member of the team to answer it too, and takes them off.
+    assert!(app.0.find("agent-invite-button-s1").is_some());
+    app.click("agent-invite-button-s1");
+    let bob = team.iter().find(|p| p.user.is_some() && p.id != "m1").map(|p| p.id.clone()).unwrap();
+    app.click(&format!("agent-invite-s1-{bob}"));
+    let with_bob = bento_api::AgentSession { invited: vec![bob.clone()], ..run.clone() };
+    let sent = app.answer(&format!("POST {ISSUE}/agent-sessions/s1/invited"), Ok(&json(&vec![with_bob])));
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&sent).unwrap(), serde_json::json!({ "member": bob }));
+    app.click(&format!("agent-uninvite-s1-{bob}"));
+    app.answer(&format!("DELETE {ISSUE}/agent-sessions/s1/invited/{bob}"), Ok(&json(&vec![run.clone()])));
+    assert!(app.0.find(&format!("agent-uninvite-s1-{bob}")).is_none());
+
     // An admin answers it: one of its choices, then the answer shows until the agent takes it up.
     app.click("agent-choice-s1-0");
     let answered = bento_api::AgentSession { answer: Some("Approve".into()), ..run.clone() };
@@ -2696,12 +2710,14 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
 }
 
 #[test]
-fn who_started_a_run_or_an_admin_answers_it_and_the_team_one_a_schedule_opened() {
-    let run = |started_by: Option<&str>| bento_api::AgentSession {
+fn its_owner_an_admin_or_who_they_invited_answers_a_run() {
+    let run = |owner: Option<&str>, invited: &[&str]| bento_api::AgentSession {
         id: "s1".into(),
         issue: "1".into(),
         agent: "a1".into(),
-        started_by: started_by.map(Into::into),
+        started_by: None,
+        owner: owner.map(Into::into),
+        invited: invited.iter().map(|&m| m.into()).collect(),
         status: bento_api::SessionStatus::Waiting,
         runs_on: vec![],
         runner: None,
@@ -2721,13 +2737,15 @@ fn who_started_a_run_or_an_admin_answers_it_and_the_team_one_a_schedule_opened()
         ended_at: None,
     };
     // `m1` is who signs in.
-    for (role, mine, other, schedule) in
-        [(Role::Admin, true, true, true), (Role::Member, true, false, true), (Role::Guest, true, false, false)]
-    {
+    for (role, admin) in [(Role::Admin, true), (Role::Member, false), (Role::Guest, false)] {
         let account = Account { workspaces: vec![workspace("a", role)], ..account(false) };
         let app = App::signed_in(Route::Inbox, account);
-        let may = |by: Option<&str>| app.0.state.may_answer(&run(by));
-        assert_eq!((may(Some("m1")), may(Some("m2")), may(None)), (mine, other, schedule), "{role:?}");
+        let s = &app.0.state;
+        assert!(s.may_answer(&run(Some("m1"), &[])) && s.may_invite(&run(Some("m1"), &[])), "the owner, {role:?}");
+        assert_eq!(s.may_answer(&run(Some("m2"), &[])), admin, "{role:?}");
+        assert_eq!(s.may_answer(&run(None, &[])), admin, "no owner: the admins only, {role:?}");
+        assert!(s.may_answer(&run(None, &["m1"])), "invited, {role:?}");
+        assert_eq!(s.may_invite(&run(Some("m2"), &["m1"])), admin, "invited is not owning, {role:?}");
     }
 }
 

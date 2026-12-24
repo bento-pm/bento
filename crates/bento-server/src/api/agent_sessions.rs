@@ -4,10 +4,11 @@
 use actix_web::HttpRequest;
 use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
-use actix_web::{get, patch, post};
+use actix_web::{delete, get, patch, post};
 use bento_api::{
     AgentSession, Claim, ClaimedSession, NewAgentSession, Problem, Runner, RunnerPresence, SessionAnswer, SessionEnd,
-    SessionLogEntry, SessionLogPage, SessionReport, SessionState, SessionStatus, SessionSteps, SessionWithIssue, rules,
+    SessionInvite, SessionLogEntry, SessionLogPage, SessionReport, SessionState, SessionStatus, SessionSteps,
+    SessionWithIssue, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{AgentSessionId, IssueId, IssueRef, MemberId, TeamId, Workspace, WorkspaceId};
@@ -23,8 +24,9 @@ const OPEN: &str = "This agent already has a session open on this issue.";
 const ENDED: &str = "This session has already ended.";
 const NOT_RUNNING: &str = "This session is not running: canceled, ended, or taken back after its lease ran out.";
 const AGENTS_ONLY: &str = "Only an agent's API key runs sessions.";
-const NOT_YOURS: &str = "Only who started the session, or an admin, answers it.";
-const NOT_GUESTS: &str = "Only the members of this team answer it, not guests.";
+const NOT_YOURS: &str = "Only its owner, an admin, or those they invited answer this session.";
+const NOT_OWNER: &str = "Only the owner of this session, or an admin, invites others to answer it.";
+const INVITE_INVALID: &str = "Invite a member of this workspace who sees this issue.";
 const NOT_WAITING: &str = "This session is not waiting for an answer.";
 const ANSWERED: &str = "This session was answered already: its agent has not taken it up yet.";
 const ANSWER_INVALID: &str = "Send one of its choices, or a text of at most 4096 bytes when it has none.";
@@ -82,6 +84,8 @@ pub(super) fn body(s: bento_domain::AgentSession) -> AgentSession {
         issue: s.issue.to_string(),
         agent: s.agent.to_string(),
         started_by: s.started_by.map(|member| member.to_string()),
+        owner: s.owner.map(|member| member.to_string()),
+        invited: s.invited.iter().map(ToString::to_string).collect(),
         status,
         runs_on: s.runs_on,
         runner: s.runner,
@@ -307,17 +311,39 @@ pub async fn cancel_agent_session(
     list(&stores, &workspace, issue.id).await
 }
 
+/// Who answers it: its owner, an admin, or one they invited (ADR-0015).
+fn may_answer(workspace: &Workspace, session: &bento_domain::AgentSession) -> bool {
+    workspace.is_admin() || session.owner == Some(workspace.member) || session.invited.contains(&workspace.member)
+}
+
+/// The session of an issue they see, for its owner or an admin.
+async fn owned(
+    stores: &Stores,
+    workspace: &Workspace,
+    name: &str,
+    session: AgentSessionId,
+) -> Result<bento_domain::Issue, Refusal> {
+    let (issue, _, _) = find(stores, workspace, name).await?;
+    let sessions = stores.sessions.sessions(workspace.id, issue.id).await.map_err(|e| refusal(&e))?;
+    let found = sessions.iter().find(|s| s.id == session).ok_or_else(not_found)?;
+    if found.owner != Some(workspace.member) && !workspace.is_admin() {
+        return Err(Refusal::new(StatusCode::FORBIDDEN, NOT_OWNER));
+    }
+    Ok(issue)
+}
+
 /// Answer a waiting agent
 ///
-/// By the person who started the session, or an admin; one a recurring task opened on its schedule, by any member of
-/// the issue's team but a guest (ADR-0015). Its runner gets the answer at its next call.
+/// By its owner: who started the session, or for one a recurring task opened on its schedule, who created the task
+/// while they are in the issue's team. By an admin, or someone they invited to. Its runner gets the answer at its
+/// next call.
 #[utoipa::path(tag = "agent-sessions", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("issue" = String, Path, description = "Id or identifier of the issue, such as ENG-123"),
     ("session" = String, Path, description = "Id of the session"),
 ), request_body = SessionAnswer, responses(
     (status = 200, description = "Answered: the sessions of the issue, the last first", body = Vec<AgentSession>),
-    (status = 403, description = "Not one who may answer it, or a key that only reads", body = Problem),
+    (status = 403, description = "Not its owner, an admin, nor invited, or a key that only reads", body = Problem),
     (status = 404, description = "No such session on this issue", body = Problem),
     (status = 409, description = "It is not waiting, or was answered already", body = Problem),
     (status = 422, description = "Empty, too long, or not one of its choices", body = Problem),
@@ -331,14 +357,10 @@ pub async fn answer_agent_session(
 ) -> Answer<Vec<AgentSession>> {
     let (id, name, session) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = own(&stores, &workspace, &name).await?;
+    let (issue, _, _) = find(&stores, &workspace, &name).await?;
     let sessions = stores.sessions.sessions(id, issue.id).await.map_err(|e| refusal(&e))?;
-    let started_by = sessions.iter().find(|s| s.id == session).ok_or_else(not_found)?.started_by;
-    // `own` let only the members of the team in; a session a scheduled tick opened is theirs, but a guest's.
-    let (theirs, why) =
-        started_by.map_or((!workspace.is_guest(), NOT_GUESTS), |by| (by == workspace.member, NOT_YOURS));
-    if !theirs && !workspace.is_admin() {
-        return Err(Refusal::new(StatusCode::FORBIDDEN, why));
+    if !may_answer(&workspace, sessions.iter().find(|s| s.id == session).ok_or_else(not_found)?) {
+        return Err(Refusal::new(StatusCode::FORBIDDEN, NOT_YOURS));
     }
     let answer = sent.answer.trim();
     if answer.is_empty() || answer.len() > rules::SESSION_TEXT_MAX {
@@ -350,6 +372,64 @@ pub async fn answer_agent_session(
         StoreError::Invalid(what) if what == "choice" => Refusal::invalid(ANSWER_INVALID),
         e => refusal(&e),
     })?;
+    list(&stores, &workspace, issue.id).await
+}
+
+/// Invite someone to answer a session
+///
+/// By its owner or an admin. They must see the issue: a guest, only in a team they are in.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as ENG-123"),
+    ("session" = String, Path, description = "Id of the session"),
+), request_body = SessionInvite, responses(
+    (status = 200, description = "Invited: the sessions of the issue, the last first", body = Vec<AgentSession>),
+    (status = 403, description = "Not its owner nor an admin, or a key that only reads", body = Problem),
+    (status = 404, description = "No such session on this issue", body = Problem),
+    (status = 422, description = "Not a member who sees the issue", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[post("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/invited")]
+pub async fn invite_to_answer(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String, AgentSessionId)>,
+    sent: Json<SessionInvite>,
+) -> Answer<Vec<AgentSession>> {
+    let (id, name, session) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = owned(&stores, &workspace, &name, session).await?;
+    let member = uuid::Uuid::try_parse(&sent.member).map(MemberId).map_err(|_| Refusal::invalid(INVITE_INVALID))?;
+    let teams = stores.teams.list(id, member).await.map_err(|e| refusal(&e))?;
+    if !teams.iter().any(|team| team.id == issue.team) {
+        return Err(Refusal::invalid(INVITE_INVALID));
+    }
+    stores.sessions.invite(id, workspace.member, session, member, true).await.map_err(|e| refusal(&e))?;
+    list(&stores, &workspace, issue.id).await
+}
+
+/// No longer let someone answer a session
+///
+/// By its owner or an admin.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as ENG-123"),
+    ("session" = String, Path, description = "Id of the session"),
+    ("member" = String, Path, description = "Id of the membership invited"),
+), responses(
+    (status = 200, description = "The sessions of the issue, the last first", body = Vec<AgentSession>),
+    (status = 403, description = "Not its owner nor an admin, or a key that only reads", body = Problem),
+    (status = 404, description = "No such session on this issue", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[delete("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions/{session}/invited/{member}")]
+pub async fn uninvite_to_answer(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String, AgentSessionId, MemberId)>,
+) -> Answer<Vec<AgentSession>> {
+    let (id, name, session, member) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = owned(&stores, &workspace, &name, session).await?;
+    stores.sessions.invite(id, workspace.member, session, member, false).await.map_err(|e| refusal(&e))?;
     list(&stores, &workspace, issue.id).await
 }
 
