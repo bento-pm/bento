@@ -736,7 +736,12 @@ mod tests {
         let admin = pg.members(ws).await.unwrap().remove(0).id;
         let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
         let settings = json!({ "runs_on": ["linux"] }).as_object().cloned().unwrap_or_default();
-        let details = AgentDetails { name: "Reviewer".into(), mode: LaunchMode::Headless, settings };
+        let details = AgentDetails {
+            name: "Reviewer".into(),
+            mode: LaunchMode::Headless,
+            settings,
+            on_owner_leave: Default::default(),
+        };
         let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
         let agent = pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap();
         pg.join(ws, admin, team, agent).await.unwrap();
@@ -814,7 +819,12 @@ mod tests {
         let ws = first_workspace(&pg).await;
         let admin = pg.members(ws).await.unwrap().remove(0).id;
         let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
-        let details = AgentDetails { name: "Coder".into(), mode: LaunchMode::Headless, settings: Default::default() };
+        let details = AgentDetails {
+            name: "Coder".into(),
+            mode: LaunchMode::Headless,
+            settings: Default::default(),
+            on_owner_leave: Default::default(),
+        };
         let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
         let agent = pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap();
         let states = pg.states(ws, team).await.unwrap();
@@ -884,7 +894,12 @@ mod tests {
         let admin = pg.members(ws).await.unwrap().remove(0).id;
         let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
         let agent = |name: &str, hash: &str| {
-            let details = AgentDetails { name: name.into(), mode: LaunchMode::Headless, settings: Default::default() };
+            let details = AgentDetails {
+                name: name.into(),
+                mode: LaunchMode::Headless,
+                settings: Default::default(),
+                on_owner_leave: Default::default(),
+            };
             let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: hash.into(), expires_at: None };
             NewAgent { details, key }
         };

@@ -36,3 +36,5 @@ assignment, a recurring tick, the MCP. A refusal is a 403; a tick that would be 
 - Agents made before this have no owner and a grant to the workspace, so nothing stopped working. A new one is granted
   to no one: its owner grants it.
 - Listing agents is open to every member, with their settings only for who manages them.
+- Making agents is a permission of its own, `create_agents`, that admins give; admins and owners always have it. A
+  minimum role would have let every member, or no member, spend on agents.

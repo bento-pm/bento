@@ -98,6 +98,8 @@ pub trait MemberStore: Send + Sync {
     async fn members(&self, workspace: WorkspaceId) -> Result<Vec<Member>>;
     /// `Invalid`: the workspace would be left without an owner.
     async fn set_role(&self, workspace: WorkspaceId, by: MemberId, member: MemberId, role: Role) -> Result<()>;
+    /// Gives or takes their permission to make agents of their own.
+    async fn set_create_agents(&self, workspace: WorkspaceId, by: MemberId, member: MemberId, on: bool) -> Result<()>;
     /// Takes them out of the workspace and its teams; what they wrote stays theirs. `Invalid`: the last owner.
     async fn remove(&self, workspace: WorkspaceId, by: MemberId, member: MemberId) -> Result<()>;
     /// Those not accepted yet and not expired, the last first.

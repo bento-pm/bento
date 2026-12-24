@@ -11,6 +11,8 @@ pub struct Member {
     pub email: String,
     pub avatar_key: Option<String>,
     pub role: Role,
+    /// They may make agents of their own. Admins and owners always may.
+    pub create_agents: bool,
     pub joined_at: DateTime<Utc>,
 }
 

@@ -2062,7 +2062,7 @@
           "agents"
         ],
         "summary": "Create an agent",
-        "description": "A member of the workspace that is a program, with a key that reads and writes as it. Add it to a team to assign it\nthat team's issues. It cannot sign in, and is never notified.",
+        "description": "A member of the workspace that is a program, with a key that reads and writes as it. Add it to a team to assign it\nthat team's issues. It cannot sign in, and is never notified. Its maker owns it, and is the only one besides the\nadmins to start it until they grant it. For the admins, and the members they let make agents.",
         "operationId": "create_agent",
         "parameters": [
           {
@@ -2097,7 +2097,7 @@
             }
           },
           "403": {
-            "description": "Not an admin of this workspace",
+            "description": "Not an admin of this workspace, nor let make agents",
             "content": {
               "application/json": {
                 "schema": {
@@ -2187,7 +2187,7 @@
             }
           },
           "403": {
-            "description": "Not an admin of this workspace",
+            "description": "Neither its owner nor an admin",
             "content": {
               "application/json": {
                 "schema": {
@@ -2262,7 +2262,7 @@
             }
           },
           "403": {
-            "description": "Not an admin of this workspace",
+            "description": "Neither its owner nor an admin",
             "content": {
               "application/json": {
                 "schema": {
@@ -2293,6 +2293,185 @@
           },
           "422": {
             "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/agents/{agent}/grants": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Grant an agent",
+        "description": "To a member, a team, or, with neither, the whole workspace: they may start its sessions too. It never widens what\nits key reads: that is its teams.",
+        "operationId": "grant_agent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Id of the agent",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentGrant"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Granted, once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Neither its owner nor an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such member or team in this workspace, or both",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Take a grant of an agent back",
+        "operationId": "ungrant_agent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Id of the agent",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "member",
+            "in": "query",
+            "description": "Id of the member it was granted to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "query",
+            "description": "Id of the team it was granted to; neither: the workspace",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Taken back, or never given",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Neither its owner nor an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Both a member and a team",
             "content": {
               "application/json": {
                 "schema": {
@@ -2349,7 +2528,7 @@
             }
           },
           "403": {
-            "description": "Not an admin of this workspace",
+            "description": "Neither its owner nor an admin",
             "content": {
               "application/json": {
                 "schema": {
@@ -6084,6 +6263,86 @@
           },
           {
             "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/members/{member}/permissions": {
+      "put": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Let someone make agents, or no longer",
+        "description": "The agents they made stay theirs.",
+        "operationId": "change_permissions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "description": "Id of their membership",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberPermissions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved: everyone in the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Member"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
           }
         ]
       }
@@ -10124,6 +10383,10 @@
           "name": {
             "type": "string"
           },
+          "on_owner_leave": {
+            "$ref": "#/components/schemas/OnOwnerLeave",
+            "description": "Left out: `transfer`."
+          },
           "settings": {
             "type": "object",
             "description": "A JSON object of 16 KB at most. Left out: none."
@@ -12074,6 +12337,7 @@
           "name",
           "email",
           "role",
+          "create_agents",
           "joined_at"
         ],
         "properties": {
@@ -12083,6 +12347,10 @@
               "null"
             ],
             "description": "Path of the profile photo. It changes with each upload, so it can be cached for good."
+          },
+          "create_agents": {
+            "type": "boolean",
+            "description": "They may make agents of their own. Admins and owners always may."
           },
           "email": {
             "type": "string"
@@ -12104,6 +12372,19 @@
           "user": {
             "type": "string",
             "description": "Id of their account."
+          }
+        }
+      },
+      "MemberPermissions": {
+        "type": "object",
+        "description": "What a member may do beyond their role.",
+        "required": [
+          "create_agents"
+        ],
+        "properties": {
+          "create_agents": {
+            "type": "boolean",
+            "description": "They may make agents of their own."
           }
         }
       },

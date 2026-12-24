@@ -763,7 +763,12 @@ mod tests {
         let f = Fixture::new(pool).await;
         let [api, web] = [f.project("API", f.team).await, f.project("Web", f.team).await];
         let settings = json!({ "pipeline": "deps" }).as_object().cloned().unwrap_or_default();
-        let agent_details = AgentDetails { name: "Deps".into(), mode: LaunchMode::Headless, settings };
+        let agent_details = AgentDetails {
+            name: "Deps".into(),
+            mode: LaunchMode::Headless,
+            settings,
+            on_owner_leave: Default::default(),
+        };
         let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
         let agent = f.pg.add_agent(f.ws, f.root, &NewAgent { details: agent_details, key }).await.unwrap();
         f.pg.join(f.ws, f.root, f.team, agent).await.unwrap();
@@ -874,7 +879,12 @@ mod tests {
         use bento_domain::{NewIssue, RunnerSign, SessionEnd, SessionStatus, Usage};
         let f = Fixture::new(pool).await;
         f.project("API", f.team).await;
-        let made = AgentDetails { name: "Deps".into(), mode: LaunchMode::Headless, settings: Default::default() };
+        let made = AgentDetails {
+            name: "Deps".into(),
+            mode: LaunchMode::Headless,
+            settings: Default::default(),
+            on_owner_leave: Default::default(),
+        };
         let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
         let agent = f.pg.add_agent(f.ws, f.root, &NewAgent { details: made, key }).await.unwrap();
         f.pg.join(f.ws, f.root, f.team, agent).await.unwrap();
@@ -1008,7 +1018,12 @@ mod tests {
     }
 
     async fn agent(f: &Fixture) -> MemberId {
-        let details = AgentDetails { name: "Deps".into(), mode: LaunchMode::Headless, settings: Default::default() };
+        let details = AgentDetails {
+            name: "Deps".into(),
+            mode: LaunchMode::Headless,
+            settings: Default::default(),
+            on_owner_leave: Default::default(),
+        };
         let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
         let agent = f.pg.add_agent(f.ws, f.root, &NewAgent { details, key }).await.unwrap();
         f.pg.join(f.ws, f.root, f.team, agent).await.unwrap();

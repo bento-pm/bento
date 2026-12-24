@@ -103,7 +103,12 @@ fn agent(row: Row) -> Result<Agent> {
 }
 
 fn payload(details: &AgentDetails) -> Value {
-    json!({ "name": details.name, "mode": details.mode.as_str(), "settings": details.settings })
+    json!({
+        "name": details.name,
+        "mode": details.mode.as_str(),
+        "settings": details.settings,
+        "on_owner_leave": details.on_owner_leave.as_str(),
+    })
 }
 
 /// Locks an agent in use, or `NotFound`.
@@ -173,13 +178,15 @@ impl AgentStore for Postgres {
         .map_err(error)?;
         // Its maker owns it, and no one else starts it until they grant it.
         sqlx::query(
-            "INSERT INTO agents (member_id, workspace_id, mode, settings, owner_id) VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO agents (member_id, workspace_id, mode, settings, owner_id, on_owner_leave)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(id)
         .bind(workspace.0)
         .bind(details.mode.as_str())
         .bind(Json(&details.settings))
         .bind(by.0)
+        .bind(details.on_owner_leave.as_str())
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -206,10 +213,11 @@ impl AgentStore for Postgres {
             .execute(&mut *tx)
             .await
             .map_err(error)?;
-        sqlx::query("UPDATE agents SET mode = $2, settings = $3 WHERE member_id = $1")
+        sqlx::query("UPDATE agents SET mode = $2, settings = $3, on_owner_leave = $4 WHERE member_id = $1")
             .bind(agent.0)
             .bind(details.mode.as_str())
             .bind(Json(&details.settings))
+            .bind(details.on_owner_leave.as_str())
             .execute(&mut *tx)
             .await
             .map_err(error)?;
@@ -298,7 +306,7 @@ mod tests {
     fn details(name: &str) -> AgentDetails {
         let settings = json!({ "runs_on": ["linux"], "pipeline": "review" });
         let settings = settings.as_object().cloned().unwrap_or_default();
-        AgentDetails { name: name.into(), mode: LaunchMode::Headless, settings }
+        AgentDetails { name: name.into(), mode: LaunchMode::Headless, settings, on_owner_leave: Default::default() }
     }
 
     fn new(name: &str, token_hash: &str) -> NewAgent {
@@ -333,9 +341,13 @@ mod tests {
 
         let mut renamed = details("Triage");
         renamed.mode = LaunchMode::Interactive;
+        renamed.on_owner_leave = OnOwnerLeave::Deactivate;
         pg.change_agent(workspace, admin, id, &renamed).await.unwrap();
         let agents = pg.agents(workspace, admin).await.unwrap();
-        assert_eq!((agents[0].name.as_str(), agents[0].mode), ("Triage", LaunchMode::Interactive));
+        assert_eq!(
+            (agents[0].name.as_str(), agents[0].mode, agents[0].on_owner_leave),
+            ("Triage", LaunchMode::Interactive, OnOwnerLeave::Deactivate)
+        );
 
         pg.replace_agent_key(workspace, admin, id, &new("x", "a3").key).await.unwrap();
         assert!(pg.key_bearer("a1").await.unwrap().is_none());

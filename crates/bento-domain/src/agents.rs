@@ -88,6 +88,7 @@ pub struct AgentDetails {
     pub name: String,
     pub mode: LaunchMode,
     pub settings: Map<String, Value>,
+    pub on_owner_leave: OnOwnerLeave,
 }
 
 /// A new agent, and its first key.
