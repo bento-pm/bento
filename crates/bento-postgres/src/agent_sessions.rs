@@ -213,19 +213,31 @@ async fn held(
     session: AgentSessionId,
     claim: Uuid,
 ) -> Result<(SessionStatus, Uuid)> {
-    let (status, issue, holder): (String, Uuid, Option<Uuid>) = sqlx::query_as(
-        "SELECT status, issue_id, claim_id FROM agent_sessions
-         WHERE workspace_id = $1 AND id = $2 AND agent_id = $3 FOR UPDATE",
+    // Only a holder locks: a refused transaction is rolled back later by sqlx, and its lock would make a claim's
+    // `SKIP LOCKED` pass a released session by meanwhile.
+    let held: Option<(String, Uuid)> = sqlx::query_as(
+        "SELECT status, issue_id FROM agent_sessions
+         WHERE workspace_id = $1 AND id = $2 AND agent_id = $3 AND claim_id = $4 FOR UPDATE",
     )
     .bind(workspace.0)
     .bind(session.0)
     .bind(agent.0)
-    .fetch_one(&mut *tx)
+    .bind(claim)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(error)?;
-    if holder != Some(claim) {
-        return Err(StoreError::Invalid("claim".into()));
-    }
+    let Some((status, issue)) = held else {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM agent_sessions WHERE workspace_id = $1 AND id = $2 AND agent_id = $3)",
+        )
+        .bind(workspace.0)
+        .bind(session.0)
+        .bind(agent.0)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+        return Err(if exists { StoreError::Invalid("claim".into()) } else { StoreError::NotFound });
+    };
     let status =
         SessionStatus::parse(&status).ok_or_else(|| StoreError::backend(format!("unknown status {status}")))?;
     Ok((status, issue))
@@ -895,6 +907,17 @@ mod tests {
         assert!(
             matches!(pg.heartbeat(ws, reviewer, shared, first, 60).await, Err(StoreError::Invalid(w)) if stale(&w))
         );
+        let mut refused = pg.0.begin().await.unwrap();
+        assert!(
+            matches!(super::held(&mut refused, ws, reviewer, shared, first).await, Err(StoreError::Invalid(w)) if stale(&w))
+        );
+        let free: Option<i32> = sqlx::query_scalar("SELECT 1 FROM agent_sessions WHERE id = $1 FOR UPDATE SKIP LOCKED")
+            .bind(shared.0)
+            .fetch_optional(&pg.0)
+            .await
+            .unwrap();
+        assert!(free.is_some(), "a refused claim does not lock it");
+        drop(refused);
         let (_, second) = pg.claim(ws, reviewer, &big, Some(shared), 60).await.unwrap().unwrap();
         assert_ne!(first, second);
         assert!(
