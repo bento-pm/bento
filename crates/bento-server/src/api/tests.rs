@@ -3963,14 +3963,32 @@ impl RecurringTaskStore for Memory {
     async fn take_due(&self, _: u16, _: u16) -> Result<Vec<bento_domain::RecurringTask>> {
         Ok(Vec::new())
     }
+    /// "Creates" the issues already tagged with the task, and logs it.
     async fn fire(
         &self,
-        _: WorkspaceId,
-        _: Option<MemberId>,
-        _: bento_domain::RecurringTaskId,
-        _: bento_domain::Trigger,
+        workspace: WorkspaceId,
+        by: Option<MemberId>,
+        id: bento_domain::RecurringTaskId,
+        trigger: bento_domain::Trigger,
     ) -> Result<bento_domain::Fired> {
-        Ok(bento_domain::Fired::default())
+        let mut data = self.data();
+        let tagged: Vec<_> = data
+            .issues
+            .iter()
+            .filter(|(ws, issue, _)| *ws == workspace && issue.recurring_task == Some(id))
+            .map(|(_, issue, _)| (issue.project.map_or(uuid::Uuid::nil(), |p| p.0), issue.id))
+            .collect();
+        let created: Vec<_> =
+            tagged.iter().map(|(project, issue)| json!({ "project": project, "issue": issue })).collect();
+        data.events.push(Event {
+            id: EventId::new(),
+            occurred_at: Utc::now(),
+            name: "recurring_task.fired".into(),
+            actor: by,
+            subject: EventSubject { kind: "recurring_task".into(), id: id.0 },
+            payload: json!({ "trigger": trigger.as_str(), "created": created, "skipped": [] }),
+        });
+        Ok(bento_domain::Fired { created: tagged.iter().map(|(_, issue)| *issue).collect(), skipped: Vec::new() })
     }
 }
 
@@ -4037,6 +4055,59 @@ async fn recurring_tasks_are_read_by_the_team_and_changed_by_its_members() {
     assert_eq!(with_key(&app, &read, pause()).await.0, 403);
     assert_eq!(with_key(&app, &write, pause()).await.0, 200);
 
+    // Run now: by who may change it, not with a key that reads.
+    let (status, issue) =
+        ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": "Bump" })).await;
+    assert_eq!(status, 200);
+    let task_id = bento_domain::RecurringTaskId(made["id"].as_str().unwrap().parse().unwrap());
+    memory.data().issues.iter_mut().for_each(|(_, i, _)| i.recurring_task = Some(task_id));
+    let run = format!("{task}/run");
+    assert_eq!(with_key(&app, &read, TestRequest::post().uri(&run)).await.0, 403);
+    let (status, ran) = ann.send(TestRequest::post().uri(&run)).await;
+    assert_eq!((status, &ran["trigger"], &ran["skipped"]), (200, &json!("run_now"), &json!([])));
+    assert_eq!(ran["created"][0]["identifier"], issue["identifier"]);
+    assert_eq!(ran["created"][0]["title"], json!("Bump"));
+    // The history: runs only, newest first, the issues named.
+    let subject = EventSubject { kind: "recurring_task".into(), id: task_id.0 };
+    let gone = IssueId::new();
+    for (name, payload) in [
+        ("recurring_task.changed", json!({})),
+        (
+            "recurring_task.fired",
+            json!({ "trigger": "schedule", "created": [],
+            "skipped": [{ "project": uuid::Uuid::nil(), "reason": "open", "issue": gone }] }),
+        ),
+    ] {
+        let event = Event {
+            id: EventId::new(),
+            occurred_at: Utc::now(),
+            name: name.into(),
+            actor: None,
+            subject: subject.clone(),
+            payload,
+        };
+        memory.data().events.push(event);
+    }
+    let (status, runs) = with_key(&app, &read, TestRequest::with_uri(&format!("{task}/runs"))).await;
+    assert_eq!(status, 200);
+    let runs = runs.as_array().unwrap();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!((&runs[0]["trigger"], &runs[0]["by"]), (&json!("schedule"), &Value::Null));
+    assert_eq!(
+        runs[0]["skipped"][0],
+        json!({ "project": uuid::Uuid::nil(), "issue": gone, "identifier": null, "title": null })
+    );
+    assert_eq!((&runs[1]["trigger"], &runs[1]["created"][0]["identifier"]), (&json!("run_now"), &issue["identifier"]));
+
+    // The runs to come of a schedule, before it is saved.
+    let next = format!("{path}/next-runs?cron=0%209%20*%20*%201&time_zone=Europe%2FParis");
+    let (status, runs) = ann.json(Method::GET, &next, Value::Null).await;
+    assert_eq!((status, runs.as_array().map(Vec::len)), (200, Some(5)));
+    let (status, said) =
+        ann.json(Method::GET, &format!("{path}/next-runs?cron=0%209&time_zone=UTC"), Value::Null).await;
+    assert_eq!(status, 422);
+    assert!(said["message"].as_str().unwrap().contains("cron"), "{said}");
+
     // Out of the team: read, not changed.
     memory.data().teams.iter_mut().for_each(|t| t.3.clear());
     let ws_id = WorkspaceId(workspace.parse().unwrap());
@@ -4049,6 +4120,7 @@ async fn recurring_tasks_are_read_by_the_team_and_changed_by_its_members() {
     assert_eq!(ann.json(Method::GET, &task, Value::Null).await.0, 200);
     assert_eq!(ann.json(Method::PATCH, &task, json!({ "paused": false })).await.0, 403);
     assert_eq!(ann.send(TestRequest::delete().uri(&task)).await.0, 403);
+    assert_eq!(ann.send(TestRequest::post().uri(&format!("{task}/run"))).await.0, 403);
     memory
         .data()
         .workspaces

@@ -1106,6 +1106,44 @@ pub struct RecurringTaskChange {
     pub subscribers: Option<Vec<String>>,
 }
 
+/// Why a recurring task ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RunTrigger {
+    /// Its schedule came.
+    Schedule,
+    /// Someone pressed Run now.
+    RunNow,
+}
+
+/// An issue a run of a recurring task created, or the open one that made it skip a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunIssue {
+    /// Id of the project.
+    pub project: String,
+    /// Id of the issue.
+    pub issue: String,
+    /// Such as `ENG-123`. None when the issue is gone, or moved to another team.
+    pub identifier: Option<String>,
+    pub title: Option<String>,
+}
+
+/// One run of a recurring task: what it created, and the projects it skipped.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RecurringTaskRun {
+    /// RFC 3339, in UTC.
+    pub at: String,
+    pub trigger: RunTrigger,
+    /// Id of the membership that ran it. None for its schedule.
+    pub by: Option<String>,
+    pub created: Vec<RunIssue>,
+    /// Projects where the last issue of the task is still open: the one there.
+    pub skipped: Vec<RunIssue>,
+}
+
 /// Tells `null` from a field left out, which serde reads the same way.
 fn given<'de, T: Deserialize<'de>, D: Deserializer<'de>>(value: D) -> Result<Option<Option<T>>, D::Error> {
     Option::deserialize(value).map(Some)
