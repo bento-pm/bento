@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use bento_api::{Account, CurrentWorkspace};
+use bento_api::{Account, CurrentWorkspace, IssueGrouping, IssueOrdering, IssueTab, StateName, ViewFilter};
 use bento_api::{Issue, IssueChange, IssuePage, Priority, StateCategory, Team, TeamPerson, WorkflowState};
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::MenuState;
@@ -19,6 +19,8 @@ const PAGE: usize = 10;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Scope {
     Team(String),
+    /// A saved view, by its id, over the issues of its team.
+    View(String, String),
     Assigned,
     Created,
     /// The issues of a project, of the teams they see.
@@ -225,8 +227,8 @@ pub struct Issues {
     pub bulk_state_menu: MenuState,
     pub bulk_priority_menu: MenuState,
     pub bulk_assignee_menu: MenuState,
-    /// The keys of the traits to keep, by kind. An issue must have one of each kind named.
-    wanted: BTreeMap<&'static str, BTreeSet<String>>,
+    /// The traits to keep by their keys, by kind. An issue must have one of each kind named.
+    wanted: BTreeMap<&'static str, BTreeMap<String, Trait>>,
     /// Ids of labels: an issue must hold one of them, if any.
     pub labels_wanted: BTreeSet<String>,
     pub rows: Vec<Row>,
@@ -293,7 +295,7 @@ impl Issues {
 
     fn belongs(&self, issue: &Issue) -> bool {
         let here = match &self.scope {
-            Some(Scope::Team(team)) => *team == issue.team,
+            Some(Scope::Team(team) | Scope::View(_, team)) => *team == issue.team,
             Some(Scope::Assigned) => issue.assignee.as_ref() == Some(&self.me),
             Some(Scope::Created) => issue.creator == self.me,
             Some(Scope::Project(project)) => {
@@ -457,7 +459,7 @@ impl Issues {
     }
 
     pub fn wants(&self, of: &Trait) -> bool {
-        self.wanted.get(kind(of)).is_some_and(|keys| keys.contains(&of.key()))
+        self.wanted.get(kind(of)).is_some_and(|keys| keys.contains_key(&of.key()))
     }
 
     pub fn filtered(&self) -> bool {
@@ -486,14 +488,14 @@ impl Issues {
         }
         [GroupBy::State, GroupBy::Priority, GroupBy::Assignee].into_iter().all(|by| {
             let Some(of) = self.trait_of(issue, by) else { return true };
-            self.wanted.get(kind(&of)).is_none_or(|keys| keys.contains(&of.key()))
+            self.wanted.get(kind(&of)).is_none_or(|keys| keys.contains_key(&of.key()))
         })
     }
 
     pub fn toggle(&mut self, of: &Trait) {
         let keys = self.wanted.entry(kind(of)).or_default();
-        if !keys.remove(&of.key()) {
-            keys.insert(of.key());
+        if keys.remove(&of.key()).is_none() {
+            keys.insert(of.key(), of.clone());
         }
         self.wanted.retain(|_, keys| !keys.is_empty());
         self.arrange();
@@ -502,6 +504,79 @@ impl Issues {
     pub fn clear_filters(&mut self) {
         self.wanted.clear();
         self.labels_wanted.clear();
+        self.arrange();
+    }
+
+    /// What the filter and display menus hold, to save as a view.
+    pub fn filter(&self) -> ViewFilter {
+        let mut filter = ViewFilter {
+            labels: self.labels_wanted.iter().cloned().collect(),
+            tab: match self.view {
+                View::All => IssueTab::All,
+                View::Active => IssueTab::Active,
+                View::Backlog => IssueTab::Backlog,
+            },
+            hide_closed: self.hide_closed,
+            group: match self.group {
+                GroupBy::State => IssueGrouping::State,
+                GroupBy::Priority => IssueGrouping::Priority,
+                GroupBy::Assignee => IssueGrouping::Assignee,
+                GroupBy::Nothing => IssueGrouping::None,
+            },
+            order: match self.sort {
+                SortBy::Priority => IssueOrdering::Priority,
+                SortBy::Created => IssueOrdering::Created,
+                SortBy::Updated => IssueOrdering::Updated,
+                SortBy::DueDate => IssueOrdering::DueDate,
+            },
+            board: self.board,
+            ..ViewFilter::default()
+        };
+        for of in self.wanted.values().flat_map(BTreeMap::values) {
+            match of {
+                Trait::State { category, name, .. } => {
+                    filter.states.push(StateName { category: *category, name: name.clone() });
+                }
+                Trait::Priority(priority) => filter.priorities.push(*priority),
+                Trait::Assignee(member) => filter.assignees.push(member.clone()),
+            }
+        }
+        filter
+    }
+
+    /// Puts the menus as a saved view has them.
+    pub fn apply(&mut self, filter: &ViewFilter) {
+        let states = filter.states.iter().map(|state| Trait::State {
+            category: state.category,
+            name: state.name.clone(),
+            color: String::new(),
+        });
+        let priorities = filter.priorities.iter().map(|priority| Trait::Priority(*priority));
+        let assignees = filter.assignees.iter().map(|member| Trait::Assignee(member.clone()));
+        self.wanted.clear();
+        for of in states.chain(priorities).chain(assignees) {
+            self.wanted.entry(kind(&of)).or_default().insert(of.key(), of);
+        }
+        self.labels_wanted = filter.labels.iter().cloned().collect();
+        self.view = match filter.tab {
+            IssueTab::All => View::All,
+            IssueTab::Active => View::Active,
+            IssueTab::Backlog => View::Backlog,
+        };
+        self.hide_closed = filter.hide_closed;
+        self.group = match filter.group {
+            IssueGrouping::State => GroupBy::State,
+            IssueGrouping::Priority => GroupBy::Priority,
+            IssueGrouping::Assignee => GroupBy::Assignee,
+            IssueGrouping::None => GroupBy::Nothing,
+        };
+        self.sort = match filter.order {
+            IssueOrdering::Priority => SortBy::Priority,
+            IssueOrdering::Created => SortBy::Created,
+            IssueOrdering::Updated => SortBy::Updated,
+            IssueOrdering::DueDate => SortBy::DueDate,
+        };
+        self.board = filter.board;
         self.arrange();
     }
 
@@ -727,6 +802,7 @@ impl State {
                 teams.find(|team| team.key == *key)
             }
             Route::Issue { .. } => teams.find(|team| self.detail.issue().is_some_and(|issue| issue.team == team.id)),
+            Route::View { .. } => teams.find(|team| self.open_view().is_some_and(|view| view.team == team.id)),
             _ => None,
         }
     }
@@ -753,6 +829,14 @@ impl State {
                 Some(team) => Scope::Team(team.id.clone()),
                 None => return self.show(Route::NotFound, tx),
             },
+            Route::View { id, .. } => {
+                // They come with the teams: then `load_views` opens it.
+                let Some(views) = &self.views.list else { return };
+                match views.iter().find(|view| view.id == *id) {
+                    Some(view) => Scope::View(view.id.clone(), view.team.clone()),
+                    None => return self.show(Route::NotFound, tx),
+                }
+            }
             Route::Issue { identifier, .. } => return self.open_issue(&identifier.clone(), tx),
             Route::Project { id, issues: true, .. } => Scope::Project(id.clone()),
             Route::Person { member, tab, .. } => {
@@ -777,6 +861,7 @@ impl State {
         };
         let Some(workspace) = self.workspace_path() else { return };
         let me = self.account().and_then(|account| account.current()).map(|w| w.member.clone());
+        let saved = self.open_view().map(|view| view.filter.clone());
         let list = &mut self.issues;
         list.me = me.unwrap_or_default();
         list.asked = list.asked.wrapping_add(1);
@@ -785,9 +870,13 @@ impl State {
             list.scope = Some(scope.clone());
             list.mentioned.clear();
             list.wanted.clear();
+            list.labels_wanted.clear();
             list.view = View::All;
             list.checked.clear();
             list.selected = None;
+            if let Some(saved) = saved.filter(|_| matches!(scope, Scope::View(..))) {
+                list.apply(&saved);
+            }
         }
         list.loading = !(self.live.on && list.whole.contains(&scope));
         list.seen.clear();
@@ -796,7 +885,7 @@ impl State {
             return;
         }
         let path = match &scope {
-            Scope::Team(team) => format!("{workspace}/teams/{team}/issues?"),
+            Scope::Team(team) | Scope::View(_, team) => format!("{workspace}/teams/{team}/issues?"),
             Scope::Assigned => format!("{workspace}/my-issues?role=assignee&"),
             Scope::Created => format!("{workspace}/my-issues?role=creator&"),
             Scope::Project(project) => format!("{workspace}/projects/{project}/issues?"),

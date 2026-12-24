@@ -167,7 +167,7 @@ impl State {
                 }
                 Change::Comment(comment) => self.hear_comment(*comment),
                 Change::Labels => self.load_labels(),
-                Change::Views => {}
+                Change::Views => self.load_views(),
                 Change::Projects => projects = true,
                 Change::Cycles { team } => cycles.push(team),
                 Change::Inbox => self.load_inbox(),

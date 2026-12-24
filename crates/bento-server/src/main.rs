@@ -205,6 +205,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/reset-password/{token}", get().to(client_page))
             .route("/my-issues/created", get().to(client_page))
             .route("/{workspace}/team/{key}", get().to(client_page))
+            .route("/{workspace}/view/{id}", get().to(client_page))
             .route("/inbox", get().to(client_page))
             .route("/projects", get().to(client_page))
             .route("/{workspace}/team/{key}/cycles", get().to(client_page))
