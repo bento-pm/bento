@@ -102,7 +102,7 @@ pub async fn read_labels(req: HttpRequest, stores: Data<Stores>, id: Path<Worksp
 }
 
 /// Those they see, after a change.
-async fn all(stores: &Stores, workspace: &Workspace) -> Answer<Labels> {
+pub(super) async fn all(stores: &Stores, workspace: &Workspace) -> Answer<Labels> {
     let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
     let teams: Vec<TeamId> = teams.iter().map(|team| team.id).collect();
     let (groups, labels) = stores.labels.labels(workspace.id, &teams).await.map_err(|e| refusal(&e))?;

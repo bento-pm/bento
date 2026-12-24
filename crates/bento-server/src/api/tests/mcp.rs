@@ -19,7 +19,7 @@ where
     made["token"].as_str().unwrap().to_owned()
 }
 
-fn rpc(method: &str, params: Value) -> TestRequest {
+pub(super) fn rpc(method: &str, params: Value) -> TestRequest {
     TestRequest::post().uri("/mcp").set_json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
 }
 

@@ -128,18 +128,22 @@ pub async fn create_comment(
     new: Json<NewComment>,
 ) -> Answer<Comment> {
     let (id, name) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    let (_, _, team) = find(&stores, &workspace, &name).await?;
+    create(&stores, &own_workspace(&req, &stores, id).await?, &name, &new).await
+}
+
+pub(super) async fn create(stores: &Stores, workspace: &Workspace, name: &str, new: &NewComment) -> Answer<Comment> {
+    let (_, _, team) = find(stores, workspace, name).await?;
     members_only(&team)?;
-    let issue = open_issue(&stores, &workspace, &name).await?;
+    let issue = open_issue(stores, workspace, name).await?;
     let body = text(&new.body)?;
     let parent = match new.parent.as_deref() {
         Some(parent) => Some(CommentId(parent.parse().map_err(|_| Refusal::invalid(PARENT_INVALID))?)),
         None => None,
     };
+    let id = workspace.id;
     let comment =
         stores.comments.create(id, workspace.member, issue.id, parent, &body).await.map_err(|e| refusal(&e))?;
-    answer(&stores, id, comment).await
+    answer(stores, id, comment).await
 }
 
 /// Change the text of one's comment

@@ -215,8 +215,11 @@ async fn answer(stores: &Stores, workspace: &Workspace, id: ProjectId) -> Answer
 ), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/projects")]
 pub async fn read_projects(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<Project>> {
-    let workspace = own_workspace(&req, &stores, *id).await?;
-    let teams = seen_teams(&stores, &workspace).await?;
+    list(&stores, &own_workspace(&req, &stores, *id).await?).await
+}
+
+pub(super) async fn list(stores: &Stores, workspace: &Workspace) -> Answer<Vec<Project>> {
+    let teams = seen_teams(stores, workspace).await?;
     let list = stores.projects.projects(workspace.id, &teams).await.map_err(|e| refusal(&e))?;
     Ok(Json(list.into_iter().map(body).collect()))
 }

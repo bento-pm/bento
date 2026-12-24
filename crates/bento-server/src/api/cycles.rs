@@ -60,7 +60,7 @@ fn body(cycle: bento_domain::Cycle) -> Cycle {
 }
 
 /// Reads them again, so the answer shows what was really saved.
-async fn answer(stores: &Stores, workspace: &Workspace, team: TeamId) -> Answer<TeamCycles> {
+pub(super) async fn answer(stores: &Stores, workspace: &Workspace, team: TeamId) -> Answer<TeamCycles> {
     let (settings, cycles) = stores.cycles.cycles(workspace.id, team).await.map_err(|e| refusal(&e))?;
     Ok(Json(TeamCycles {
         settings: settings.map(|s| CycleSettings {

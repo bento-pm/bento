@@ -58,7 +58,7 @@ fn body(n: bento_domain::Notification) -> Notification {
 }
 
 /// Reads them again, so the answer shows what was really saved.
-async fn list(stores: &Stores, workspace: &Workspace) -> Answer<Vec<Notification>> {
+pub(super) async fn list(stores: &Stores, workspace: &Workspace) -> Answer<Vec<Notification>> {
     let list = stores.inbox.notifications(workspace.id, workspace.member, LIMIT).await.map_err(|e| refusal(&e))?;
     Ok(Json(list.into_iter().map(body).collect()))
 }
