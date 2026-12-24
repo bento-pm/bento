@@ -22,6 +22,14 @@ fn held() -> Value {
     })
 }
 
+fn usage() -> Value {
+    json!({ "type": "object", "properties": {
+        "input_tokens": { "type": "integer" },
+        "output_tokens": { "type": "integer" },
+        "cost_micros": { "type": "integer", "description": "Millionths of a US dollar" },
+    }})
+}
+
 /// The schema of a tool: `session`, `claim`, and its own fields.
 fn input(mut fields: Value, required: &[&str]) -> Value {
     if let (Some(fields), Value::Object(held)) = (fields.as_object_mut(), held()) {
@@ -70,14 +78,9 @@ pub fn tools() -> Vec<Tool> {
                     "tool": { "type": "string", "description": "The tool called, for a tool step" },
                     "at": { "type": "string", "description": "When, RFC 3339. Left out: now" },
                 }});
-                let usage = json!({ "type": "object", "properties": {
-                    "input_tokens": { "type": "integer" },
-                    "output_tokens": { "type": "integer" },
-                    "cost_micros": { "type": "integer", "description": "Millionths of a US dollar" },
-                }});
                 let max = rules::STEPS_MAX;
                 input(
-                    json!({ "steps": { "type": "array", "items": step, "minItems": 1, "maxItems": max }, "usage": usage }),
+                    json!({ "steps": { "type": "array", "items": step, "minItems": 1, "maxItems": max }, "usage": usage() }),
                     &["steps"],
                 )
             },
@@ -113,6 +116,7 @@ pub fn tools() -> Vec<Tool> {
                         "summary": { "type": "string" },
                         "branch": { "type": "string" },
                         "pull_request": { "type": "string", "description": "Its URL" },
+                        "usage": usage(),
                     }),
                     &["status"],
                 )

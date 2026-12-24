@@ -74,10 +74,11 @@ async fn an_agent_runs_its_session_over_mcp() {
     );
     assert_eq!(on_the_issue().await["status"], "running", "taken up");
 
-    let end = json!({ "status": "succeeded", "summary": "Fixed", "branch": "fix/it", "pull_request": "https://g.example/pr/1" });
+    let end = json!({ "status": "succeeded", "summary": "Fixed", "branch": "fix/it", "pull_request": "https://g.example/pr/1", "usage": { "output_tokens": 3 } });
     assert_eq!(run("finish", end.clone()).await["structuredContent"]["status"], "succeeded");
     let done = on_the_issue().await;
     assert_eq!((&done["status"], &done["pull_request"]), (&json!("succeeded"), &json!("https://g.example/pr/1")));
+    assert_eq!(done["output_tokens"], 3, "finish adds its usage");
     assert_eq!(run("finish", end).await["isError"], true, "ended already");
 }
 
