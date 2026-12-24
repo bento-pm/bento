@@ -131,6 +131,10 @@ pub fn field(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
 }
 
 /// A field of several lines, that grows with its text. Tab leaves it; Ctrl or ⌘ with Return submits.
+pub fn area_field(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
+    field_look(t, bare_field(t, key, name, value)).py(8.0).min_h(96.0)
+}
+
 /// A text of several lines without a frame of its own, for a box that gives it one.
 pub fn bare_field(t: &Theme, key: &str, name: &str, value: &TextEdit) -> El {
     text_input(value, UI)

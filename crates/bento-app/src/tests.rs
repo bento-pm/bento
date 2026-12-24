@@ -2817,6 +2817,126 @@ fn a_connected_app_is_listed_and_revoked_once_confirmed() {
     assert!(app.0.find("no-apps").is_some());
 }
 
+fn recurring_task(id: &str, name: &str, paused: bool) -> bento_api::RecurringTask {
+    let runs: Vec<String> =
+        if paused { vec![] } else { vec!["2026-12-28T08:00:00Z".into(), "2027-01-04T08:00:00Z".into()] };
+    bento_api::RecurringTask {
+        id: id.into(),
+        team: "eng".into(),
+        name: name.into(),
+        projects: vec![],
+        template: bento_api::IssueTemplate {
+            title: "Bump the dependencies".into(),
+            description: String::new(),
+            labels: vec![],
+            priority: Priority::Low,
+            assignee: Some("m2".into()),
+        },
+        schedule: bento_api::Schedule { cron: "0 9 * * 1".into(), time_zone: "Europe/Paris".into() },
+        paused,
+        next_run_at: runs.first().cloned(),
+        next_runs: runs,
+        subscribers: vec!["m1".into()],
+        created_by: "m1".into(),
+        created_at: "2026-12-20T10:00:00Z".into(),
+    }
+}
+
+#[test]
+fn recurring_tasks_are_listed_written_with_a_preview_run_and_deleted_once_confirmed() {
+    let mut app = App::open_sized(Route::RecurringTasks("eng".into()), 1600.0);
+    let ws = "/api/v1/workspaces/a";
+    let path = format!("{ws}/teams/eng/recurring-tasks");
+    app.0.update(|s, tx| s.sign_in(account(false), tx));
+    app.frame();
+    app.answer(&format!("GET {ws}/teams"), Ok(&json(&vec![team("eng", false, true)])));
+    app.0.state.client.sent.retain(|(r, _)| !r.path.ends_with("/notifications"));
+    app.answer(&format!("GET {ws}/projects"), Ok("[]"));
+    app.answer(&format!("GET {path}"), Ok(&json(&[recurring_task("t1", "Deps", false)])));
+    let agent = TeamPerson { id: "m2".into(), user: None, name: "Deps bot".into(), avatar: None, joined: true };
+    app.answer(&format!("GET {ws}/teams/eng/members"), Ok(&json(&[agent])));
+    assert!(app.0.find("task-t1").is_some());
+    let line = app.0.state.recurring_line("t1");
+    assert!(line.contains("Every Monday at 09:00, Europe/Paris") && line.contains("Assigned to Deps bot"), "{line}");
+
+    // A schedule as typed is previewed; one that is not says why, next to it.
+    app.click("new-task");
+    let next = format!("GET {path}/next-runs?cron=0%209%20%2A%20%2A%201&time_zone=UTC");
+    app.answer(&next, Ok(r#"["2026-12-28T09:00:00Z"]"#));
+    assert!(app.0.find("task-next-runs").is_some());
+    app.0.update(|s, tx| s.type_task(["Audit", "Run the audit", "0 9 * *", "UTC"], tx));
+    app.frame();
+    app.answer(&format!("GET {path}/next-runs?cron=0%209%20%2A%20%2A&time_zone=UTC"), Err(422));
+    assert!(app.0.find("task-schedule-error").is_some());
+    app.0.update(|s, tx| s.type_task(["Audit", "Run the audit", "0 6 * * *", "UTC"], tx));
+    app.frame();
+    app.answer(&format!("GET {path}/next-runs?cron=0%206%20%2A%20%2A%20%2A&time_zone=UTC"), Ok("[]"));
+    app.click("save");
+    let sent = app.answer(&format!("POST {path}"), Ok(&json(&recurring_task("t2", "Audit", false))));
+    assert!(sent.contains(r#""cron":"0 6 * * *""#) && sent.contains(r#""title":"Run the audit""#), "{sent}");
+    assert!(app.0.find("task-t2").is_some() && app.0.find("task-next-runs").is_none(), "the form closed");
+
+    // A change sends it whole, and keeps it where it was.
+    app.click("edit-task-t2");
+    assert!(app.0.find("task-next-runs").is_some(), "its runs are known");
+    app.click("save");
+    let sent = app.answer(&format!("PATCH {path}/t2"), Ok(&json(&recurring_task("t2", "Audit", false))));
+    assert!(sent.contains(r#""name":"Audit""#) && sent.contains(r#""schedule""#), "{sent}");
+    assert_eq!(app.0.state.notice, Some(Notice::Done("Recurring task saved.".into())));
+
+    // Run now says what it did, and opens the history with that run on top.
+    app.click("run-task-t1");
+    let run = bento_api::RecurringTaskRun {
+        at: "2026-12-24T10:00:00Z".into(),
+        trigger: bento_api::RunTrigger::RunNow,
+        by: Some("m1".into()),
+        created: vec![bento_api::RunIssue {
+            project: "p1".into(),
+            issue: "i1".into(),
+            identifier: Some("ENG-12".into()),
+            title: Some("Bump the dependencies".into()),
+        }],
+        skipped: vec![],
+    };
+    app.answer(&format!("POST {path}/t1/run"), Ok(&json(&run)));
+    assert_eq!(app.0.state.notice, Some(Notice::Done("Created ENG-12.".into())));
+    app.answer(&format!("GET {path}/t1/runs"), Ok(&json(&[run])));
+    assert!(app.0.find("run-0").is_some());
+    app.click("task-runs-t1");
+    assert!(app.0.find("run-0").is_none(), "hidden");
+
+    app.click("pause-task-t1");
+    let sent = app.answer(&format!("PATCH {path}/t1"), Ok(&json(&recurring_task("t1", "Deps", true))));
+    assert_eq!(sent, r#"{"paused":true}"#);
+    assert!(app.0.state.recurring_line("t1").starts_with("Every Monday"), "no next run when paused");
+
+    app.click("delete-task-t1");
+    assert!(app.0.state.client.sent.is_empty(), "nothing yet");
+    app.click("cancel-delete-task-t1");
+    app.click("delete-task-t1");
+    app.click("confirm-delete-task-t1");
+    app.answer(&format!("DELETE {path}/t1"), Ok(&json(&[recurring_task("t2", "Audit", false)])));
+    assert!(app.0.find("task-t1").is_none() && app.0.find("task-t2").is_some());
+}
+
+#[test]
+fn a_guest_reads_the_recurring_tasks_without_changing_them() {
+    let guest = Account { workspaces: vec![workspace("a", Role::Guest)], ..account(false) };
+    let mut app = App::signed_in(Route::RecurringTasks("eng".into()), guest);
+    let path = "/api/v1/workspaces/a/teams/eng/recurring-tasks";
+    app.answer("GET /api/v1/workspaces/a/projects", Ok("[]"));
+    app.answer(&format!("GET {path}"), Ok(&json(&[recurring_task("t1", "Deps", false)])));
+    assert!(app.0.find("task-t1").is_some() && app.0.find("task-runs-t1").is_some());
+    assert!(app.0.find("new-task").is_none() && app.0.find("run-task-t1").is_none());
+}
+
+#[test]
+fn the_settings_of_a_team_lead_to_its_recurring_tasks() {
+    let app = App::signed_in(Route::Team("eng".into()), account(false));
+    assert!(app.0.find("team-recurring-tasks").is_some());
+    assert_eq!(Route::parse("/settings/teams/eng/recurring-tasks"), Route::RecurringTasks("eng".into()));
+}
+
 /// The recurring tasks of the team `eng`, by id and name.
 fn recurring_tasks(tasks: &[(&str, &str)]) -> String {
     let task = |(id, name): &(&str, &str)| bento_api::RecurringTask {
@@ -2880,6 +3000,15 @@ fn an_issue_of_a_recurring_task_names_it_and_shows_those_it_made_before() {
     assert!(app.0.find("occurrence-0").is_some());
     app.click("occurrence-0");
     assert_eq!(app.route(), &issue_route("ENG-0"));
+}
+
+#[test]
+fn the_recurring_task_of_an_issue_leads_to_the_tasks_of_its_team() {
+    let deps = Issue { recurring_task: Some("deps".into()), ..issue("1", "eng-todo", Priority::None) };
+    let mut app = App::with_issue("ENG-1", &deps);
+    app.answer_any("GET /api/v1/workspaces/a/teams/eng/recurring-tasks", &recurring_tasks(&[("deps", "Weekly deps")]));
+    app.click("issue-recurring-task");
+    assert_eq!(app.route(), &Route::RecurringTasks("eng".into()));
 }
 
 #[test]

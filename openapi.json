@@ -8225,6 +8225,96 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/next-runs": {
+      "get": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Runs to come of a schedule, from now",
+        "operationId": "read_next_runs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cron",
+            "in": "query",
+            "description": "5 fields, such as `0 9 * * 1`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "description": "An IANA name, such as `Europe/Paris`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The next 5 runs, RFC 3339 in UTC",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The cron or the time zone is not valid, or it never runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}": {
       "get": {
         "tags": [
@@ -8451,6 +8541,156 @@
           },
           "422": {
             "description": "A field is not valid: the cron, the time zone, a project...",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/run": {
+      "post": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Fire a recurring task now",
+        "description": "Out of its schedule, which stays: an issue in each project it covers, but where its last one is still open.",
+        "operationId": "run_recurring_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What it created, and the projects it skipped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringTaskRun"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the team, nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/runs": {
+      "get": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "The last runs of a recurring task",
+        "operationId": "read_recurring_task_runs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its last 20 runs, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RecurringTaskRun"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
             "content": {
               "application/json": {
                 "schema": {
@@ -12554,6 +12794,45 @@
         },
         "additionalProperties": false
       },
+      "RecurringTaskRun": {
+        "type": "object",
+        "description": "One run of a recurring task: what it created, and the projects it skipped.",
+        "required": [
+          "at",
+          "trigger",
+          "created",
+          "skipped"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the membership that ran it. None for its schedule."
+          },
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunIssue"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunIssue"
+            },
+            "description": "Projects where the last issue of the task is still open: the one there."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/RunTrigger"
+          }
+        }
+      },
       "RelatedIssue": {
         "type": "object",
         "required": [
@@ -12600,6 +12879,45 @@
             "$ref": "#/components/schemas/Role"
           }
         }
+      },
+      "RunIssue": {
+        "type": "object",
+        "description": "An issue a run of a recurring task created, or the open one that made it skip a project.",
+        "required": [
+          "project",
+          "issue"
+        ],
+        "properties": {
+          "identifier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Such as `ENG-123`. None when the issue is gone, or moved to another team."
+          },
+          "issue": {
+            "type": "string",
+            "description": "Id of the issue."
+          },
+          "project": {
+            "type": "string",
+            "description": "Id of the project."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RunTrigger": {
+        "type": "string",
+        "description": "Why a recurring task ran.",
+        "enum": [
+          "schedule",
+          "run_now"
+        ]
       },
       "Runner": {
         "type": "object",
