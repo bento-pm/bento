@@ -3835,7 +3835,7 @@
           "agent-sessions"
         ],
         "summary": "Cancel an agent session",
-        "description": "Its runner sees it at its next heartbeat, and stops.",
+        "description": "By its owner or an admin. Its runner sees it at its next heartbeat, and stops.",
         "operationId": "cancel_agent_session",
         "parameters": [
           {
@@ -3881,7 +3881,7 @@
             }
           },
           "403": {
-            "description": "Not a member of the issue's team, or a key that only reads",
+            "description": "Not its owner nor an admin, or a key that only reads",
             "content": {
               "application/json": {
                 "schema": {

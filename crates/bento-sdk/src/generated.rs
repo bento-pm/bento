@@ -258,7 +258,7 @@ impl Client {
 
     /// Cancel an agent session
     ///
-    /// Its runner sees it at its next heartbeat, and stops.
+    /// By its owner or an admin. Its runner sees it at its next heartbeat, and stops.
     ///
     /// - `id`: Id of the workspace
     /// - `issue`: Id or identifier of the issue, such as ENG-123

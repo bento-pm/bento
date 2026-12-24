@@ -1,6 +1,6 @@
 //! The runs of agents on an issue, on its page (#51): who runs it, where, what it does as it does it, and what it
-//! made. Members of its team launch an agent, on any of its runners or on one, and cancel a run. Its owner, an admin,
-//! or those they invited answer it when it waits for them (#137, ADR-0015).
+//! made. Members of its team launch an agent, on any of its runners or on one. Its owner or an admin cancels a run;
+//! they, or those they invited, answer it when it waits for them (#137, ADR-0015).
 
 use std::collections::HashMap;
 
@@ -226,6 +226,11 @@ impl State {
         self.may_invite(session) || me.is_some_and(|me| session.invited.contains(me))
     }
 
+    /// Its owner or an admin cancels it (ADR-0015).
+    pub(crate) fn may_cancel(&self, session: &AgentSession) -> bool {
+        self.may_invite(session)
+    }
+
     /// Its owner or an admin lets others answer it.
     pub(crate) fn may_invite(&self, session: &AgentSession) -> bool {
         self.as_owner(session).is_some_and(|(admin, owner)| admin || owner)
@@ -363,7 +368,7 @@ fn step(t: &Theme, entry: &SessionLogEntry) -> El {
         .child(label(what, MINI, tone).wrap().grow(1.0).min_w(0.0))
 }
 
-fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool, layer: &mut Vec<El>) -> El {
+fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El {
     let sessions = &s.detail.sessions;
     let agent = s.issues.person_name(Some(&session.agent));
     let mut head = row()
@@ -386,7 +391,7 @@ fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool, layer: &mu
             }
         }));
     }
-    if editable && is_open(session.status) {
+    if s.may_cancel(session) && is_open(session.status) {
         let id = session.id.clone();
         let cancel = small_button(t, "Cancel", Tone::Secondary).key(format!("agent-cancel-{}", session.id));
         head = head.child(cancel.on_press(move |s: &mut State, _: &mut Tx| s.cancel_session(&id)));
@@ -564,7 +569,7 @@ pub fn view(s: &State, t: &Theme, editable: bool, layer: &mut Vec<El>) -> Option
         return Some(section.child(none.wrap()));
     }
     let list = col().gap(8.0).role("list").label("Agent runs");
-    let cards: Vec<El> = sessions.list.iter().map(|session| card(s, t, session, editable, layer)).collect();
+    let cards: Vec<El> = sessions.list.iter().map(|session| card(s, t, session, layer)).collect();
     Some(section.child(list.children(cards)))
 }
 
