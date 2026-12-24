@@ -380,18 +380,21 @@ pub async fn search_issues(
     id: Path<WorkspaceId>,
     query: Query<SearchQuery>,
 ) -> Answer<IssuePage> {
-    let text = query.q.trim();
+    let text = searched(&query.q)?;
+    let workspace = own_workspace(&req, &stores, *id).await?;
+    let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
+    let filter =
+        IssueFilter { teams: teams.iter().map(|team| team.id).collect(), text: Some(text), ..IssueFilter::default() };
+    page(&stores, &workspace, &filter, query.before).await
+}
+
+/// What a search looks for, trimmed.
+pub(super) fn searched(text: &str) -> Result<String, Refusal> {
+    let text = text.trim();
     if text.is_empty() || text.chars().count() > SEARCH_MAX {
         return Err(Refusal::invalid(SEARCH_INVALID));
     }
-    let workspace = own_workspace(&req, &stores, *id).await?;
-    let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
-    let filter = IssueFilter {
-        teams: teams.iter().map(|team| team.id).collect(),
-        text: Some(text.to_owned()),
-        ..IssueFilter::default()
-    };
-    page(&stores, &workspace, &filter, query.before).await
+    Ok(text.to_owned())
 }
 
 /// Create an issue
@@ -412,9 +415,11 @@ pub async fn create_issue(
     body: Json<NewIssue>,
 ) -> Answer<Issue> {
     let (id, team) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    members_only(&seen(&stores, &workspace, team).await?)?;
-    let body = body.into_inner();
+    create(&stores, &own_workspace(&req, &stores, id).await?, team, body.into_inner()).await
+}
+
+pub(super) async fn create(stores: &Stores, workspace: &Workspace, team: TeamId, body: NewIssue) -> Answer<Issue> {
+    members_only(&seen(stores, workspace, team).await?)?;
     let new = bento_domain::NewIssue {
         title: title(&body.title)?,
         description: description(body.description)?,
@@ -425,15 +430,15 @@ pub async fn create_issue(
         assignee: body.assignee.as_deref().map(member).transpose()?,
         labels: labels(&body.labels)?,
         parent: match body.parent.as_deref() {
-            Some(id) => Some(parent(&stores, &workspace, id).await?),
+            Some(id) => Some(parent(stores, workspace, id).await?),
             None => None,
         },
-        project: project(&stores, &workspace, body.project.as_deref()).await?,
+        project: project(stores, workspace, body.project.as_deref()).await?,
         milestone: body.milestone.as_deref().map(milestone).transpose()?,
         cycle: body.cycle.as_deref().map(cycle).transpose()?,
     };
-    let issue = stores.issues.create(id, workspace.member, team, &new).await.map_err(|e| refusal(&e))?;
-    answer(&stores, &workspace, issue).await
+    let issue = stores.issues.create(workspace.id, workspace.member, team, &new).await.map_err(|e| refusal(&e))?;
+    answer(stores, workspace, issue).await
 }
 
 /// Read an issue
@@ -474,17 +479,19 @@ pub async fn change_issue(
     body: Json<IssueChange>,
 ) -> Answer<Issue> {
     let (id, name) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = own(&stores, &workspace, &name).await?;
+    change(&stores, &own_workspace(&req, &stores, id).await?, &name, body.into_inner()).await
+}
+
+pub(super) async fn change(stores: &Stores, workspace: &Workspace, name: &str, body: IssueChange) -> Answer<Issue> {
+    let issue = own(stores, workspace, name).await?;
     let team = match &body.team {
         Some(team) => {
             let team = TeamId(Uuid::try_parse(team).map_err(|_| not_found())?);
-            members_only(&seen(&stores, &workspace, team).await?)?;
+            members_only(&seen(stores, workspace, team).await?)?;
             Some(team)
         }
         None => None,
     };
-    let body = body.into_inner();
     let new_text = match (body.description, body.description_version) {
         (Some(text), Some(version)) => Some(Description { text: description(text)?, version }),
         (Some(_), None) => return Err(Refusal::invalid("A description goes with the version it was written from.")),
@@ -501,19 +508,19 @@ pub async fn change_issue(
         assignee: body.assignee.as_ref().map(|new| new.as_deref().map(member).transpose()).transpose()?,
         labels: body.labels.as_deref().map(labels).transpose()?,
         parent: match body.parent.as_ref() {
-            Some(Some(id)) => Some(Some(parent(&stores, &workspace, id).await?)),
+            Some(Some(id)) => Some(Some(parent(stores, workspace, id).await?)),
             Some(None) => Some(None),
             None => None,
         },
         project: match &body.project {
-            Some(new) => Some(project(&stores, &workspace, new.as_deref()).await?),
+            Some(new) => Some(project(stores, workspace, new.as_deref()).await?),
             None => None,
         },
         milestone: body.milestone.as_ref().map(|new| new.as_deref().map(milestone).transpose()).transpose()?,
         cycle: body.cycle.as_ref().map(|new| new.as_deref().map(cycle).transpose()).transpose()?,
     };
-    stores.issues.change(id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
-    answer(&stores, &workspace, issue.id).await
+    stores.issues.change(workspace.id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
+    answer(stores, workspace, issue.id).await
 }
 
 /// Put an issue in the trash

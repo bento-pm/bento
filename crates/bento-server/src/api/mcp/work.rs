@@ -1,0 +1,396 @@
+//! Issues, teams, projects, cycles, labels, members and the inbox: the REST routes' own functions, as tools.
+
+use std::collections::BTreeMap;
+use std::iter::once;
+
+use actix_web::http::StatusCode;
+use bento_api::{Issue, IssueChange, IssuePage, NewComment, NewIssue};
+use bento_domain::{CycleId, IssueFilter, IssueId, LabelId, MemberId, ProjectId, TeamId, WorkflowStateId};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Ctx, Done, Tool};
+use crate::api::teams::{not_found, seen};
+use crate::api::{Refusal, comments, cycles, inbox, issues, labels, members, projects, teams};
+
+const TEAM_MISSING: &str = "Give the team: its key, such as ENG, or its id.";
+const STATE_INVALID: &str = "This state is not one of the team's.";
+const STATE_NEEDS_TEAM: &str = "A state by name goes with its team.";
+
+pub fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "search_issues",
+            description: "Find issues in the teams this member sees, the last created first, 100 at a time.",
+            writes: false,
+            input: || {
+                object(json!({
+                    "text": { "type": "string", "description": "In the identifier, title, description or a comment." },
+                    "team": { "type": "string", "description": "Key (ENG) or id of a team." },
+                    "state": { "type": "string", "description": "Id of a state, or its name with `team`." },
+                    "assignee": { "type": "string", "description": "Id of a member, or `me`." },
+                    "label": { "type": "string", "description": "Id of a label." },
+                    "project": { "type": "string", "description": "Id of a project." },
+                    "cycle": { "type": "string", "description": "Id of a cycle." },
+                    "before": { "type": "string", "description": "The `next` of the page before." },
+                }))
+            },
+            run: |ctx, args| Box::pin(search_issues(ctx, args)),
+        },
+        Tool {
+            name: "get_issue",
+            description: "Read an issue, with its description in Markdown.",
+            writes: false,
+            input: || required(json!({ "issue": { "type": "string", "description": ISSUE } }), &["issue"]),
+            run: |ctx, args| Box::pin(get_issue(ctx, args)),
+        },
+        Tool {
+            name: "create_issue",
+            description: "Create an issue in a team this member is in.",
+            writes: true,
+            input: || {
+                required(
+                    json!({
+                        "team": { "type": "string", "description": "Key (ENG) or id of the team." },
+                        "title": { "type": "string" },
+                        "description": { "type": "string", "description": "Markdown." },
+                        "state": { "type": "string", "description": "Id or name of one of the team's states." },
+                        "priority": { "enum": ["none", "urgent", "high", "medium", "low"] },
+                        "assignee": { "type": "string", "description": "Id of a member of the team, or `me`." },
+                        "labels": { "type": "array", "items": { "type": "string" }, "description": "Ids of labels." },
+                        "project": { "type": "string", "description": "Id of a project." },
+                        "cycle": { "type": "string", "description": "Id of a cycle of the team, not over." },
+                    }),
+                    &["team", "title"],
+                )
+            },
+            run: |ctx, args| Box::pin(create_issue(ctx, args)),
+        },
+        Tool {
+            name: "update_issue",
+            description: "Change an issue. Fields left out keep their value; `null` empties the assignee, project or cycle.",
+            writes: true,
+            input: || {
+                required(
+                    json!({
+                        "issue": { "type": "string", "description": ISSUE },
+                        "title": { "type": "string" },
+                        "state": { "type": "string", "description": "Id or name of one of the team's states." },
+                        "priority": { "enum": ["none", "urgent", "high", "medium", "low"] },
+                        "assignee": { "type": ["string", "null"], "description": "Id of a member of the team, or `me`." },
+                        "labels": { "type": "array", "items": { "type": "string" }, "description": "All its labels: ids." },
+                        "project": { "type": ["string", "null"], "description": "Id of a project." },
+                        "cycle": { "type": ["string", "null"], "description": "Id of a cycle of the team, not over." },
+                    }),
+                    &["issue"],
+                )
+            },
+            run: |ctx, args| Box::pin(update_issue(ctx, args)),
+        },
+        Tool {
+            name: "comment_issue",
+            description: "Comment an issue, or answer a comment.",
+            writes: true,
+            input: || {
+                required(
+                    json!({
+                        "issue": { "type": "string", "description": ISSUE },
+                        "body": { "type": "string", "description": "Markdown." },
+                        "parent": { "type": "string", "description": "Id of the comment it answers." },
+                    }),
+                    &["issue", "body"],
+                )
+            },
+            run: |ctx, args| Box::pin(comment_issue(ctx, args)),
+        },
+        Tool {
+            name: "list_teams",
+            description: "The teams this member sees.",
+            writes: false,
+            input: || object(json!({})),
+            run: |ctx, _| Box::pin(list_teams(ctx)),
+        },
+        Tool {
+            name: "list_projects",
+            description: "The projects of the teams this member sees.",
+            writes: false,
+            input: || object(json!({})),
+            run: |ctx, _| Box::pin(list_projects(ctx)),
+        },
+        Tool {
+            name: "list_cycles",
+            description: "The cycles of a team, first first.",
+            writes: false,
+            input: || required(json!({ "team": { "type": "string", "description": "Key (ENG) or id." } }), &["team"]),
+            run: |ctx, args| Box::pin(list_cycles(ctx, args)),
+        },
+        Tool {
+            name: "list_labels",
+            description: "The shared labels and those of the teams this member sees.",
+            writes: false,
+            input: || object(json!({})),
+            run: |ctx, _| Box::pin(list_labels(ctx)),
+        },
+        Tool {
+            name: "list_members",
+            description: "The people of the workspace. Not for guests.",
+            writes: false,
+            input: || object(json!({})),
+            run: |ctx, _| Box::pin(list_members(ctx)),
+        },
+        Tool {
+            name: "read_inbox",
+            description: "What this member is told about, the last first.",
+            writes: false,
+            input: || object(json!({})),
+            run: |ctx, _| Box::pin(read_inbox(ctx)),
+        },
+    ]
+}
+
+const ISSUE: &str = "Identifier, such as ENG-42, or id of the issue.";
+
+fn object(properties: Value) -> Value {
+    json!({ "type": "object", "properties": properties })
+}
+
+pub(super) fn required(properties: Value, names: &[&str]) -> Value {
+    json!({ "type": "object", "properties": properties, "required": names })
+}
+
+pub(super) fn args<T: DeserializeOwned>(args: Value) -> Result<T, Refusal> {
+    serde_json::from_value(args).map_err(|e| Refusal::invalid(e.to_string()))
+}
+
+pub(super) fn done(text: String, data: impl Serialize) -> Result<Done, Refusal> {
+    let data = serde_json::to_value(data)
+        .map_err(|_| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong."))?;
+    Ok(Done { text, data })
+}
+
+/// A list, under its name: structured content is an object.
+fn listed<T: Serialize>(name: &'static str, list: Vec<T>, text: String) -> Result<Done, Refusal> {
+    done(text, BTreeMap::from([(name, list)]))
+}
+
+fn lines(head: String, rows: impl Iterator<Item = String>) -> String {
+    once(head).chain(rows).collect::<Vec<_>>().join("\n")
+}
+
+fn take(args: &mut Value, name: &str) -> Option<Value> {
+    args.as_object_mut()?.remove(name)
+}
+
+fn text_of(value: Option<Value>) -> Option<String> {
+    value.as_ref().and_then(Value::as_str).map(str::to_owned)
+}
+
+/// A team they see, by key or id.
+async fn team(ctx: &Ctx, given: &str) -> Result<bento_domain::Team, Refusal> {
+    let (stores, workspace) = (&ctx.stores, &ctx.workspace);
+    if let Ok(id) = Uuid::try_parse(given) {
+        return seen(stores, workspace, TeamId(id)).await;
+    }
+    let list = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| Refusal::failed(&e))?;
+    list.into_iter().find(|t| t.details.key.to_string().eq_ignore_ascii_case(given)).ok_or_else(not_found)
+}
+
+/// The id of a state of the team, by id or name.
+async fn state(ctx: &Ctx, team: TeamId, given: &str) -> Result<WorkflowStateId, Refusal> {
+    let states = ctx.stores.teams.states(ctx.workspace.id, team).await.map_err(|e| Refusal::failed(&e))?;
+    let found = states.into_iter().find(|s| s.id.to_string() == given || s.name.eq_ignore_ascii_case(given));
+    found.map(|s| s.id).ok_or_else(|| Refusal::invalid(STATE_INVALID))
+}
+
+fn member(ctx: &Ctx, given: &str) -> Result<MemberId, Refusal> {
+    if given == "me" {
+        return Ok(ctx.workspace.member);
+    }
+    Uuid::try_parse(given).map(MemberId).map_err(|_| Refusal::invalid("The assignee is not a member of this team."))
+}
+
+/// Names the REST body takes as ids, given by key, name or `me`.
+async fn resolve(ctx: &Ctx, args: &mut Value, team: TeamId) -> Result<(), Refusal> {
+    if let Some(slot) = args.get_mut("state")
+        && let Some(given) = slot.as_str()
+    {
+        *slot = state(ctx, team, given).await?.to_string().into();
+    }
+    if let Some(slot) = args.get_mut("assignee")
+        && slot.as_str() == Some("me")
+    {
+        *slot = ctx.workspace.member.to_string().into();
+    }
+    Ok(())
+}
+
+fn line(issue: &Issue) -> String {
+    format!("{} {}", issue.identifier, issue.title)
+}
+
+fn issue_done(verb: &str, issue: Issue) -> Result<Done, Refusal> {
+    let head = format!("{verb} {} (id {}).", line(&issue), issue.id);
+    let description = issue.description.as_deref().filter(|d| !d.is_empty()).map(|d| format!("\n{d}"));
+    done(lines(head, description.into_iter()), issue)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Search {
+    text: Option<String>,
+    team: Option<String>,
+    state: Option<String>,
+    assignee: Option<String>,
+    label: Option<LabelId>,
+    project: Option<ProjectId>,
+    cycle: Option<CycleId>,
+    before: Option<IssueId>,
+}
+
+async fn search_issues(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
+    let given: Search = args(given)?;
+    let (stores, workspace) = (&ctx.stores, &ctx.workspace);
+    let one = match given.team.as_deref() {
+        Some(key) => Some(team(ctx, key).await?.id),
+        None => None,
+    };
+    let teams = match one {
+        Some(id) => vec![id],
+        None => {
+            let list = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| Refusal::failed(&e))?;
+            list.into_iter().map(|t| t.id).collect()
+        }
+    };
+    let state = match (given.state.as_deref(), one) {
+        (Some(given), Some(team)) => Some(state(ctx, team, given).await?),
+        (Some(given), None) => {
+            Some(Uuid::try_parse(given).map(WorkflowStateId).map_err(|_| Refusal::invalid(STATE_NEEDS_TEAM))?)
+        }
+        (None, _) => None,
+    };
+    let filter = IssueFilter {
+        teams,
+        text: given.text.as_deref().map(issues::searched).transpose()?,
+        state,
+        assignee: given.assignee.as_deref().map(|m| member(ctx, m)).transpose()?,
+        label: given.label,
+        project: given.project,
+        cycle: given.cycle,
+        ..IssueFilter::default()
+    };
+    let IssuePage { issues, next } = issues::page(stores, workspace, &filter, given.before).await?.0;
+    let rows = issues.iter().map(|issue| format!("{} (id {})", line(issue), issue.id));
+    let more = next.as_ref().map(|next| format!("More: search again with before {next}."));
+    let text = lines(format!("{} issues.", issues.len()), rows.chain(more));
+    done(text, IssuePage { issues, next })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Named {
+    issue: String,
+}
+
+async fn get_issue(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
+    let Named { issue } = args(given)?;
+    let (issue, description, _) = issues::find(&ctx.stores, &ctx.workspace, &issue).await?;
+    issue_done("", issues::full(issue, description))
+}
+
+async fn create_issue(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
+    let key = text_of(take(&mut given, "team")).ok_or_else(|| Refusal::invalid(TEAM_MISSING))?;
+    let team = team(ctx, &key).await?.id;
+    resolve(ctx, &mut given, team).await?;
+    let new: NewIssue = args(given)?;
+    issue_done("Created", issues::create(&ctx.stores, &ctx.workspace, team, new).await?.0)
+}
+
+async fn update_issue(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
+    let name = text_of(take(&mut given, "issue")).ok_or_else(|| Refusal::invalid(ISSUE))?;
+    let (issue, ..) = issues::find(&ctx.stores, &ctx.workspace, &name).await?;
+    let team = match given.get_mut("team") {
+        Some(slot) => {
+            let moved = team(ctx, slot.as_str().unwrap_or_default()).await?.id;
+            *slot = moved.to_string().into();
+            moved
+        }
+        None => issue.team,
+    };
+    resolve(ctx, &mut given, team).await?;
+    let change: IssueChange = args(given)?;
+    issue_done("Saved", issues::change(&ctx.stores, &ctx.workspace, &name, change).await?.0)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Commented {
+    issue: String,
+    #[serde(flatten)]
+    comment: NewComment,
+}
+
+async fn comment_issue(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
+    let Commented { issue, comment } = args(given)?;
+    let comment = comments::create(&ctx.stores, &ctx.workspace, &issue, &comment).await?.0;
+    done(format!("Commented on {issue} (comment {}).", comment.id), comment)
+}
+
+async fn list_teams(ctx: &Ctx) -> Result<Done, Refusal> {
+    let list = teams::list(&ctx.stores, &ctx.workspace).await?.0;
+    let text =
+        lines(format!("{} teams.", list.len()), list.iter().map(|t| format!("{} {} (id {})", t.key, t.name, t.id)));
+    listed("teams", list, text)
+}
+
+async fn list_projects(ctx: &Ctx) -> Result<Done, Refusal> {
+    let list = projects::list(&ctx.stores, &ctx.workspace).await?.0;
+    let text = lines(format!("{} projects.", list.len()), list.iter().map(|p| format!("{} (id {})", p.name, p.id)));
+    listed("projects", list, text)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OfTeam {
+    team: String,
+}
+
+async fn list_cycles(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
+    let OfTeam { team: key } = args(given)?;
+    let team = team(ctx, &key).await?;
+    let cycles = cycles::answer(&ctx.stores, &ctx.workspace, team.id).await?.0;
+    let rows = cycles.cycles.iter().map(|c| {
+        let name = c.name.as_deref().map(|name| format!(" {name}")).unwrap_or_default();
+        format!("Cycle {}{name}, {} to {}, {:?} (id {})", c.number, c.starts_on, c.ends_on, c.state, c.id)
+    });
+    let text = lines(format!("{} cycles.", cycles.cycles.len()), rows);
+    done(text, cycles)
+}
+
+async fn list_labels(ctx: &Ctx) -> Result<Done, Refusal> {
+    let all = labels::all(&ctx.stores, &ctx.workspace).await?.0;
+    let text =
+        lines(format!("{} labels.", all.labels.len()), all.labels.iter().map(|l| format!("{} (id {})", l.name, l.id)));
+    done(text, all)
+}
+
+async fn list_members(ctx: &Ctx) -> Result<Done, Refusal> {
+    members::not_guest(&ctx.workspace)?;
+    let list = members::members(&ctx.stores, ctx.workspace.id).await?.0;
+    let rows = list.iter().map(|m| format!("{} <{}>, {:?} (id {})", m.name, m.email, m.role, m.id));
+    let text = lines(format!("{} members.", list.len()), rows);
+    listed("members", list, text)
+}
+
+async fn read_inbox(ctx: &Ctx) -> Result<Done, Refusal> {
+    let list = inbox::list(&ctx.stores, &ctx.workspace).await?.0;
+    let unread = list.iter().filter(|n| n.read_at.is_none()).count();
+    let rows = list.iter().map(|n| {
+        let about = n.issue.as_ref().map(|i| format!("{} {}", i.identifier, i.title)).unwrap_or_default();
+        let new = if n.read_at.is_none() { " (unread)" } else { "" };
+        format!("{:?}: {about}{new}", n.kind)
+    });
+    let text = lines(format!("{} notifications, {unread} unread.", list.len()), rows);
+    listed("notifications", list, text)
+}
