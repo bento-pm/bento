@@ -8532,6 +8532,354 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/views": {
+      "get": {
+        "tags": [
+          "views"
+        ],
+        "summary": "Read the saved views",
+        "operationId": "read_views",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Their personal views and those shared in the teams they see, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SavedView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "views"
+        ],
+        "summary": "Save a view",
+        "description": "Its filter is checked against the team: an unknown state, assignee or label is refused.",
+        "operationId": "create_view",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSavedView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved, theirs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Shared with a team they are not in, without being an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name or the filter is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/views/{view}": {
+      "get": {
+        "tags": [
+          "views"
+        ],
+        "summary": "Read a saved view",
+        "operationId": "read_view",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view",
+            "in": "path",
+            "description": "Id of the view",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view, or one they do not see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "views"
+        ],
+        "summary": "Delete a saved view",
+        "operationId": "delete_view",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view",
+            "in": "path",
+            "description": "Id of the view",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: the views left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SavedView"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not who made it nor an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view, or one they do not see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "views"
+        ],
+        "summary": "Change a saved view",
+        "operationId": "change_view",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view",
+            "in": "path",
+            "description": "Id of the view",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedViewChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not who made it nor an admin, or shared with a team they are not in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view, or one they do not see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name or the filter is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/webhooks": {
       "get": {
         "tags": [
@@ -9492,6 +9840,13 @@
                 }
               }
             }
+          },
+          {
+            "type": "string",
+            "description": "Saved views they see changed: read them again.",
+            "enum": [
+              "views"
+            ]
           }
         ]
       },
@@ -10462,6 +10817,15 @@
           "attachments"
         ]
       },
+      "IssueGrouping": {
+        "type": "string",
+        "enum": [
+          "state",
+          "priority",
+          "assignee",
+          "none"
+        ]
+      },
       "IssueLinks": {
         "type": "object",
         "description": "The issues an issue is linked to, in teams they see and out of the trash, without their descriptions.",
@@ -10495,6 +10859,15 @@
           }
         }
       },
+      "IssueOrdering": {
+        "type": "string",
+        "enum": [
+          "priority",
+          "created",
+          "updated",
+          "due_date"
+        ]
+      },
       "IssuePage": {
         "type": "object",
         "required": [
@@ -10516,6 +10889,15 @@
             "description": "Send it as `before` to get the following ones. None on the last page."
           }
         }
+      },
+      "IssueTab": {
+        "type": "string",
+        "description": "The tabs of a team's issues.",
+        "enum": [
+          "all",
+          "active",
+          "backlog"
+        ]
       },
       "IssueTemplate": {
         "type": "object",
@@ -11432,6 +11814,30 @@
         },
         "additionalProperties": false
       },
+      "NewSavedView": {
+        "type": "object",
+        "required": [
+          "team",
+          "name"
+        ],
+        "properties": {
+          "filter": {
+            "$ref": "#/components/schemas/ViewFilter"
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 64 characters."
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "team": {
+            "type": "string",
+            "description": "Id of a team they see. Sharing with it is for its members and the admins of the workspace."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewWebhook": {
         "type": "object",
         "required": [
@@ -12252,6 +12658,82 @@
           }
         }
       },
+      "SavedView": {
+        "type": "object",
+        "description": "A named filter over the issues of a team, as its list shows them.",
+        "required": [
+          "id",
+          "team",
+          "name",
+          "owner",
+          "shared",
+          "filter",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/ViewFilter"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Id of the membership that made it: the only one to see it when it is personal."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Seen by whoever sees the team. Otherwise personal."
+          },
+          "team": {
+            "type": "string",
+            "description": "Id of the team whose issues it shows."
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "SavedViewChange": {
+        "type": "object",
+        "description": "Fields left out keep their value. Its owner changes it, and the admins of the workspace a shared one.",
+        "properties": {
+          "filter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ViewFilter",
+                "description": "The whole filter: it replaces the one saved."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "shared": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
       "Schedule": {
         "type": "object",
         "description": "When a recurring task fires.",
@@ -12628,6 +13110,23 @@
           "canceled"
         ]
       },
+      "StateName": {
+        "type": "object",
+        "description": "A workflow state by what people read: the issue lists group the states of two teams that share them.",
+        "required": [
+          "category",
+          "name"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/StateCategory"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "Storage": {
         "type": "object",
         "description": "Where uploaded files are kept.",
@@ -12912,6 +13411,69 @@
             "description": "Id of their account. None for an agent or an integration."
           }
         }
+      },
+      "ViewFilter": {
+        "type": "object",
+        "description": "Which issues of the team a view keeps, and how it shows them: what the filter and display menus of an issue list\nhold. An empty list keeps every issue; an issue must match one value of each list that is not empty. Fields left\nout take their default, so that a filter saved before a field existed still reads.",
+        "properties": {
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Ids of memberships of the workspace; `null` for the issues assigned to nobody.",
+            "default": []
+          },
+          "board": {
+            "type": "boolean",
+            "description": "Columns of states instead of lines.",
+            "default": false
+          },
+          "group": {
+            "$ref": "#/components/schemas/IssueGrouping",
+            "default": "state"
+          },
+          "hide_closed": {
+            "type": "boolean",
+            "description": "Done and canceled issues are left out.",
+            "default": false
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of labels of the team, or shared: an issue holds one of them.",
+            "default": []
+          },
+          "order": {
+            "$ref": "#/components/schemas/IssueOrdering",
+            "default": "priority"
+          },
+          "priorities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Priority"
+            },
+            "default": []
+          },
+          "states": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StateName"
+            },
+            "description": "States of the team.",
+            "default": []
+          },
+          "tab": {
+            "$ref": "#/components/schemas/IssueTab",
+            "default": "all"
+          }
+        },
+        "additionalProperties": false
       },
       "Viewer": {
         "type": "object",
@@ -13228,6 +13790,10 @@
     {
       "name": "labels",
       "description": "Labels of issues, and their groups"
+    },
+    {
+      "name": "views",
+      "description": "Named filters over the issues of a team, personal or shared"
     },
     {
       "name": "projects",

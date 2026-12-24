@@ -19,6 +19,7 @@ mod oauth;
 mod projects;
 mod recurring_tasks;
 mod teams;
+mod views;
 mod webhooks;
 mod workspaces;
 

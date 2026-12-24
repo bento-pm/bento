@@ -63,6 +63,7 @@ pub struct State {
     pub documents: Documents,
     pub issues: Issues,
     pub labels: LabelBook,
+    pub views: crate::views::Views,
     /// The issue that is open.
     pub detail: Detail,
     pub compose: Compose,
@@ -109,6 +110,7 @@ impl Default for State {
             documents: Documents::default(),
             issues: Issues::default(),
             labels: LabelBook::default(),
+            views: crate::views::Views::default(),
             detail: Detail::default(),
             compose: Compose::default(),
             inbox: crate::inbox::Inbox::default(),
@@ -270,6 +272,7 @@ impl State {
         self.selects.clear();
         self.compose.open = false;
         self.projects.form.open = false;
+        (self.views.form, self.views.deleting) = (None, false);
         tx.set_title(self.route.window_title());
         match &self.route {
             Route::Login => {
@@ -316,6 +319,7 @@ impl State {
             Route::Issues
             | Route::CreatedIssues
             | Route::TeamIssues { .. }
+            | Route::View { .. }
             | Route::Person { .. }
             | Route::Issue { .. }
             | Route::Cycles { .. }
@@ -405,6 +409,7 @@ impl State {
         self.compose = Compose::default();
         self.members = crate::members::Members::default();
         self.projects = crate::projects::Projects::default();
+        self.views = crate::views::Views::default();
         // Signed in again, they come back to what the application asked.
         if matches!(self.route, Route::Consent(_)) {
             self.login.next = Some(self.route.url());
