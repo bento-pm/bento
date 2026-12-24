@@ -98,7 +98,7 @@ fn can_reset(s: &State) -> bool {
 }
 
 /// Small words that open another screen.
-fn text_link(t: &Theme, key: &str, words: &str, to: Route) -> El {
+pub fn text_link(t: &Theme, key: &str, words: &str, to: Route) -> El {
     let words = row()
         .key(key.to_owned())
         .h(28.0)
@@ -114,19 +114,30 @@ fn text_link(t: &Theme, key: &str, words: &str, to: Route) -> El {
 
 /// The logo, a heading and what goes under it, in the middle of the screen, as the login.
 fn screen(s: &State, t: &Theme, heading: &str, body: impl IntoIterator<Item = El>) -> El {
+    let card = card_of(s, t, heading, (288.0, 144.0), body);
+    col().w_full().h_full().items_center().pt(48.0).pb(88.0).fill(t.base).role("main").child(card)
+}
+
+/// What `screen` holds, of this width and so far from the top.
+pub fn card_of(
+    s: &State,
+    t: &Theme,
+    heading: &str,
+    (width, top): (f32, f32),
+    body: impl IntoIterator<Item = El>,
+) -> El {
     let logo = el().size(48.0, 48.0).radius(10.0).role("img").label("Bento").self_center();
     let logo = match if t.dark { &s.images.symbol } else { &s.images.symbol_dark } {
         Some(symbol) => logo.pixels(symbol.pixels()),
         None => logo,
     };
-    let card = col()
-        .w(288.0)
-        .mt(144.0)
+    col()
+        .w(width)
+        .mt(top)
         .gap(16.0)
         .child(logo)
         .child(label(heading, LARGE, t.text).role("heading").level(1).self_center().mt(16.0))
-        .children(body);
-    col().w_full().h_full().items_center().pt(48.0).pb(88.0).fill(t.base).role("main").child(card)
+        .children(body)
 }
 
 fn words(t: &Theme, words: impl Into<String>) -> El {
@@ -232,7 +243,7 @@ fn providers(s: &State, t: &Theme) -> Vec<El> {
             .child(label(name, UI_MEDIUM, t.text).truncate());
         // A page of the server, not a screen: the browser leaves for it.
         #[cfg(target_arch = "wasm32")]
-        let button = button.href(format!("/auth/start/{id}"));
+        let button = button.href(s.provider_start(&id));
         if s.busy { button } else { button.on_press(move |s: &mut State, tx: &mut Tx| s.sign_in_with(&id, tx)) }
     };
     list.map(button).collect()

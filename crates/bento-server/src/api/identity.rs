@@ -5,6 +5,8 @@ use actix_web::http::StatusCode;
 use actix_web::http::header::{CACHE_CONTROL, LOCATION};
 use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bento_api::{
     Account, IdentityProvider, IdentityProviderDetails, IdentityProviders, Problem, Role, SignInCode, rules,
 };
@@ -222,9 +224,14 @@ impl Desktop {
     }
 }
 
-/// Back to the login screen, which says why. `problem` is one of `rules::SIGN_IN_PROBLEMS`.
-fn refused(problem: &str, desktop: Option<&Desktop>) -> HttpResponse {
-    let to = desktop.map_or_else(|| format!("/login?problem={problem}"), |app| app.address("problem", problem));
+/// Back to the login screen, which says why, and still knows where to go after. `problem` is one of
+/// `rules::SIGN_IN_PROBLEMS`.
+fn refused(problem: &str, desktop: Option<&Desktop>, next: Option<&str>) -> HttpResponse {
+    let web = || {
+        let next = next.map(|next| url::form_urlencoded::byte_serialize(next.as_bytes()).collect::<String>());
+        format!("/login?problem={problem}{}", next.map(|next| format!("&next={next}")).unwrap_or_default())
+    };
+    let to = desktop.map_or_else(web, |app| app.address("problem", problem));
     redirect(&to, [attempt_cookie(String::new(), Duration::ZERO)])
 }
 
@@ -233,17 +240,19 @@ fn refused(problem: &str, desktop: Option<&Desktop>) -> HttpResponse {
 pub struct Start {
     port: Option<u16>,
     challenge: Option<String>,
+    /// A browser: the path of this site to open once signed in, such as the consent page of an application.
+    next: Option<String>,
 }
 
 impl Start {
     /// `Err`: half of it is missing, or it is not what the app sends.
-    fn desktop(self) -> Result<Option<Desktop>, ()> {
-        match (self.port, self.challenge) {
+    fn desktop(&self) -> Result<Option<Desktop>, ()> {
+        match (self.port, &self.challenge) {
             (None, None) => Ok(None),
             (Some(port @ 1..), Some(challenge))
                 if challenge.len() == 64 && challenge.bytes().all(|b| b.is_ascii_hexdigit()) =>
             {
-                Ok(Some(Desktop { port, challenge }))
+                Ok(Some(Desktop { port, challenge: challenge.clone() }))
             }
             _ => Err(()),
         }
@@ -259,12 +268,14 @@ impl Start {
     ("id" = String, Path, description = "Id of the provider"),
     ("port" = Option<u16>, Query, description = "Desktop app: the port it listens on"),
     ("challenge" = Option<String>, Query, description = "Desktop app: the SHA-256 of a secret it keeps, in hexadecimal"),
+    ("next" = Option<String>, Query, description = "Browser: a path of this site to open once signed in, else `/`"),
 ), responses(
     (status = 303, description = "To the provider, or to the login screen when it does not answer"),
 ), security(()))]
 #[get("/auth/start/{id}")]
 pub async fn start(stores: Data<Stores>, id: Path<IdentityProviderId>, query: Query<Start>) -> HttpResponse {
-    let Ok(desktop) = query.into_inner().desktop() else { return refused("failed", None) };
+    let Ok(desktop) = query.desktop() else { return refused("failed", None, None) };
+    let next = query.into_inner().next.filter(|next| rules::safe_next(next));
     let begun = match provider(&stores, *id).await {
         Ok(provider) => stores.openid.begin(&provider, &redirect_uri()).await,
         Err(e) => Err(e),
@@ -275,12 +286,14 @@ pub async fn start(stores: Data<Stores>, id: Path<IdentityProviderId>, query: Qu
             let mut value = [id.to_string(), attempt.state, attempt.nonce, attempt.verifier].join(".");
             if let Some(Desktop { port, challenge }) = desktop {
                 value = format!("{value}.{port}.{challenge}");
+            } else if let Some(next) = &next {
+                value = format!("{value}.{}", URL_SAFE_NO_PAD.encode(next));
             }
             redirect(&attempt.url, [attempt_cookie(value, Duration::minutes(ATTEMPT_MINUTES))])
         }
         Err(e) => {
             tracing::error!(error = ?e, provider = %id, "cannot start a sign-in");
-            refused("failed", desktop.as_ref())
+            refused("failed", desktop.as_ref(), next.as_deref())
         }
     }
 }
@@ -295,17 +308,30 @@ pub struct Return {
     iss: Option<String>,
 }
 
-/// The provider the attempt went to, what it must match, and the app it is for.
-fn attempt(req: &HttpRequest) -> Option<(IdentityProviderId, SignInAttempt, Option<Desktop>)> {
+/// What a sign-in started with: who it goes to, what it must match, and where it ends.
+struct Started {
+    id: IdentityProviderId,
+    attempt: SignInAttempt,
+    desktop: Option<Desktop>,
+    next: Option<String>,
+}
+
+/// The provider the attempt went to, what it must match, and the app or the page it is for.
+fn attempt(req: &HttpRequest) -> Option<Started> {
     let cookie = req.cookie(ATTEMPT)?;
     let mut parts = cookie.value().split('.').map(str::to_owned);
     let id = parts.next()?.parse().ok().map(IdentityProviderId)?;
     let (state, nonce, verifier) = (parts.next()?, parts.next()?, parts.next()?);
-    let desktop = match (parts.next(), parts.next()) {
-        (Some(port), Some(challenge)) => Some(Desktop { port: port.parse().ok()?, challenge }),
-        _ => None,
+    let (desktop, next) = match (parts.next(), parts.next()) {
+        (Some(port), Some(challenge)) => (Some(Desktop { port: port.parse().ok()?, challenge }), None),
+        (Some(next), None) => {
+            let next = String::from_utf8(URL_SAFE_NO_PAD.decode(next).ok()?).ok()?;
+            (None, Some(next).filter(|next| rules::safe_next(next)))
+        }
+        _ => (None, None),
     };
-    Some((id, SignInAttempt { url: String::new(), state, nonce, verifier }, desktop))
+    let attempt = SignInAttempt { url: String::new(), state, nonce, verifier };
+    Some(Started { id, attempt, desktop, next })
 }
 
 /// `Err` is one of `rules::SIGN_IN_PROBLEMS`.
@@ -367,10 +393,10 @@ fn tidy(who: ExternalIdentity) -> ExternalIdentity {
 ), security(()))]
 #[get("/auth/callback")]
 pub async fn come_back(req: HttpRequest, stores: Data<Stores>, query: Query<Return>) -> HttpResponse {
-    let Some((id, attempt, desktop)) = attempt(&req) else { return refused("expired", None) };
+    let Some(Started { id, attempt, desktop, next }) = attempt(&req) else { return refused("expired", None, None) };
     let user = match who_came_back(&stores, id, &attempt, &query).await {
         Ok(user) => user,
-        Err(problem) => return refused(problem, desktop.as_ref()),
+        Err(problem) => return refused(problem, desktop.as_ref(), next.as_deref()),
     };
     if let Some(app) = desktop {
         let code = auth::random_token();
@@ -378,13 +404,15 @@ pub async fn come_back(req: HttpRequest, stores: Data<Stores>, query: Query<Retu
             Ok(()) => redirect(&app.address("code", &code), [attempt_cookie(String::new(), Duration::ZERO)]),
             Err(e) => {
                 tracing::error!(error = ?e, "cannot keep the code of a sign-in");
-                refused("failed", Some(&app))
+                refused("failed", Some(&app), None)
             }
         };
     }
     match auth::start_session(&stores, user).await {
-        Ok((_, session)) => redirect("/", [session, attempt_cookie(String::new(), Duration::ZERO)]),
-        Err(_) => refused("failed", None),
+        Ok((_, session)) => {
+            redirect(next.as_deref().unwrap_or("/"), [session, attempt_cookie(String::new(), Duration::ZERO)])
+        }
+        Err(_) => refused("failed", None, next.as_deref()),
     }
 }
 

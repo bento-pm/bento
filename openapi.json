@@ -8489,6 +8489,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "next",
+            "in": "query",
+            "description": "Browser: a path of this site to open once signed in, else `/`",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

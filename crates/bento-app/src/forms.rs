@@ -24,6 +24,8 @@ pub struct LoginForm {
     /// `/reset-password/{token}`: the email of the account, or why the link does not work. `None` until the server
     /// answers. The new password is typed in `password`.
     pub reset: Option<Result<String, String>>,
+    /// A path of this site to open once signed in, from `/login?next=`.
+    pub next: Option<String>,
 }
 
 impl LoginForm {
@@ -405,9 +407,16 @@ impl State {
     /// Leaves for the provider, in this tab: the browser comes back signed in.
     #[cfg(target_arch = "wasm32")]
     pub fn sign_in_with(&mut self, provider: &str, tx: &mut Tx) {
-        if let Err(e) = tx.open_url_same_tab(&format!("/auth/start/{provider}")) {
+        if let Err(e) = tx.open_url_same_tab(&self.provider_start(provider)) {
             self.login.error = Some(format!("The provider could not be opened: {e}"));
         }
+    }
+
+    /// Where the browser starts a sign-in with a provider, and the page it comes back to.
+    #[cfg(target_arch = "wasm32")]
+    pub fn provider_start(&self, provider: &str) -> String {
+        let next = self.login.next.as_deref().map(|next| format!("?next={}", crate::route::encode(next)));
+        format!("/auth/start/{provider}{}", next.unwrap_or_default())
     }
 
     /// Opens the provider in the system's browser, and waits for what it brings back.

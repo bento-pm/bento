@@ -11,6 +11,8 @@ mod board;
 mod client;
 mod comments;
 mod compose;
+mod connected_apps;
+mod consent;
 mod cycles;
 mod documents;
 mod forms;
@@ -69,6 +71,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         (_, Route::ResetPassword(_)) => login::reset_view(s, t).key("reset"),
         (Session::Out, Route::ForgotPassword) => login::forgot_view(s, t).key("forgot"),
         (Session::Out, _) => login::view(s, t).key("login"),
+        (Session::In(_), Route::Consent(_)) => consent::view(s, t).key("consent"),
         (Session::In(account), route)
             if route.in_shell()
                 && let Some(workspace) = account.current() =>
