@@ -299,14 +299,21 @@ pub async fn change_project(
     body: Json<ProjectChange>,
 ) -> Answer<Project> {
     let (id, project) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    let old = own(&stores, &workspace, project).await?;
-    let body = body.into_inner();
+    change(&stores, &own_workspace(&req, &stores, id).await?, project, body.into_inner()).await
+}
+
+pub(super) async fn change(
+    stores: &Stores,
+    workspace: &Workspace,
+    project: ProjectId,
+    body: ProjectChange,
+) -> Answer<Project> {
+    let old = own(stores, workspace, project).await?;
     let new_teams = match &body.teams {
         // The teams they do not see stay as they are.
         Some(ids) => {
-            let seen = seen_teams(&stores, &workspace).await?;
-            let mut all = teams(&stores, &workspace, ids).await?;
+            let seen = seen_teams(stores, workspace).await?;
+            let mut all = teams(stores, workspace, ids).await?;
             all.extend(old.details.teams.iter().filter(|team| !seen.contains(team)));
             Some(all)
         }
@@ -328,8 +335,8 @@ pub async fn change_project(
         teams: new_teams,
         description: text,
     };
-    stores.projects.change_project(id, workspace.member, project, &change).await.map_err(|e| refusal(&e))?;
-    answer(&stores, &workspace, project).await
+    stores.projects.change_project(workspace.id, workspace.member, project, &change).await.map_err(|e| refusal(&e))?;
+    answer(stores, workspace, project).await
 }
 
 /// Delete a project

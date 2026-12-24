@@ -166,7 +166,7 @@ impl std::fmt::Display for Subject {
     }
 }
 
-const PROJECT: &str = "project:";
+pub(super) const PROJECT: &str = "project:";
 
 struct Room {
     issue: Subject,

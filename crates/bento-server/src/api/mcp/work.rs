@@ -156,15 +156,15 @@ fn object(properties: Value) -> Value {
     json!({ "type": "object", "properties": properties })
 }
 
-fn required(properties: Value, names: &[&str]) -> Value {
+pub(super) fn required(properties: Value, names: &[&str]) -> Value {
     json!({ "type": "object", "properties": properties, "required": names })
 }
 
-fn args<T: DeserializeOwned>(args: Value) -> Result<T, Refusal> {
+pub(super) fn args<T: DeserializeOwned>(args: Value) -> Result<T, Refusal> {
     serde_json::from_value(args).map_err(|e| Refusal::invalid(e.to_string()))
 }
 
-fn done(text: String, data: impl Serialize) -> Result<Done, Refusal> {
+pub(super) fn done(text: String, data: impl Serialize) -> Result<Done, Refusal> {
     let data = serde_json::to_value(data)
         .map_err(|_| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong."))?;
     Ok(Done { text, data })
