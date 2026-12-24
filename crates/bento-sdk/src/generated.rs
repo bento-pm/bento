@@ -867,4 +867,59 @@ impl Client {
         let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/states", id = segment(id), team = segment(team)));
         Self::json(request).await
     }
+
+    /// Read the saved views
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/views`
+    pub async fn read_views(&self, id: &str) -> Result<Vec<bento_api::SavedView>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/views", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// Save a view
+    ///
+    /// Its filter is checked against the team: an unknown state, assignee or label is refused.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `POST /api/v1/workspaces/{id}/views`
+    pub async fn create_view(&self, id: &str, body: &bento_api::NewSavedView) -> Result<bento_api::SavedView> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/views", id = segment(id))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete a saved view
+    ///
+    /// - `id`: Id of the workspace
+    /// - `view`: Id of the view
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/views/{view}`
+    pub async fn delete_view(&self, id: &str, view: &str) -> Result<Vec<bento_api::SavedView>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/views/{view}", id = segment(id), view = segment(view)));
+        Self::json(request).await
+    }
+
+    /// Read a saved view
+    ///
+    /// - `id`: Id of the workspace
+    /// - `view`: Id of the view
+    ///
+    /// `GET /api/v1/workspaces/{id}/views/{view}`
+    pub async fn read_view(&self, id: &str, view: &str) -> Result<bento_api::SavedView> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/views/{view}", id = segment(id), view = segment(view)));
+        Self::json(request).await
+    }
+
+    /// Change a saved view
+    ///
+    /// - `id`: Id of the workspace
+    /// - `view`: Id of the view
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/views/{view}`
+    pub async fn change_view(&self, id: &str, view: &str, body: &bento_api::SavedViewChange) -> Result<bento_api::SavedView> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/views/{view}", id = segment(id), view = segment(view))).json(body);
+        Self::json(request).await
+    }
 }

@@ -631,6 +631,15 @@ pub(super) async fn next(
                 changes.push(Change::Comment(Box::new(comment)));
             }
             ("comment", _) => {}
+            // Their own, and those shared, before or after, in a team they see.
+            ("view", _) => {
+                let owner = payload.get("owner").and_then(|owner| serde_json::from_value(owner.clone()).ok());
+                let theirs = owner == Some(workspace.member);
+                let shared = payload.get("shared").and_then(serde_json::Value::as_bool) == Some(true);
+                if (theirs || (shared && seen(named("team")).is_some())) && !changes.contains(&Change::Views) {
+                    changes.push(Change::Views);
+                }
+            }
             ("label" | "label_group", _) => {
                 let team = named("team");
                 if (payload.get("team").is_some_and(serde_json::Value::is_null) || seen(team).is_some())
