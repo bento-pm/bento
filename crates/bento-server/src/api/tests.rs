@@ -757,6 +757,7 @@ impl IssueStore for Memory {
                 && f.project.is_none_or(|project| i.project == Some(project))
                 && f.cycle.is_none_or(|cycle| i.cycle == Some(cycle))
                 && f.recurring_task.is_none_or(|task| i.recurring_task == Some(task))
+                && (!f.recurring || i.recurring_task.is_some())
                 && f.state.is_none_or(|state| i.state == state)
                 && f.label.is_none_or(|label| i.labels.contains(&label))
                 && before.is_none_or(|before| i.id.0 < before.0)
@@ -4058,4 +4059,37 @@ async fn recurring_tasks_are_read_by_the_team_and_changed_by_its_members() {
     let (status, left) = ann.send(TestRequest::delete().uri(&task)).await;
     assert_eq!((status, left), (200, json!([])));
     assert_eq!(ann.json(Method::GET, &task, Value::Null).await.0, 404);
+}
+
+#[actix_web::test]
+async fn issue_lists_keep_those_of_one_recurring_task_or_of_any() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let (_, teams) = ann.json(Method::GET, &format!("{ws}/teams"), Value::Null).await;
+    let issues = format!("{ws}/teams/{}/issues", teams[0]["id"].as_str().unwrap());
+    for title in ["Deps", "Audit", "By hand"] {
+        ann.json(Method::POST, &issues, json!({ "title": title })).await;
+    }
+    let (deps, audit) = (bento_domain::RecurringTaskId::new(), bento_domain::RecurringTaskId::new());
+    for (row, task) in memory.data().issues.iter_mut().zip([deps, audit]) {
+        row.1.recurring_task = Some(task);
+    }
+    let titles = async |query: &str| {
+        let (status, page) = ann.json(Method::GET, &format!("{issues}{query}"), Value::Null).await;
+        assert_eq!(status, 200, "{query}: {page}");
+        let mut titles: Vec<String> =
+            page["issues"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_owned()).collect();
+        titles.sort();
+        titles
+    };
+    assert_eq!(titles("").await.len(), 3);
+    assert_eq!(titles(&format!("?recurring_task={deps}")).await, ["Deps"]);
+    assert_eq!(titles("?recurring_task=any").await, ["Audit", "Deps"]);
+    let (status, _) = ann.json(Method::GET, &format!("{issues}?recurring_task=some"), Value::Null).await;
+    assert_eq!(status, 400);
 }
