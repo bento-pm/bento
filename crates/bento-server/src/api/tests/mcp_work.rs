@@ -41,7 +41,7 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
 
     let listed = with_key(&app, &read, rpc("tools/list", json!({}))).await.1;
     let names: Vec<_> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].clone()).collect();
-    assert_eq!(names.len(), 19, "{names:?}");
+    assert_eq!(names.len(), 20, "{names:?}");
 
     let reads = [
         ("list_teams", json!({}), rest(format!("{ws}/teams")).await, Some("teams")),
@@ -97,6 +97,11 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
     );
     let said = rest(format!("{ws}/issues/ENG-2/comments")).await;
     assert_eq!(said[0]["body"], "Seen.");
+    let read_back = call(&read, "list_comments", json!({ "issue": "ENG-2" })).await;
+    assert_eq!(read_back["structuredContent"]["comments"], said);
+    assert!(read_back["content"][0]["text"].as_str().unwrap().contains("Seen."));
+    let hidden = call(&read, "list_comments", json!({ "issue": "HID-1" })).await;
+    assert_eq!(hidden["content"][0]["text"], "Not found.");
     let wrong = call(&write, "update_issue", json!({ "issue": "ENG-2", "state": "Shipped" })).await;
     assert_eq!(wrong["content"][0]["text"], "This state is not one of the team's.");
 }

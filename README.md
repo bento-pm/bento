@@ -115,6 +115,33 @@ person picks the one to run, and claims it with `session`; such a runner stays l
 A session `waiting` for a person, with its `choices`, is answered on the issue by who started it or an admin, and its
 runner gets the answer with its next call (`ask` in `runAgent`).
 
+### From Claude Code, Cursor or Claude Desktop, over MCP
+
+Each server is an MCP server at `/mcp` ([ADR-0012](docs/adr/0012-mcp-hand-written-over-streamable-http.md)): its tools
+search, read and change issues, comments, descriptions, projects and cycles, as you, in one workspace. A client signs in
+with OAuth: it opens Bento, you pick the workspace and *Read only* or *Read and write*, and it shows in **Settings →
+Connected apps**, where you revoke it ([ADR-0013](docs/adr/0013-bento-is-the-authorization-server-of-its-mcp.md)).
+Or it sends an API key, which only reads unless you made it read and write.
+
+**Claude Code**:
+
+```bash
+claude mcp add --transport http bento https://bento.example.com/mcp
+```
+
+then `/mcp` → *bento* → *Authenticate*. With a key instead, add `--header "Authorization: Bearer bento_…"`.
+
+**Cursor**, in `~/.cursor/mcp.json`, or `.cursor/mcp.json` in a project: Cursor signs in when it first connects. With
+a key instead, add `"headers": { "Authorization": "Bearer bento_…" }` beside `url`.
+
+```json
+{ "mcpServers": { "bento": { "url": "https://bento.example.com/mcp" } } }
+```
+
+**Claude Desktop** and claude.ai: in **Connectors**, *Add custom connector*, the URL
+`https://bento.example.com/mcp`, and *OAuth* (or *API key*, with the key, as `Authorization: Bearer`). Claude
+connects from Anthropic's cloud: the server must be reachable from the internet, over HTTPS on port 443.
+
 ### An agent with hooked
 
 [hooked](https://github.com/batleforc/hooked) runs an agent's sessions as sessions a person drives: its Bento extension

@@ -90,6 +90,13 @@ pub fn tools() -> Vec<Tool> {
             run: |ctx, args| Box::pin(update_issue(ctx, args)),
         },
         Tool {
+            name: "list_comments",
+            description: "Read the comments of an issue, oldest first, in Markdown.",
+            writes: false,
+            input: || required(json!({ "issue": { "type": "string", "description": ISSUE } }), &["issue"]),
+            run: |ctx, args| Box::pin(list_comments(ctx, args)),
+        },
+        Tool {
             name: "comment_issue",
             description: "Comment an issue, or answer a comment.",
             writes: true,
@@ -321,6 +328,16 @@ async fn update_issue(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
     resolve(ctx, &mut given, team).await?;
     let change: IssueChange = args(given)?;
     issue_done("Saved", issues::change(&ctx.stores, &ctx.workspace, &name, change).await?.0)
+}
+
+async fn list_comments(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
+    let Named { issue } = args(given)?;
+    let list = comments::list(&ctx.stores, &ctx.workspace, &issue).await?.0;
+    let text = lines(
+        format!("{} comments on {issue}.", list.len()),
+        list.iter().map(|c| format!("{} by {} at {}: {}", c.id, c.author, c.created_at, c.body)),
+    );
+    listed("comments", list, text)
 }
 
 #[derive(serde::Deserialize)]
