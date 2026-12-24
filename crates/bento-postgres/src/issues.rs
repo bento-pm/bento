@@ -427,9 +427,15 @@ async fn set_trashed(pg: &Postgres, workspace: WorkspaceId, by: MemberId, id: Is
     tx.commit().await.map_err(error)
 }
 
-/// Who hears about a change: the new assignee, then those who follow the issue.
-async fn tell(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId, old: &Issue, new: &Issue) -> Result<()> {
-    let mut told = Vec::new();
+/// Who hears about a change: the new assignee, then those who follow the issue but `quiet`, told otherwise.
+async fn tell(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    (old, new): (&Issue, &Issue),
+    quiet: &[MemberId],
+) -> Result<()> {
+    let mut told = quiet.to_vec();
     if let Some(assignee) = new.assignee.filter(|_| new.assignee != old.assignee) {
         inbox::subscribe(tx, workspace, new.id, &[assignee]).await?;
         let what = NewNotification::about_issue(Kind::Assigned, new.id);
@@ -516,6 +522,172 @@ pub(crate) async fn insert(
     agent_sessions::assigned(tx, workspace, by, id, (None, new.assignee)).await?;
     log_change(tx, workspace, &issue, None).await?;
     Ok(id)
+}
+
+/// Changes an issue, with its events, notifications and agent sessions, in the caller's transaction. Those who
+/// follow it hear of it, but `quiet`, whom the caller tells otherwise.
+pub(crate) async fn change(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    (id, change): (IssueId, &IssueChange),
+    quiet: &[MemberId],
+) -> Result<()> {
+    if let Some(team) = change.team {
+        // Teams before issues, as everywhere else, and always in the same order: no deadlock.
+        sqlx::query(
+            "SELECT 1 FROM teams WHERE workspace_id = $1
+             AND (id = $2 OR id = (SELECT team_id FROM issues WHERE id = $3)) ORDER BY id FOR UPDATE",
+        )
+        .bind(workspace.0)
+        .bind(team.0)
+        .bind(id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    }
+    if matches!(change.parent, Some(Some(_))) {
+        parents_lock(tx, workspace).await?;
+    }
+    let old = lock(tx, workspace, id).await?;
+    if old.trashed_at.is_some() {
+        return Err(StoreError::NotFound);
+    }
+    let mut new = Issue {
+        title: change.title.clone().unwrap_or_else(|| old.title.clone()),
+        team: change.team.unwrap_or(old.team),
+        state: change.state.unwrap_or(old.state),
+        priority: change.priority.unwrap_or(old.priority),
+        estimate: change.estimate.unwrap_or(old.estimate),
+        due_date: change.due_date.unwrap_or(old.due_date),
+        assignee: change.assignee.unwrap_or(old.assignee),
+        labels: change.labels.as_deref().map_or_else(|| old.labels.clone(), sorted),
+        parent: change.parent.unwrap_or(old.parent),
+        project: change.project.unwrap_or(old.project),
+        ..old.clone()
+    };
+    new.milestone = match change.milestone {
+        Some(milestone) => milestone,
+        None if new.project == old.project => old.milestone,
+        None => None,
+    };
+    new.cycle = match change.cycle {
+        Some(cycle) => cycle,
+        None if new.team == old.team => old.cycle,
+        None => None,
+    };
+    let rewritten = match &change.description {
+        Some(description) => {
+            let document = document(tx, workspace, id).await?;
+            documents::rewrite(tx, workspace, document, description).await?
+        }
+        None => false,
+    };
+    if new == old && !rewritten {
+        return Ok(());
+    }
+    if new.team != old.team {
+        new.number = next_number(tx, workspace, new.team).await?;
+        if change.state.is_none() {
+            new.state = sqlx::query_scalar(
+                "SELECT n.id FROM workflow_states n JOIN workflow_states o ON o.id = $2 WHERE n.team_id = $1
+                 ORDER BY n.category = o.category DESC, n.name = o.name DESC, n.position, n.id LIMIT 1",
+            )
+            .bind(new.team.0)
+            .bind(old.state.0)
+            .fetch_one(&mut *tx)
+            .await
+            .map(WorkflowStateId)
+            .map_err(error)?;
+        }
+        sqlx::query(
+            "INSERT INTO issue_aliases (workspace_id, team_key, number, issue_id) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (workspace_id, team_key, number) DO UPDATE SET issue_id = excluded.issue_id",
+        )
+        .bind(workspace.0)
+        .bind(old.key.as_str())
+        .bind(old.number)
+        .bind(id.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        sqlx::query(
+            "DELETE FROM issue_labels x USING labels l WHERE x.issue_id = $1 AND l.id = x.label_id AND l.team_id = $2",
+        )
+        .bind(id.0)
+        .bind(old.team.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    }
+    if let Some(parent) = new.parent.filter(|_| new.parent != old.parent) {
+        check_parent(tx, workspace, id, parent).await?;
+    }
+    if (new.team, new.cycle) != (old.team, old.cycle) {
+        check_cycle(tx, new.team, new.cycle).await?;
+    }
+    if (new.team, new.assignee) != (old.team, old.assignee) {
+        check_assignee(tx, new.team, new.assignee).await?;
+    }
+    if (new.team, new.project, new.milestone) != (old.team, old.project, old.milestone) {
+        projects::take_in(tx, workspace, new.project, new.milestone, new.team).await?;
+    }
+    // Moved without new labels: those of the old team were taken off above.
+    if change.labels.is_some() && (new.labels != old.labels || new.team != old.team) {
+        set_labels(tx, workspace, new.team, id, &new.labels).await?;
+    }
+    // On the right, `i` is the issue as it was. Not now(), the start of the transaction: of two changes at
+    // once, the last one must have the last date.
+    let saved = sqlx::query(
+        "UPDATE issues i SET team_id = $2, number = $3, title = $4, state_id = s.id, priority = $6, estimate = $7,
+             due_date = $8, assignee_id = $9, parent_id = $10, project_id = $11, milestone_id = $12,
+             updated_at = clock_timestamp(),
+             cycle_id = $13,
+             started_at = CASE WHEN s.category IN ('started', 'completed') THEN coalesce(i.started_at, now())
+                               WHEN s.category = 'canceled' THEN i.started_at END,
+             completed_at = CASE WHEN s.category = 'completed' THEN coalesce(i.completed_at, now()) END,
+             canceled_at = CASE WHEN s.category = 'canceled' THEN coalesce(i.canceled_at, now()) END
+         FROM workflow_states s WHERE i.id = $1 AND s.id = $5 AND s.team_id = $2",
+    )
+    .bind(id.0)
+    .bind(new.team.0)
+    .bind(new.number)
+    .bind(&new.title)
+    .bind(new.state.0)
+    .bind(priority(new.priority))
+    .bind(new.estimate.map(i16::from))
+    .bind(new.due_date)
+    .bind(new.assignee.map(|member| member.0))
+    .bind(new.parent.map(|parent| parent.0))
+    .bind(new.project.map(|project| project.0))
+    .bind(new.milestone.map(|milestone| milestone.0))
+    .bind(new.cycle.map(|cycle| cycle.0))
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    if saved.rows_affected() == 0 {
+        return Err(StoreError::Invalid("state".into()));
+    }
+    let new = lock(tx, workspace, id).await?;
+    let (mut before, mut after) = (fields(&old), fields(&new));
+    before.retain(|name, value| after.get(name) != Some(value));
+    after.retain(|name, _| before.contains_key(name));
+    for (old_parent, values) in [(old.parent, &mut before), (new.parent, &mut after)] {
+        if let (Some(parent), Some(value)) = (old_parent, values.get_mut("parent")) {
+            *value = json!(identifier(tx, parent).await?);
+        }
+    }
+    if rewritten {
+        // The texts are too long to keep twice here.
+        before.insert("description".into(), Value::Null);
+        after.insert("description".into(), Value::Null);
+    }
+    let event = json!({ "before": before, "after": after });
+    log::event(tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
+    tell(tx, workspace, by, (&old, &new), quiet).await?;
+    agent_sessions::assigned(tx, workspace, by, id, (old.assignee, new.assignee)).await?;
+    log_change(tx, workspace, &new, (new.team != old.team).then_some(old.team)).await?;
+    Ok(())
 }
 
 #[async_trait]
@@ -619,160 +791,7 @@ impl IssueStore for Postgres {
 
     async fn change(&self, workspace: WorkspaceId, by: MemberId, id: IssueId, change: &IssueChange) -> Result<()> {
         let mut tx = self.0.begin().await.map_err(error)?;
-        if let Some(team) = change.team {
-            // Teams before issues, as everywhere else, and always in the same order: no deadlock.
-            sqlx::query(
-                "SELECT 1 FROM teams WHERE workspace_id = $1
-                 AND (id = $2 OR id = (SELECT team_id FROM issues WHERE id = $3)) ORDER BY id FOR UPDATE",
-            )
-            .bind(workspace.0)
-            .bind(team.0)
-            .bind(id.0)
-            .execute(&mut *tx)
-            .await
-            .map_err(error)?;
-        }
-        if matches!(change.parent, Some(Some(_))) {
-            parents_lock(&mut tx, workspace).await?;
-        }
-        let old = lock(&mut tx, workspace, id).await?;
-        if old.trashed_at.is_some() {
-            return Err(StoreError::NotFound);
-        }
-        let mut new = Issue {
-            title: change.title.clone().unwrap_or_else(|| old.title.clone()),
-            team: change.team.unwrap_or(old.team),
-            state: change.state.unwrap_or(old.state),
-            priority: change.priority.unwrap_or(old.priority),
-            estimate: change.estimate.unwrap_or(old.estimate),
-            due_date: change.due_date.unwrap_or(old.due_date),
-            assignee: change.assignee.unwrap_or(old.assignee),
-            labels: change.labels.as_deref().map_or_else(|| old.labels.clone(), sorted),
-            parent: change.parent.unwrap_or(old.parent),
-            project: change.project.unwrap_or(old.project),
-            ..old.clone()
-        };
-        new.milestone = match change.milestone {
-            Some(milestone) => milestone,
-            None if new.project == old.project => old.milestone,
-            None => None,
-        };
-        new.cycle = match change.cycle {
-            Some(cycle) => cycle,
-            None if new.team == old.team => old.cycle,
-            None => None,
-        };
-        let rewritten = match &change.description {
-            Some(description) => {
-                let document = document(&mut tx, workspace, id).await?;
-                documents::rewrite(&mut tx, workspace, document, description).await?
-            }
-            None => false,
-        };
-        if new == old && !rewritten {
-            return Ok(());
-        }
-        if new.team != old.team {
-            new.number = next_number(&mut tx, workspace, new.team).await?;
-            if change.state.is_none() {
-                new.state = sqlx::query_scalar(
-                    "SELECT n.id FROM workflow_states n JOIN workflow_states o ON o.id = $2 WHERE n.team_id = $1
-                     ORDER BY n.category = o.category DESC, n.name = o.name DESC, n.position, n.id LIMIT 1",
-                )
-                .bind(new.team.0)
-                .bind(old.state.0)
-                .fetch_one(&mut *tx)
-                .await
-                .map(WorkflowStateId)
-                .map_err(error)?;
-            }
-            sqlx::query(
-                "INSERT INTO issue_aliases (workspace_id, team_key, number, issue_id) VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (workspace_id, team_key, number) DO UPDATE SET issue_id = excluded.issue_id",
-            )
-            .bind(workspace.0)
-            .bind(old.key.as_str())
-            .bind(old.number)
-            .bind(id.0)
-            .execute(&mut *tx)
-            .await
-            .map_err(error)?;
-            sqlx::query(
-                "DELETE FROM issue_labels x USING labels l WHERE x.issue_id = $1 AND l.id = x.label_id AND l.team_id = $2",
-            )
-            .bind(id.0)
-            .bind(old.team.0)
-            .execute(&mut *tx)
-            .await
-            .map_err(error)?;
-        }
-        if let Some(parent) = new.parent.filter(|_| new.parent != old.parent) {
-            check_parent(&mut tx, workspace, id, parent).await?;
-        }
-        if (new.team, new.cycle) != (old.team, old.cycle) {
-            check_cycle(&mut tx, new.team, new.cycle).await?;
-        }
-        if (new.team, new.assignee) != (old.team, old.assignee) {
-            check_assignee(&mut tx, new.team, new.assignee).await?;
-        }
-        if (new.team, new.project, new.milestone) != (old.team, old.project, old.milestone) {
-            projects::take_in(&mut tx, workspace, new.project, new.milestone, new.team).await?;
-        }
-        // Moved without new labels: those of the old team were taken off above.
-        if change.labels.is_some() && (new.labels != old.labels || new.team != old.team) {
-            set_labels(&mut tx, workspace, new.team, id, &new.labels).await?;
-        }
-        // On the right, `i` is the issue as it was. Not now(), the start of the transaction: of two changes at
-        // once, the last one must have the last date.
-        let saved = sqlx::query(
-            "UPDATE issues i SET team_id = $2, number = $3, title = $4, state_id = s.id, priority = $6, estimate = $7,
-                 due_date = $8, assignee_id = $9, parent_id = $10, project_id = $11, milestone_id = $12,
-                 updated_at = clock_timestamp(),
-                 cycle_id = $13,
-                 started_at = CASE WHEN s.category IN ('started', 'completed') THEN coalesce(i.started_at, now())
-                                   WHEN s.category = 'canceled' THEN i.started_at END,
-                 completed_at = CASE WHEN s.category = 'completed' THEN coalesce(i.completed_at, now()) END,
-                 canceled_at = CASE WHEN s.category = 'canceled' THEN coalesce(i.canceled_at, now()) END
-             FROM workflow_states s WHERE i.id = $1 AND s.id = $5 AND s.team_id = $2",
-        )
-        .bind(id.0)
-        .bind(new.team.0)
-        .bind(new.number)
-        .bind(&new.title)
-        .bind(new.state.0)
-        .bind(priority(new.priority))
-        .bind(new.estimate.map(i16::from))
-        .bind(new.due_date)
-        .bind(new.assignee.map(|member| member.0))
-        .bind(new.parent.map(|parent| parent.0))
-        .bind(new.project.map(|project| project.0))
-        .bind(new.milestone.map(|milestone| milestone.0))
-        .bind(new.cycle.map(|cycle| cycle.0))
-        .execute(&mut *tx)
-        .await
-        .map_err(error)?;
-        if saved.rows_affected() == 0 {
-            return Err(StoreError::Invalid("state".into()));
-        }
-        let new = lock(&mut tx, workspace, id).await?;
-        let (mut before, mut after) = (fields(&old), fields(&new));
-        before.retain(|name, value| after.get(name) != Some(value));
-        after.retain(|name, _| before.contains_key(name));
-        for (old_parent, values) in [(old.parent, &mut before), (new.parent, &mut after)] {
-            if let (Some(parent), Some(value)) = (old_parent, values.get_mut("parent")) {
-                *value = json!(identifier(&mut tx, parent).await?);
-            }
-        }
-        if rewritten {
-            // The texts are too long to keep twice here.
-            before.insert("description".into(), Value::Null);
-            after.insert("description".into(), Value::Null);
-        }
-        let event = json!({ "before": before, "after": after });
-        log::event(&mut tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
-        tell(&mut tx, workspace, by, &old, &new).await?;
-        agent_sessions::assigned(&mut tx, workspace, by, id, (old.assignee, new.assignee)).await?;
-        log_change(&mut tx, workspace, &new, (new.team != old.team).then_some(old.team)).await?;
+        self::change(&mut tx, workspace, by, (id, change), &[]).await?;
         tx.commit().await.map_err(error)
     }
 
