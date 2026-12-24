@@ -18,9 +18,10 @@ use crate::{
     IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone,
     MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook, Notice,
     Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange,
-    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Runner, RunnerSign, SessionEnd, SessionReport,
-    SessionStatus, SignInAttempt, Step, StoredImage, Team, TeamDetails, TeamId, TeamPerson, Usage, User, UserId,
-    Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Runner, RunnerSign, SavedView, SavedViewDetails,
+    SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Team, TeamDetails, TeamId,
+    TeamPerson, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails,
+    WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -646,4 +647,28 @@ pub trait CycleStore: Send + Sync {
     /// to the next one. Each team in a transaction of its own: ended once, even if the server stops. Returns how
     /// many cycles ended.
     async fn roll(&self, now: DateTime<Utc>) -> Result<u64>;
+}
+
+/// Saved views. Who sees a team, and who may change a view, is the caller's business.
+#[async_trait]
+pub trait SavedViewStore: Send + Sync {
+    /// The personal ones of `owner`, and those shared in `teams`, by name.
+    async fn views(&self, workspace: WorkspaceId, owner: MemberId, teams: &[TeamId]) -> Result<Vec<SavedView>>;
+    async fn view(&self, workspace: WorkspaceId, id: SavedViewId) -> Result<SavedView>;
+    /// `by` owns it. `Invalid`: no such team.
+    async fn create_view(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        details: &SavedViewDetails,
+    ) -> Result<SavedViewId>;
+    async fn change_view(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: SavedViewId,
+        details: &SavedViewDetails,
+    ) -> Result<()>;
+    async fn delete_view(&self, workspace: WorkspaceId, by: MemberId, id: SavedViewId) -> Result<()>;
 }

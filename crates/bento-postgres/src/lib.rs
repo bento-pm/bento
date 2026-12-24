@@ -18,6 +18,7 @@ mod members;
 mod oauth;
 mod projects;
 mod teams;
+mod views;
 mod webhooks;
 mod workspaces;
 

@@ -43,6 +43,7 @@ ids!(
     NotificationId,
     OAuthGrantId,
     ProjectId,
+    SavedViewId,
     TeamId,
     UserId,
     WebhookDeliveryId,
