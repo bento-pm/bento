@@ -741,6 +741,8 @@ impl IssueStore for Memory {
                 && f.creator.is_none_or(|member| i.creator == member)
                 && f.project.is_none_or(|project| i.project == Some(project))
                 && f.cycle.is_none_or(|cycle| i.cycle == Some(cycle))
+                && f.state.is_none_or(|state| i.state == state)
+                && f.label.is_none_or(|label| i.labels.contains(&label))
                 && before.is_none_or(|before| i.id.0 < before.0)
                 && f.parent.is_none_or(|parent| i.parent == Some(parent))
                 && text.as_deref().is_none_or(|text| {
@@ -3815,4 +3817,6 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
 }
 
 mod mcp;
+mod mcp_session;
+mod mcp_work;
 mod oauth;
