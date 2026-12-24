@@ -105,8 +105,12 @@ pub async fn read_comments(
     path: Path<(WorkspaceId, String)>,
 ) -> Answer<Vec<Comment>> {
     let (id, name) = path.into_inner();
-    let (issue, ..) = find(&stores, &own_workspace(&req, &stores, id).await?, &name).await?;
-    let list = stores.comments.list(id, issue.id).await.map_err(|e| refusal(&e))?;
+    list(&stores, &own_workspace(&req, &stores, id).await?, &name).await
+}
+
+pub(super) async fn list(stores: &Stores, workspace: &Workspace, name: &str) -> Answer<Vec<Comment>> {
+    let (issue, ..) = find(stores, workspace, name).await?;
+    let list = stores.comments.list(workspace.id, issue.id).await.map_err(|e| refusal(&e))?;
     Ok(Json(list.into_iter().map(body).collect()))
 }
 
