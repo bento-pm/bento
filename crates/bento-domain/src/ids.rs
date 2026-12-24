@@ -41,6 +41,7 @@ ids!(
     MemberId,
     MilestoneId,
     NotificationId,
+    OAuthGrantId,
     ProjectId,
     TeamId,
     UserId,

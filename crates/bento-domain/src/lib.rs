@@ -15,6 +15,7 @@ mod labels;
 mod log;
 mod members;
 mod names;
+mod oauth;
 pub mod ports;
 mod projects;
 mod teams;
@@ -33,7 +34,7 @@ pub use cycles::{Cycle, CycleSettings};
 pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, SignInAttempt};
 pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocumentId, EventId, IdentityProviderId, InvitationId,
-    IssueId, LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, ProjectId, TeamId, UserId,
+    IssueId, LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, TeamId, UserId,
     WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
@@ -44,6 +45,7 @@ pub use labels::{Label, LabelDetails, LabelGroup};
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
 pub use members::{Invitation, InvitationPreview, Member, NewInvitation};
 pub use names::{InvalidTeamKey, TeamKey};
+pub use oauth::{Allowed, AuthRequest, NewTokens, OAuthClient, OAuthGrant};
 pub use projects::{Milestone, MilestoneChange, Progress, Project, ProjectChange, ProjectDetails, ProjectStatus};
 pub use teams::{Team, TeamDetails, TeamPerson};
 pub use webhooks::{Delivery, DeliveryStatus, DueDelivery, NewWebhook, Outcome, Webhook};

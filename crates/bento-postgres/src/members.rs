@@ -220,6 +220,14 @@ impl MemberStore for Postgres {
         .execute(&mut *tx)
         .await
         .map_err(error)?;
+        sqlx::query(
+            "UPDATE oauth_grants SET revoked_at = now() WHERE workspace_id = $1 AND member_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(workspace.0)
+        .bind(member.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
         let payload = json!({ "role": old.as_str() });
         log::event(&mut tx, workspace, by, "member.removed", ("member", member.0), &payload).await?;
         log::change(&mut tx, workspace, ("member", member.0), ChangeOp::Delete, &json!({})).await?;
