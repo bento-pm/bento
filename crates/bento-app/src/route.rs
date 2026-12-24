@@ -23,6 +23,11 @@ pub enum Route {
         member: String,
         tab: PersonTab,
     },
+    /// A saved view: the URL key of the workspace and the id of the view.
+    View {
+        workspace: String,
+        id: String,
+    },
     /// The URL key of a workspace, and what its members call one of its issues: `ENG-123`.
     Issue {
         workspace: String,
@@ -158,6 +163,7 @@ impl Route {
                 };
                 Self::Person { workspace: (*workspace).to_owned(), member: (*member).to_owned(), tab }
             }
+            [workspace, "view", id] => Self::View { workspace: (*workspace).to_owned(), id: (*id).to_owned() },
             [workspace, "issue", identifier] => {
                 Self::Issue { workspace: (*workspace).to_owned(), identifier: identifier.to_uppercase() }
             }
@@ -173,6 +179,7 @@ impl Route {
                 | Self::Issues
                 | Self::CreatedIssues
                 | Self::TeamIssues { .. }
+                | Self::View { .. }
                 | Self::Person { .. }
                 | Self::Issue { .. }
                 | Self::Projects
@@ -190,6 +197,7 @@ impl Route {
     pub fn workspace(&self) -> Option<&str> {
         match self {
             Self::TeamIssues { workspace, .. }
+            | Self::View { workspace, .. }
             | Self::Person { workspace, .. }
             | Self::Issue { workspace, .. }
             | Self::Project { workspace, .. }
@@ -214,6 +222,7 @@ impl Route {
             Self::Issues | Self::NotFound => "/",
             Self::CreatedIssues => "/my-issues/created",
             Self::TeamIssues { workspace, key } => return format!("/{workspace}/team/{key}"),
+            Self::View { workspace, id } => return format!("/{workspace}/view/{id}"),
             Self::Person { workspace, member, tab } => {
                 let tab = match tab {
                     PersonTab::Assigned => "",
@@ -259,6 +268,7 @@ impl Route {
             Self::Cycle { .. } => "Cycle",
             Self::Issues | Self::CreatedIssues => "My issues",
             Self::TeamIssues { .. } => "Issues",
+            Self::View { .. } => "View",
             Self::Person { .. } => "Member",
             Self::Issue { .. } => "Issue",
             Self::Profile => "Profile",
@@ -298,6 +308,7 @@ impl Route {
             | Self::Project { .. }
             | Self::Issues
             | Self::CreatedIssues
+            | Self::View { .. }
             | Self::Person { .. }
             | Self::Invite(_)
             | Self::Consent(_)
@@ -357,6 +368,7 @@ mod tests {
             Route::Issues,
             Route::CreatedIssues,
             Route::TeamIssues { workspace: "acme".into(), key: "ENG".into() },
+            Route::View { workspace: "acme".into(), id: "0199".into() },
             Route::Person { workspace: "acme".into(), member: "0199".into(), tab: PersonTab::Assigned },
             Route::Person { workspace: "acme".into(), member: "0199".into(), tab: PersonTab::Created },
             Route::Person { workspace: "acme".into(), member: "0199".into(), tab: PersonTab::Mentioned },

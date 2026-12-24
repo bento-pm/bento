@@ -44,6 +44,7 @@ ids!(
     OAuthGrantId,
     ProjectId,
     RecurringTaskId,
+    SavedViewId,
     TeamId,
     UserId,
     WebhookDeliveryId,

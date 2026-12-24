@@ -12,7 +12,8 @@ use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore,
-    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, TeamStore, WebhookStore, WorkspaceStore,
+    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, SavedViewStore, TeamStore, WebhookStore,
+    WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -20,9 +21,9 @@ use bento_domain::{
     IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
     IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId,
     Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange,
-    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Sign, SignInAttempt, StateCategory, StoredImage, Team,
-    TeamDetails, TeamId, TeamPerson, User, UserId, WebhookId, WorkflowState, WorkflowStateId, Workspace,
-    WorkspaceDetails, WorkspaceId, attachment_key,
+    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, SavedView, SavedViewDetails, SavedViewId, Sign,
+    SignInAttempt, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WebhookId,
+    WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId, attachment_key,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -59,6 +60,7 @@ struct Rows {
     attachments: Vec<(WorkspaceId, Attachment)>,
     labels: Vec<Label>,
     groups: Vec<LabelGroup>,
+    views: Vec<SavedView>,
     relations: Vec<Relation>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
@@ -959,6 +961,53 @@ impl LabelStore for Memory {
 }
 
 #[async_trait]
+impl SavedViewStore for Memory {
+    async fn views(&self, _: WorkspaceId, owner: MemberId, teams: &[TeamId]) -> Result<Vec<SavedView>> {
+        let data = self.data();
+        let seen = |v: &&SavedView| v.owner == owner || (v.details.shared && teams.contains(&v.team));
+        Ok(data.views.iter().filter(seen).cloned().collect())
+    }
+    async fn view(&self, _: WorkspaceId, id: SavedViewId) -> Result<SavedView> {
+        self.data().views.iter().find(|v| v.id == id).cloned().ok_or(StoreError::NotFound)
+    }
+    async fn create_view(
+        &self,
+        _: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        details: &SavedViewDetails,
+    ) -> Result<SavedViewId> {
+        let now = Utc::now();
+        let view = SavedView {
+            id: SavedViewId::new(),
+            team,
+            owner: by,
+            details: details.clone(),
+            created_at: now,
+            updated_at: now,
+        };
+        self.data().views.push(view.clone());
+        Ok(view.id)
+    }
+    async fn change_view(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        id: SavedViewId,
+        details: &SavedViewDetails,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let view = data.views.iter_mut().find(|v| v.id == id).ok_or(StoreError::NotFound)?;
+        (view.details, view.updated_at) = (details.clone(), Utc::now());
+        Ok(())
+    }
+    async fn delete_view(&self, _: WorkspaceId, _: MemberId, id: SavedViewId) -> Result<()> {
+        self.data().views.retain(|v| v.id != id);
+        Ok(())
+    }
+}
+
+#[async_trait]
 impl CommentStore for Memory {
     async fn list(&self, _: WorkspaceId, issue: IssueId) -> Result<Vec<Comment>> {
         Ok(self.data().comments.iter().filter(|c| c.issue == issue).cloned().collect())
@@ -1062,6 +1111,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         comments: memory.clone(),
         attachments: memory.clone(),
         labels: memory.clone(),
+        views: memory.clone(),
         projects: memory.clone(),
         cycles: memory.clone(),
         recurring: memory.clone(),
@@ -1621,6 +1671,82 @@ async fn shared_labels_are_the_admins_and_a_teams_labels_its_members() {
     assert_eq!(bob.bytes(Method::DELETE, &format!("{labels}/{}", ours["id"].as_str().unwrap()), b"").await.0, 200);
     assert_eq!(ann.bytes(Method::DELETE, &group_path, b"").await.0, 200);
     assert_eq!(ann.bytes(Method::DELETE, &group_path, b"").await.0, 404);
+}
+
+#[actix_web::test]
+async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let hidden = json!({ "key": "HID", "name": "Hidden", "private": true });
+    let (_, teams) = ann.json(Method::POST, &format!("{ws}/teams"), hidden).await;
+    let team = |n: usize| teams[n]["id"].as_str().unwrap().to_owned();
+    let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
+    memory.data().workspaces[0].1.push((bob_id, Role::Member));
+    let views = format!("{ws}/views");
+    let new = |name: &str, team: String, shared: bool, filter: Value| json!({ "name": name, "team": team, "shared": shared, "filter": filter });
+
+    let (status, mine) = ann.json(Method::POST, &views, new(" Mine ", team(0), false, json!({}))).await;
+    assert_eq!((status, &mine["name"], &mine["shared"]), (200, &json!("Mine"), &json!(false)));
+    assert_eq!(mine["filter"]["group"], "state", "what is left out takes its default");
+    let urgent = json!({ "priorities": ["urgent"], "states": [{ "category": "started", "name": "Doing" }],
+        "assignees": [null, bob_id], "group": "priority", "order": "due_date" });
+    let (status, ours) = ann.json(Method::POST, &views, new("Urgent", team(0), true, urgent.clone())).await;
+    assert_eq!((status, &ours["owner"], &ours["filter"]["states"]), (200, &me["id"], &urgent["states"]));
+
+    // Nothing in a filter is left out unseen.
+    let label = memory.data().labels.len();
+    for (wrong, status) in [
+        (new("", team(0), false, json!({})), 422),
+        (new("X", team(0), false, json!({ "recurring": true })), 400),
+        (new("X", team(0), false, json!({ "priorities": ["soon"] })), 400),
+        (new("X", team(0), false, json!({ "states": [{ "category": "unstarted", "name": "Doing" }] })), 422),
+        (new("X", team(0), false, json!({ "assignees": [uuid::Uuid::now_v7()] })), 422),
+        (new("X", team(0), false, json!({ "labels": [uuid::Uuid::now_v7()] })), 422),
+        (new("X", team(0), false, json!({ "priorities": vec!["low"; 101] })), 422),
+        (new("X", uuid::Uuid::now_v7().to_string(), false, json!({})), 404),
+        (new("X", "nope".into(), false, json!({})), 404),
+    ] {
+        assert_eq!(ann.json(Method::POST, &views, wrong.clone()).await.0, status, "{wrong}");
+    }
+    assert_eq!(memory.data().labels.len(), label);
+    assert_eq!(memory.data().views.len(), 2);
+
+    // Bob sees the shared one only, changes neither, and shares only with a team he is in.
+    let (status, seen) = bob.send(TestRequest::with_uri(&views)).await;
+    assert_eq!((status, seen.as_array().unwrap().len(), &seen[0]["name"]), (200, 1, &json!("Urgent")));
+    let mine_path = format!("{views}/{}", mine["id"].as_str().unwrap());
+    let ours_path = format!("{views}/{}", ours["id"].as_str().unwrap());
+    assert_eq!(bob.send(TestRequest::with_uri(&mine_path)).await.0, 404);
+    assert_eq!(bob.send(TestRequest::with_uri(&ours_path)).await.0, 200);
+    assert_eq!(bob.json(Method::PATCH, &mine_path, json!({ "name": "Taken" })).await.0, 404);
+    assert_eq!(bob.json(Method::PATCH, &ours_path, json!({ "name": "Taken" })).await.0, 403);
+    assert_eq!(bob.bytes(Method::DELETE, &ours_path, b"").await.0, 403);
+    assert_eq!(bob.json(Method::POST, &views, new("Secret", team(1), false, json!({}))).await.0, 404);
+    assert_eq!(bob.json(Method::POST, &views, new("Team", team(0), true, json!({}))).await.0, 403);
+    let (status, his) = bob.json(Method::POST, &views, new("His", team(0), false, json!({}))).await;
+    assert_eq!(status, 200);
+    let his_path = format!("{views}/{}", his["id"].as_str().unwrap());
+    assert_eq!(ann.send(TestRequest::with_uri(&his_path)).await.0, 404, "personal, even for an admin");
+    assert_eq!(bob.json(Method::PATCH, &his_path, json!({ "shared": true })).await.0, 403, "not in the team");
+    assert_eq!(bob.bytes(Method::PUT, &format!("{ws}/teams/{}/members/{bob_id}", team(0)), b"").await.0, 200);
+    let (status, his) = bob.json(Method::PATCH, &his_path, json!({ "shared": true })).await;
+    assert_eq!((status, &his["shared"], &his["name"]), (200, &json!(true), &json!("His")));
+
+    // The admin changes and deletes a shared one; the owner changes the filter of theirs.
+    let (status, renamed) = ann.json(Method::PATCH, &his_path, json!({ "name": "Bob's" })).await;
+    assert_eq!((status, &renamed["name"], &renamed["owner"]), (200, &json!("Bob's"), &his["owner"]));
+    let (status, left) = ann.bytes(Method::DELETE, &his_path, b"").await;
+    assert_eq!((status, left.as_array().unwrap().len()), (200, 2));
+    let wrong = json!({ "filter": { "labels": ["nope"] } });
+    assert_eq!(ann.json(Method::PATCH, &mine_path, wrong).await.0, 422);
+    let (status, changed) = ann.json(Method::PATCH, &mine_path, json!({ "filter": { "board": true } })).await;
+    assert_eq!((status, &changed["filter"]["board"], &changed["name"]), (200, &json!(true), &json!("Mine")));
+    assert_eq!(ann.bytes(Method::DELETE, &his_path, b"").await.0, 404);
 }
 
 #[test]
@@ -2225,6 +2351,11 @@ async fn each_one_is_told_what_they_may_see() {
     assert_eq!((&a, &b), (&json!(["labels"]), &json!(["labels"])), "a shared label");
     let (a, b) = told("label_group", label, Delete, json!({ "team": hidden })).await;
     assert_eq!((a, b), (json!(["labels"]), json!([])), "one of a team unseen");
+    let view = |team: TeamId, shared: bool| json!({ "team": team, "owner": ann.0, "shared": shared });
+    let views = json!(["views"]);
+    assert_eq!(told("view", label, Upsert, view(open, false)).await, (views.clone(), json!([])), "personal");
+    assert_eq!(told("view", label, Delete, view(open, true)).await, (views.clone(), views.clone()), "shared");
+    assert_eq!(told("view", label, Upsert, view(hidden, true)).await, (views.clone(), json!([])), "team unseen");
     assert_eq!(told("issue", issue, Delete, json!({ "team": open })).await, (gone.clone(), gone));
     let (a, b) = told("issue", issue, Upsert, payload(open, Some(hidden))).await;
     assert_eq!((a[0]["issue"].is_object(), b[0]["issue"].is_object()), (true, true));

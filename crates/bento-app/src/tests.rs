@@ -91,11 +91,15 @@ impl App {
         app
     }
 
-    /// The labels are read again with the teams, whenever: those tests that do not look at them skip them.
+    /// The labels and the views are read again with the teams, whenever: those tests that do not look at them skip
+    /// them, with no view.
     fn skip_labels(&mut self) {
-        while self.0.state.client.sent.first().is_some_and(|(r, _)| r.method == "GET" && r.path.ends_with("/labels")) {
-            let (_, then) = self.0.state.client.sent.remove(0);
-            let reply = json(&labels()).into_bytes();
+        let skipped = |r: &crate::client::Request| {
+            r.method == "GET" && (r.path.ends_with("/labels") || r.path.ends_with("/views"))
+        };
+        while self.0.state.client.sent.first().is_some_and(|(r, _)| skipped(r)) {
+            let (request, then) = self.0.state.client.sent.remove(0);
+            let reply = if request.path.ends_with("/views") { "[]".to_owned() } else { json(&labels()) }.into_bytes();
             self.0.update(move |s, tx| then(s, Ok(reply), tx));
             self.frame();
         }
@@ -140,7 +144,7 @@ impl App {
 
     /// Answers the oldest request, after checking it is the expected one; returns what it carried.
     fn answer(&mut self, expected: &str, reply: Result<&str, u16>) -> String {
-        if !expected.ends_with("/labels") {
+        if !expected.ends_with("/labels") && !expected.ends_with("/views") {
             self.skip_labels();
         }
         if !SIDE.iter().any(|side| expected.ends_with(side)) {
@@ -2811,4 +2815,127 @@ fn a_connected_app_is_listed_and_revoked_once_confirmed() {
     app.click("confirm-revoke-app-g2");
     app.answer(&format!("DELETE {path}/g2"), Ok("[]"));
     assert!(app.0.find("no-apps").is_some());
+}
+
+const TEAM_ISSUES: &str = "GET /api/v1/workspaces/a/teams/eng/issues";
+const VIEWS: &str = "/api/v1/workspaces/a/views";
+
+fn saved_view(id: &str, name: &str, shared: bool, filter: bento_api::ViewFilter) -> bento_api::SavedView {
+    bento_api::SavedView {
+        id: id.into(),
+        team: "eng".into(),
+        name: name.into(),
+        owner: "m1".into(),
+        shared,
+        filter,
+        created_at: String::new(),
+        updated_at: String::new(),
+    }
+}
+
+fn two_issues() -> String {
+    page(vec![issue("2", "eng-doing", Priority::High), issue("1", "eng-todo", Priority::Low)], None)
+}
+
+#[test]
+fn the_filter_of_a_team_is_saved_as_a_view_that_opens_with_it() {
+    let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
+    app.answer(TEAM_ISSUES, Ok(&two_issues()));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    app.click("filter-menu-trigger");
+    app.click("filter-priority");
+    app.click("filter-priority-1");
+    app.press(Key::Escape);
+    app.press(Key::Escape);
+    app.click("save-view");
+    app.press(Key::Text(" ".into()));
+    app.click("view-save");
+    assert!(app.0.find("view-error").is_some() && app.0.state.client.sent.is_empty(), "a name first");
+    app.click("view-name");
+    app.press(Key::Text("Hot".into()));
+    app.click("view-shared");
+    app.click("view-save");
+    let filter = bento_api::ViewFilter { priorities: vec![Priority::High], ..bento_api::ViewFilter::default() };
+    let hot = saved_view("v1", "Hot", true, filter.clone());
+    let sent = app.answer(&format!("POST {VIEWS}"), Ok(&json(&hot)));
+    let sent: bento_api::NewSavedView = serde_json::from_str(&sent).unwrap();
+    assert_eq!((sent.name.as_str(), sent.shared, &sent.team, &sent.filter), ("Hot", true, &"eng".into(), &filter));
+    let view = Route::View { workspace: "team-a".into(), id: "v1".into() };
+    assert_eq!(app.route(), &view);
+    assert!(app.0.find("view-v1").is_some(), "in the sidebar, under its team");
+    app.answer(TEAM_ISSUES, Ok(&two_issues()));
+    assert!(app.0.find("issue-2").is_some() && app.0.find("issue-1").is_none());
+    assert!(app.0.find("save-view-changes").is_none(), "as it was saved");
+}
+
+#[test]
+fn a_view_opens_from_its_link_and_its_owner_changes_renames_and_deletes_it() {
+    let view = Route::View { workspace: "team-a".into(), id: "v1".into() };
+    let mut app = App::open(view.clone());
+    app.0.update(|s, tx| s.sign_in(account(false), tx));
+    app.frame();
+    app.answer("GET /api/v1/workspaces/a/teams", Ok(&json(&vec![team("eng", false, true)])));
+    app.answer("GET /api/v1/workspaces/a/notifications", Ok("[]"));
+    app.answer("GET /api/v1/workspaces/a/labels", Ok(&json(&labels())));
+    let filter = bento_api::ViewFilter {
+        priorities: vec![Priority::Low],
+        group: bento_api::IssueGrouping::None,
+        ..bento_api::ViewFilter::default()
+    };
+    app.answer(&format!("GET {VIEWS}"), Ok(&json(&vec![saved_view("v1", "Calm", false, filter)])));
+    app.answer(TEAM_ISSUES, Ok(&two_issues()));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    assert_eq!(app.route(), &view);
+    assert!(app.0.find("issue-1").is_some() && app.0.find("issue-2").is_none());
+    assert!(app.0.find("group-state-1-Todo").is_none(), "its grouping too");
+    assert!(app.0.find("view-whose").is_some());
+
+    // A filter changed is saved in it.
+    app.click("clear-filters");
+    app.click("save-view-changes");
+    let calm = saved_view(
+        "v1",
+        "Calm",
+        false,
+        bento_api::ViewFilter { group: bento_api::IssueGrouping::None, ..Default::default() },
+    );
+    let sent = app.answer(&format!("PATCH {VIEWS}/v1"), Ok(&json(&calm)));
+    assert_eq!(
+        sent,
+        r#"{"filter":{"states":[],"priorities":[],"assignees":[],"labels":[],"tab":"all","hide_closed":false,"group":"none","order":"priority","board":false}}"#
+    );
+    assert!(app.0.find("save-view-changes").is_none());
+
+    app.click("view-more-button");
+    app.click("view-rename");
+    assert_eq!(app.0.state.views.form.as_ref().map(|form| form.name_text()), Some("Calm"));
+    app.press(Key::Text("er".into()));
+    app.press(Key::Enter);
+    let calmer = saved_view("v1", "Calmer", false, calm.filter.clone());
+    let sent = app.answer(&format!("PATCH {VIEWS}/v1"), Ok(&json(&calmer)));
+    assert_eq!(sent, r#"{"name":"Calmer","shared":false}"#);
+    assert!(app.0.state.views.form.is_none() && app.0.find("view-v1").is_some());
+
+    app.click("view-more-button");
+    app.click("view-delete");
+    app.click("view-confirm-delete");
+    app.answer(&format!("DELETE {VIEWS}/v1"), Ok("[]"));
+    assert_eq!(app.route(), &team_issues("team-a", "ENG"));
+    assert!(app.0.find("view-v1").is_none());
+}
+
+#[test]
+fn someone_elses_shared_view_is_only_read_and_an_unknown_one_is_not_found() {
+    let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
+    app.answer(TEAM_ISSUES, Ok(&two_issues()));
+    let theirs = bento_api::SavedView { owner: "m2".into(), ..saved_view("v2", "Theirs", false, Default::default()) };
+    app.0.update(|s, _| s.views.list = Some(vec![theirs]));
+    app.0.update(|s, tx| s.go(Route::View { workspace: "team-a".into(), id: "v2".into() }, tx));
+    app.frame();
+    assert!(app.0.find("view-whose").is_some() && app.0.find("view-more-button").is_none());
+    app.0.update(|s, tx| s.go(Route::View { workspace: "team-a".into(), id: "gone".into() }, tx));
+    app.frame();
+    assert_eq!(app.route(), &Route::NotFound);
 }
