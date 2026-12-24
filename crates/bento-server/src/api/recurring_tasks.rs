@@ -2,12 +2,21 @@
 //! them, as its cycles.
 
 use actix_web::http::StatusCode;
-use actix_web::web::{Data, Json, Path};
+use std::collections::HashMap;
+
+use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, delete, get, patch, post};
-use bento_api::{IssueTemplate, NewRecurringTask, Problem, RecurringTask, RecurringTaskChange, Schedule, rules};
+use bento_api::{
+    IssueTemplate, NewRecurringTask, Problem, RecurringTask, RecurringTaskChange, RecurringTaskRun, RunIssue,
+    RunTrigger, Schedule, rules,
+};
 use bento_domain::ports::StoreError;
-use bento_domain::{MemberId, ProjectId, RecurringTaskDetails, RecurringTaskId, TeamId, Workspace, WorkspaceId};
+use bento_domain::{
+    Event, IssueFilter, IssueId, MemberId, ProjectId, RecurringTaskDetails, RecurringTaskId, TeamId, Trigger,
+    Workspace, WorkspaceId,
+};
 use chrono::Utc;
+use serde::Deserialize;
 use uuid::Uuid;
 
 use super::issues::{date, description, labels, member, priority, priority_body, title};
@@ -17,6 +26,13 @@ use crate::Stores;
 
 /// How many runs to come an answer gives.
 const NEXT_RUNS: usize = 5;
+/// How many past runs the history gives.
+const PAST_RUNS: usize = 20;
+/// The events of a task are read by pages of this size, at most `EVENT_PAGES` of them.
+const EVENT_PAGE: u16 = 100;
+const EVENT_PAGES: usize = 10;
+/// The issues of a task looked up to name those of its history.
+const ISSUES_NAMED: u16 = 500;
 const PROJECTS_INVALID: &str = "A project is not one of this team's.";
 const SUBSCRIBERS_INVALID: &str = "A subscriber is not a member of this workspace.";
 
@@ -287,4 +303,151 @@ pub async fn delete_recurring_task(
     find(&stores, &workspace, team, task).await?;
     stores.recurring.delete_recurring_task(id, workspace.member, task).await.map_err(|e| refusal(&e))?;
     list(&stores, &workspace, team).await
+}
+
+/// Runs to come of a schedule, from now
+#[utoipa::path(tag = "recurring-tasks", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+    ("cron" = String, Query, description = "5 fields, such as `0 9 * * 1`"),
+    ("time_zone" = String, Query, description = "An IANA name, such as `Europe/Paris`"),
+), responses(
+    (status = 200, description = "The next 5 runs, RFC 3339 in UTC", body = Vec<String>),
+    (status = 404, description = "No such team", body = Problem),
+    (status = 422, description = "The cron or the time zone is not valid, or it never runs", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/next-runs")]
+pub async fn read_next_runs(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId)>,
+    query: Query<Schedule>,
+) -> Answer<Vec<String>> {
+    let (id, team) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    seen(&stores, &workspace, team).await?;
+    let schedule = schedule(query.into_inner())?;
+    let runs = schedule.runs_after(Utc::now(), NEXT_RUNS).map_err(|e| Refusal::invalid(e.to_string()))?;
+    Ok(Json(runs.into_iter().map(date).collect()))
+}
+
+/// What `recurring_task.fired` says.
+#[derive(Deserialize)]
+struct FiredPayload {
+    trigger: RunTrigger,
+    #[serde(default)]
+    created: Vec<FiredIssue>,
+    #[serde(default)]
+    skipped: Vec<FiredIssue>,
+}
+
+#[derive(Deserialize)]
+struct FiredIssue {
+    project: ProjectId,
+    issue: IssueId,
+}
+
+/// The identifier and title of the issues of a task still in its team.
+async fn named_issues(
+    stores: &Stores,
+    workspace: &Workspace,
+    team: TeamId,
+    task: RecurringTaskId,
+) -> Result<HashMap<IssueId, bento_domain::Issue>, Refusal> {
+    let filter = IssueFilter { teams: vec![team], recurring_task: Some(task), ..IssueFilter::default() };
+    // shortcut: only its last `ISSUES_NAMED` issues are named, the older ones show by id; page if tasks get bigger.
+    let issues = stores.issues.list(workspace.id, &filter, None, ISSUES_NAMED).await.map_err(|e| refusal(&e))?;
+    Ok(issues.into_iter().map(|issue| (issue.id, issue)).collect())
+}
+
+fn run_issue(issues: &HashMap<IssueId, bento_domain::Issue>, project: Option<ProjectId>, id: IssueId) -> RunIssue {
+    let issue = issues.get(&id);
+    RunIssue {
+        project: project.or_else(|| issue.and_then(|issue| issue.project)).map(|p| p.to_string()).unwrap_or_default(),
+        issue: id.to_string(),
+        identifier: issue.map(bento_domain::Issue::identifier),
+        title: issue.map(|issue| issue.title.clone()),
+    }
+}
+
+fn run(event: &Event, issues: &HashMap<IssueId, bento_domain::Issue>) -> Option<RecurringTaskRun> {
+    let payload = FiredPayload::deserialize(&event.payload).ok()?;
+    let named = |list: &[FiredIssue]| list.iter().map(|one| run_issue(issues, Some(one.project), one.issue)).collect();
+    Some(RecurringTaskRun {
+        at: date(event.occurred_at),
+        trigger: payload.trigger,
+        by: event.actor.map(|member| member.to_string()),
+        created: named(&payload.created),
+        skipped: named(&payload.skipped),
+    })
+}
+
+/// Fire a recurring task now
+///
+/// Out of its schedule, which stays: an issue in each project it covers, but where its last one is still open.
+#[utoipa::path(tag = "recurring-tasks", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+    ("task" = String, Path, description = "Id of the recurring task"),
+), responses(
+    (status = 200, description = "What it created, and the projects it skipped", body = RecurringTaskRun),
+    (status = 403, description = "Not a member of the team, nor an admin, or a guest", body = Problem),
+    (status = 404, description = "No such task in this team", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[post("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/run")]
+pub async fn run_recurring_task(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId, RecurringTaskId)>,
+) -> Answer<RecurringTaskRun> {
+    let (id, team, task) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    writable(&stores, &workspace, team).await?;
+    find(&stores, &workspace, team, task).await?;
+    let at = Utc::now();
+    let fired =
+        stores.recurring.fire(id, Some(workspace.member), task, Trigger::RunNow).await.map_err(|e| refusal(&e))?;
+    let issues = named_issues(&stores, &workspace, team, task).await?;
+    Ok(Json(RecurringTaskRun {
+        at: date(at),
+        trigger: RunTrigger::RunNow,
+        by: Some(workspace.member.to_string()),
+        created: fired.created.iter().map(|&issue| run_issue(&issues, None, issue)).collect(),
+        skipped: fired.skipped.iter().map(|skip| run_issue(&issues, Some(skip.project), skip.open)).collect(),
+    }))
+}
+
+/// The last runs of a recurring task
+#[utoipa::path(tag = "recurring-tasks", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+    ("task" = String, Path, description = "Id of the recurring task"),
+), responses(
+    (status = 200, description = "Its last 20 runs, newest first", body = Vec<RecurringTaskRun>),
+    (status = 404, description = "No such task in this team", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/runs")]
+pub async fn read_recurring_task_runs(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId, RecurringTaskId)>,
+) -> Answer<Vec<RecurringTaskRun>> {
+    let (id, team, task) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    seen(&stores, &workspace, team).await?;
+    find(&stores, &workspace, team, task).await?;
+    // Newest first. Its other events, its changes, are few beside its runs.
+    let (mut fired, mut before) = (Vec::new(), None);
+    for _ in 0..EVENT_PAGES {
+        let page = stores.events.before(id, task.0, before, EVENT_PAGE).await.map_err(|e| refusal(&e))?;
+        let last = page.len() < usize::from(EVENT_PAGE);
+        before = page.first().map(|event| event.id);
+        fired.extend(page.into_iter().rev().filter(|event| event.name == "recurring_task.fired"));
+        if last || fired.len() >= PAST_RUNS {
+            break;
+        }
+    }
+    fired.truncate(PAST_RUNS);
+    let issues = named_issues(&stores, &workspace, team, task).await?;
+    Ok(Json(fired.iter().filter_map(|event| run(event, &issues)).collect()))
 }

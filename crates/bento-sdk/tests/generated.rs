@@ -19,13 +19,16 @@ fn schema_name(reference: &str) -> String {
     format!("bento_api::{name}")
 }
 
-/// What a JSON schema is in Rust: a type of `bento_api`, a `Vec` of one, or `None` for nothing.
+/// What a JSON schema is in Rust: a type of `bento_api`, a `String`, a `Vec` of one, or `None` for nothing.
 fn rust_type(schema: &Value) -> Option<String> {
     if let Some(reference) = schema["$ref"].as_str() {
         return Some(schema_name(reference));
     }
     if schema["type"] == "array" {
         return Some(format!("Vec<{}>", rust_type(&schema["items"])?));
+    }
+    if schema["type"] == "string" {
+        return Some("String".to_owned());
     }
     if schema.is_null() || schema["type"] == "null" {
         return None;

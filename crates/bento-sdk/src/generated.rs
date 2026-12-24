@@ -885,6 +885,19 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Runs to come of a schedule, from now
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `cron`: 5 fields, such as `0 9 * * 1`
+    /// - `time_zone`: An IANA name, such as `Europe/Paris`
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/recurring-tasks/next-runs`
+    pub async fn read_next_runs(&self, id: &str, team: &str, cron: &str, time_zone: &str) -> Result<Vec<String>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/next-runs", id = segment(id), team = segment(team))).query(&[Some(("cron", cron.to_string())), Some(("time_zone", time_zone.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
     /// Delete a recurring task
     ///
     /// The issues it made stay, without it.
@@ -922,6 +935,32 @@ impl Client {
     /// `PATCH /api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}`
     pub async fn change_recurring_task(&self, id: &str, team: &str, task: &str, body: &bento_api::RecurringTaskChange) -> Result<bento_api::RecurringTask> {
         let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}", id = segment(id), team = segment(team), task = segment(task))).json(body);
+        Self::json(request).await
+    }
+
+    /// Fire a recurring task now
+    ///
+    /// Out of its schedule, which stays: an issue in each project it covers, but where its last one is still open.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `task`: Id of the recurring task
+    ///
+    /// `POST /api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/run`
+    pub async fn run_recurring_task(&self, id: &str, team: &str, task: &str) -> Result<bento_api::RecurringTaskRun> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/run", id = segment(id), team = segment(team), task = segment(task)));
+        Self::json(request).await
+    }
+
+    /// The last runs of a recurring task
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `task`: Id of the recurring task
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/runs`
+    pub async fn read_recurring_task_runs(&self, id: &str, team: &str, task: &str) -> Result<Vec<bento_api::RecurringTaskRun>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}/runs", id = segment(id), team = segment(team), task = segment(task)));
         Self::json(request).await
     }
 

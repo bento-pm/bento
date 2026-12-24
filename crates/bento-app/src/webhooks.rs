@@ -216,7 +216,7 @@ fn details(hook: &Webhook) -> String {
 }
 
 /// `Dec 23, 2026 at 10:14 UTC`.
-fn moment(at: &str) -> String {
+pub fn moment(at: &str) -> String {
     let time = at.get(11..16).map(|time| format!(" at {time} UTC")).unwrap_or_default();
     format!("{}{time}", at.get(..10).map(day).unwrap_or_default())
 }
