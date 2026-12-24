@@ -2884,6 +2884,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "recurring_task",
+            "in": "query",
+            "description": "Only those this recurring task created",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6925,6 +6934,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "recurring_task",
+            "in": "query",
+            "description": "Only those this recurring task created",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7705,6 +7723,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "recurring_task",
+            "in": "query",
+            "description": "Only those this recurring task created",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8029,6 +8056,401 @@
           },
           "404": {
             "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}/recurring-tasks": {
+      "get": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "List the recurring tasks of a team",
+        "operationId": "read_recurring_tasks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RecurringTask"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Create a recurring task",
+        "description": "Each time its schedule comes, an issue is made from its template in each project it covers, unless the last one\nthere is still open. An agent as assignee opens a session on each issue.",
+        "operationId": "create_recurring_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRecurringTask"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created, with its next runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringTask"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the team, nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid: the cron, the time zone, a project...",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}": {
+      "get": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Read a recurring task",
+        "operationId": "read_recurring_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "With its next runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringTask"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Delete a recurring task",
+        "description": "The issues it made stay, without it.",
+        "operationId": "delete_recurring_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: the tasks of the team left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RecurringTask"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the team, nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "recurring-tasks"
+        ],
+        "summary": "Change, pause or resume a recurring task",
+        "description": "A new schedule, or a resume, moves the next run to the first one from now: missed runs are not made up.",
+        "operationId": "change_recurring_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "description": "Id of the recurring task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecurringTaskChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved, with its next runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringTask"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the team, nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid: the cron, the time zone, a project...",
             "content": {
               "application/json": {
                 "schema": {
@@ -9852,6 +10274,13 @@
             ],
             "description": "Id of its project."
           },
+          "recurring_task": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the recurring task that created it."
+          },
           "started_at": {
             "type": [
               "string",
@@ -10087,6 +10516,40 @@
             "description": "Send it as `before` to get the following ones. None on the last page."
           }
         }
+      },
+      "IssueTemplate": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "assignee": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a membership, of a member of the team. An agent opens a session on each issue."
+          },
+          "description": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of labels shared by the workspace or of the team, one of each group at most."
+          },
+          "priority": {
+            "$ref": "#/components/schemas/Priority"
+          },
+          "title": {
+            "type": "string",
+            "description": "1 to 255 characters, on one line."
+          }
+        },
+        "additionalProperties": false
       },
       "KeyScope": {
         "type": "string",
@@ -10911,6 +11374,47 @@
         },
         "additionalProperties": false
       },
+      "NewRecurringTask": {
+        "type": "object",
+        "required": [
+          "name",
+          "template",
+          "schedule"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 255 characters, on one line."
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of projects of the team. Empty or left out: all of them, those it joins later too."
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/Schedule"
+          },
+          "subscribers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of memberships in the workspace. Left out: who makes it."
+          },
+          "template": {
+            "$ref": "#/components/schemas/IssueTemplate"
+          }
+        },
+        "additionalProperties": false
+      },
       "NewRelation": {
         "type": "object",
         "required": [
@@ -11501,6 +12005,148 @@
           }
         }
       },
+      "RecurringTask": {
+        "type": "object",
+        "description": "An issue that comes back on a schedule: one per project of its team each time, unless the last one there is\nstill open. Dates are RFC 3339, in UTC.",
+        "required": [
+          "id",
+          "team",
+          "name",
+          "projects",
+          "template",
+          "schedule",
+          "paused",
+          "next_runs",
+          "subscribers",
+          "created_by",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string",
+            "description": "Id of a membership: who made it."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_run_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None when paused."
+          },
+          "next_runs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The next 5, none when paused."
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of projects of the team. Empty: all of them, those it joins later too."
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/Schedule"
+          },
+          "subscribers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the memberships told of what it does."
+          },
+          "team": {
+            "type": "string",
+            "description": "Id of its team."
+          },
+          "template": {
+            "$ref": "#/components/schemas/IssueTemplate",
+            "description": "What each of its issues starts as."
+          }
+        }
+      },
+      "RecurringTaskChange": {
+        "type": "object",
+        "description": "Fields left out keep their value; `template` and `schedule` are given whole.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1 to 255 characters, on one line.",
+            "default": null
+          },
+          "paused": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true` pauses it; `false` resumes it from now, without the runs it missed.",
+            "default": null
+          },
+          "projects": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "All of them. Empty: all those of the team.",
+            "default": null
+          },
+          "schedule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Schedule",
+                "description": "A new one moves the next run."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "subscribers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "All of them.",
+            "default": null
+          },
+          "template": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IssueTemplate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
       "RelatedIssue": {
         "type": "object",
         "required": [
@@ -11605,6 +12251,25 @@
             "type": "string"
           }
         }
+      },
+      "Schedule": {
+        "type": "object",
+        "description": "When a recurring task fires.",
+        "required": [
+          "cron",
+          "time_zone"
+        ],
+        "properties": {
+          "cron": {
+            "type": "string",
+            "description": "5 fields: minute, hour, day of the month, month, day of the week, such as `0 9 * * 1` for Mondays at 9:00."
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "An IANA name, such as `Europe/Paris`. A time the clock skips runs at the end of the gap; one it goes through\ntwice runs once."
+          }
+        },
+        "additionalProperties": false
       },
       "Selection": {
         "type": "object",
@@ -12571,6 +13236,10 @@
     {
       "name": "cycles",
       "description": "The weeks a team works in, one after the other"
+    },
+    {
+      "name": "recurring-tasks",
+      "description": "Issues that come back on a schedule, in the projects of a team"
     },
     {
       "name": "inbox",

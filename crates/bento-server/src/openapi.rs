@@ -10,7 +10,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, identity, inbox, issues, labels,
-    live, mail, members, oauth, projects, teams, webhooks,
+    live, mail, members, oauth, projects, recurring_tasks, teams, webhooks,
 };
 
 #[derive(OpenApi)]
@@ -33,6 +33,7 @@ use crate::api::{
         (name = "labels", description = "Labels of issues, and their groups"),
         (name = "projects", description = "Projects across teams, and their milestones"),
         (name = "cycles", description = "The weeks a team works in, one after the other"),
+        (name = "recurring-tasks", description = "Issues that come back on a schedule, in the projects of a team"),
         (name = "inbox", description = "What someone is told about, and the issues they follow"),
     ),
     components(schemas(bento_api::LiveRequest)),
@@ -177,6 +178,11 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(cycles::set_cycles)
         .service(cycles::change_cycle)
         .service(cycles::read_cycle_issues)
+        .service(recurring_tasks::read_recurring_tasks)
+        .service(recurring_tasks::create_recurring_task)
+        .service(recurring_tasks::read_recurring_task)
+        .service(recurring_tasks::change_recurring_task)
+        .service(recurring_tasks::delete_recurring_task)
         .service(inbox::read_inbox)
         .service(inbox::read_all)
         .service(inbox::change_notification)

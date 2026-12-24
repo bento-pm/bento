@@ -1,7 +1,9 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
-use crate::{CycleId, IssueId, LabelId, MemberId, MilestoneId, ProjectId, TeamId, TeamKey, WorkflowStateId};
+use crate::{
+    CycleId, IssueId, LabelId, MemberId, MilestoneId, ProjectId, RecurringTaskId, TeamId, TeamKey, WorkflowStateId,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Priority {
@@ -38,6 +40,8 @@ pub struct Issue {
     pub milestone: Option<MilestoneId>,
     /// Of its team.
     pub cycle: Option<CycleId>,
+    /// The recurring task that created it.
+    pub recurring_task: Option<RecurringTaskId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
@@ -72,6 +76,8 @@ pub struct NewIssue {
     pub milestone: Option<MilestoneId>,
     /// Of its team, not over yet.
     pub cycle: Option<CycleId>,
+    /// Set by the task that fires it, never by a client.
+    pub recurring_task: Option<RecurringTaskId>,
 }
 
 /// The description of an issue, and which version of it this is.
@@ -118,6 +124,8 @@ pub struct IssueFilter {
     pub project: Option<ProjectId>,
     pub cycle: Option<CycleId>,
     pub state: Option<WorkflowStateId>,
+    /// Only those this recurring task created.
+    pub recurring_task: Option<RecurringTaskId>,
     /// Only those whose identifier, title, description or a comment holds this text, whatever the case.
     pub text: Option<String>,
     /// The trash instead of the issues.

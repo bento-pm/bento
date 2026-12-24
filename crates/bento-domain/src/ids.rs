@@ -43,6 +43,7 @@ ids!(
     NotificationId,
     OAuthGrantId,
     ProjectId,
+    RecurringTaskId,
     TeamId,
     UserId,
     WebhookDeliveryId,

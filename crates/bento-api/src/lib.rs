@@ -904,6 +904,9 @@ pub struct Issue {
     /// Id of a cycle of its team.
     #[serde(default)]
     pub cycle: Option<String>,
+    /// Id of the recurring task that created it.
+    #[serde(default)]
+    pub recurring_task: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1002,6 +1005,105 @@ pub struct IssueChange {
     /// The one read with the text that was changed. Required with a description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description_version: Option<i64>,
+}
+
+/// An issue that comes back on a schedule: one per project of its team each time, unless the last one there is
+/// still open. Dates are RFC 3339, in UTC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RecurringTask {
+    pub id: String,
+    /// Id of its team.
+    pub team: String,
+    pub name: String,
+    /// Ids of projects of the team. Empty: all of them, those it joins later too.
+    pub projects: Vec<String>,
+    /// What each of its issues starts as.
+    pub template: IssueTemplate,
+    pub schedule: Schedule,
+    pub paused: bool,
+    /// None when paused.
+    pub next_run_at: Option<String>,
+    /// The next 5, none when paused.
+    pub next_runs: Vec<String>,
+    /// Ids of the memberships told of what it does.
+    pub subscribers: Vec<String>,
+    /// Id of a membership: who made it.
+    pub created_by: String,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct IssueTemplate {
+    /// 1 to 255 characters, on one line.
+    pub title: String,
+    /// Markdown.
+    #[serde(default)]
+    pub description: String,
+    /// Ids of labels shared by the workspace or of the team, one of each group at most.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub priority: Priority,
+    /// Id of a membership, of a member of the team. An agent opens a session on each issue.
+    #[serde(default)]
+    pub assignee: Option<String>,
+}
+
+/// When a recurring task fires.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Schedule {
+    /// 5 fields: minute, hour, day of the month, month, day of the week, such as `0 9 * * 1` for Mondays at 9:00.
+    pub cron: String,
+    /// An IANA name, such as `Europe/Paris`. A time the clock skips runs at the end of the gap; one it goes through
+    /// twice runs once.
+    pub time_zone: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewRecurringTask {
+    /// 1 to 255 characters, on one line.
+    pub name: String,
+    /// Ids of projects of the team. Empty or left out: all of them, those it joins later too.
+    #[serde(default)]
+    pub projects: Vec<String>,
+    pub template: IssueTemplate,
+    pub schedule: Schedule,
+    #[serde(default)]
+    pub paused: bool,
+    /// Ids of memberships in the workspace. Left out: who makes it.
+    #[serde(default)]
+    pub subscribers: Option<Vec<String>>,
+}
+
+/// Fields left out keep their value; `template` and `schedule` are given whole.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct RecurringTaskChange {
+    /// 1 to 255 characters, on one line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// All of them. Empty: all those of the team.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<IssueTemplate>,
+    /// A new one moves the next run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<Schedule>,
+    /// `true` pauses it; `false` resumes it from now, without the runs it missed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
+    /// All of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subscribers: Option<Vec<String>>,
 }
 
 /// Tells `null` from a field left out, which serde reads the same way.
