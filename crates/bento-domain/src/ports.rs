@@ -13,14 +13,15 @@ use futures_core::Stream;
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
     AuthRequest, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description,
-    DocumentId, DueDelivery, Event, EventId, ExternalIdentity, Held, IdentityProvider, IdentityProviderDetails,
+    DocumentId, DueDelivery, Event, EventId, ExternalIdentity, Fired, Held, IdentityProvider, IdentityProviderDetails,
     IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId,
     IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone,
     MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook, Notice,
     Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange,
-    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Runner, RunnerSign, SessionEnd, SessionReport,
-    SessionStatus, SignInAttempt, Step, StoredImage, Team, TeamDetails, TeamId, TeamPerson, Usage, User, UserId,
-    Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    ProjectDetails, ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, Relation, Role,
+    Runner, RunnerSign, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Team, TeamDetails,
+    TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace,
+    WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -646,4 +647,48 @@ pub trait CycleStore: Send + Sync {
     /// to the next one. Each team in a transaction of its own: ended once, even if the server stops. Returns how
     /// many cycles ended.
     async fn roll(&self, now: DateTime<Utc>) -> Result<u64>;
+}
+
+/// Issues that come back on a schedule (#151). Each change writes `events` (ADR-0004). Who sees a team, and who may
+/// change it, is the caller's business.
+#[async_trait]
+pub trait RecurringTaskStore: Send + Sync {
+    /// Of a team, by name.
+    async fn recurring_tasks(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<RecurringTask>>;
+    async fn recurring_task(&self, workspace: WorkspaceId, id: RecurringTaskId) -> Result<RecurringTask>;
+    /// Its next run is the first after `now`, none when paused. `Invalid`: `schedule`, `projects` not all of the
+    /// team, `assignee` not in the team, `labels` not shared nor of the team, `subscribers` not of the workspace.
+    async fn create_recurring_task(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        details: &RecurringTaskDetails,
+        now: DateTime<Utc>,
+    ) -> Result<RecurringTaskId>;
+    /// All of it. A new schedule, or a resume, moves its next run to the first after `now`; a pause takes it off.
+    /// `Invalid` as for `create_recurring_task`.
+    async fn change_recurring_task(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: RecurringTaskId,
+        details: &RecurringTaskDetails,
+        now: DateTime<Utc>,
+    ) -> Result<()>;
+    /// Its issues stay, without it.
+    async fn delete_recurring_task(&self, workspace: WorkspaceId, by: MemberId, id: RecurringTaskId) -> Result<()>;
+    /// Takes up to `limit` tasks due now, of every workspace, for `lease` seconds: another server does not take them
+    /// meanwhile.
+    async fn take_due(&self, limit: u16, lease: u16) -> Result<Vec<RecurringTask>>;
+    /// Creates an issue per project it covers from its template, as `by` or its creator, but where its last issue is
+    /// still open; writes its next run and a `recurring_task.fired` event, all at once. `Conflict("not_due")`: on
+    /// `Schedule`, it is paused or not due any more (another server fired it).
+    async fn fire(
+        &self,
+        workspace: WorkspaceId,
+        by: Option<MemberId>,
+        id: RecurringTaskId,
+        trigger: Trigger,
+    ) -> Result<Fired>;
 }

@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore,
-    OAuthStore, OpenIdClient, ProjectStore, Result, TeamStore, WebhookStore, WorkspaceStore,
+    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -90,6 +90,7 @@ struct Rows {
     claims: HashMap<bento_domain::AgentSessionId, uuid::Uuid>,
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
+    recurring: Vec<bento_domain::RecurringTask>,
     /// The links to choose a new password, by the hash of their token.
     resets: Vec<(String, UserId)>,
     /// Who the provider says came back.
@@ -715,6 +716,7 @@ impl IssueStore for Memory {
             project: new.project,
             cycle: new.cycle,
             milestone: new.milestone,
+            recurring_task: new.recurring_task,
             created_at: Utc::now(),
             updated_at: Utc::now(),
             started_at: None,
@@ -754,6 +756,7 @@ impl IssueStore for Memory {
                 && f.creator.is_none_or(|member| i.creator == member)
                 && f.project.is_none_or(|project| i.project == Some(project))
                 && f.cycle.is_none_or(|cycle| i.cycle == Some(cycle))
+                && f.recurring_task.is_none_or(|task| i.recurring_task == Some(task))
                 && f.state.is_none_or(|state| i.state == state)
                 && f.label.is_none_or(|label| i.labels.contains(&label))
                 && before.is_none_or(|before| i.id.0 < before.0)
@@ -1061,6 +1064,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         labels: memory.clone(),
         projects: memory.clone(),
         cycles: memory.clone(),
+        recurring: memory.clone(),
         events: memory.clone(),
         changes: memory.clone(),
         documents: memory.clone(),
@@ -3892,3 +3896,166 @@ mod mcp_documents;
 mod mcp_session;
 mod mcp_work;
 mod oauth;
+
+/// Checks the schedule only: what it holds, and firing, are tested with the database.
+#[async_trait]
+impl RecurringTaskStore for Memory {
+    async fn recurring_tasks(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<bento_domain::RecurringTask>> {
+        let data = self.data();
+        Ok(data.recurring.iter().filter(|t| t.workspace == workspace && t.team == team).cloned().collect())
+    }
+    async fn recurring_task(
+        &self,
+        workspace: WorkspaceId,
+        id: bento_domain::RecurringTaskId,
+    ) -> Result<bento_domain::RecurringTask> {
+        let data = self.data();
+        data.recurring.iter().find(|t| t.workspace == workspace && t.id == id).cloned().ok_or(StoreError::NotFound)
+    }
+    async fn create_recurring_task(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        details: &bento_domain::RecurringTaskDetails,
+        now: DateTime<Utc>,
+    ) -> Result<bento_domain::RecurringTaskId> {
+        let next_run_at = if details.paused { None } else { Some(details.schedule.next_after(now).unwrap()) };
+        let id = bento_domain::RecurringTaskId::new();
+        let task = bento_domain::RecurringTask {
+            id,
+            workspace,
+            team,
+            details: details.clone(),
+            next_run_at,
+            created_by: by,
+            created_at: now,
+        };
+        self.data().recurring.push(task);
+        Ok(id)
+    }
+    async fn change_recurring_task(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        id: bento_domain::RecurringTaskId,
+        details: &bento_domain::RecurringTaskDetails,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let task =
+            data.recurring.iter_mut().find(|t| t.workspace == workspace && t.id == id).ok_or(StoreError::NotFound)?;
+        task.next_run_at = if details.paused { None } else { Some(details.schedule.next_after(now).unwrap()) };
+        task.details = details.clone();
+        Ok(())
+    }
+    async fn delete_recurring_task(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        id: bento_domain::RecurringTaskId,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let before = data.recurring.len();
+        data.recurring.retain(|t| !(t.workspace == workspace && t.id == id));
+        if data.recurring.len() == before { Err(StoreError::NotFound) } else { Ok(()) }
+    }
+    async fn take_due(&self, _: u16, _: u16) -> Result<Vec<bento_domain::RecurringTask>> {
+        Ok(Vec::new())
+    }
+    async fn fire(
+        &self,
+        _: WorkspaceId,
+        _: Option<MemberId>,
+        _: bento_domain::RecurringTaskId,
+        _: bento_domain::Trigger,
+    ) -> Result<bento_domain::Fired> {
+        Ok(bento_domain::Fired::default())
+    }
+}
+
+#[actix_web::test]
+async fn recurring_tasks_are_read_by_the_team_and_changed_by_its_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let workspace = me["current_workspace"].as_str().unwrap().to_owned();
+    let ws = format!("/api/v1/workspaces/{workspace}");
+    let (_, teams) = ann.json(Method::GET, &format!("{ws}/teams"), Value::Null).await;
+    let team = teams[0]["id"].as_str().unwrap().to_owned();
+    let path = format!("{ws}/teams/{team}/recurring-tasks");
+    let new = |cron: &str, time_zone: &str| {
+        json!({
+            "name": " Deps ",
+            "template": { "title": "Bump the dependencies", "priority": "low" },
+            "schedule": { "cron": cron, "time_zone": time_zone },
+        })
+    };
+
+    // A cron or a zone that is not one says which.
+    for (cron, zone, word) in
+        [("0 9 * *", "UTC", "cron"), ("0 0 9 * * 1", "UTC", "cron"), ("0 9 * * 1", "Paris", "time zone")]
+    {
+        let (status, said) = ann.json(Method::POST, &path, new(cron, zone)).await;
+        assert_eq!(status, 422, "{cron} {zone}");
+        assert!(said["message"].as_str().unwrap().contains(word), "{said}");
+    }
+    assert_eq!(ann.json(Method::POST, &path, json!({ "name": "x" })).await.0, 400, "fields are missing");
+    let mut client_set = new("0 9 * * 1", "UTC");
+    client_set["template"]["recurring_task"] = json!("0199a298-e62e-7b76-8fa3-bec16c03325a");
+    assert_eq!(ann.json(Method::POST, &path, client_set).await.0, 400);
+
+    let (status, made) = ann.json(Method::POST, &path, new("0 9 * * 1", "Europe/Paris")).await;
+    assert_eq!((status, &made["name"], &made["paused"]), (200, &json!("Deps"), &json!(false)));
+    let runs = made["next_runs"].as_array().unwrap();
+    assert_eq!((runs.len(), &runs[0]), (5, &made["next_run_at"]));
+    assert!(runs.iter().all(|run| run.as_str().unwrap().ends_with(":00:00.000Z")), "{runs:?}");
+    assert_eq!(made["subscribers"], json!([memory.data().recurring[0].created_by.to_string()]), "who made it");
+    let task = format!("{path}/{}", made["id"].as_str().unwrap());
+    assert_eq!(ann.json(Method::GET, &path, Value::Null).await.1.as_array().unwrap().len(), 1);
+
+    // Paused: no runs. Resumed: from now.
+    let (status, paused) = ann.json(Method::PATCH, &task, json!({ "paused": true })).await;
+    assert_eq!((status, &paused["next_run_at"], &paused["next_runs"]), (200, &Value::Null, &json!([])));
+    let (_, resumed) = ann.json(Method::PATCH, &task, json!({ "paused": false, "name": "Weekly deps" })).await;
+    assert_eq!((&resumed["next_run_at"], &resumed["name"]), (&made["next_run_at"], &json!("Weekly deps")));
+    let bad = json!({ "schedule": { "cron": "every monday", "time_zone": "UTC" } });
+    assert_eq!(ann.json(Method::PATCH, &task, bad).await.0, 422);
+
+    // A key that reads reads; one that writes writes.
+    let keys = format!("{ws}/api-keys");
+    let token = async |scope: &str| {
+        let made = ann.json(Method::POST, &keys, json!({ "name": "CI", "scope": scope })).await.1;
+        made["token"].as_str().unwrap().to_owned()
+    };
+    let (read, write) = (token("read").await, token("write").await);
+    assert_eq!(with_key(&app, &read, TestRequest::with_uri(&task)).await.0, 200);
+    let pause = || TestRequest::patch().uri(&task).set_json(json!({ "paused": true }));
+    assert_eq!(with_key(&app, &read, pause()).await.0, 403);
+    assert_eq!(with_key(&app, &write, pause()).await.0, 200);
+
+    // Out of the team: read, not changed.
+    memory.data().teams.iter_mut().for_each(|t| t.3.clear());
+    let ws_id = WorkspaceId(workspace.parse().unwrap());
+    memory
+        .data()
+        .workspaces
+        .iter_mut()
+        .filter(|w| w.0.id == ws_id)
+        .for_each(|w| w.1.iter_mut().for_each(|m| m.1 = Role::Member));
+    assert_eq!(ann.json(Method::GET, &task, Value::Null).await.0, 200);
+    assert_eq!(ann.json(Method::PATCH, &task, json!({ "paused": false })).await.0, 403);
+    assert_eq!(ann.send(TestRequest::delete().uri(&task)).await.0, 403);
+    memory
+        .data()
+        .workspaces
+        .iter_mut()
+        .filter(|w| w.0.id == ws_id)
+        .for_each(|w| w.1.iter_mut().for_each(|m| m.1 = Role::Owner));
+    let (status, left) = ann.send(TestRequest::delete().uri(&task)).await;
+    assert_eq!((status, left), (200, json!([])));
+    assert_eq!(ann.json(Method::GET, &task, Value::Null).await.0, 404);
+}

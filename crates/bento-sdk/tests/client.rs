@@ -34,7 +34,7 @@ async fn a_call_carries_the_key_its_path_its_query_and_its_body() {
     tokio::spawn(server.run());
     let bento = Client::new(base, "bento_test").unwrap();
 
-    let page = bento.read_issues("w1", "t/1", Some(true), None, Some("bug fix")).await.unwrap();
+    let page = bento.read_issues("w1", "t/1", Some(true), None, Some("bug fix"), None).await.unwrap();
     assert_eq!(
         page.next.unwrap(),
         "GET /api/v1/workspaces/w1/teams/t%2F1/issues?trashed=true&label=bug+fix Bearer bento_test"

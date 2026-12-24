@@ -9,7 +9,8 @@ use bento_api::{
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    Description, IssueFilter, IssueId, MemberId, MilestoneId, ProjectDetails, ProjectId, TeamId, Workspace, WorkspaceId,
+    Description, IssueFilter, IssueId, MemberId, MilestoneId, ProjectDetails, ProjectId, RecurringTaskId, TeamId,
+    Workspace, WorkspaceId,
 };
 use chrono::NaiveDate;
 use serde::Deserialize;
@@ -373,6 +374,7 @@ pub struct RemovalQuery {
 #[derive(Deserialize)]
 pub struct IssuesQuery {
     pub(super) before: Option<IssueId>,
+    pub(super) recurring_task: Option<RecurringTaskId>,
 }
 
 /// List the issues of a project
@@ -380,6 +382,7 @@ pub struct IssuesQuery {
     ("id" = String, Path, description = "Id of the workspace"),
     ("project" = String, Path, description = "Id of the project"),
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
+    ("recurring_task" = Option<String>, Query, description = "Only those this recurring task created"),
 ), responses(
     (status = 200, description = "Those of the teams one sees, the last created first", body = IssuePage),
     (status = 404, description = "No such project", body = Problem),
@@ -395,7 +398,8 @@ pub async fn read_project_issues(
     let workspace = own_workspace(&req, &stores, id).await?;
     visible(&stores, &workspace, project).await?;
     let teams = seen_teams(&stores, &workspace).await?;
-    let filter = IssueFilter { teams, project: Some(project), ..IssueFilter::default() };
+    let filter =
+        IssueFilter { teams, project: Some(project), recurring_task: query.recurring_task, ..IssueFilter::default() };
     page(&stores, &workspace, &filter, query.before).await
 }
 

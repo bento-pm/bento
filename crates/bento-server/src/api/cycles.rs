@@ -174,6 +174,7 @@ pub async fn change_cycle(
     ("id" = String, Path, description = "Id of the workspace"),
     ("cycle" = String, Path, description = "Id of the cycle"),
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
+    ("recurring_task" = Option<String>, Query, description = "Only those this recurring task created"),
 ), responses(
     (status = 200, description = "The last created first", body = IssuePage),
     (status = 404, description = "No such cycle", body = Problem),
@@ -188,6 +189,11 @@ pub async fn read_cycle_issues(
     let (id, cycle) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
     let team = team_of(&stores, &workspace, cycle).await?;
-    let filter = IssueFilter { teams: vec![team.id], cycle: Some(cycle), ..IssueFilter::default() };
+    let filter = IssueFilter {
+        teams: vec![team.id],
+        cycle: Some(cycle),
+        recurring_task: query.recurring_task,
+        ..IssueFilter::default()
+    };
     page(&stores, &workspace, &filter, query.before).await
 }
