@@ -17,6 +17,7 @@ use crate::auth::{self, Caller};
 use crate::config::PUBLIC_URL;
 
 mod identity;
+mod session;
 
 /// Newest first; a client asking for another gets the newest.
 const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -33,8 +34,8 @@ async fn not_here() -> HttpResponse {
 }
 
 /// Who calls a tool, and where.
-#[expect(dead_code, reason = "the work tools of #158 read through them")]
 pub struct Ctx {
+    #[expect(dead_code, reason = "the work tools of #158 read through it")]
     pub req: HttpRequest,
     pub stores: Data<Stores>,
     pub key: KeyBearer,
@@ -59,7 +60,7 @@ pub struct Tool {
 }
 
 fn tools() -> impl Iterator<Item = Tool> {
-    identity::tools().into_iter()
+    identity::tools().into_iter().chain(session::tools())
 }
 
 fn listed(tool: &Tool) -> Value {

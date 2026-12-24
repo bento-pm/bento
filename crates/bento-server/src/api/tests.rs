@@ -3697,3 +3697,4 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
 }
 
 mod mcp;
+mod mcp_session;
