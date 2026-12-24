@@ -1721,6 +1721,8 @@ pub enum NotificationKind {
     /// An issue of a recurring task they follow was closed by itself, its run having nothing to do: `comment` says
     /// what the run found.
     AutoClosed,
+    /// An agent's session on the issue waits for an answer they may give: they own it, or were invited to.
+    AnswerWanted,
 }
 
 /// Something someone is told about, in their inbox.

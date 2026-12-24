@@ -12991,7 +12991,8 @@
           "assigned",
           "commented",
           "state_changed",
-          "auto_closed"
+          "auto_closed",
+          "answer_wanted"
         ]
       },
       "OAuthConsent": {
