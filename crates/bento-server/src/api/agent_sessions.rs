@@ -245,7 +245,10 @@ pub async fn read_session_log(
             (events, None, earlier)
         }
     };
-    Ok(Json(SessionLogPage { entries: events.into_iter().map(entry).collect(), next, earlier }))
+    // Who may answer is not something the run did.
+    let done =
+        events.into_iter().filter(|e| !matches!(e.name.as_str(), "agent_session.invited" | "agent_session.uninvited"));
+    Ok(Json(SessionLogPage { entries: done.map(entry).collect(), next, earlier }))
 }
 
 /// Launch an agent on an issue

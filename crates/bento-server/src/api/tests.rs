@@ -4090,7 +4090,21 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     );
     assert_eq!((&done["cost_micros"], &done["external_url"]), (&json!(5), &json!("https://h.example/s/1")));
     let log = format!("{ws}/issues/{issue}/agent-sessions/{session}/log");
-    assert_eq!(ann.send(TestRequest::with_uri(&log)).await.0, 200);
+    let invited = Event {
+        id: EventId::new(),
+        occurred_at: Utc::now(),
+        name: "agent_session.invited".into(),
+        actor: None,
+        subject: EventSubject { kind: "agent_session".into(), id: session.parse().unwrap() },
+        payload: json!({}),
+    };
+    memory.data().events.push(invited.clone());
+    let (status, read) = ann.send(TestRequest::with_uri(&log)).await;
+    assert_eq!(status, 200);
+    assert!(
+        !read["entries"].as_array().unwrap().iter().any(|e| e["id"] == json!(invited.id.to_string())),
+        "not a step"
+    );
     let unknown = format!("{ws}/issues/{issue}/agent-sessions/{other}/log");
     assert_eq!(ann.send(TestRequest::with_uri(&unknown)).await.0, 404);
     let runners = ann.send(TestRequest::with_uri(&format!("{ws}/runners"))).await.1;
