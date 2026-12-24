@@ -20,6 +20,7 @@ pub mod ports;
 mod projects;
 mod recurring;
 mod teams;
+mod views;
 mod webhooks;
 mod workflow;
 
@@ -36,7 +37,7 @@ pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, 
 pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocumentId, EventId, IdentityProviderId, InvitationId,
     IssueId, LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, RecurringTaskId,
-    TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
+    SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
 pub use issues::{
@@ -52,5 +53,6 @@ pub use recurring::{
     Fired, InvalidSchedule, IssueTemplate, RecurringTask, RecurringTaskDetails, Schedule, Skipped, Trigger,
 };
 pub use teams::{Team, TeamDetails, TeamPerson};
+pub use views::{SavedView, SavedViewDetails};
 pub use webhooks::{Delivery, DeliveryStatus, DueDelivery, NewWebhook, Outcome, Webhook};
 pub use workflow::{DEFAULT_STATES, DefaultState, StateCategory, WorkflowState};

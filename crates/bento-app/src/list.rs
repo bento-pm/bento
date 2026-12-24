@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use bento_api::{Account, Issue, IssueChange, Priority, StateCategory, Workspace};
 use rune::{
-    Autofill, Color, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Mods, ScrollSpec, TextEdit, Tx, col, el, icon,
-    row, spacer, text_input,
+    Autofill, Color, El, GrowthSpec, HasPopup, Icon, Key, KeyEvent, LiveRegion, Mods, ScrollSpec, TextEdit, Tx, col,
+    el, icon, row, spacer, text_input,
 };
 use rune_kit::{Checkbox, Menu, MenuEntry, MenuItem, Switch};
 
@@ -33,6 +33,7 @@ pub fn view(
     let team = s.listed_team();
     let title = match &s.route {
         Route::Person { member, .. } => s.issues.person_name(Some(member)),
+        Route::View { .. } => s.open_view().map_or_else(|| s.route.title().to_owned(), |view| view.name.clone()),
         _ => team.map_or_else(|| s.route.title().to_owned(), |team| team.name.clone()),
     };
     let mut header = row()
@@ -59,6 +60,7 @@ pub fn view(
             header.child(views(s, t)).child(spacer())
         }
         (Route::TeamIssues { .. }, None) => header.child(spacer()),
+        (Route::View { .. }, _) => crate::views::header(s, t, header, layer).child(views(s, t)).child(spacer()),
         (Route::Cycle { .. }, _) => match crate::cycles::issues_header(s, t, narrow) {
             Some(cycle) => cycle,
             None => header.child(spacer()),
@@ -190,6 +192,17 @@ fn toolbar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
     if list.filtered() {
         let clear = small_button(t, "Clear filters", Tone::Ghost).key("clear-filters");
         bar = bar.child(clear.on_press(|s: &mut State| s.issues.clear_filters()));
+    }
+    match &s.route {
+        Route::TeamIssues { .. } if s.listed_team().is_some() => {
+            let save = small_button(t, "Save view", Tone::Ghost).key("save-view").has_popup(HasPopup::Dialog);
+            bar = bar.child(save.on_press(|s: &mut State, tx: &mut Tx| s.open_view_form(false, tx)));
+        }
+        Route::View { .. } if s.view_changed() && s.open_view().is_some_and(|view| s.may_edit_view(view)) => {
+            let save = small_button(t, "Save changes", Tone::Ghost).key("save-view-changes");
+            bar = bar.child(save.on_press(State::save_view_filter));
+        }
+        _ => {}
     }
     bar.child(
         label(count, MINI, t.text_secondary)
