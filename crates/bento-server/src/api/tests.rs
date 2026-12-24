@@ -3266,6 +3266,51 @@ async fn a_provider_signs_in_who_started_in_this_browser() {
 }
 
 #[actix_web::test]
+async fn a_provider_signs_in_back_to_the_page_of_this_site_it_started_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let typed = json!({
+        "name": "K", "issuer": "https://id.b.c", "client_id": "b", "client_secret": "h", "role": "member",
+        "link_by_email": true,
+    });
+    let made = ann.json(Method::POST, "/api/v1/admin/identity-providers", typed).await.1;
+    let start = format!("/auth/start/{}", made["providers"][0]["id"].as_str().unwrap());
+    let open = async |uri: &str, cookie: Option<&Cookie<'static>>| {
+        let mut request = TestRequest::with_uri(uri);
+        if let Some(cookie) = cookie {
+            request = request.cookie(cookie.clone());
+        }
+        let response = app.call(request.to_request()).await.unwrap();
+        let to = response.headers().get("location").unwrap().to_str().unwrap().to_owned();
+        let cookies: Vec<Cookie<'static>> = response.response().cookies().map(|c| c.into_owned()).collect();
+        (to, cookies)
+    };
+    let back = async |next: &str| {
+        let (_, cookies) = open(&format!("{start}?next={next}"), None).await;
+        let attempt = cookies[0].clone();
+        let refused = open("/auth/callback?state=s&error=access_denied", Some(&attempt)).await.0;
+        memory.data().coming =
+            Some(ExternalIdentity { subject: "1".into(), email: Some("bob@b.c".into()), name: String::new() });
+        let (to, cookies) = open("/auth/callback?code=good&state=s", Some(&attempt)).await;
+        assert!(cookies.iter().any(|c| c.name() == "bento_session"), "{next}");
+        (refused, to)
+    };
+
+    let (refused, to) = back("%2Foauth%2Fconsent%3Frequest%3Dab12").await;
+    assert_eq!(to, "/oauth/consent?request=ab12");
+    assert_eq!(
+        refused, "/login?problem=cancelled&next=%2Foauth%2Fconsent%3Frequest%3Dab12",
+        "tried again, still there"
+    );
+    // Another site, however it is written, is never where the browser goes.
+    for other in ["https%3A%2F%2Fevil.b.c%2F", "%2F%2Fevil.b.c", "%2F%5Cevil.b.c", "evil"] {
+        assert_eq!(back(other).await, ("/login?problem=cancelled".to_owned(), "/".to_owned()), "{other}");
+    }
+}
+
+#[actix_web::test]
 async fn a_provider_signs_in_the_desktop_app_through_the_browser() {
     let dir = tempfile::tempdir().unwrap();
     let (memory, stores, files) = fixture(dir.path()).await;

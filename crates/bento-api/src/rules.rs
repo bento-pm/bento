@@ -58,6 +58,15 @@ pub fn sign_in_problem(code: &str) -> Option<&'static str> {
     SIGN_IN_PROBLEMS.iter().find(|(problem, _)| *problem == code).map(|(_, words)| *words)
 }
 
+/// Where a sign-in may come back to: a path of this site. `//host` and `/\\host` are other sites to a browser.
+pub fn safe_next(next: &str) -> bool {
+    next.len() <= 2048
+        && next.starts_with('/')
+        && !next.starts_with("//")
+        && !next.contains('\\')
+        && !next.contains(char::is_control)
+}
+
 /// `issuer` is already trimmed. Plain HTTP would show the client secret to the network, so only this machine may
 /// use it.
 pub fn valid_issuer(issuer: &str) -> bool {
@@ -263,6 +272,17 @@ pub fn check_image(data: &[u8]) -> Result<&'static str, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_comes_back_only_to_a_path_of_this_site() {
+        for good in ["/", "/oauth/consent?request=ab12", "/acme/issue/ENG-1"] {
+            assert!(safe_next(good), "{good}");
+        }
+        for bad in ["", "https://evil.example/", "//evil.example", "/\\evil.example", "evil", "/a\nb", "javascript:x"] {
+            assert!(!safe_next(bad), "{bad}");
+        }
+        assert!(!safe_next(&format!("/{}", "a".repeat(2048))));
+    }
 
     #[test]
     fn agent_settings_are_an_object_whose_runs_on_lists_labels() {
