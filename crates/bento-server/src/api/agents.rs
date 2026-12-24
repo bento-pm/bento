@@ -1,17 +1,17 @@
-//! The agents of a workspace (#134): members that are programs, each with its own key (ADR-0009). Only its admins,
-//! signed in, see and change them.
+//! The agents of a workspace (#134): members that are programs, each with its own key (ADR-0009). Its members see
+//! them, and which they may start (ADR-0016); only its admins, signed in, change them.
 
 use actix_web::HttpRequest;
 use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
 use actix_web::{delete, get, patch, post};
-use bento_api::{Agent, AgentDetails, AgentKey, LaunchMode, Problem, rules};
+use bento_api::{Agent, AgentDetails, AgentGrant, AgentKey, LaunchMode, OnOwnerLeave, Problem, rules};
 use bento_domain::ports::StoreError;
-use bento_domain::{MemberId, NewApiKey, WorkspaceId};
+use bento_domain::{Grantee, MemberId, NewApiKey, Workspace, WorkspaceId};
 
 use super::issues::date;
 use super::members::admin;
-use super::teams::not_found;
+use super::teams::{not_found, own_workspace};
 use super::{Answer, Refusal};
 use crate::{Stores, auth};
 
@@ -23,16 +23,34 @@ fn refusal(e: &StoreError) -> Refusal {
     }
 }
 
-fn body(agent: bento_domain::Agent) -> Agent {
+pub(super) fn grant_body(grantee: Grantee) -> AgentGrant {
+    match grantee {
+        Grantee::Workspace => AgentGrant::default(),
+        Grantee::Team(team) => AgentGrant { team: Some(team.to_string()), member: None },
+        Grantee::Member(member) => AgentGrant { member: Some(member.to_string()), team: None },
+    }
+}
+
+/// As `workspace`'s member sees it: the settings only for who manages it.
+fn body(workspace: &Workspace, agent: bento_domain::Agent) -> Agent {
     let mode = match agent.mode {
         bento_domain::LaunchMode::Headless => LaunchMode::Headless,
         bento_domain::LaunchMode::Interactive => LaunchMode::Interactive,
     };
+    let on_owner_leave = match agent.on_owner_leave {
+        bento_domain::OnOwnerLeave::Transfer => OnOwnerLeave::Transfer,
+        bento_domain::OnOwnerLeave::Deactivate => OnOwnerLeave::Deactivate,
+    };
+    let manages = workspace.is_admin() || agent.owner == Some(workspace.member);
     Agent {
         id: agent.id.to_string(),
         name: agent.name,
         mode,
-        settings: agent.settings,
+        settings: if manages { agent.settings } else { serde_json::Map::new() },
+        owner: agent.owner.map(|member| member.to_string()),
+        on_owner_leave,
+        grants: agent.grants.into_iter().map(grant_body).collect(),
+        may_start: agent.may_start,
         created_at: date(agent.created_at),
     }
 }
@@ -59,26 +77,27 @@ fn new_key() -> (NewApiKey, String) {
     (key, token)
 }
 
-async fn list(stores: &Stores, id: WorkspaceId) -> Answer<Vec<Agent>> {
-    let agents = stores.agents.agents(id).await.map_err(|e| refusal(&e))?;
-    Ok(Json(agents.into_iter().map(body).collect()))
+pub(super) async fn list(stores: &Stores, workspace: &Workspace) -> Answer<Vec<Agent>> {
+    let agents = stores.agents.agents(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
+    Ok(Json(agents.into_iter().map(|agent| body(workspace, agent)).collect()))
 }
 
-async fn one(stores: &Stores, id: WorkspaceId, agent: MemberId) -> Result<Agent, Refusal> {
-    let Json(agents) = list(stores, id).await?;
+async fn one(stores: &Stores, workspace: &Workspace, agent: MemberId) -> Result<Agent, Refusal> {
+    let Json(agents) = list(stores, workspace).await?;
     agents.into_iter().find(|a| a.id == agent.to_string()).ok_or_else(not_found)
 }
 
 /// List the agents
+///
+/// With, for each, whether the caller may start it: pickers offer only those.
 #[utoipa::path(tag = "agents", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "Those in use, by name", body = Vec<Agent>),
-    (status = 403, description = "Not an admin of this workspace", body = Problem),
     (status = 404, description = "Not a member of this workspace", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/agents")]
 pub async fn read_agents(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<Agent>> {
-    admin(&req, &stores, *id).await?;
-    list(&stores, *id).await
+    let workspace = own_workspace(&req, &stores, *id).await?;
+    list(&stores, &workspace).await
 }
 
 /// Create an agent
@@ -104,7 +123,7 @@ pub async fn create_agent(
     let (key, token) = new_key();
     let new = bento_domain::NewAgent { details, key };
     let made = stores.agents.add_agent(*id, workspace.member, &new).await.map_err(|e| refusal(&e))?;
-    Ok(Json(AgentKey { agent: one(&stores, *id, made).await?, token }))
+    Ok(Json(AgentKey { agent: one(&stores, &workspace, made).await?, token }))
 }
 
 /// Change an agent
@@ -131,7 +150,7 @@ pub async fn change_agent(
     let workspace = admin(&req, &stores, id).await?;
     let details = checked(&sent)?;
     stores.agents.change_agent(id, workspace.member, agent, &details).await.map_err(|e| refusal(&e))?;
-    Ok(Json(one(&stores, id, agent).await?))
+    Ok(Json(one(&stores, &workspace, agent).await?))
 }
 
 /// Deactivate an agent
@@ -154,7 +173,7 @@ pub async fn deactivate_agent(
     let (id, agent) = path.into_inner();
     let workspace = admin(&req, &stores, id).await?;
     stores.agents.deactivate_agent(id, workspace.member, agent).await.map_err(|e| refusal(&e))?;
-    list(&stores, id).await
+    list(&stores, &workspace).await
 }
 
 /// Give an agent a new key
@@ -178,5 +197,5 @@ pub async fn replace_agent_key(
     let workspace = admin(&req, &stores, id).await?;
     let (key, token) = new_key();
     stores.agents.replace_agent_key(id, workspace.member, agent, &key).await.map_err(|e| refusal(&e))?;
-    Ok(Json(AgentKey { agent: one(&stores, id, agent).await?, token }))
+    Ok(Json(AgentKey { agent: one(&stores, &workspace, agent).await?, token }))
 }

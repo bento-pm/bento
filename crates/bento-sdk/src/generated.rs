@@ -103,6 +103,18 @@ impl Client {
         Self::json(request).await
     }
 
+    /// List the agents
+    ///
+    /// With, for each, whether the caller may start it: pickers offer only those.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/agents`
+    pub async fn read_agents(&self, id: &str) -> Result<Vec<bento_api::Agent>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/agents", id = segment(id)));
+        Self::json(request).await
+    }
+
     /// Delete an attachment
     ///
     /// - `id`: Id of the workspace

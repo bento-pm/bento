@@ -334,6 +334,10 @@ mod tests {
             name: "Reviewer".into(),
             mode: LaunchMode::Headless,
             settings,
+            owner: None,
+            on_owner_leave: bento_api::OnOwnerLeave::Transfer,
+            grants: Vec::new(),
+            may_start: true,
             created_at: "2026-12-23T10:00:00Z".into(),
         };
         assert_eq!(details(&agent), "Headless · Runs on linux, gpu · Created Dec 23, 2026");

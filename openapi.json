@@ -2010,6 +2010,7 @@
           "agents"
         ],
         "summary": "List the agents",
+        "description": "With, for each, whether the caller may start it: pickers offer only those.",
         "operationId": "read_agents",
         "parameters": [
           {
@@ -2036,16 +2037,6 @@
               }
             }
           },
-          "403": {
-            "description": "Not an admin of this workspace",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Not a member of this workspace",
             "content": {
@@ -2060,6 +2051,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       },
@@ -10069,6 +10063,9 @@
           "name",
           "mode",
           "settings",
+          "on_owner_leave",
+          "grants",
+          "may_start",
           "created_at"
         ],
         "properties": {
@@ -10076,9 +10073,20 @@
             "type": "string",
             "description": "RFC 3339, in UTC."
           },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentGrant"
+            },
+            "description": "Who else may start its sessions, besides its owner and the admins."
+          },
           "id": {
             "type": "string",
             "description": "Id of its membership: what `assignee` and `author` name."
+          },
+          "may_start": {
+            "type": "boolean",
+            "description": "Whether the caller may start its sessions: launch it, or assign it an issue."
           },
           "mode": {
             "$ref": "#/components/schemas/LaunchMode"
@@ -10086,9 +10094,19 @@
           "name": {
             "type": "string"
           },
+          "on_owner_leave": {
+            "$ref": "#/components/schemas/OnOwnerLeave"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Member who made it and manages it as an admin does. None: the workspace's, managed by its admins."
+          },
           "settings": {
             "type": "object",
-            "description": "Handed to its runners as is. Bento reads only `runs_on`: the labels, or the runner, that may take its sessions."
+            "description": "Handed to its runners as is. Bento reads only `runs_on`: the labels, or the runner, that may take its sessions.\nEmpty for whoever does not manage it: only its owner and the admins read it."
           }
         }
       },
@@ -10109,6 +10127,26 @@
           "settings": {
             "type": "object",
             "description": "A JSON object of 16 KB at most. Left out: none."
+          }
+        }
+      },
+      "AgentGrant": {
+        "type": "object",
+        "description": "Whom an agent is granted to: a member, a team, or, with neither, the whole workspace. A grant lets them start\nits sessions; it never widens what its key reads.",
+        "properties": {
+          "member": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a member of the workspace."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a team."
           }
         }
       },
@@ -12778,6 +12816,14 @@
             "description": "Those it may act in, one of them."
           }
         }
+      },
+      "OnOwnerLeave": {
+        "type": "string",
+        "description": "What becomes of an agent when its owner leaves the workspace.",
+        "enum": [
+          "transfer",
+          "deactivate"
+        ]
       },
       "PasswordReset": {
         "type": "object",

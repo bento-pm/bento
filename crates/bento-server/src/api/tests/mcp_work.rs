@@ -41,7 +41,7 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
 
     let listed = with_key(&app, &read, rpc("tools/list", json!({}))).await.1;
     let names: Vec<_> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].clone()).collect();
-    assert_eq!(names.len(), 20, "{names:?}");
+    assert_eq!(names.len(), 21, "{names:?}");
 
     let reads = [
         ("list_teams", json!({}), rest(format!("{ws}/teams")).await, Some("teams")),
@@ -49,6 +49,7 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
         ("list_labels", json!({}), rest(format!("{ws}/labels")).await, None),
         ("list_members", json!({}), rest(format!("{ws}/members")).await, Some("members")),
         ("read_inbox", json!({}), rest(format!("{ws}/notifications")).await, Some("notifications")),
+        ("list_agents", json!({}), rest(format!("{ws}/agents")).await, Some("agents")),
         ("list_cycles", json!({ "team": "eng" }), rest(format!("{ws}/teams/{eng}/cycles")).await, None),
         ("get_issue", json!({ "issue": "ENG-2" }), rest(format!("{ws}/issues/ENG-2")).await, None),
         ("search_issues", json!({ "text": "bug" }), rest(format!("{ws}/search?q=bug")).await, None),

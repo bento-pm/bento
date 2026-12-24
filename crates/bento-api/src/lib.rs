@@ -418,10 +418,43 @@ pub struct Agent {
     pub name: String,
     pub mode: LaunchMode,
     /// Handed to its runners as is. Bento reads only `runs_on`: the labels, or the runner, that may take its sessions.
+    /// Empty for whoever does not manage it: only its owner and the admins read it.
     #[cfg_attr(feature = "openapi", schema(value_type = Object))]
     pub settings: serde_json::Map<String, serde_json::Value>,
+    /// Member who made it and manages it as an admin does. None: the workspace's, managed by its admins.
+    pub owner: Option<String>,
+    pub on_owner_leave: OnOwnerLeave,
+    /// Who else may start its sessions, besides its owner and the admins.
+    pub grants: Vec<AgentGrant>,
+    /// Whether the caller may start its sessions: launch it, or assign it an issue.
+    pub may_start: bool,
     /// RFC 3339, in UTC.
     pub created_at: String,
+}
+
+/// What becomes of an agent when its owner leaves the workspace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OnOwnerLeave {
+    /// It passes to the workspace, its grants unchanged.
+    #[default]
+    Transfer,
+    /// It is deactivated, and its keys revoked.
+    Deactivate,
+}
+
+/// Whom an agent is granted to: a member, a team, or, with neither, the whole workspace. A grant lets them start
+/// its sessions; it never widens what its key reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentGrant {
+    /// Id of a member of the workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
+    /// Id of a team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
 }
 
 /// What an agent is made or changed into.

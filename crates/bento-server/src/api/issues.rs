@@ -47,6 +47,9 @@ fn refusal(e: &StoreError) -> Refusal {
         StoreError::Invalid(what) if what == "milestone" => Refusal::invalid(MILESTONE_INVALID),
         StoreError::Invalid(what) if what == "cycle" => Refusal::invalid(CYCLE_INVALID),
         StoreError::Invalid(what) if what == "version" => Refusal::new(StatusCode::CONFLICT, VERSION_OLD),
+        StoreError::Invalid(what) if what == "granted" => {
+            Refusal::new(StatusCode::FORBIDDEN, super::agent_sessions::NOT_GRANTED)
+        }
         e => Refusal::failed(e),
     }
 }
