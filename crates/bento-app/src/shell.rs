@@ -42,6 +42,7 @@ pub fn view(
         list::view(s, t, account, workspace, narrow, layer)
     };
     compose::dialog(s, t, window, layer);
+    crate::views::dialog(s, t, window, layer);
     crate::palette::dialog(s, t, window, layer);
     crate::shortcuts::dialog(s, t, window, layer);
     frame(t, narrow, sidebar, main)
@@ -113,6 +114,7 @@ fn listing(route: &Route) -> bool {
         Route::Issues
             | Route::CreatedIssues
             | Route::TeamIssues { .. }
+            | Route::View { .. }
             | Route::Project { issues: true, .. }
             | Route::Cycle { .. }
     )
@@ -153,6 +155,7 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
                 nav_item(t, nav_icon(&icons::CYCLE), "Cycles", here).pl(26.0).key(format!("team-{}-cycles", team.id));
             items.push(link(item.label(format!("{} cycles", team.name)), to));
         }
+        items.extend(crate::views::sidebar_items(s, t, team, &workspace.url_key));
         items
     });
     col()

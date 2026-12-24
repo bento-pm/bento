@@ -1351,6 +1351,120 @@ pub struct LabelGroupChange {
     pub name: String,
 }
 
+/// A named filter over the issues of a team, as its list shows them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SavedView {
+    pub id: String,
+    /// Id of the team whose issues it shows.
+    pub team: String,
+    pub name: String,
+    /// Id of the membership that made it: the only one to see it when it is personal.
+    pub owner: String,
+    /// Seen by whoever sees the team. Otherwise personal.
+    pub shared: bool,
+    pub filter: ViewFilter,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewSavedView {
+    /// Id of a team they see. Sharing with it is for its members and the admins of the workspace.
+    pub team: String,
+    /// 1 to 64 characters.
+    pub name: String,
+    #[serde(default)]
+    pub shared: bool,
+    #[serde(default)]
+    pub filter: ViewFilter,
+}
+
+/// Fields left out keep their value. Its owner changes it, and the admins of the workspace a shared one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct SavedViewChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<bool>,
+    /// The whole filter: it replaces the one saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter: Option<ViewFilter>,
+}
+
+/// Which issues of the team a view keeps, and how it shows them: what the filter and display menus of an issue list
+/// hold. An empty list keeps every issue; an issue must match one value of each list that is not empty. Fields left
+/// out take their default, so that a filter saved before a field existed still reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct ViewFilter {
+    /// States of the team.
+    pub states: Vec<StateName>,
+    pub priorities: Vec<Priority>,
+    /// Ids of memberships of the workspace; `null` for the issues assigned to nobody.
+    pub assignees: Vec<Option<String>>,
+    /// Ids of labels of the team, or shared: an issue holds one of them.
+    pub labels: Vec<String>,
+    pub tab: IssueTab,
+    /// Done and canceled issues are left out.
+    pub hide_closed: bool,
+    pub group: IssueGrouping,
+    pub order: IssueOrdering,
+    /// Columns of states instead of lines.
+    pub board: bool,
+}
+
+/// A workflow state by what people read: the issue lists group the states of two teams that share them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StateName {
+    pub category: StateCategory,
+    pub name: String,
+}
+
+/// The tabs of a team's issues.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum IssueTab {
+    #[default]
+    All,
+    /// Started or not yet.
+    Active,
+    Backlog,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum IssueGrouping {
+    #[default]
+    State,
+    Priority,
+    Assignee,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum IssueOrdering {
+    #[default]
+    Priority,
+    /// The last created first.
+    Created,
+    /// The last updated first.
+    Updated,
+    /// The soonest first, those without one last.
+    DueDate,
+}
+
 /// A file added to an issue, or to one of its comments. Download it from
 /// `/api/v1/workspaces/{workspace}/attachments/{id}`; an image `rules::has_preview` takes is also shown at
 /// `…/{id}/preview`.
@@ -1528,6 +1642,8 @@ pub enum Change {
     Cycles { team: String },
     /// A session of an agent on this issue changed, or did something: read them again.
     AgentSessions { issue: String },
+    /// Saved views they see changed: read them again.
+    Views,
 }
 
 /// Why someone is told.

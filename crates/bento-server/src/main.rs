@@ -28,7 +28,8 @@ use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, MemberStore,
-    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, TeamStore, WebhookStore, WorkspaceStore,
+    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, SavedViewStore, TeamStore, WebhookStore,
+    WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -48,6 +49,7 @@ pub struct Stores {
     pub comments: Arc<dyn CommentStore>,
     pub attachments: Arc<dyn AttachmentStore>,
     pub labels: Arc<dyn LabelStore>,
+    pub views: Arc<dyn SavedViewStore>,
     pub projects: Arc<dyn ProjectStore>,
     pub cycles: Arc<dyn CycleStore>,
     pub recurring: Arc<dyn RecurringTaskStore>,
@@ -126,6 +128,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         comments: postgres.clone(),
         attachments: postgres.clone(),
         labels: postgres.clone(),
+        views: postgres.clone(),
         projects: postgres.clone(),
         cycles: postgres.clone(),
         recurring: postgres.clone(),
@@ -205,6 +208,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/reset-password/{token}", get().to(client_page))
             .route("/my-issues/created", get().to(client_page))
             .route("/{workspace}/team/{key}", get().to(client_page))
+            .route("/{workspace}/view/{id}", get().to(client_page))
             .route("/inbox", get().to(client_page))
             .route("/projects", get().to(client_page))
             .route("/{workspace}/team/{key}/cycles", get().to(client_page))

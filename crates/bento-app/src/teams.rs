@@ -97,6 +97,7 @@ impl State {
         self.compose = Compose::default();
         self.inbox = crate::inbox::Inbox::default();
         self.projects = crate::projects::Projects::default();
+        self.views = crate::views::Views::default();
         self.follow(last);
         self.load_teams();
         self.load_inbox();
@@ -113,6 +114,7 @@ impl State {
                 Ok(teams) => {
                     // The teams they see say which labels they see.
                     s.load_labels();
+                    s.load_views();
                     s.issues.keep_teams(&teams);
                     s.follow_key(&teams, tx);
                     let first = s.teams.list.replace(teams).is_none();

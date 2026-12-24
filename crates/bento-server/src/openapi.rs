@@ -10,7 +10,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, identity, inbox, issues, labels,
-    live, mail, members, oauth, projects, recurring_tasks, teams, webhooks,
+    live, mail, members, oauth, projects, recurring_tasks, teams, views, webhooks,
 };
 
 #[derive(OpenApi)]
@@ -31,6 +31,7 @@ use crate::api::{
         (name = "comments", description = "What people say about an issue"),
         (name = "attachments", description = "Files added to an issue or a comment"),
         (name = "labels", description = "Labels of issues, and their groups"),
+        (name = "views", description = "Named filters over the issues of a team, personal or shared"),
         (name = "projects", description = "Projects across teams, and their milestones"),
         (name = "cycles", description = "The weeks a team works in, one after the other"),
         (name = "recurring-tasks", description = "Issues that come back on a schedule, in the projects of a team"),
@@ -165,6 +166,11 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(labels::create_label_group)
         .service(labels::rename_label_group)
         .service(labels::delete_label_group)
+        .service(views::read_views)
+        .service(views::create_view)
+        .service(views::read_view)
+        .service(views::change_view)
+        .service(views::delete_view)
         .service(projects::read_projects)
         .service(projects::create_project)
         .service(projects::read_project)
