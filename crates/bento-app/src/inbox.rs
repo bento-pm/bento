@@ -74,6 +74,7 @@ pub fn sentence(n: &Notification) -> String {
             (_, Some(to)) => format!("changed the status to {to}"),
             _ => "changed the status".to_owned(),
         },
+        NotificationKind::AutoClosed => "closed the issue: its run had nothing to do".to_owned(),
     }
 }
 

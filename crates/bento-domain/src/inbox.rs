@@ -14,16 +14,20 @@ pub enum Kind {
     Commented,
     /// An issue they follow moved to another state. `payload`: `{ "from": name, "to": name }`.
     StateChanged,
+    /// An issue of a recurring task they follow was closed by itself: its run had nothing to do. The comment says
+    /// what the run found.
+    AutoClosed,
 }
 
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Assigned, Self::Commented, Self::StateChanged];
+    pub const ALL: [Self; 4] = [Self::Assigned, Self::Commented, Self::StateChanged, Self::AutoClosed];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Assigned => "assigned",
             Self::Commented => "commented",
             Self::StateChanged => "state_changed",
+            Self::AutoClosed => "auto_closed",
         }
     }
 

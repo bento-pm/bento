@@ -1659,6 +1659,9 @@ pub enum NotificationKind {
     Commented,
     /// An issue they follow moved to another state: `from`, `to`.
     StateChanged,
+    /// An issue of a recurring task they follow was closed by itself, its run having nothing to do: `comment` says
+    /// what the run found.
+    AutoClosed,
 }
 
 /// Something someone is told about, in their inbox.

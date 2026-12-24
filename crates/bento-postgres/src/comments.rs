@@ -59,6 +59,33 @@ async fn logged(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId, nam
     log::change(tx, workspace, ("comment", id.0), ChangeOp::Upsert, &payload).await
 }
 
+/// Writes a comment and its events in the caller's transaction; its author follows the issue. Tells no one.
+pub(crate) async fn insert(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    issue: IssueId,
+    parent: Option<CommentId>,
+    body: &str,
+) -> Result<CommentId> {
+    let id = CommentId::new();
+    sqlx::query(
+        "INSERT INTO comments (id, workspace_id, issue_id, parent_id, author_id, body) VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(id.0)
+    .bind(workspace.0)
+    .bind(issue.0)
+    .bind(parent.map(|parent| parent.0))
+    .bind(by.0)
+    .bind(body)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    logged(tx, workspace, by, "comment.created", id).await?;
+    inbox::subscribe(tx, workspace, issue, &[by]).await?;
+    Ok(id)
+}
+
 #[async_trait]
 impl CommentStore for Postgres {
     async fn list(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Comment>> {
@@ -104,21 +131,7 @@ impl CommentStore for Postgres {
                 return Err(StoreError::Invalid("parent".into()));
             }
         }
-        let id = CommentId::new();
-        sqlx::query(
-            "INSERT INTO comments (id, workspace_id, issue_id, parent_id, author_id, body) VALUES ($1, $2, $3, $4, $5, $6)",
-        )
-        .bind(id.0)
-        .bind(workspace.0)
-        .bind(issue.0)
-        .bind(parent.map(|parent| parent.0))
-        .bind(by.0)
-        .bind(body)
-        .execute(&mut *tx)
-        .await
-        .map_err(error)?;
-        logged(&mut tx, workspace, by, "comment.created", id).await?;
-        inbox::subscribe(&mut tx, workspace, issue, &[by]).await?;
+        let id = insert(&mut tx, workspace, by, issue, parent, body).await?;
         let what = NewNotification::about_comment(Kind::Commented, issue, id);
         inbox::notify_subscribers(&mut tx, workspace, Some(by), &what, &[]).await?;
         tx.commit().await.map_err(error)?;

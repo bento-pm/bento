@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, error, log};
+use crate::{Postgres, error, log, recurring_tasks};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -546,6 +546,12 @@ impl AgentSessionStore for Postgres {
         end: &SessionEnd,
     ) -> Result<()> {
         let mut tx = self.0.begin().await.map_err(error)?;
+        // The issue before its session, as when an issue changes: closing it below cannot deadlock.
+        sqlx::query("SELECT 1 FROM issues WHERE id = (SELECT issue_id FROM agent_sessions WHERE id = $1) FOR UPDATE")
+            .bind(session.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
         let issue = running(&mut tx, workspace, agent, session, claim).await?;
         add_usage(&mut tx, session, end.usage).await?;
         sqlx::query(
@@ -568,6 +574,7 @@ impl AgentSessionStore for Postgres {
         });
         log::event(&mut tx, workspace, agent, "agent_session.finished", ("agent_session", session.0), &payload).await?;
         changed(&mut tx, workspace, session.0, payload).await?;
+        recurring_tasks::finished(&mut tx, workspace, agent, IssueId(issue), end).await?;
         tx.commit().await.map_err(error)
     }
 

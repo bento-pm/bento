@@ -12228,7 +12228,8 @@
         "enum": [
           "assigned",
           "commented",
-          "state_changed"
+          "state_changed",
+          "auto_closed"
         ]
       },
       "OAuthConsent": {
