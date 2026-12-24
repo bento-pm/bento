@@ -229,7 +229,30 @@ pub struct ListQuery {
     trashed: bool,
     before: Option<IssueId>,
     label: Option<LabelId>,
-    recurring_task: Option<RecurringTaskId>,
+    recurring_task: Option<Occurrences>,
+}
+
+/// The `recurring_task` of a list: `any`, or the id of one.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Occurrences {
+    Any(AnyTask),
+    Of(RecurringTaskId),
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AnyTask {
+    Any,
+}
+
+/// `filter`, narrowed to what a recurring task created.
+pub(super) fn occurrences(filter: IssueFilter, of: Option<Occurrences>) -> IssueFilter {
+    match of {
+        Some(Occurrences::Any(_)) => IssueFilter { recurring: true, ..filter },
+        Some(Occurrences::Of(task)) => IssueFilter { recurring_task: Some(task), ..filter },
+        None => filter,
+    }
 }
 
 /// List the issues of a team, or its trash
@@ -239,7 +262,7 @@ pub struct ListQuery {
     ("trashed" = Option<bool>, Query, description = "The trash instead of the issues"),
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
     ("label" = Option<String>, Query, description = "Only those with this label"),
-    ("recurring_task" = Option<String>, Query, description = "Only those this recurring task created"),
+    ("recurring_task" = Option<String>, Query, description = "Only those this recurring task created, or `any`: those of any recurring task"),
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "No such team", body = Problem),
@@ -254,13 +277,9 @@ pub async fn read_issues(
     let (id, team) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
     seen(&stores, &workspace, team).await?;
-    let filter = IssueFilter {
-        teams: vec![team],
-        trashed: query.trashed,
-        label: query.label,
-        recurring_task: query.recurring_task,
-        ..IssueFilter::default()
-    };
+    let filter =
+        IssueFilter { teams: vec![team], trashed: query.trashed, label: query.label, ..IssueFilter::default() };
+    let filter = occurrences(filter, query.recurring_task);
     page(&stores, &workspace, &filter, query.before).await
 }
 

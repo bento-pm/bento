@@ -126,6 +126,8 @@ pub struct IssueFilter {
     pub state: Option<WorkflowStateId>,
     /// Only those this recurring task created.
     pub recurring_task: Option<RecurringTaskId>,
+    /// Only those a recurring task created, any of them.
+    pub recurring: bool,
     /// Only those whose identifier, title, description or a comment holds this text, whatever the case.
     pub text: Option<String>,
     /// The trash instead of the issues.

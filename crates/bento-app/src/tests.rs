@@ -2817,6 +2817,78 @@ fn a_connected_app_is_listed_and_revoked_once_confirmed() {
     assert!(app.0.find("no-apps").is_some());
 }
 
+/// The recurring tasks of the team `eng`, by id and name.
+fn recurring_tasks(tasks: &[(&str, &str)]) -> String {
+    let task = |(id, name): &(&str, &str)| bento_api::RecurringTask {
+        id: (*id).into(),
+        team: "eng".into(),
+        name: (*name).into(),
+        projects: Vec::new(),
+        template: bento_api::IssueTemplate { title: (*name).into(), ..bento_api::IssueTemplate::default() },
+        schedule: bento_api::Schedule { cron: "0 9 * * 1".into(), time_zone: "UTC".into() },
+        paused: false,
+        next_run_at: None,
+        next_runs: Vec::new(),
+        subscribers: Vec::new(),
+        created_by: "m1".into(),
+        created_at: String::new(),
+    };
+    json(&tasks.iter().map(task).collect::<Vec<_>>())
+}
+
+#[test]
+fn the_list_is_filtered_by_recurring_task() {
+    let made = |id: &str, task: Option<&str>| Issue {
+        recurring_task: task.map(Into::into),
+        ..issue(id, "eng-todo", Priority::None)
+    };
+    let mut app = App::with_issues(vec![made("3", Some("deps")), made("2", Some("audit")), made("1", None)]);
+    app.answer(
+        "GET /api/v1/workspaces/a/teams/eng/recurring-tasks",
+        Ok(&recurring_tasks(&[("deps", "Weekly deps"), ("audit", "Audit")])),
+    );
+    app.click("filter-menu-trigger");
+    app.click("filter-tasks");
+    assert!(
+        app.0.find("filter-task-deps").is_some() && app.0.find("filter-task-gone").is_none(),
+        "those that made some"
+    );
+    app.click("filter-task-any");
+    assert!(app.0.find("issue-3").is_some() && app.0.find("issue-2").is_some() && app.0.find("issue-1").is_none());
+    app.click("filter-task-deps");
+    assert!(app.0.find("issue-3").is_some() && app.0.find("issue-2").is_none(), "one task instead of any");
+    app.click("filter-task-deps");
+    assert!(app.0.find("issue-1").is_some(), "picked again: all of them");
+
+    // Typed, the tasks are found by name.
+    app.type_in("filter-query", "weekly");
+    assert!(app.0.find("filter-task-deps").is_some() && app.0.find("filter-task-audit").is_none());
+}
+
+#[test]
+fn an_issue_of_a_recurring_task_names_it_and_shows_those_it_made_before() {
+    let deps =
+        |id: &str, state: &str| Issue { recurring_task: Some("deps".into()), ..issue(id, state, Priority::None) };
+    let mut app = App::with_issue("ENG-1", &deps("1", "eng-todo"));
+    app.answer_any("GET /api/v1/workspaces/a/teams/eng/recurring-tasks", &recurring_tasks(&[("deps", "Weekly deps")]));
+    assert!(app.0.find("occurrences").is_some(), "loading");
+    app.answer_any(
+        "GET /api/v1/workspaces/a/teams/eng/issues?recurring_task=deps&before=1",
+        &page(vec![deps("0", "eng-done")], None),
+    );
+    assert!(app.0.find("issue-recurring-task").is_some());
+    assert!(app.0.find("occurrence-0").is_some());
+    app.click("occurrence-0");
+    assert_eq!(app.route(), &issue_route("ENG-0"));
+}
+
+#[test]
+fn an_issue_made_by_hand_shows_no_occurrences() {
+    let app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    assert!(app.0.find("occurrences").is_none() && app.0.find("issue-recurring-task").is_none());
+    assert!(!app.0.state.client.sent.iter().any(|(r, _)| r.path.contains("recurring")));
+}
+
 const TEAM_ISSUES: &str = "GET /api/v1/workspaces/a/teams/eng/issues";
 const VIEWS: &str = "/api/v1/workspaces/a/views";
 
@@ -2904,7 +2976,7 @@ fn a_view_opens_from_its_link_and_its_owner_changes_renames_and_deletes_it() {
     let sent = app.answer(&format!("PATCH {VIEWS}/v1"), Ok(&json(&calm)));
     assert_eq!(
         sent,
-        r#"{"filter":{"states":[],"priorities":[],"assignees":[],"labels":[],"tab":"all","hide_closed":false,"group":"none","order":"priority","board":false}}"#
+        r#"{"filter":{"states":[],"priorities":[],"assignees":[],"labels":[],"recurring_task":null,"tab":"all","hide_closed":false,"group":"none","order":"priority","board":false}}"#
     );
     assert!(app.0.find("save-view-changes").is_none());
 
@@ -2938,4 +3010,37 @@ fn someone_elses_shared_view_is_only_read_and_an_unknown_one_is_not_found() {
     app.0.update(|s, tx| s.go(Route::View { workspace: "team-a".into(), id: "gone".into() }, tx));
     app.frame();
     assert_eq!(app.route(), &Route::NotFound);
+}
+
+#[test]
+fn the_issues_of_any_recurring_task_are_saved_as_the_maintenance_view() {
+    let made = |id: &str, task: Option<&str>| Issue {
+        recurring_task: task.map(Into::into),
+        ..issue(id, "eng-todo", Priority::None)
+    };
+    let issues = page(vec![made("2", Some("deps")), made("1", None)], None);
+    let tasks = "GET /api/v1/workspaces/a/teams/eng/recurring-tasks";
+    let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
+    app.answer(TEAM_ISSUES, Ok(&issues));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    app.answer(tasks, Ok(&recurring_tasks(&[("deps", "Weekly deps")])));
+    app.click("filter-menu-trigger");
+    app.click("filter-tasks");
+    app.click("filter-task-any");
+    app.press(Key::Escape);
+    app.press(Key::Escape);
+    app.click("save-view");
+    assert_eq!(app.0.state.views.form.as_ref().map(crate::views::ViewForm::name_text), Some("Maintenance"));
+    app.click("view-save");
+    let filter = bento_api::ViewFilter { recurring_task: Some("any".into()), ..bento_api::ViewFilter::default() };
+    let maintenance = saved_view("v1", "Maintenance", true, filter.clone());
+    let sent: bento_api::NewSavedView =
+        serde_json::from_str(&app.answer(&format!("POST {VIEWS}"), Ok(&json(&maintenance)))).unwrap();
+    assert_eq!((sent.shared, &sent.filter), (true, &filter), "shared with the team");
+
+    // Opened again, it keeps them only.
+    app.answer(TEAM_ISSUES, Ok(&issues));
+    assert!(app.0.find("issue-2").is_some() && app.0.find("issue-1").is_none());
+    assert!(app.0.find("save-view-changes").is_none(), "as it was saved");
 }

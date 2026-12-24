@@ -103,7 +103,11 @@ impl State {
             },
             _ => {
                 let Some(team) = self.listed_team() else { return };
-                ViewForm { team: team.id.clone(), ..ViewForm::default() }
+                // Any recurring task: the team's Maintenance view, shared when they may (#155).
+                let maintenance = self.issues.task_wanted == Some(None);
+                let name = if maintenance { TextEdit::new("Maintenance") } else { TextEdit::default() };
+                let shared = maintenance && self.may_share(&team.id);
+                ViewForm { team: team.id.clone(), name, shared, ..ViewForm::default() }
             }
         };
         self.views.form = Some(form);

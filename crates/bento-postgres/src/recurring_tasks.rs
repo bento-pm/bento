@@ -664,6 +664,10 @@ mod tests {
         // Its issues are listed by it, and outlive it.
         let filter = IssueFilter { teams: vec![f.team], recurring_task: Some(id), ..IssueFilter::default() };
         assert_eq!(IssueStore::list(&f.pg, f.ws, &filter, None, 100).await.unwrap().len(), 4);
+        let by_hand = NewIssue { title: "By hand".into(), ..NewIssue::default() };
+        IssueStore::create(&f.pg, f.ws, f.root, f.team, &by_hand).await.unwrap();
+        let any = IssueFilter { teams: vec![f.team], recurring: true, ..IssueFilter::default() };
+        assert_eq!(IssueStore::list(&f.pg, f.ws, &any, None, 100).await.unwrap().len(), 4, "not the one made by hand");
         f.pg.delete_recurring_task(f.ws, f.root, id).await.unwrap();
         assert_eq!(f.issue(fired.created[0]).await.recurring_task, None);
     }

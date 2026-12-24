@@ -156,7 +156,7 @@ impl Client {
     /// - `id`: Id of the workspace
     /// - `cycle`: Id of the cycle
     /// - `before`: The `next` of the page before
-    /// - `recurring_task`: Only those this recurring task created
+    /// - `recurring_task`: Only those this recurring task created, or `any`: those of any recurring task
     ///
     /// `GET /api/v1/workspaces/{id}/cycles/{cycle}/issues`
     pub async fn read_cycle_issues(&self, id: &str, cycle: &str, before: Option<&str>, recurring_task: Option<&str>) -> Result<bento_api::IssuePage> {
@@ -680,7 +680,7 @@ impl Client {
     /// - `id`: Id of the workspace
     /// - `project`: Id of the project
     /// - `before`: The `next` of the page before
-    /// - `recurring_task`: Only those this recurring task created
+    /// - `recurring_task`: Only those this recurring task created, or `any`: those of any recurring task
     ///
     /// `GET /api/v1/workspaces/{id}/projects/{project}/issues`
     pub async fn read_project_issues(&self, id: &str, project: &str, before: Option<&str>, recurring_task: Option<&str>) -> Result<bento_api::IssuePage> {
@@ -806,7 +806,7 @@ impl Client {
     /// - `trashed`: The trash instead of the issues
     /// - `before`: The `next` of the page before
     /// - `label`: Only those with this label
-    /// - `recurring_task`: Only those this recurring task created
+    /// - `recurring_task`: Only those this recurring task created, or `any`: those of any recurring task
     ///
     /// `GET /api/v1/workspaces/{id}/teams/{team}/issues`
     pub async fn read_issues(&self, id: &str, team: &str, trashed: Option<bool>, before: Option<&str>, label: Option<&str>, recurring_task: Option<&str>) -> Result<bento_api::IssuePage> {
