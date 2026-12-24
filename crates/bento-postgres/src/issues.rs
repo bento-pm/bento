@@ -992,6 +992,10 @@ mod tests {
         let filter = |label| IssueFilter { teams: vec![f.team], label: Some(label), ..IssueFilter::default() };
         assert_eq!(IssueStore::list(&f.pg, f.ws, &filter(feature), None, 10).await.unwrap().len(), 1);
         assert!(IssueStore::list(&f.pg, f.ws, &filter(bug), None, 10).await.unwrap().is_empty());
+        let state = |state| IssueFilter { teams: vec![f.team], state: Some(state), ..IssueFilter::default() };
+        let at = f.get(&id.to_string()).await.unwrap().state;
+        assert_eq!(IssueStore::list(&f.pg, f.ws, &state(at), None, 10).await.unwrap().len(), 1);
+        assert!(IssueStore::list(&f.pg, f.ws, &state(WorkflowStateId::new()), None, 10).await.unwrap().is_empty());
 
         // A group that would hold two of its labels on one issue is refused.
         let chore = f.pg.create_label(f.ws, f.root, None, &label("Chore", None)).await.unwrap();
