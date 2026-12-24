@@ -15,6 +15,7 @@ mod issues;
 mod labels;
 mod log;
 mod members;
+mod oauth;
 mod projects;
 mod teams;
 mod webhooks;

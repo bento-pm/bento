@@ -35,6 +35,7 @@ pub mod live;
 pub mod mail;
 pub mod mcp;
 pub mod members;
+pub mod oauth;
 pub mod projects;
 pub mod teams;
 pub mod webhooks;

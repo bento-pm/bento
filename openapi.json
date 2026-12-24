@@ -824,6 +824,157 @@
         ]
       }
     },
+    "/api/v1/oauth/requests/{token}": {
+      "get": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Read what an application asks for",
+        "description": "For the consent page, with the workspaces it may be given. `token` is the `request` of `/oauth/consent`.",
+        "operationId": "read_oauth_request",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The request, from the consent page's URL",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What it asks for",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request, answered or too old",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Deny an application",
+        "operationId": "deny_oauth_request",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The request, from the consent page's URL",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where to send the browser: back to the application, told no",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthRedirect"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request, answered or too old",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/oauth/requests/{token}/allow": {
+      "post": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Allow an application",
+        "description": "It acts as you in this workspace, as an API key would: never on its members, keys, settings, or your account.",
+        "operationId": "allow_oauth_request",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The request, from the consent page's URL",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthConsent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Where to send the browser: back to the application, with a code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthRedirect"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request, or not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/password-resets": {
       "post": {
         "tags": [
@@ -6271,6 +6422,116 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/oauth-grants": {
+      "get": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "List the applications you allowed",
+        "operationId": "read_oauth_grants",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Those not revoked, the last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OAuthGrant"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/oauth-grants/{grant}": {
+      "delete": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Revoke an application",
+        "description": "Its tokens stop working at once.",
+        "operationId": "revoke_oauth_grant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "grant",
+            "in": "path",
+            "description": "Id of the grant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked: the applications left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OAuthGrant"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such grant of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/projects": {
       "get": {
         "tags": [
@@ -10811,6 +11072,110 @@
           "state_changed"
         ]
       },
+      "OAuthConsent": {
+        "type": "object",
+        "description": "What a person lets an application do: act as them in one workspace.",
+        "required": [
+          "workspace",
+          "scope"
+        ],
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/KeyScope"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Id of the workspace."
+          }
+        }
+      },
+      "OAuthGrant": {
+        "type": "object",
+        "description": "An application a member let act as them over OAuth, until they revoke it.",
+        "required": [
+          "id",
+          "client_name",
+          "scope",
+          "created_at"
+        ],
+        "properties": {
+          "client_name": {
+            "type": "string"
+          },
+          "client_site": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, in UTC, to the minute."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/KeyScope"
+          }
+        }
+      },
+      "OAuthRedirect": {
+        "type": "object",
+        "description": "Where to send the browser now: back to the application, with a code or an error.",
+        "required": [
+          "redirect_to"
+        ],
+        "properties": {
+          "redirect_to": {
+            "type": "string"
+          }
+        }
+      },
+      "OAuthRequest": {
+        "type": "object",
+        "description": "What an application asks for over OAuth, as the consent page shows it.",
+        "required": [
+          "client_id",
+          "client_name",
+          "redirect_uri",
+          "workspaces"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The URL of its metadata document, or the id it registered with."
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "client_site": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where its metadata document was read from; for a client that registered itself, what it says."
+          },
+          "redirect_uri": {
+            "type": "string",
+            "description": "Where the browser goes back to."
+          },
+          "workspaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Workspace"
+            },
+            "description": "Those it may act in, one of them."
+          }
+        }
+      },
       "PasswordReset": {
         "type": "object",
         "description": "The account a link to choose a new password is for.",
@@ -12153,6 +12518,10 @@
     {
       "name": "api-keys",
       "description": "Keys for programs to call this API with"
+    },
+    {
+      "name": "oauth",
+      "description": "Applications that act as a member over OAuth, and the consent they ask for"
     },
     {
       "name": "webhooks",

@@ -23,6 +23,10 @@ pub const SIGN_IN_ADDRESS: Limit = Limit { max: 50, window: Duration::from_secs(
 /// Emails to one account: each one tells them someone asked.
 pub const RESET_ACCOUNT: Limit = Limit { max: 3, window: HOUR };
 pub const RESET_ADDRESS: Limit = Limit { max: 10, window: HOUR };
+/// OAuth requests kept from one address, while their person decides: a client retries, a visitor fills a table.
+pub const OAUTH_ADDRESS: Limit = Limit { max: 30, window: Duration::from_secs(15 * 60) };
+/// Clients registered from one address: each one is a row for good.
+pub const OAUTH_REGISTER: Limit = Limit { max: 20, window: HOUR };
 
 /// Past this many keys, those whose window is over are dropped.
 const KEPT: usize = 10_000;

@@ -353,6 +353,51 @@ pub struct ApiKeyCreated {
     pub token: String,
 }
 
+/// What an application asks for over OAuth, as the consent page shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OAuthRequest {
+    /// The URL of its metadata document, or the id it registered with.
+    pub client_id: String,
+    pub client_name: String,
+    /// Where its metadata document was read from; for a client that registered itself, what it says.
+    pub client_site: Option<String>,
+    /// Where the browser goes back to.
+    pub redirect_uri: String,
+    /// Those it may act in, one of them.
+    pub workspaces: Vec<Workspace>,
+}
+
+/// What a person lets an application do: act as them in one workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OAuthConsent {
+    /// Id of the workspace.
+    pub workspace: String,
+    pub scope: KeyScope,
+}
+
+/// Where to send the browser now: back to the application, with a code or an error.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OAuthRedirect {
+    pub redirect_to: String,
+}
+
+/// An application a member let act as them over OAuth, until they revoke it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OAuthGrant {
+    pub id: String,
+    pub client_name: String,
+    pub client_site: Option<String>,
+    pub scope: KeyScope,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    /// RFC 3339, in UTC, to the minute.
+    pub last_used_at: Option<String>,
+}
+
 /// How an agent's sessions run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

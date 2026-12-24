@@ -14,7 +14,8 @@ fn scope(writes: bool) -> &'static str {
 }
 
 type KeyRow = (Uuid, String, Uuid, String, bool, DateTime<Utc>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
-type BearerRow = (Uuid, String, Option<Uuid>, Option<String>, Option<Uuid>, Option<bool>, Option<String>, Uuid, bool);
+pub(crate) type BearerRow =
+    (Uuid, String, Option<Uuid>, Option<String>, Option<Uuid>, Option<bool>, Option<String>, Uuid, bool);
 
 /// A key of `member`, made by `by`.
 pub(crate) async fn insert(
@@ -115,20 +116,27 @@ impl ApiKeyStore for Postgres {
         .fetch_optional(&self.0)
         .await
         .map_err(error)?;
-        Ok(row.map(|(member, name, user, email, current, is_admin, avatar_key, workspace, writes)| KeyBearer {
-            member: MemberId(member),
-            user: user.zip(email).map(|(id, email)| User {
-                id: UserId(id),
-                email,
-                name: name.clone(),
-                current_workspace_id: current.map(WorkspaceId),
-                is_admin: is_admin.unwrap_or(false),
-                avatar_key,
-            }),
-            name,
-            workspace: WorkspaceId(workspace),
-            writes,
-        }))
+        Ok(row.map(bearer))
+    }
+}
+
+/// The member a key or a token acts as, with their account when they have one.
+pub(crate) fn bearer(
+    (member, name, user, email, current, is_admin, avatar_key, workspace, writes): BearerRow,
+) -> KeyBearer {
+    KeyBearer {
+        member: MemberId(member),
+        user: user.zip(email).map(|(id, email)| User {
+            id: UserId(id),
+            email,
+            name: name.clone(),
+            current_workspace_id: current.map(WorkspaceId),
+            is_admin: is_admin.unwrap_or(false),
+            avatar_key,
+        }),
+        name,
+        workspace: WorkspaceId(workspace),
+        writes,
     }
 }
 

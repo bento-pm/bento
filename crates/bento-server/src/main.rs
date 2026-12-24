@@ -28,7 +28,7 @@ use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, MemberStore,
-    OpenIdClient, ProjectStore, TeamStore, WebhookStore, WorkspaceStore,
+    OAuthStore, OpenIdClient, ProjectStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -56,6 +56,7 @@ pub struct Stores {
     pub instance: Arc<dyn InstanceStore>,
     pub identities: Arc<dyn IdentityStore>,
     pub keys: Arc<dyn ApiKeyStore>,
+    pub oauth: Arc<dyn OAuthStore>,
     pub webhooks: Arc<dyn WebhookStore>,
     pub agents: Arc<dyn AgentStore>,
     pub sessions: Arc<dyn AgentSessionStore>,
@@ -132,6 +133,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         instance: postgres.clone(),
         identities: postgres.clone(),
         keys: postgres.clone(),
+        oauth: postgres.clone(),
         webhooks: postgres.clone(),
         agents: postgres.clone(),
         sessions: postgres.clone(),
@@ -184,6 +186,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(seal.clone())
             .configure(reference::routes)
             .configure(api::mcp::routes)
+            .configure(api::oauth::routes)
             .app_data(Data::new(WebDir(web_dir.clone())))
             .wrap(headers)
             .wrap(Compress::default())
@@ -194,6 +197,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             // The screens of the client have their own URLs, and no file there.
             .route("/", get().to(client_page))
             .route("/login", get().to(client_page))
+            .route("/oauth/consent", get().to(client_page))
             .route("/invite/{token}", get().to(client_page))
             .route("/forgot-password", get().to(client_page))
             .route("/reset-password/{token}", get().to(client_page))

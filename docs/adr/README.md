@@ -14,3 +14,4 @@
 | [0010](0010-webhooks-queued-with-their-event.md) | A webhook delivery is queued in the transaction of its event | 2026-12-23 |
 | [0011](0011-runners-pull-agent-sessions-with-a-lease.md) | Runners pull agent sessions with a lease, with the agent's key | 2026-12-23 |
 | [0012](0012-mcp-hand-written-over-streamable-http.md) | MCP is a hand-written JSON-RPC route of the server, over Streamable HTTP | 2026-12-24 |
+| [0013](0013-bento-is-the-authorization-server-of-its-mcp.md) | Bento is the OAuth authorization server of its own `/mcp` | 2026-12-24 |

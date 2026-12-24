@@ -74,9 +74,10 @@ fn listed(tool: &Tool) -> Value {
 
 /// What tells the client how to get in.
 fn unauthorized() -> HttpResponse {
+    let metadata = format!("{}/.well-known/oauth-protected-resource/mcp", super::oauth::issuer());
     HttpResponse::Unauthorized()
-        .insert_header((WWW_AUTHENTICATE, r#"Bearer realm="bento""#))
-        .json(json!({ "message": "Send an API key: Authorization: Bearer bento_…" }))
+        .insert_header((WWW_AUTHENTICATE, format!(r#"Bearer realm="bento", resource_metadata="{metadata}""#)))
+        .json(json!({ "message": "Sign in over OAuth, or send an API key: Authorization: Bearer bento_…" }))
 }
 
 fn text<'a>(value: &'a Value, field: &str) -> &'a str {

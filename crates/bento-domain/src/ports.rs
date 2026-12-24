@@ -11,15 +11,16 @@ use chrono::{DateTime, NaiveDate, Utc};
 use futures_core::Stream;
 
 use crate::{
-    Agent, AgentDetails, AgentSession, AgentSessionId, ApiKey, ApiKeyId, Attachment, AttachmentId, Changes, Comment,
-    CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description, DocumentId, DueDelivery, Event,
-    EventId, ExternalIdentity, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation,
-    InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label,
-    LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId,
-    NewAgent, NewApiKey, NewInvitation, NewIssue, NewWebhook, Notice, Notification, NotificationId, Outcome, Presence,
-    Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Runner, RunnerSign, SessionEnd,
-    SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Team, TeamDetails, TeamId, TeamPerson, Usage, User,
-    UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
+    AuthRequest, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description,
+    DocumentId, DueDelivery, Event, EventId, ExternalIdentity, Held, IdentityProvider, IdentityProviderDetails,
+    IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId,
+    IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone,
+    MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook, Notice,
+    Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange,
+    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, Runner, RunnerSign, SessionEnd, SessionReport,
+    SessionStatus, SignInAttempt, Step, StoredImage, Team, TeamDetails, TeamId, TeamPerson, Usage, User, UserId,
+    Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -123,6 +124,42 @@ pub trait ApiKeyStore: Send + Sync {
     async fn revoke_key(&self, workspace: WorkspaceId, by: MemberId, key: ApiKeyId) -> Result<()>;
     /// Who a request comes from, and that the key was used. `None`: no such key, revoked, expired, or its member left.
     async fn key_bearer(&self, token_hash: &str) -> Result<Option<KeyBearer>>;
+}
+
+/// The applications members let act as them over OAuth (ADR-0013). Granting and revoking write `events` (ADR-0004).
+#[async_trait]
+pub trait OAuthStore: Send + Sync {
+    /// A client that registered itself (RFC 7591).
+    async fn register(&self, client: &OAuthClient) -> Result<()>;
+    async fn client(&self, id: &str) -> Result<Option<OAuthClient>>;
+    /// Keeps a request by the hash of its token, and forgets those that are too old.
+    async fn ask(&self, token_hash: &str, request: &AuthRequest, expires_at: DateTime<Utc>) -> Result<()>;
+    /// `None`: no such request, too old, or answered.
+    async fn request(&self, token_hash: &str) -> Result<Option<AuthRequest>>;
+    /// Ties a code to the request, until `expires_at`. `NotFound`: no such request, too old, or answered.
+    async fn allow(
+        &self,
+        token_hash: &str,
+        code_hash: &str,
+        allowed: &Allowed,
+        expires_at: DateTime<Utc>,
+    ) -> Result<()>;
+    /// Forgets the request. `NotFound`: no such request, too old, or answered.
+    async fn deny(&self, token_hash: &str) -> Result<AuthRequest>;
+    /// What a code opens, once. `None`: unknown, used, or too old.
+    async fn take_code(&self, code_hash: &str) -> Result<Option<Allowed>>;
+    /// The grant and its first tokens. `NotFound`: the member left.
+    async fn open_grant(&self, allowed: &Allowed, tokens: &NewTokens) -> Result<OAuthGrantId>;
+    /// Trades a refresh token of `client_id` for new tokens, and returns whether they write. `NotFound`: unknown,
+    /// expired, of another client, its grant revoked or its member gone. `Invalid`: it was traded already, which
+    /// revokes its grant.
+    async fn refresh(&self, client_id: &str, refresh_hash: &str, tokens: &NewTokens) -> Result<bool>;
+    /// Who an access token acts as, and that its grant was used. `None`: unknown, expired, revoked, or its member left.
+    async fn token_bearer(&self, access_hash: &str) -> Result<Option<KeyBearer>>;
+    /// Those of a member not revoked, the last first.
+    async fn grants(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<OAuthGrant>>;
+    /// Its tokens stop working at once. `NotFound`: not one of the member's.
+    async fn revoke_grant(&self, workspace: WorkspaceId, member: MemberId, grant: OAuthGrantId) -> Result<()>;
 }
 
 /// The agents of a workspace (#134). Each change writes `events` (ADR-0004); the caller checks first that `by` may do it.

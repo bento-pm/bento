@@ -52,11 +52,14 @@ pub async fn ensure_admin(stores: &Stores) -> Result<(), Box<dyn std::error::Err
 
 /// How the token of an API key starts, for secret scanners to find a leaked one.
 pub const KEY_PREFIX: &str = "bento_";
+/// OAuth tokens (ADR-0013). A key goes on in hexadecimal, which has no `t`.
+pub const ACCESS_PREFIX: &str = "bento_at_";
+pub const REFRESH_PREFIX: &str = "bento_rt_";
 
 /// Who a request comes from.
 pub enum Caller {
     Person(User),
-    /// A program, acting as someone in one workspace.
+    /// A program, acting as someone in one workspace: with an API key or an OAuth access token.
     Key(KeyBearer),
 }
 
@@ -69,6 +72,7 @@ fn key_token(req: &HttpRequest) -> Option<&str> {
 /// A request with a key is its key's, whatever its cookies.
 pub async fn caller(req: &HttpRequest, stores: &Stores) -> Option<Caller> {
     let found = match key_token(req) {
+        Some(token) if token.starts_with(ACCESS_PREFIX) => stores.oauth.token_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
         Some(token) => stores.keys.key_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
         None => stores.accounts.session_user(&sha256(req.cookie(COOKIE)?.value())).await.map(|user| user.map(Caller::Person)),
     };

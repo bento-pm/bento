@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore,
-    OpenIdClient, ProjectStore, Result, TeamStore, WebhookStore, WorkspaceStore,
+    OAuthStore, OpenIdClient, ProjectStore, Result, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -37,6 +37,8 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// 32 bytes of zeros, in base64.
 const TEST_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
+/// The hash of a code, and what it opens.
+type Code = (String, bento_domain::Allowed);
 type WorkspaceRow = (Workspace, Vec<(UserId, Role)>, Option<StoredImage>);
 
 #[derive(Default)]
@@ -73,6 +75,13 @@ struct Rows {
     links: Vec<(String, String, UserId)>,
     codes: Vec<(String, UserId, String)>,
     keys: Vec<(WorkspaceId, bento_domain::ApiKey, String)>,
+    oauth_clients: Vec<bento_domain::OAuthClient>,
+    /// By the hash of their token, with the hash of their code once allowed.
+    oauth_requests: Vec<(String, bento_domain::AuthRequest, Option<Code>)>,
+    /// With the client and whether it was revoked.
+    grants: Vec<(WorkspaceId, bento_domain::OAuthGrant, String, bool)>,
+    /// The hash, its grant, whether it refreshes, and whether it was traded.
+    oauth_tokens: Vec<(String, bento_domain::OAuthGrantId, bool, bool)>,
     /// Those deactivated are gone.
     agents: Vec<(WorkspaceId, bento_domain::Agent)>,
     runs: Vec<(WorkspaceId, bento_domain::AgentSession)>,
@@ -1058,6 +1067,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         instance: memory.clone(),
         identities: memory.clone(),
         keys: memory.clone(),
+        oauth: memory.clone(),
         webhooks: memory.clone(),
         agents: memory.clone(),
         sessions: memory.clone(),
@@ -1094,6 +1104,7 @@ macro_rules! app {
                 .configure(crate::openapi::routes)
                 .into_app()
                 .configure(crate::api::mcp::routes)
+                .configure(crate::api::oauth::routes)
                 .app_data($stores.clone())
                 .app_data($files.clone())
                 .app_data(Data::new($mail))
@@ -2607,6 +2618,113 @@ impl ApiKeyStore for Memory {
     }
 }
 
+#[async_trait]
+impl OAuthStore for Memory {
+    async fn register(&self, client: &bento_domain::OAuthClient) -> Result<()> {
+        self.data().oauth_clients.push(client.clone());
+        Ok(())
+    }
+    async fn client(&self, id: &str) -> Result<Option<bento_domain::OAuthClient>> {
+        Ok(self.data().oauth_clients.iter().find(|c| c.id == id).cloned())
+    }
+    async fn ask(&self, token_hash: &str, request: &bento_domain::AuthRequest, _: DateTime<Utc>) -> Result<()> {
+        self.data().oauth_requests.push((token_hash.into(), request.clone(), None));
+        Ok(())
+    }
+    async fn request(&self, token_hash: &str) -> Result<Option<bento_domain::AuthRequest>> {
+        let data = self.data();
+        Ok(data.oauth_requests.iter().find(|r| r.0 == token_hash && r.2.is_none()).map(|r| r.1.clone()))
+    }
+    async fn allow(
+        &self,
+        token_hash: &str,
+        code_hash: &str,
+        allowed: &bento_domain::Allowed,
+        _: DateTime<Utc>,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let found = data.oauth_requests.iter_mut().find(|r| r.0 == token_hash && r.2.is_none());
+        found.ok_or(StoreError::NotFound)?.2 = Some((code_hash.into(), allowed.clone()));
+        Ok(())
+    }
+    async fn deny(&self, token_hash: &str) -> Result<bento_domain::AuthRequest> {
+        let mut data = self.data();
+        let at = data.oauth_requests.iter().position(|r| r.0 == token_hash && r.2.is_none());
+        Ok(data.oauth_requests.remove(at.ok_or(StoreError::NotFound)?).1)
+    }
+    async fn take_code(&self, code_hash: &str) -> Result<Option<bento_domain::Allowed>> {
+        let mut data = self.data();
+        let at = data.oauth_requests.iter().position(|r| r.2.as_ref().is_some_and(|(code, _)| code == code_hash));
+        Ok(at.and_then(|at| data.oauth_requests.remove(at).2).map(|(_, allowed)| allowed))
+    }
+    async fn open_grant(
+        &self,
+        allowed: &bento_domain::Allowed,
+        tokens: &bento_domain::NewTokens,
+    ) -> Result<bento_domain::OAuthGrantId> {
+        let grant = bento_domain::OAuthGrant {
+            id: bento_domain::OAuthGrantId::new(),
+            client_name: allowed.request.client_name.clone(),
+            client_site: allowed.request.client_site.clone(),
+            member: allowed.member,
+            writes: allowed.writes,
+            created_at: DateTime::UNIX_EPOCH,
+            last_used_at: None,
+        };
+        let (mut data, id) = (self.data(), grant.id);
+        data.grants.push((allowed.workspace, grant, allowed.request.client_id.clone(), false));
+        data.oauth_tokens.push((tokens.access_hash.clone(), id, false, false));
+        data.oauth_tokens.push((tokens.refresh_hash.clone(), id, true, false));
+        Ok(id)
+    }
+    async fn refresh(&self, client_id: &str, refresh_hash: &str, tokens: &bento_domain::NewTokens) -> Result<bool> {
+        let mut data = self.data();
+        let (_, id, _, used) =
+            data.oauth_tokens.iter().find(|t| t.0 == refresh_hash && t.2).cloned().ok_or(StoreError::NotFound)?;
+        let grant =
+            data.grants.iter_mut().find(|g| g.1.id == id && g.2 == client_id && !g.3).ok_or(StoreError::NotFound)?;
+        if used {
+            grant.3 = true;
+            return Err(StoreError::Invalid("reused".into()));
+        }
+        let writes = grant.1.writes;
+        data.oauth_tokens.iter_mut().filter(|t| t.0 == refresh_hash).for_each(|t| t.3 = true);
+        data.oauth_tokens.push((tokens.access_hash.clone(), id, false, false));
+        data.oauth_tokens.push((tokens.refresh_hash.clone(), id, true, false));
+        Ok(writes)
+    }
+    async fn token_bearer(&self, access_hash: &str) -> Result<Option<KeyBearer>> {
+        let mut data = self.data();
+        let Some(id) = data.oauth_tokens.iter().find(|t| t.0 == access_hash && !t.2).map(|t| t.1) else {
+            return Ok(None);
+        };
+        let Some((workspace, grant, _, _)) = data.grants.iter_mut().find(|g| g.1.id == id && !g.3) else {
+            return Ok(None);
+        };
+        grant.last_used_at = Some(Utc::now());
+        let (member, workspace, writes) = (grant.member, *workspace, grant.writes);
+        let user = data.users.iter().find(|(u, _)| u.id.0 == member.0).map(|(u, _)| u.clone());
+        Ok(user.map(|user| KeyBearer { member, name: user.name.clone(), user: Some(user), workspace, writes }))
+    }
+    async fn grants(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<bento_domain::OAuthGrant>> {
+        let data = self.data();
+        let theirs = data.grants.iter().rev().filter(|g| g.0 == workspace && g.1.member == member && !g.3);
+        Ok(theirs.map(|g| g.1.clone()).collect())
+    }
+    async fn revoke_grant(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        grant: bento_domain::OAuthGrantId,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let found =
+            data.grants.iter_mut().find(|g| g.0 == workspace && g.1.member == member && g.1.id == grant && !g.3);
+        found.ok_or(StoreError::NotFound)?.3 = true;
+        Ok(())
+    }
+}
+
 impl Memory {
     /// Changes a session its agent still runs.
     fn running(
@@ -3728,3 +3846,4 @@ mod mcp;
 mod mcp_documents;
 mod mcp_session;
 mod mcp_work;
+mod oauth;
