@@ -55,7 +55,13 @@ fn refusal(e: &StoreError) -> Refusal {
 /// The workspace, if they may see who is in it.
 async fn among(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
     let workspace = own_workspace(req, stores, id).await?;
-    if workspace.is_guest() { Err(not_found()) } else { Ok(workspace) }
+    not_guest(&workspace)?;
+    Ok(workspace)
+}
+
+/// A guest does not see who is in the workspace.
+pub(super) fn not_guest(workspace: &Workspace) -> Result<(), Refusal> {
+    if workspace.is_guest() { Err(not_found()) } else { Ok(()) }
 }
 
 pub(super) async fn admin(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
@@ -73,7 +79,7 @@ fn only_owners() -> Refusal {
 }
 
 /// Reads them again, so the answer shows what was really saved.
-async fn members(stores: &Stores, id: WorkspaceId) -> Answer<Vec<Member>> {
+pub(super) async fn members(stores: &Stores, id: WorkspaceId) -> Answer<Vec<Member>> {
     let list = stores.members.members(id).await.map_err(|e| refusal(&e))?;
     Ok(Json(
         list.into_iter()
