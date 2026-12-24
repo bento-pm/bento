@@ -57,6 +57,7 @@ impl Page<'_> {
             Route::ConnectedApps => self.connected_apps(),
             Route::Webhooks => self.webhooks(),
             Route::Agents => self.agents(),
+            Route::RecurringTasks(_) => self.recurring_tasks(),
             Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
             _ => self.preferences(),
         };
@@ -100,6 +101,7 @@ impl Page<'_> {
         let up = match route {
             Route::NewWorkspace | Route::Workspace(_) => Some(("Workspaces", Route::Workspaces)),
             Route::NewTeam | Route::Team(_) => Some(("Teams", Route::Teams)),
+            Route::RecurringTasks(id) => Some(("Team", Route::Team(id.clone()))),
             _ => None,
         };
         if let Some((name, to)) = up {
@@ -146,7 +148,7 @@ impl Page<'_> {
                 sidebar.child(nav_section(t, "Administration")).child(item(&icons::WORKSPACE, "Workspace", to, active));
         }
         if self.account.current().is_some() {
-            let active = matches!(route, Route::Teams | Route::NewTeam | Route::Team(_));
+            let active = matches!(route, Route::Teams | Route::NewTeam | Route::Team(_) | Route::RecurringTasks(_));
             let labels = item(&icons::LABEL, "Labels", Route::Labels, *route == Route::Labels);
             sidebar = sidebar
                 .child(nav_section(t, "Workspace"))

@@ -385,6 +385,30 @@ impl Page<'_> {
             let save = if editing.is_some() { "Save changes" } else { "Create team" };
             page = page.child(crate::settings::actions().child(cancel).child(self.submit(save, State::save_team)));
         }
+        if let Some(team) = editing {
+            let words = col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(label("Recurring tasks", UI_MEDIUM, t.text))
+                .child(label("Issues that come back on a schedule, in its projects.", UI, t.text_secondary).wrap());
+            let line = row()
+                .key("team-recurring-tasks")
+                .w_full()
+                .min_h(60.0)
+                .py(12.0)
+                .px(16.0)
+                .gap(12.0)
+                .center_y()
+                .child(words)
+                .child(chevron(t))
+                .hover_fill(t.sub.alpha(0.6))
+                .focus_ring(1.0, -1.0, t.accent)
+                .label("Recurring tasks: issues that come back on a schedule, in its projects.");
+            page = page
+                .child(section(t, "Recurring tasks", false))
+                .child(card(t, [link(line, Route::RecurringTasks(team.id.clone()))]));
+        }
         if editing.is_none() || form.people.is_empty() {
             return page;
         }

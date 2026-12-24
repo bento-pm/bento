@@ -77,6 +77,7 @@ pub struct State {
     pub consent: crate::consent::Consent,
     pub hooks: crate::webhooks::Hooks,
     pub agents: crate::agents::Agents,
+    pub recurring: crate::recurring::Recurring,
     pub images: Images,
     /// A newer desktop app, once GitHub said so.
     #[cfg(not(target_arch = "wasm32"))]
@@ -122,6 +123,7 @@ impl Default for State {
             consent: crate::consent::Consent::default(),
             hooks: crate::webhooks::Hooks::default(),
             agents: crate::agents::Agents::default(),
+            recurring: crate::recurring::Recurring::default(),
             images: Images::default(),
             #[cfg(not(target_arch = "wasm32"))]
             update: None,
@@ -234,7 +236,13 @@ impl State {
             }
             _ if route.in_shell() && account.current().is_none() => Route::Workspaces,
             Route::Workspace(id) if !administers(id) => Route::Workspaces,
-            Route::Teams | Route::NewTeam | Route::Team(_) | Route::Labels | Route::ApiKeys | Route::ConnectedApps
+            Route::Teams
+            | Route::NewTeam
+            | Route::Team(_)
+            | Route::RecurringTasks(_)
+            | Route::Labels
+            | Route::ApiKeys
+            | Route::ConnectedApps
                 if account.current().is_none() =>
             {
                 Route::Workspaces
@@ -306,6 +314,7 @@ impl State {
             Route::Consent(_) => self.open_consent(),
             Route::Webhooks => self.open_webhooks(),
             Route::Agents => self.open_agents(),
+            Route::RecurringTasks(_) => self.open_recurring(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),
             Route::Members => {

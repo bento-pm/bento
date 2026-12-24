@@ -33,6 +33,7 @@ mod presence;
 mod projects;
 mod prose;
 mod providers;
+mod recurring;
 mod refs;
 mod route;
 mod sessions;
