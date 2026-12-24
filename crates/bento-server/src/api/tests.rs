@@ -1065,6 +1065,7 @@ macro_rules! app {
                 .into_utoipa_app()
                 .configure(crate::openapi::routes)
                 .into_app()
+                .configure(crate::api::mcp::routes)
                 .app_data($stores.clone())
                 .app_data($files.clone())
                 .app_data(Data::new($mail))
@@ -3694,3 +3695,5 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     assert_eq!(ann.send(TestRequest::with_uri(&format!("{log}?after={other}&before={other}"))).await.0, 422);
     assert_eq!(memory.data().runners.len(), 2);
 }
+
+mod mcp;

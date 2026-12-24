@@ -183,6 +183,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(reference.clone())
             .app_data(seal.clone())
             .configure(reference::routes)
+            .configure(api::mcp::routes)
             .app_data(Data::new(WebDir(web_dir.clone())))
             .wrap(headers)
             .wrap(Compress::default())

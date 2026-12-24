@@ -33,6 +33,7 @@ pub mod issues;
 pub mod labels;
 pub mod live;
 pub mod mail;
+pub mod mcp;
 pub mod members;
 pub mod projects;
 pub mod teams;

@@ -71,7 +71,7 @@ impl Live {
 }
 
 /// Browsers let any site open a WebSocket here, and always say which one does. Other clients send no origin.
-fn same_site(origin: &str, host: &str, public_url: &str) -> bool {
+pub(super) fn same_site(origin: &str, host: &str, public_url: &str) -> bool {
     let Some((_, from)) = origin.split_once("://") else { return false };
     let public = public_url.split('/').take(3).collect::<Vec<_>>().join("/");
     from.eq_ignore_ascii_case(host) || origin.eq_ignore_ascii_case(&public)
