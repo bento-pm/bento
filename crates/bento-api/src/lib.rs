@@ -256,6 +256,8 @@ pub struct Member {
     /// Path of the profile photo. It changes with each upload, so it can be cached for good.
     pub avatar: Option<String>,
     pub role: Role,
+    /// They may make agents of their own. Admins and owners always may.
+    pub create_agents: bool,
     /// RFC 3339, in UTC.
     pub joined_at: String,
 }
@@ -264,6 +266,14 @@ pub struct Member {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct RoleChange {
     pub role: Role,
+}
+
+/// What a member may do beyond their role.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MemberPermissions {
+    /// They may make agents of their own.
+    pub create_agents: bool,
 }
 
 /// Someone asked to join a workspace, who has not yet.
@@ -467,6 +477,9 @@ pub struct AgentDetails {
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(value_type = Object))]
     pub settings: serde_json::Map<String, serde_json::Value>,
+    /// Left out: `transfer`.
+    #[serde(default)]
+    pub on_owner_leave: OnOwnerLeave,
 }
 
 /// An agent just made, or given a new key. The token is only given here.

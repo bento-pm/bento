@@ -86,6 +86,8 @@ struct Rows {
     oauth_tokens: Vec<(String, bento_domain::OAuthGrantId, bool, bool)>,
     /// Those deactivated are gone.
     agents: Vec<(WorkspaceId, bento_domain::Agent)>,
+    /// Who may make agents of their own.
+    agent_makers: Vec<MemberId>,
     runs: Vec<(WorkspaceId, bento_domain::AgentSession)>,
     runners: Vec<(WorkspaceId, bento_domain::Runner)>,
     /// The claim that holds each session.
@@ -367,6 +369,7 @@ impl MemberStore for Memory {
                     email: user.email.clone(),
                     avatar_key: None,
                     role: *role,
+                    create_agents: data.agent_makers.contains(&MemberId(id.0)),
                     joined_at: DateTime::UNIX_EPOCH,
                 })
             })
@@ -381,6 +384,14 @@ impl MemberStore for Memory {
             return Err(StoreError::Invalid("last_owner".into()));
         }
         found.1 = role;
+        Ok(())
+    }
+    async fn set_create_agents(&self, _: WorkspaceId, _: MemberId, member: MemberId, on: bool) -> Result<()> {
+        let mut data = self.data();
+        data.agent_makers.retain(|m| *m != member);
+        if on {
+            data.agent_makers.push(member);
+        }
         Ok(())
     }
     async fn remove(&self, workspace: WorkspaceId, _: MemberId, member: MemberId) -> Result<()> {
@@ -3217,7 +3228,7 @@ impl AgentStore for Memory {
                 mode: d.mode,
                 settings: d.settings,
                 owner: Some(by),
-                on_owner_leave: bento_domain::OnOwnerLeave::Transfer,
+                on_owner_leave: d.on_owner_leave,
                 grants: Vec::new(),
                 may_start: false,
                 created_at: DateTime::UNIX_EPOCH,
@@ -3240,7 +3251,8 @@ impl AgentStore for Memory {
         let found =
             data.agents.iter_mut().find(|(w, a)| *w == workspace && a.id == agent).ok_or(StoreError::NotFound)?;
         let d = details.clone();
-        (found.1.name, found.1.mode, found.1.settings) = (d.name, d.mode, d.settings);
+        (found.1.name, found.1.mode, found.1.settings, found.1.on_owner_leave) =
+            (d.name, d.mode, d.settings, d.on_owner_leave);
         Ok(())
     }
     async fn deactivate_agent(&self, workspace: WorkspaceId, _: MemberId, agent: MemberId) -> Result<()> {
@@ -3953,6 +3965,74 @@ async fn people_launch_agents_on_an_issue_and_cancel_them() {
     let other = bento_domain::AgentSessionId::new();
     assert_eq!(ann.json(Method::POST, &format!("{sessions}/{other}/cancel"), Value::Null).await.0, 404);
     assert_eq!(memory.data().runs.len(), 1);
+}
+
+#[actix_web::test]
+async fn members_let_make_agents_manage_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+    let one = made["workspaces"].as_array().unwrap().iter().find(|w| w["url_key"] == "one").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ws = format!("/api/v1/workspaces/{one}");
+    memory.add_user("cy@b.c", false);
+    let mut ids = Vec::new();
+    for email in ["bob@b.c", "cy@b.c"] {
+        let user = memory.credentials(email).await.unwrap().unwrap().user;
+        let mut data = memory.data();
+        data.workspaces.iter_mut().find(|(w, _, _)| w.id.to_string() == one).unwrap().1.push((user, Role::Member));
+        ids.push(user.to_string());
+    }
+    let (bob, cy) = (sign_in_as(&app, "bob@b.c").await, sign_in_as(&app, "cy@b.c").await);
+    let agents = format!("{ws}/agents");
+    let make = json!({ "name": "Bob's", "mode": "headless", "settings": { "pipeline": "mine" } });
+
+    assert_eq!(bob.json(Method::POST, &agents, make.clone()).await.0, 403, "not let yet");
+    let permissions = format!("{ws}/members/{}/permissions", ids[0]);
+    assert_eq!(bob.json(Method::PUT, &permissions, json!({ "create_agents": true })).await.0, 403, "admins only");
+    let (status, people) = ann.json(Method::PUT, &permissions, json!({ "create_agents": true })).await;
+    let bob_row = people.as_array().unwrap().iter().find(|m| m["id"] == json!(ids[0])).unwrap();
+    assert_eq!((status, &bob_row["create_agents"]), (200, &json!(true)));
+
+    let (status, made) = bob.json(Method::POST, &agents, make).await;
+    assert_eq!(status, 200, "{made}");
+    let agent = &made["agent"];
+    let id = agent["id"].as_str().unwrap().to_owned();
+    assert_eq!((&agent["owner"], &agent["grants"], &agent["may_start"]), (&json!(ids[0]), &json!([]), &json!(true)));
+    let seen = cy.send(TestRequest::with_uri(&agents)).await.1;
+    assert_eq!((&seen[0]["may_start"], &seen[0]["settings"]), (&json!(false), &json!({})), "not cy's");
+
+    // Its owner manages it as an admin does; cy, neither, does not.
+    let one_agent = format!("{agents}/{id}");
+    let changed = json!({ "name": "Bob's", "mode": "headless", "on_owner_leave": "deactivate" });
+    assert_eq!(cy.json(Method::PATCH, &one_agent, changed.clone()).await.0, 403);
+    let (status, agent) = bob.json(Method::PATCH, &one_agent, changed).await;
+    assert_eq!((status, &agent["on_owner_leave"]), (200, &json!("deactivate")));
+    let grants = format!("{one_agent}/grants");
+    assert_eq!(cy.json(Method::POST, &grants, json!({})).await.0, 403);
+    let both = json!({ "member": ids[1], "team": ids[1] });
+    assert_eq!(bob.json(Method::POST, &grants, both).await.0, 422);
+    let (status, agent) = bob.json(Method::POST, &grants, json!({ "member": ids[1] })).await;
+    assert_eq!((status, &agent["grants"]), (200, &json!([{ "member": ids[1] }])));
+    assert_eq!(cy.send(TestRequest::with_uri(&agents)).await.1[0]["may_start"], json!(true));
+    let taken = bob.bytes(Method::DELETE, &format!("{grants}?member={}", ids[1]), b"").await;
+    assert_eq!(taken.0, 200);
+    assert_eq!(cy.send(TestRequest::with_uri(&agents)).await.1[0]["may_start"], json!(false));
+    let (status, agent) = bob.json(Method::POST, &grants, json!({})).await;
+    assert_eq!((status, &agent["grants"]), (200, &json!([{}])), "the whole workspace");
+    assert_eq!(cy.json(Method::POST, &format!("{one_agent}/key"), Value::Null).await.0, 403);
+    assert_eq!(bob.json(Method::POST, &format!("{one_agent}/key"), Value::Null).await.0, 200);
+
+    // Taken back, the permission leaves bob's agent his; he makes no other.
+    ann.json(Method::PUT, &permissions, json!({ "create_agents": false })).await;
+    let again = json!({ "name": "Another", "mode": "headless" });
+    assert_eq!(bob.json(Method::POST, &agents, again).await.0, 403);
+    assert_eq!(ann.bytes(Method::DELETE, &one_agent, b"").await.0, 200, "an admin manages it too");
 }
 
 #[actix_web::test]

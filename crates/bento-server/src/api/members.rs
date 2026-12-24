@@ -7,8 +7,8 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
 use actix_web::{HttpRequest, HttpResponse, delete, get, patch, post, put};
 use bento_api::{
-    Account, Invitation, InvitationCreated, InvitationPreview, Member, NewInvitation, Problem, Role, RoleChange,
-    SignUp, rules,
+    Account, Invitation, InvitationCreated, InvitationPreview, Member, MemberPermissions, NewInvitation, Problem, Role,
+    RoleChange, SignUp, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{InvitationId, MemberId, TeamId, Workspace, WorkspaceId};
@@ -90,6 +90,7 @@ pub(super) async fn members(stores: &Stores, id: WorkspaceId) -> Answer<Vec<Memb
                 name: m.name,
                 email: m.email,
                 role: role(m.role),
+                create_agents: m.create_agents,
                 joined_at: date(m.joined_at),
             })
             .collect(),
@@ -156,6 +157,34 @@ pub async fn change_role(
         return Err(only_owners());
     }
     stores.members.set_role(id, workspace.member, member, new).await.map_err(|e| refusal(&e))?;
+    members(&stores, id).await
+}
+
+/// Let someone make agents, or no longer
+///
+/// The agents they made stay theirs.
+#[utoipa::path(tag = "members", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("member" = String, Path, description = "Id of their membership"),
+), responses(
+    (status = 200, description = "Saved: everyone in the workspace", body = Vec<Member>),
+    (status = 403, description = "Not an admin of this workspace", body = Problem),
+    (status = 404, description = "No such member", body = Problem),
+), security(("session" = [])))]
+#[put("/api/v1/workspaces/{id}/members/{member}/permissions")]
+pub async fn change_permissions(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, MemberId)>,
+    body: Json<MemberPermissions>,
+) -> Answer<Vec<Member>> {
+    let (id, member) = path.into_inner();
+    let workspace = admin(&req, &stores, id).await?;
+    stores
+        .members
+        .set_create_agents(id, workspace.member, member, body.create_agents)
+        .await
+        .map_err(|e| refusal(&e))?;
     members(&stores, id).await
 }
 

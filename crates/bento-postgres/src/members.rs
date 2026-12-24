@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{Postgres, error, log};
 
-type MemberRow = (Uuid, Uuid, String, String, Option<String>, String, DateTime<Utc>);
+type MemberRow = (Uuid, Uuid, String, String, Option<String>, String, bool, DateTime<Utc>);
 type InvitationRow = (Uuid, String, String, Vec<Uuid>, Option<String>, DateTime<Utc>, DateTime<Utc>);
 
 pub fn role(text: &str) -> Result<Role> {
@@ -135,7 +135,7 @@ pub async fn enter(
 impl MemberStore for Postgres {
     async fn members(&self, workspace: WorkspaceId) -> Result<Vec<Member>> {
         let rows: Vec<MemberRow> = sqlx::query_as(
-            "SELECT m.id, u.id, u.name, u.email, u.avatar_key, m.role, m.joined_at
+            "SELECT m.id, u.id, u.name, u.email, u.avatar_key, m.role, m.create_agents, m.joined_at
              FROM workspace_members m JOIN users u ON u.id = m.user_id
              WHERE m.workspace_id = $1 AND m.deactivated_at IS NULL
              ORDER BY lower(u.name), u.email",
@@ -145,7 +145,7 @@ impl MemberStore for Postgres {
         .await
         .map_err(error)?;
         rows.into_iter()
-            .map(|(id, user, name, email, avatar_key, text, joined_at)| {
+            .map(|(id, user, name, email, avatar_key, text, create_agents, joined_at)| {
                 Ok(Member {
                     id: MemberId(id),
                     user: UserId(user),
@@ -153,6 +153,7 @@ impl MemberStore for Postgres {
                     email,
                     avatar_key,
                     role: role(&text)?,
+                    create_agents,
                     joined_at,
                 })
             })
@@ -180,6 +181,27 @@ impl MemberStore for Postgres {
         log::event(&mut tx, workspace, by, "member.role_changed", ("member", member.0), &payload).await?;
         let payload = json!({ "role": new.as_str() });
         log::change(&mut tx, workspace, ("member", member.0), ChangeOp::Upsert, &payload).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn set_create_agents(&self, workspace: WorkspaceId, by: MemberId, member: MemberId, on: bool) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let changed: Option<bool> = sqlx::query_scalar(
+            "UPDATE workspace_members n SET create_agents = $3 FROM workspace_members o
+             WHERE n.id = o.id AND n.workspace_id = $1 AND n.id = $2 AND n.kind = 'user' AND n.deactivated_at IS NULL
+             RETURNING o.create_agents <> $3",
+        )
+        .bind(workspace.0)
+        .bind(member.0)
+        .bind(on)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+        if changed == Some(true) {
+            let payload = json!({ "create_agents": on });
+            log::event(&mut tx, workspace, by, "member.permissions_changed", ("member", member.0), &payload).await?;
+            log::change(&mut tx, workspace, ("member", member.0), ChangeOp::Upsert, &payload).await?;
+        }
         tx.commit().await.map_err(error)
     }
 
@@ -415,6 +437,29 @@ mod tests {
         let details = bento_domain::WorkspaceDetails { name: "W".into(), url_key: "ww".into(), color: "red".into() };
         let ws = WorkspaceStore::create(pg, &details, &first_team(), owner).await.unwrap();
         (ws, admin(pg, ws).await)
+    }
+
+    #[sqlx::test]
+    async fn an_admin_lets_a_member_make_agents(pool: PgPool) {
+        let pg = Postgres(pool);
+        let (ws, owner) = workspace(&pg).await;
+        let bob = new_member(&pg, ws, "bob@b.c").await;
+        let may = async || pg.members(ws).await.unwrap().into_iter().find(|m| m.id == bob).unwrap().create_agents;
+        assert!(!may().await);
+        pg.set_create_agents(ws, owner, bob, true).await.unwrap();
+        pg.set_create_agents(ws, owner, bob, true).await.unwrap();
+        assert!(may().await);
+        let events: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE name = 'member.permissions_changed'")
+            .fetch_one(&pg.0)
+            .await
+            .unwrap();
+        assert_eq!(events, 1, "only what changed");
+        pg.set_create_agents(ws, owner, bob, false).await.unwrap();
+        assert!(!may().await);
+        assert!(matches!(
+            pg.set_create_agents(ws, owner, MemberId(Uuid::now_v7()), true).await,
+            Err(StoreError::NotFound)
+        ));
     }
 
     #[sqlx::test]

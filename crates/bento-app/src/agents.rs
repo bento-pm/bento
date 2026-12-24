@@ -106,7 +106,10 @@ impl State {
         let Some(settings) = parse_settings(&self.agents.settings.text) else {
             return self.fail(rules::AGENT_SETTINGS_INVALID);
         };
-        let details = AgentDetails { name, mode: self.agents.mode, settings };
+        let editing =
+            self.agents.editing.as_ref().and_then(|id| self.agents.list.iter().flatten().find(|a| &a.id == id));
+        let on_owner_leave = editing.map(|agent| agent.on_owner_leave).unwrap_or_default();
+        let details = AgentDetails { name, mode: self.agents.mode, settings, on_owner_leave };
         if let Some(id) = self.agents.editing.clone() {
             let then = |s: &mut State, saved: Result<Agent, Failure>, _: &mut Tx| match saved {
                 Ok(saved) if s.route == Route::Agents => {
