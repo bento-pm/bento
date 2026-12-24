@@ -62,6 +62,7 @@ icons! {
     AGENT = r#"<rect x="3" y="5" width="10" height="8" rx="2"/><path d="M8 2.5V5M6 9h.01M10 9h.01M1.5 8.5v2M14.5 8.5v2"/>"#;
     EMAIL = r#"<rect x="2" y="3.5" width="12" height="9" rx="2"/><path d="m2.5 5 5.5 4 5.5-4"/>"#;
     STORAGE = r#"<ellipse cx="8" cy="4" rx="5.5" ry="2"/><path d="M2.5 4v8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V4M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/>"#;
+    RECURRING = r#"<path d="M2.5 7A5.5 5.5 0 0 1 12.5 4.5M13.5 9a5.5 5.5 0 0 1-10 2.5"/><path d="M12.5 1.5v3h-3M3.5 14.5v-3h3"/>"#;
     // "No issues": the same target as `ISSUES`, with the thinner stroke of its 48px drawing.
     EMPTY = r#"<g stroke-width=".5"><circle cx="8" cy="8" r="5.67"/><circle cx="8" cy="8" r="2"/></g>"#;
 }

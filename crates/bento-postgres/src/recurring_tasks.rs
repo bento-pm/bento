@@ -664,6 +664,10 @@ mod tests {
         // Its issues are listed by it, and outlive it.
         let filter = IssueFilter { teams: vec![f.team], recurring_task: Some(id), ..IssueFilter::default() };
         assert_eq!(IssueStore::list(&f.pg, f.ws, &filter, None, 100).await.unwrap().len(), 4);
+        let by_hand = NewIssue { title: "By hand".into(), ..NewIssue::default() };
+        IssueStore::create(&f.pg, f.ws, f.root, f.team, &by_hand).await.unwrap();
+        let any = IssueFilter { teams: vec![f.team], recurring: true, ..IssueFilter::default() };
+        assert_eq!(IssueStore::list(&f.pg, f.ws, &any, None, 100).await.unwrap().len(), 4, "not the one made by hand");
         f.pg.delete_recurring_task(f.ws, f.root, id).await.unwrap();
         assert_eq!(f.issue(fired.created[0]).await.recurring_task, None);
     }
@@ -685,5 +689,32 @@ mod tests {
         let fired = f.pg.fire(f.ws, Some(f.root), id, Trigger::RunNow).await.unwrap();
         assert_eq!(fired.created.len(), 1);
         assert_eq!(f.issue(fired.created[0]).await.project, Some(api));
+    }
+
+    #[sqlx::test]
+    async fn two_servers_at_once_never_fire_the_same_tick(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        f.project("API", f.team).await;
+        let id = f.create(&details(&[])).await.unwrap();
+        f.due(id).await;
+        let next = Utc::now().checked_add_signed(TimeDelta::days(7)).unwrap();
+        // A pass of the scheduler: what it takes, it fires.
+        let pass = || async {
+            let mut created = Vec::new();
+            for task in f.pg.take_due(10, 60).await.unwrap() {
+                created
+                    .extend(f.pg.fire(task.workspace, None, task.id, Trigger::Schedule(next)).await.unwrap().created);
+            }
+            created
+        };
+        let (one, other) = tokio::join!(pass(), pass());
+        assert_eq!([one, other].concat().len(), 1, "taken by one of them");
+
+        // One that took it as its lease ran out, while the other fires it: the row lock decides, once.
+        f.due(id).await;
+        let fire = || f.pg.fire(f.ws, None, id, Trigger::Schedule(next));
+        let (one, other) = tokio::join!(fire(), fire());
+        let not_due = |r: &Result<Fired>| matches!(r, Err(StoreError::Conflict(w)) if w == "not_due");
+        assert!(one.is_ok() != other.is_ok() && (not_due(&one) || not_due(&other)), "{one:?} {other:?}");
     }
 }

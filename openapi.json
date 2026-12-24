@@ -2888,7 +2888,7 @@
           {
             "name": "recurring_task",
             "in": "query",
-            "description": "Only those this recurring task created",
+            "description": "Only those this recurring task created, or `any`: those of any recurring task",
             "required": false,
             "schema": {
               "type": "string"
@@ -6938,7 +6938,7 @@
           {
             "name": "recurring_task",
             "in": "query",
-            "description": "Only those this recurring task created",
+            "description": "Only those this recurring task created, or `any`: those of any recurring task",
             "required": false,
             "schema": {
               "type": "string"
@@ -7727,7 +7727,7 @@
           {
             "name": "recurring_task",
             "in": "query",
-            "description": "Only those this recurring task created",
+            "description": "Only those this recurring task created, or `any`: those of any recurring task",
             "required": false,
             "schema": {
               "type": "string"
@@ -13777,6 +13777,14 @@
               "$ref": "#/components/schemas/Priority"
             },
             "default": []
+          },
+          "recurring_task": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a recurring task of the team: only the issues it made. `any`: those of any recurring task.",
+            "default": null
           },
           "states": {
             "type": "array",

@@ -579,6 +579,7 @@ impl IssueStore for Postgres {
                AND ($11 IS NULL OR i.cycle_id = $11)
                AND ($13 IS NULL OR i.state_id = $13)
                AND ($14 IS NULL OR i.recurring_task_id = $14)
+               AND (NOT $15 OR i.recurring_task_id IS NOT NULL)
                AND ($12::text IS NULL OR i.title ILIKE $12 OR concat(t.key, '-', i.number) ILIKE $12
                     OR EXISTS (SELECT 1 FROM issue_aliases a
                                WHERE a.issue_id = i.id AND concat(a.team_key, '-', a.number) ILIKE $12)
@@ -607,6 +608,7 @@ impl IssueStore for Postgres {
         )
         .bind(filter.state.map(|state| state.0))
         .bind(filter.recurring_task.map(|task| task.0))
+        .bind(filter.recurring)
         .fetch_all(&self.0)
         .await
         .map_err(error)?

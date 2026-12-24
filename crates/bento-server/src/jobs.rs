@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use actix_web::web::Data;
-use bento_domain::ports::{ChangeLog, EventStore, WebhookStore};
+use bento_domain::ports::{ChangeLog, EventStore, RecurringTaskStore, StoreError, WebhookStore};
+use bento_domain::{RecurringTask, RecurringTaskDetails, Trigger};
 use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::Stores;
@@ -11,6 +12,9 @@ use crate::storage::Storage;
 
 const TRASH_DAYS: u16 = 30;
 const DELIVERY_DAYS: u16 = 30;
+const RECURRING_BATCH: u16 = 50;
+/// A task that failed is taken again when its lease ends, not at each pass (ADR-0014).
+const RECURRING_LEASE_SECONDS: u16 = 60;
 
 /// Deletes what is past its retention, at start then every hour.
 pub async fn purge(
@@ -93,5 +97,180 @@ pub async fn release_sessions(stores: Data<Stores>) {
             Ok(n) => tracing::info!("took back {n} agent sessions whose runner stopped calling"),
             Err(e) => tracing::warn!("could not take back agent sessions: {e}"),
         }
+    }
+}
+
+/// Creates the issues of the recurring tasks that are due, every 30 seconds (ADR-0014).
+pub async fn fire_recurring(tasks: Arc<dyn RecurringTaskStore>) {
+    let mut every = tokio::time::interval(Duration::from_secs(30));
+    loop {
+        every.tick().await;
+        fire_due(tasks.as_ref()).await;
+    }
+}
+
+async fn fire_due(tasks: &dyn RecurringTaskStore) {
+    loop {
+        let due = match tasks.take_due(RECURRING_BATCH, RECURRING_LEASE_SECONDS).await {
+            Ok(due) => due,
+            Err(e) => return tracing::error!(error = ?e, "cannot read the due recurring tasks, next try in 30 seconds"),
+        };
+        for task in &due {
+            fire_one(tasks, task).await;
+        }
+        if due.len() < usize::from(RECURRING_BATCH) {
+            return;
+        }
+    }
+}
+
+async fn fire_one(tasks: &dyn RecurringTaskStore, task: &RecurringTask) {
+    // From now, not from the missed tick: after a downtime it fires once.
+    let Ok(next) = task.details.schedule.next_after(Utc::now()) else { return pause(tasks, task).await };
+    match tasks.fire(task.workspace, None, task.id, Trigger::Schedule(next)).await {
+        Ok(fired) => tracing::info!(
+            task = %task.id.0, created = fired.created.len(), skipped = fired.skipped.len(), "fired a recurring task"
+        ),
+        Err(StoreError::Conflict(why)) if why == "not_due" => {
+            tracing::debug!(task = %task.id.0, "a recurring task was fired by another server");
+        }
+        Err(e) => tracing::error!(
+            task = %task.id.0, error = ?e, "cannot fire a recurring task, next try when its lease ends in a minute"
+        ),
+    }
+}
+
+/// Its schedule has no run left (or no longer reads): paused, as its creator, so that it is not taken again.
+async fn pause(tasks: &dyn RecurringTaskStore, task: &RecurringTask) {
+    let paused = RecurringTaskDetails { paused: true, ..task.details.clone() };
+    match tasks.change_recurring_task(task.workspace, task.created_by, task.id, &paused, Utc::now()).await {
+        Ok(()) => tracing::warn!(task = %task.id.0, "a recurring task has no run left, it was paused"),
+        Err(e) => tracing::error!(task = %task.id.0, error = ?e, "cannot pause a recurring task with no run left"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use bento_domain::ports::Result;
+    use bento_domain::{Fired, IssueId, IssueTemplate, MemberId, RecurringTaskId, Schedule, TeamId, WorkspaceId};
+
+    use super::*;
+
+    /// Hands its tasks out once, and records what the job asks of it.
+    #[derive(Default)]
+    struct Tasks {
+        due: Mutex<Vec<RecurringTask>>,
+        failing: Vec<RecurringTaskId>,
+        fired: Mutex<Vec<(RecurringTaskId, Trigger)>>,
+        changed: Mutex<Vec<(RecurringTaskId, RecurringTaskDetails)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl RecurringTaskStore for Tasks {
+        async fn recurring_tasks(&self, _: WorkspaceId, _: TeamId) -> Result<Vec<RecurringTask>> {
+            Err(StoreError::NotFound)
+        }
+        async fn recurring_task(&self, _: WorkspaceId, _: RecurringTaskId) -> Result<RecurringTask> {
+            Err(StoreError::NotFound)
+        }
+        async fn create_recurring_task(
+            &self,
+            _: WorkspaceId,
+            _: MemberId,
+            _: TeamId,
+            _: &RecurringTaskDetails,
+            _: DateTime<Utc>,
+        ) -> Result<RecurringTaskId> {
+            Err(StoreError::NotFound)
+        }
+        async fn change_recurring_task(
+            &self,
+            _: WorkspaceId,
+            _: MemberId,
+            id: RecurringTaskId,
+            details: &RecurringTaskDetails,
+            _: DateTime<Utc>,
+        ) -> Result<()> {
+            self.changed.lock().unwrap().push((id, details.clone()));
+            Ok(())
+        }
+        async fn delete_recurring_task(&self, _: WorkspaceId, _: MemberId, _: RecurringTaskId) -> Result<()> {
+            Err(StoreError::NotFound)
+        }
+        async fn take_due(&self, limit: u16, lease: u16) -> Result<Vec<RecurringTask>> {
+            assert_eq!((limit, lease), (RECURRING_BATCH, 60));
+            Ok(std::mem::take(&mut *self.due.lock().unwrap()))
+        }
+        async fn fire(
+            &self,
+            _: WorkspaceId,
+            by: Option<MemberId>,
+            id: RecurringTaskId,
+            trigger: Trigger,
+        ) -> Result<Fired> {
+            assert_eq!(by, None, "the scheduler fires as the creator");
+            self.fired.lock().unwrap().push((id, trigger));
+            if self.failing.contains(&id) {
+                return Err(StoreError::Invalid("labels".into()));
+            }
+            Ok(Fired { created: vec![IssueId::new()], skipped: Vec::new() })
+        }
+    }
+
+    fn task(cron: &str, next_run_at: DateTime<Utc>) -> RecurringTask {
+        RecurringTask {
+            id: RecurringTaskId::new(),
+            workspace: WorkspaceId::new(),
+            team: TeamId::new(),
+            details: RecurringTaskDetails {
+                name: "Bump deps".into(),
+                projects: Vec::new(),
+                template: IssueTemplate::default(),
+                schedule: Schedule { cron: cron.into(), time_zone: "Europe/Paris".into() },
+                paused: false,
+                subscribers: Vec::new(),
+            },
+            next_run_at: Some(next_run_at),
+            created_by: MemberId::new(),
+            created_at: next_run_at,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_task_missed_for_weeks_fires_once_and_runs_next_after_now() {
+        let weeks_ago = Utc::now().checked_sub_signed(TimeDelta::weeks(5)).unwrap();
+        let missed = task("0 9 * * 1", weeks_ago);
+        let tasks = Tasks { due: Mutex::new(vec![missed.clone()]), ..Tasks::default() };
+        let before = Utc::now();
+        fire_due(&tasks).await;
+        let fired = tasks.fired.into_inner().unwrap();
+        assert_eq!(fired.len(), 1, "once, not once per missed Monday");
+        let (id, Trigger::Schedule(next)) = fired[0] else { panic!("{fired:?}") };
+        assert_eq!(id, missed.id);
+        assert!(next > before && next <= before.checked_add_signed(TimeDelta::weeks(1)).unwrap(), "{next}");
+    }
+
+    #[tokio::test]
+    async fn a_task_that_fails_does_not_stop_the_others() {
+        let now = Utc::now();
+        let (broken, fine) = (task("0 9 * * 1", now), task("0 9 * * 1", now));
+        let tasks =
+            Tasks { due: Mutex::new(vec![broken.clone(), fine.clone()]), failing: vec![broken.id], ..Tasks::default() };
+        fire_due(&tasks).await;
+        let ids: Vec<_> = tasks.fired.into_inner().unwrap().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, [broken.id, fine.id]);
+        assert!(tasks.changed.into_inner().unwrap().is_empty(), "a failure is retried, not paused");
+    }
+
+    #[tokio::test]
+    async fn a_schedule_with_no_run_left_is_paused() {
+        let never = task("0 0 30 2 *", Utc::now());
+        let tasks = Tasks { due: Mutex::new(vec![never.clone()]), ..Tasks::default() };
+        fire_due(&tasks).await;
+        assert!(tasks.fired.into_inner().unwrap().is_empty());
+        let changed = tasks.changed.into_inner().unwrap();
+        assert_eq!(changed, [(never.id, RecurringTaskDetails { paused: true, ..never.details })]);
     }
 }
