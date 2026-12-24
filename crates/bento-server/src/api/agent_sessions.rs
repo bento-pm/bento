@@ -36,7 +36,7 @@ pub const LEASE_SECONDS: u16 = 60;
 pub const CLAIMS_MAX: i32 = 3;
 const WAIT_MAX: u8 = 30;
 
-fn refusal(e: &StoreError) -> Refusal {
+pub(super) fn refusal(e: &StoreError) -> Refusal {
     match e {
         StoreError::NotFound => not_found(),
         StoreError::Conflict(_) => Refusal::new(StatusCode::CONFLICT, OPEN),
@@ -70,7 +70,7 @@ fn status_of(status: SessionStatus) -> bento_domain::SessionStatus {
     }
 }
 
-fn body(s: bento_domain::AgentSession) -> AgentSession {
+pub(super) fn body(s: bento_domain::AgentSession) -> AgentSession {
     let status = status_body(s.status);
     AgentSession {
         waiting_for: s.waiting_for,
@@ -406,7 +406,7 @@ fn running(e: &StoreError) -> Refusal {
 }
 
 /// Every call of a runner holds the session a lease more, and tells it where the session is.
-async fn state(
+pub(super) async fn state(
     stores: &Stores,
     workspace: &Workspace,
     session: AgentSessionId,
@@ -555,7 +555,18 @@ pub async fn add_session_steps(
 ) -> Answer<SessionState> {
     let (id, session) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let SessionSteps { steps, usage: used } = sent.into_inner();
+    add_steps(&stores, &workspace, session, claim.claim, sent.into_inner()).await
+}
+
+/// What the steps route does once it knows who calls; MCP's `report_step` too.
+pub(super) async fn add_steps(
+    stores: &Stores,
+    workspace: &Workspace,
+    session: AgentSessionId,
+    claim: uuid::Uuid,
+    sent: SessionSteps,
+) -> Answer<SessionState> {
+    let SessionSteps { steps, usage: used } = sent;
     let mut kept = Vec::with_capacity(steps.len());
     if !(1..=rules::STEPS_MAX).contains(&steps.len()) {
         return Err(Refusal::invalid(rules::STEPS_INVALID));
@@ -573,10 +584,10 @@ pub async fn add_session_steps(
     }
     stores
         .sessions
-        .add_steps(id, workspace.member, session, claim.claim, &kept, usage(used))
+        .add_steps(workspace.id, workspace.member, session, claim, &kept, usage(used))
         .await
         .map_err(|e| running(&e))?;
-    state(&stores, &workspace, session, claim.claim).await
+    state(stores, workspace, session, claim).await
 }
 
 /// Tell where a session is
@@ -603,6 +614,17 @@ pub async fn report_agent_session(
 ) -> Answer<SessionState> {
     let (id, session) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
+    report(&stores, &workspace, session, claim.claim, &sent).await
+}
+
+/// What `PATCH` does once it knows who calls; MCP's `ask` and `get_answer` too.
+pub(super) async fn report(
+    stores: &Stores,
+    workspace: &Workspace,
+    session: AgentSessionId,
+    claim: uuid::Uuid,
+    sent: &SessionReport,
+) -> Answer<SessionState> {
     let status = match sent.status {
         None => None,
         Some(s @ (SessionStatus::Running | SessionStatus::Waiting)) => Some(status_of(s)),
@@ -614,8 +636,8 @@ pub async fn report_agent_session(
         choices: sent.choices.as_ref().map(|c| choices(c)).transpose()?,
         external_url: link(sent.external_url.as_ref())?,
     };
-    stores.sessions.report(id, workspace.member, session, claim.claim, &report).await.map_err(|e| running(&e))?;
-    state(&stores, &workspace, session, claim.claim).await
+    stores.sessions.report(workspace.id, workspace.member, session, claim, &report).await.map_err(|e| running(&e))?;
+    state(stores, workspace, session, claim).await
 }
 
 /// Finish a session
@@ -642,7 +664,18 @@ pub async fn finish_agent_session(
 ) -> Answer<SessionState> {
     let (id, session) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let SessionEnd { status, summary, branch, pull_request, usage: used } = sent.into_inner();
+    finish(&stores, &workspace, session, claim.claim, sent.into_inner()).await
+}
+
+/// What the finish route does once it knows who calls; MCP's `finish` too.
+pub(super) async fn finish(
+    stores: &Stores,
+    workspace: &Workspace,
+    session: AgentSessionId,
+    claim: uuid::Uuid,
+    sent: SessionEnd,
+) -> Answer<SessionState> {
+    let SessionEnd { status, summary, branch, pull_request, usage: used } = sent;
     if !matches!(status, SessionStatus::Succeeded | SessionStatus::Failed) {
         return Err(Refusal::invalid("A session ends succeeded or failed."));
     }
@@ -653,8 +686,8 @@ pub async fn finish_agent_session(
         pull_request: link(pull_request.as_ref())?,
         usage: usage(used),
     };
-    stores.sessions.finish(id, workspace.member, session, claim.claim, &end).await.map_err(|e| running(&e))?;
-    state(&stores, &workspace, session, claim.claim).await
+    stores.sessions.finish(workspace.id, workspace.member, session, claim, &end).await.map_err(|e| running(&e))?;
+    state(stores, workspace, session, claim).await
 }
 
 /// List the runners of a workspace

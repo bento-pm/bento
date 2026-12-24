@@ -18,6 +18,7 @@ use crate::config::PUBLIC_URL;
 
 mod documents;
 mod identity;
+mod session;
 mod work;
 
 /// Newest first; a client asking for another gets the newest.
@@ -36,8 +37,6 @@ async fn not_here() -> HttpResponse {
 
 /// Who calls a tool, and where.
 pub struct Ctx {
-    #[expect(dead_code, reason = "the session tools of #160 read through it")]
-    pub req: HttpRequest,
     pub stores: Data<Stores>,
     pub key: KeyBearer,
     pub workspace: Workspace,
@@ -61,7 +60,7 @@ pub struct Tool {
 }
 
 fn tools() -> impl Iterator<Item = Tool> {
-    identity::tools().into_iter().chain(work::tools()).chain(documents::tools())
+    identity::tools().into_iter().chain(work::tools()).chain(documents::tools()).chain(session::tools())
 }
 
 fn listed(tool: &Tool) -> Value {
@@ -110,7 +109,7 @@ async fn answer(req: HttpRequest, stores: Data<Stores>, body: Bytes) -> HttpResp
         "initialize" => Ok(initialize(&params)),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools().map(|t| listed(&t)).collect::<Vec<_>>() })),
-        "tools/call" => call(req, stores, key, &params).await,
+        "tools/call" => call(stores, key, &params).await,
         _ => Err((-32601, format!("No method {method}."))),
     };
     HttpResponse::Ok().json(match reply {
@@ -134,7 +133,7 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-async fn call(req: HttpRequest, stores: Data<Stores>, key: KeyBearer, params: &Value) -> Result<Value, (i32, String)> {
+async fn call(stores: Data<Stores>, key: KeyBearer, params: &Value) -> Result<Value, (i32, String)> {
     let name = text(params, "name");
     let Some(tool) = tools().find(|t| t.name == name) else {
         return Err((-32602, format!("No tool {name}.")));
@@ -142,7 +141,7 @@ async fn call(req: HttpRequest, stores: Data<Stores>, key: KeyBearer, params: &V
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let done = match stores.workspaces.of_member(key.member).await {
         _ if tool.writes && !key.writes => Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads.")),
-        Ok(Some(workspace)) => (tool.run)(&Ctx { req, stores: stores.clone(), key, workspace }, args).await,
+        Ok(Some(workspace)) => (tool.run)(&Ctx { stores: stores.clone(), key, workspace }, args).await,
         Ok(None) => Err(super::teams::not_found()),
         Err(e) => Err(Refusal::failed(&e)),
     };
