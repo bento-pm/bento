@@ -2976,7 +2976,7 @@ fn a_view_opens_from_its_link_and_its_owner_changes_renames_and_deletes_it() {
     let sent = app.answer(&format!("PATCH {VIEWS}/v1"), Ok(&json(&calm)));
     assert_eq!(
         sent,
-        r#"{"filter":{"states":[],"priorities":[],"assignees":[],"labels":[],"tab":"all","hide_closed":false,"group":"none","order":"priority","board":false}}"#
+        r#"{"filter":{"states":[],"priorities":[],"assignees":[],"labels":[],"recurring_task":null,"tab":"all","hide_closed":false,"group":"none","order":"priority","board":false}}"#
     );
     assert!(app.0.find("save-view-changes").is_none());
 
@@ -3010,4 +3010,37 @@ fn someone_elses_shared_view_is_only_read_and_an_unknown_one_is_not_found() {
     app.0.update(|s, tx| s.go(Route::View { workspace: "team-a".into(), id: "gone".into() }, tx));
     app.frame();
     assert_eq!(app.route(), &Route::NotFound);
+}
+
+#[test]
+fn the_issues_of_any_recurring_task_are_saved_as_the_maintenance_view() {
+    let made = |id: &str, task: Option<&str>| Issue {
+        recurring_task: task.map(Into::into),
+        ..issue(id, "eng-todo", Priority::None)
+    };
+    let issues = page(vec![made("2", Some("deps")), made("1", None)], None);
+    let tasks = "GET /api/v1/workspaces/a/teams/eng/recurring-tasks";
+    let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
+    app.answer(TEAM_ISSUES, Ok(&issues));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    app.answer(tasks, Ok(&recurring_tasks(&[("deps", "Weekly deps")])));
+    app.click("filter-menu-trigger");
+    app.click("filter-tasks");
+    app.click("filter-task-any");
+    app.press(Key::Escape);
+    app.press(Key::Escape);
+    app.click("save-view");
+    assert_eq!(app.0.state.views.form.as_ref().map(crate::views::ViewForm::name_text), Some("Maintenance"));
+    app.click("view-save");
+    let filter = bento_api::ViewFilter { recurring_task: Some("any".into()), ..bento_api::ViewFilter::default() };
+    let maintenance = saved_view("v1", "Maintenance", true, filter.clone());
+    let sent: bento_api::NewSavedView =
+        serde_json::from_str(&app.answer(&format!("POST {VIEWS}"), Ok(&json(&maintenance)))).unwrap();
+    assert_eq!((sent.shared, &sent.filter), (true, &filter), "shared with the team");
+
+    // Opened again, it keeps them only.
+    app.answer(TEAM_ISSUES, Ok(&issues));
+    assert!(app.0.find("issue-2").is_some() && app.0.find("issue-1").is_none());
+    assert!(app.0.find("save-view-changes").is_none(), "as it was saved");
 }

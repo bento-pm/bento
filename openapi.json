@@ -13460,6 +13460,14 @@
             },
             "default": []
           },
+          "recurring_task": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a recurring task of the team: only the issues it made. `any`: those of any recurring task.",
+            "default": null
+          },
           "states": {
             "type": "array",
             "items": {

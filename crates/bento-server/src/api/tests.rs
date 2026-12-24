@@ -1717,6 +1717,25 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     assert_eq!(memory.data().labels.len(), label);
     assert_eq!(memory.data().views.len(), 2);
 
+    // A recurring task of the team, or any.
+    let task = async |team: String| {
+        let new = json!({ "name": "Deps", "template": { "title": "Bump" }, "schedule": { "cron": "0 9 * * 1", "time_zone": "UTC" } });
+        let (_, made) = ann.json(Method::POST, &format!("{ws}/teams/{team}/recurring-tasks"), new).await;
+        made["id"].as_str().unwrap().to_owned()
+    };
+    let (deps, elsewhere) = (task(team(0)).await, task(team(1)).await);
+    for (task, status) in [(deps.as_str(), 200), ("any", 200), (elsewhere.as_str(), 422), ("nope", 422)] {
+        let body = new("Maintenance", team(0), false, json!({ "recurring_task": task }));
+        let (got, view) = ann.json(Method::POST, &views, body).await;
+        assert_eq!(got, status, "{task}: {view}");
+        if status == 200 {
+            assert_eq!(view["filter"]["recurring_task"], task);
+            ann.bytes(Method::DELETE, &format!("{views}/{}", view["id"].as_str().unwrap()), b"").await;
+        }
+    }
+    let unknown = new("X", team(0), false, json!({ "recurring_task": uuid::Uuid::now_v7() }));
+    assert_eq!(ann.json(Method::POST, &views, unknown).await.0, 422);
+
     // Bob sees the shared one only, changes neither, and shares only with a team he is in.
     let (status, seen) = bob.send(TestRequest::with_uri(&views)).await;
     assert_eq!((status, seen.as_array().unwrap().len(), &seen[0]["name"]), (200, 1, &json!("Urgent")));

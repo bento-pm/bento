@@ -1372,6 +1372,8 @@ pub struct ViewFilter {
     pub assignees: Vec<Option<String>>,
     /// Ids of labels of the team, or shared: an issue holds one of them.
     pub labels: Vec<String>,
+    /// Id of a recurring task of the team: only the issues it made. `any`: those of any recurring task.
+    pub recurring_task: Option<String>,
     pub tab: IssueTab,
     /// Done and canceled issues are left out.
     pub hide_closed: bool,

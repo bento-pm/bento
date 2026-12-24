@@ -7,7 +7,7 @@ use actix_web::web::{Data, Json, Path};
 use actix_web::{HttpRequest, delete, get, patch, post};
 use bento_api::{NewSavedView, Problem, SavedView, SavedViewChange, ViewFilter, rules};
 use bento_domain::ports::StoreError;
-use bento_domain::{SavedViewDetails, SavedViewId, TeamId, Workspace, WorkspaceId};
+use bento_domain::{RecurringTaskId, SavedViewDetails, SavedViewId, TeamId, Workspace, WorkspaceId};
 use uuid::Uuid;
 
 use super::issues::date;
@@ -21,6 +21,7 @@ const TOO_MANY: &str = "A list of the filter holds more than 100 values.";
 const STATE_INVALID: &str = "A state of the filter is not one of the team's.";
 const ASSIGNEE_INVALID: &str = "An assignee of the filter is not a member of this workspace.";
 const LABEL_INVALID: &str = "A label of the filter is not shared nor one of the team's.";
+const TASK_INVALID: &str = "The recurring task of the filter is not `any` nor one of the team's.";
 
 fn refusal(e: &StoreError) -> Refusal {
     match e {
@@ -51,7 +52,7 @@ fn name(name: &str) -> Result<String, Refusal> {
 
 /// Every value names something of the team, so that nothing in it is left out unseen when the list applies it.
 async fn filter(stores: &Stores, workspace: &Workspace, team: TeamId, filter: &ViewFilter) -> Result<(), Refusal> {
-    let ViewFilter { states, priorities, assignees, labels, .. } = filter;
+    let ViewFilter { states, priorities, assignees, labels, recurring_task, .. } = filter;
     if [states.len(), priorities.len(), assignees.len(), labels.len()].into_iter().any(|n| n > VALUES_MAX) {
         return Err(Refusal::invalid(TOO_MANY));
     }
@@ -73,6 +74,14 @@ async fn filter(stores: &Stores, workspace: &Workspace, team: TeamId, filter: &V
         let (_, known) = stores.labels.labels(workspace.id, &[team]).await.map_err(|e| refusal(&e))?;
         if !labels.iter().all(|id| known.iter().any(|label| label.id.to_string() == *id)) {
             return Err(Refusal::invalid(LABEL_INVALID));
+        }
+    }
+    if let Some(task) = recurring_task.as_deref().filter(|task| *task != "any") {
+        let id = Uuid::try_parse(task).map_err(|_| Refusal::invalid(TASK_INVALID))?;
+        match stores.recurring.recurring_task(workspace.id, RecurringTaskId(id)).await {
+            Ok(task) if task.team == team => {}
+            Ok(_) | Err(StoreError::NotFound) => return Err(Refusal::invalid(TASK_INVALID)),
+            Err(e) => return Err(refusal(&e)),
         }
     }
     Ok(())

@@ -15,6 +15,8 @@ use crate::state::{State, request};
 
 /// How far Page Up and Page Down go.
 const PAGE: usize = 10;
+/// The `recurring_task` of a view's filter for the issues of any recurring task.
+const ANY_TASK: &str = "any";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Scope {
@@ -538,6 +540,7 @@ impl Issues {
     pub fn filter(&self) -> ViewFilter {
         let mut filter = ViewFilter {
             labels: self.labels_wanted.iter().cloned().collect(),
+            recurring_task: self.task_wanted.clone().map(|task| task.unwrap_or_else(|| ANY_TASK.to_owned())),
             tab: match self.view {
                 View::All => IssueTab::All,
                 View::Active => IssueTab::Active,
@@ -585,6 +588,8 @@ impl Issues {
             self.wanted.entry(kind(&of)).or_default().insert(of.key(), of);
         }
         self.labels_wanted = filter.labels.iter().cloned().collect();
+        self.task_wanted =
+            filter.recurring_task.as_ref().map(|task| Some(task.clone()).filter(|task| task != ANY_TASK));
         self.view = match filter.tab {
             IssueTab::All => View::All,
             IssueTab::Active => View::Active,
