@@ -210,11 +210,12 @@ impl State {
         });
     }
 
-    /// Who started the run, or an admin, answers it.
-    fn may_answer(&self, session: &AgentSession) -> bool {
+    /// Who started the run, or an admin, answers it; one a recurring task opened on its schedule, the team but its
+    /// guests (ADR-0015).
+    pub(crate) fn may_answer(&self, session: &AgentSession) -> bool {
         self.account()
             .and_then(|account| account.current())
-            .is_some_and(|w| w.member == session.started_by || w.is_admin())
+            .is_some_and(|w| w.is_admin() || session.started_by.as_ref().map_or(!w.is_guest(), |by| *by == w.member))
     }
 
     fn answer_session(&mut self, session: &str, answer: String) {
@@ -502,7 +503,7 @@ mod tests {
             id: "s1".into(),
             issue: "i1".into(),
             agent: "a1".into(),
-            started_by: "m1".into(),
+            started_by: Some("m1".into()),
             status: SessionStatus::Running,
             runs_on: vec![],
             runner: None,

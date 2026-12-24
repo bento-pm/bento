@@ -29,7 +29,6 @@ fn kind(kind: Kind) -> NotificationKind {
         Kind::Commented => NotificationKind::Commented,
         Kind::StateChanged => NotificationKind::StateChanged,
         Kind::AutoClosed => NotificationKind::AutoClosed,
-        Kind::TaskPaused => NotificationKind::TaskPaused,
     }
 }
 
@@ -40,7 +39,6 @@ fn body(n: bento_domain::Notification) -> Notification {
         kind: kind(n.kind),
         from: named("from"),
         to: named("to"),
-        task: named("name"),
         actor: n.actor.map(|a| NotificationActor {
             id: a.member.to_string(),
             avatar: a.user.zip(a.avatar_key).map(|(user, key)| auth::avatar_path(user, &key)),

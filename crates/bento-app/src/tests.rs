@@ -1572,7 +1572,6 @@ fn told(id: &str, kind: NotificationKind, read: bool) -> Notification {
         comment: (kind == NotificationKind::Commented).then(|| "Looks good to me".into()),
         from: Some("Todo".into()),
         to: Some("In Progress".into()),
-        task: None,
         created_at: "2026-12-20T10:00:00.000Z".into(),
         read_at: read.then(|| "2026-12-20T11:00:00.000Z".into()),
     }
@@ -1707,26 +1706,6 @@ fn the_inbox_is_read_cleared_and_opens_the_issues() {
     app.changes(9, vec![Change::Inbox]);
     app.answer(&format!("GET {inbox}"), Ok(&json(&Vec::<Notification>::new())));
     assert!(app.0.find("empty-state").is_some());
-}
-
-#[test]
-fn a_paused_recurring_task_is_told_without_an_issue() {
-    let paused = Notification {
-        issue: None,
-        actor: None,
-        from: None,
-        to: None,
-        task: Some("Bump deps".into()),
-        ..told("n1", NotificationKind::TaskPaused, false)
-    };
-    let mut app = App::signed_in_told(Route::Inbox, account(false), std::slice::from_ref(&paused));
-    app.frame();
-    app.press(Key::Text("j".into()));
-    // Its name stands for the issue it has not: no issue to open.
-    assert_eq!(app.0.state.inbox.selected.as_deref(), Some("n1"));
-    assert!(app.0.find("inbox-preview").is_some() && app.0.find("inbox-toggle-read").is_some());
-    assert!(app.0.find("inbox-open").is_none());
-    assert_eq!(crate::inbox::sentence(&paused), "paused the recurring task: who created it left the workspace");
 }
 
 #[test]
@@ -2612,7 +2591,7 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         id: "s1".into(),
         issue: "1".into(),
         agent: "a1".into(),
-        started_by: "m1".into(),
+        started_by: Some("m1".into()),
         status: bento_api::SessionStatus::Waiting,
         runs_on: vec![],
         runner: Some("big".into()),
@@ -2714,6 +2693,42 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
         serde_json::json!({ "agent": "a1", "runs_on": ["big"] })
     );
+}
+
+#[test]
+fn who_started_a_run_or_an_admin_answers_it_and_the_team_one_a_schedule_opened() {
+    let run = |started_by: Option<&str>| bento_api::AgentSession {
+        id: "s1".into(),
+        issue: "1".into(),
+        agent: "a1".into(),
+        started_by: started_by.map(Into::into),
+        status: bento_api::SessionStatus::Waiting,
+        runs_on: vec![],
+        runner: None,
+        external_url: None,
+        input_tokens: 0,
+        output_tokens: 0,
+        cost_micros: 0,
+        summary: None,
+        branch: None,
+        pull_request: None,
+        waiting_for: Some("Approve?".into()),
+        choices: vec![],
+        answer: None,
+        lease_until: None,
+        created_at: "2026-12-23T10:00:00.000Z".into(),
+        updated_at: "2026-12-23T10:00:00.000Z".into(),
+        ended_at: None,
+    };
+    // `m1` is who signs in.
+    for (role, mine, other, schedule) in
+        [(Role::Admin, true, true, true), (Role::Member, true, false, true), (Role::Guest, true, false, false)]
+    {
+        let account = Account { workspaces: vec![workspace("a", role)], ..account(false) };
+        let app = App::signed_in(Route::Inbox, account);
+        let may = |by: Option<&str>| app.0.state.may_answer(&run(by));
+        assert_eq!((may(Some("m1")), may(Some("m2")), may(None)), (mine, other, schedule), "{role:?}");
+    }
 }
 
 fn oauth_request() -> bento_api::OAuthRequest {
@@ -3021,6 +3036,27 @@ fn an_issue_of_a_recurring_task_names_it_and_shows_those_it_made_before() {
     assert!(app.0.find("occurrence-0").is_some());
     app.click("occurrence-0");
     assert_eq!(app.route(), &issue_route("ENG-0"));
+}
+
+#[test]
+fn an_issue_a_schedule_made_was_created_by_its_task() {
+    let made = Issue { creator: None, recurring_task: Some("deps".into()), ..issue("1", "eng-todo", Priority::None) };
+    let mut app = App::with_issue("ENG-1", &made);
+    let by_no_one = |action| Activity {
+        id: "e1".into(),
+        at: "2026-12-20T08:05:00.000Z".into(),
+        actor: None,
+        action,
+        changes: Vec::new(),
+    };
+    assert_eq!(crate::issue::no_one(&app.0.state, &by_no_one(Action::Created)), "A recurring task", "not read yet");
+    app.answer_any("GET /api/v1/workspaces/a/teams/eng/recurring-tasks", &recurring_tasks(&[("deps", "Weekly deps")]));
+    assert_eq!(crate::issue::no_one(&app.0.state, &by_no_one(Action::Created)), "Weekly deps");
+    assert_eq!(crate::issue::no_one(&app.0.state, &by_no_one(Action::Trashed)), "Bento");
+    // Its task deleted, the issue has none any more.
+    let gone = Issue { recurring_task: None, ..made };
+    let app = App::with_issue("ENG-1", &gone);
+    assert_eq!(crate::issue::no_one(&app.0.state, &by_no_one(Action::Created)), "Bento");
 }
 
 #[test]

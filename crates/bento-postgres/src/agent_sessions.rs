@@ -16,7 +16,7 @@ struct Row {
     id: Uuid,
     issue_id: Uuid,
     agent_id: Uuid,
-    started_by: Uuid,
+    started_by: Option<Uuid>,
     status: String,
     runs_on: Vec<String>,
     runner: Option<String>,
@@ -43,7 +43,7 @@ fn session(row: Row) -> Result<AgentSession> {
         id: AgentSessionId(row.id),
         issue: IssueId(row.issue_id),
         agent: MemberId(row.agent_id),
-        started_by: MemberId(row.started_by),
+        started_by: row.started_by.map(MemberId),
         status,
         runs_on: row.runs_on,
         runner: row.runner,
@@ -84,7 +84,7 @@ async fn seen(tx: &mut PgConnection, workspace: WorkspaceId, agent: MemberId, ru
 async fn log_status(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
-    by: MemberId,
+    by: impl Into<Option<MemberId>>,
     name: &str,
     (id, issue, agent): (Uuid, Uuid, Uuid),
     status: SessionStatus,
@@ -113,7 +113,7 @@ async fn changed(tx: &mut PgConnection, workspace: WorkspaceId, session: Uuid, m
 async fn open(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
-    by: MemberId,
+    by: Option<MemberId>,
     issue: IssueId,
     agent: MemberId,
     runs_on: &[String],
@@ -132,7 +132,7 @@ async fn open(
     .bind(workspace.0)
     .bind(issue.0)
     .bind(agent.0)
-    .bind(by.0)
+    .bind(by.map(|member| member.0))
     .bind(runs_on)
     .execute(&mut *tx)
     .await
@@ -150,13 +150,14 @@ async fn open(
 pub(crate) async fn assigned(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
-    by: MemberId,
+    by: impl Into<Option<MemberId>>,
     issue: IssueId,
     (old, new): (Option<MemberId>, Option<MemberId>),
 ) -> Result<()> {
     if old == new {
         return Ok(());
     }
+    let by = by.into();
     if let Some(old) = old {
         let dropped: Vec<Uuid> = sqlx::query_scalar(
             "UPDATE agent_sessions SET status = 'canceled', ended_at = now(), updated_at = now()
@@ -303,7 +304,7 @@ impl AgentSessionStore for Postgres {
         if !in_use {
             return Err(StoreError::Invalid("agent".into()));
         }
-        let id = open(&mut tx, workspace, by, issue, agent, runs_on)
+        let id = open(&mut tx, workspace, Some(by), issue, agent, runs_on)
             .await?
             .ok_or_else(|| StoreError::Conflict("agent_sessions_open".into()))?;
         tx.commit().await.map_err(error)?;
@@ -636,7 +637,7 @@ mod tests {
         let sessions = pg.sessions(ws, issue).await.unwrap();
         assert_eq!(sessions.len(), 1);
         let first = &sessions[0];
-        assert_eq!((first.agent, first.started_by, first.status), (agent, admin, SessionStatus::Pending));
+        assert_eq!((first.agent, first.started_by, first.status), (agent, Some(admin), SessionStatus::Pending));
         assert_eq!(first.runs_on, ["linux"], "the agent's own");
         assert!(matches!(pg.launch(ws, admin, issue, agent, &[]).await, Err(StoreError::Conflict(_))), "one open");
 

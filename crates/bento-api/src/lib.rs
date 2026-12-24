@@ -468,8 +468,9 @@ pub struct AgentSession {
     pub issue: String,
     /// Id of the agent's membership.
     pub agent: String,
-    /// Who assigned the issue, or launched it.
-    pub started_by: String,
+    /// Who assigned the issue, or launched it. None: a scheduled tick of a recurring task opened it, and any member
+    /// of the issue's team but a guest may answer it.
+    pub started_by: Option<String>,
     pub status: SessionStatus,
     /// The labels, or the name of the runner, that may take it. Empty: any runner of the agent.
     pub runs_on: Vec<String>,
@@ -878,8 +879,8 @@ pub struct Issue {
     pub estimate: Option<u8>,
     /// Such as `2026-12-31`.
     pub due_date: Option<String>,
-    /// Id of a membership in the workspace.
-    pub creator: String,
+    /// Id of a membership in the workspace. None: a scheduled tick of its recurring task created it.
+    pub creator: Option<String>,
     /// Id of a membership in the workspace.
     pub assignee: Option<String>,
     pub created_at: String,
@@ -1662,8 +1663,6 @@ pub enum NotificationKind {
     /// An issue of a recurring task they follow was closed by itself, its run having nothing to do: `comment` says
     /// what the run found.
     AutoClosed,
-    /// A recurring task they follow was paused, without an issue: `task` names it. Who created it left the workspace.
-    TaskPaused,
 }
 
 /// Something someone is told about, in their inbox.
@@ -1681,9 +1680,6 @@ pub struct Notification {
     pub from: Option<String>,
     /// The state after, for `state_changed`.
     pub to: Option<String>,
-    /// The name of the recurring task, for `task_paused`.
-    #[serde(default)]
-    pub task: Option<String>,
     /// RFC 3339, in UTC.
     pub created_at: String,
     /// None: unread.

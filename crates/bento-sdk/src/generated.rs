@@ -242,7 +242,8 @@ impl Client {
 
     /// Answer a waiting agent
     ///
-    /// By the person who started the session, or an admin. Its runner gets the answer at its next call.
+    /// By the person who started the session, or an admin; one a recurring task opened on its schedule, by any member of
+    /// the issue's team but a guest (ADR-0015). Its runner gets the answer at its next call.
     ///
     /// - `id`: Id of the workspace
     /// - `issue`: Id or identifier of the issue, such as ENG-123

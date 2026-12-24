@@ -106,7 +106,7 @@ pub(super) fn body(issue: bento_domain::Issue) -> Issue {
         priority: priority_body(issue.priority),
         estimate: issue.estimate,
         due_date: issue.due_date.map(|day| day.to_string()),
-        creator: issue.creator.to_string(),
+        creator: issue.creator.map(|member| member.to_string()),
         assignee: issue.assignee.map(|member| member.to_string()),
         created_at: date(issue.created_at),
         updated_at: date(issue.updated_at),

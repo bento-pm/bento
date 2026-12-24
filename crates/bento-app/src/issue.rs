@@ -16,6 +16,7 @@ use crate::icons;
 use crate::issues::{Issues, priority_name};
 use crate::labels::{self, LabelBook};
 use crate::list::{day, priority_icon, state_icon};
+use crate::occurrences::task_name;
 use crate::preference;
 use crate::presence::{people, viewers};
 use crate::projects::Projects;
@@ -962,7 +963,7 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
         let person = activity.actor.as_deref().and_then(|member| s.issues.person(member));
         let who = match &activity.actor {
             Some(member) => s.issues.person_name(Some(member)),
-            None => "Bento".to_owned(),
+            None => no_one(s, activity),
         };
         let photo = person.and_then(|person| s.images.get(person.avatar.as_deref()?));
         for (at, words) in sentences(&s.issues, &s.labels, &s.projects, &s.cycles, activity).into_iter().enumerate() {
@@ -1029,6 +1030,14 @@ pub fn moment(at: &str) -> String {
         (Some(date), Some(time)) => format!("{}, {time} UTC", day(date)),
         _ => at.to_owned(),
     }
+}
+
+/// Who did what no member did: the recurring task that created the issue on its schedule, or Bento.
+pub(crate) fn no_one(s: &State, activity: &Activity) -> String {
+    let issue = s.detail.issue().filter(|issue| activity.action == Action::Created && issue.creator.is_none());
+    issue
+        .and_then(|issue| issue.recurring_task.as_deref())
+        .map_or_else(|| "Bento".to_owned(), |task| task_name(s, task))
 }
 
 /// What the person did, to read after their name.

@@ -25,7 +25,7 @@ struct Row {
     priority: i16,
     estimate: Option<i16>,
     due_date: Option<NaiveDate>,
-    creator_id: Uuid,
+    creator_id: Option<Uuid>,
     assignee_id: Option<Uuid>,
     labels: Vec<Uuid>,
     parent_id: Option<Uuid>,
@@ -69,7 +69,7 @@ impl TryFrom<Row> for Issue {
             priority: priority_of(row.priority)?,
             estimate: row.estimate.map(u8::try_from).transpose().map_err(StoreError::backend)?,
             due_date: row.due_date,
-            creator: MemberId(row.creator_id),
+            creator: row.creator_id.map(MemberId),
             assignee: row.assignee_id.map(MemberId),
             labels: row.labels.into_iter().map(LabelId).collect(),
             parent: row.parent_id.map(IssueId),
@@ -457,11 +457,12 @@ async fn tell(
     Ok(())
 }
 
-/// Creates an issue, with its events, notifications and agent session, in the caller's transaction.
+/// Creates an issue, with its events, notifications and agent session, in the caller's transaction. `by` None: a
+/// scheduled tick of a recurring task, which acts as no one (ADR-0015).
 pub(crate) async fn insert(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
-    by: MemberId,
+    by: Option<MemberId>,
     team: TeamId,
     new: &NewIssue,
 ) -> Result<IssueId> {
@@ -495,7 +496,7 @@ pub(crate) async fn insert(
         .bind(priority(new.priority))
         .bind(new.estimate.map(i16::from))
         .bind(new.due_date)
-        .bind(by.0)
+        .bind(by.map(|member| member.0))
         .bind(new.assignee.map(|member| member.0))
         .bind(new.parent.map(|parent| parent.0))
         .bind(new.project.map(|project| project.0))
@@ -513,11 +514,11 @@ pub(crate) async fn insert(
     }
     let issue = lock(tx, workspace, id).await?;
     log::event(tx, workspace, by, "issue.created", ("issue", id.0), &fields(&issue).into()).await?;
-    let followers: Vec<MemberId> = std::iter::once(by).chain(new.assignee).collect();
+    let followers: Vec<MemberId> = by.into_iter().chain(new.assignee).collect();
     inbox::subscribe(tx, workspace, id, &followers).await?;
     if let Some(assignee) = new.assignee {
         let what = NewNotification::about_issue(Kind::Assigned, id);
-        inbox::notify(tx, workspace, Some(by), &[assignee], &what).await?;
+        inbox::notify(tx, workspace, by, &[assignee], &what).await?;
     }
     agent_sessions::assigned(tx, workspace, by, id, (None, new.assignee)).await?;
     log_change(tx, workspace, &issue, None).await?;
@@ -694,7 +695,7 @@ pub(crate) async fn change(
 impl IssueStore for Postgres {
     async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &NewIssue) -> Result<IssueId> {
         let mut tx = self.0.begin().await.map_err(error)?;
-        let id = insert(&mut tx, workspace, by, team, new).await?;
+        let id = insert(&mut tx, workspace, Some(by), team, new).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
     }
@@ -1149,7 +1150,7 @@ mod tests {
         let (issue, description) = f.pg.read(f.ws, &IssueRef::parse("BEN-1").unwrap()).await.unwrap();
         assert_eq!((issue.id, issue.identifier().as_str(), description.text.as_str()), (id, "BEN-1", "# Plan"));
         assert_eq!((issue.state, issue.priority, issue.estimate), (states[2].id, Priority::High, Some(3)));
-        assert_eq!((issue.due_date, issue.assignee, issue.creator), (new.due_date, Some(f.root), f.root));
+        assert_eq!((issue.due_date, issue.assignee, issue.creator), (new.due_date, Some(f.root), Some(f.root)));
         assert!(issue.started_at.is_some() && issue.completed_at.is_none());
 
         let two = f.add("Two").await;

@@ -29,7 +29,8 @@ pub struct Issue {
     pub priority: Priority,
     pub estimate: Option<u8>,
     pub due_date: Option<NaiveDate>,
-    pub creator: MemberId,
+    /// None: a scheduled tick of its recurring task made it (ADR-0015).
+    pub creator: Option<MemberId>,
     pub assignee: Option<MemberId>,
     /// Sorted.
     pub labels: Vec<LabelId>,

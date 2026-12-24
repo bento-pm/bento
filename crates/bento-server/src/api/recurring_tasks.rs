@@ -273,7 +273,7 @@ pub async fn change_recurring_task(
     }
     stores
         .recurring
-        .change_recurring_task(id, workspace.member, task, &details, Utc::now())
+        .change_recurring_task(id, Some(workspace.member), task, &details, Utc::now())
         .await
         .map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, team, task).await

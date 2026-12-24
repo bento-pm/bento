@@ -692,10 +692,11 @@ pub trait RecurringTaskStore: Send + Sync {
     ) -> Result<RecurringTaskId>;
     /// All of it. A new schedule, or a resume, moves its next run to the first after `now`; a pause takes it off.
     /// `Invalid` as for `create_recurring_task`.
+    /// `by` None: the scheduler did it.
     async fn change_recurring_task(
         &self,
         workspace: WorkspaceId,
-        by: MemberId,
+        by: Option<MemberId>,
         id: RecurringTaskId,
         details: &RecurringTaskDetails,
         now: DateTime<Utc>,
@@ -705,7 +706,7 @@ pub trait RecurringTaskStore: Send + Sync {
     /// Takes up to `limit` tasks due now, of every workspace, for `lease` seconds: another server does not take them
     /// meanwhile.
     async fn take_due(&self, limit: u16, lease: u16) -> Result<Vec<RecurringTask>>;
-    /// Creates an issue per project it covers from its template, as `by` or its creator, but where its last issue is
+    /// Creates an issue per project it covers from its template, as `by` or as no one, but where its last issue is
     /// still open; writes its next run and a `recurring_task.fired` event, all at once. `Conflict("not_due")`: on
     /// `Schedule`, it is paused or not due any more (another server fired it).
     async fn fire(

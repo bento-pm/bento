@@ -48,7 +48,8 @@ pub struct AgentSession {
     pub id: AgentSessionId,
     pub issue: IssueId,
     pub agent: MemberId,
-    pub started_by: MemberId,
+    /// None: opened by a scheduled tick of a recurring task; its team answers it (ADR-0015).
+    pub started_by: Option<MemberId>,
     pub status: SessionStatus,
     /// The labels, or the name of the runner, that may take it. Empty: any runner of the agent.
     pub runs_on: Vec<String>,

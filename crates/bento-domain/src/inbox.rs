@@ -17,14 +17,10 @@ pub enum Kind {
     /// An issue of a recurring task they follow was closed by itself: its run had nothing to do. The comment says
     /// what the run found.
     AutoClosed,
-    /// A recurring task they follow was paused, with no issue. `payload`: `{ "task": id, "team": id, "name": name,
-    /// "reason": "creator_left" }`: who created it left the workspace, and it would have gone on firing as them.
-    TaskPaused,
 }
 
 impl Kind {
-    pub const ALL: [Self; 5] =
-        [Self::Assigned, Self::Commented, Self::StateChanged, Self::AutoClosed, Self::TaskPaused];
+    pub const ALL: [Self; 4] = [Self::Assigned, Self::Commented, Self::StateChanged, Self::AutoClosed];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -32,7 +28,6 @@ impl Kind {
             Self::Commented => "commented",
             Self::StateChanged => "state_changed",
             Self::AutoClosed => "auto_closed",
-            Self::TaskPaused => "task_paused",
         }
     }
 

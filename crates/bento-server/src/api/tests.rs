@@ -711,7 +711,7 @@ impl IssueStore for Memory {
             priority: new.priority,
             estimate: new.estimate,
             due_date: new.due_date,
-            creator: by,
+            creator: Some(by),
             assignee: new.assignee,
             labels: new.labels.clone(),
             parent: new.parent,
@@ -755,7 +755,7 @@ impl IssueStore for Memory {
             f.teams.contains(&i.team)
                 && i.trashed_at.is_some() == f.trashed
                 && (f.assignee.is_none() || i.assignee == f.assignee)
-                && f.creator.is_none_or(|member| i.creator == member)
+                && f.creator.is_none_or(|member| i.creator == Some(member))
                 && f.project.is_none_or(|project| i.project == Some(project))
                 && f.cycle.is_none_or(|cycle| i.cycle == Some(cycle))
                 && f.recurring_task.is_none_or(|task| i.recurring_task == Some(task))
@@ -2959,7 +2959,7 @@ impl AgentSessionStore for Memory {
                 id,
                 issue,
                 agent,
-                started_by: by,
+                started_by: Some(by),
                 status: bento_domain::SessionStatus::Pending,
                 runs_on: runs_on.to_vec(),
                 runner: None,
@@ -3988,7 +3988,22 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     let say = async |text: &str| ann.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": text })).await;
     assert_eq!(say("Maybe").await.0, 422, "not one of its choices");
     assert_eq!(say(" ").await.0, 422);
-    let (status, listed) = say("Approve").await;
+    // A member of the team answers only one that a scheduled tick opened, and a guest of it never (ADR-0015).
+    memory.add_user("gus@b.c", false);
+    let [bob, gus] = [sign_in_as(&app, "bob@b.c").await, sign_in_as(&app, "gus@b.c").await];
+    for (email, role) in [("bob@b.c", Role::Member), ("gus@b.c", Role::Guest)] {
+        let user = memory.credentials(email).await.unwrap().unwrap().user;
+        let mut data = memory.data();
+        data.workspaces.iter_mut().find(|(w, _, _)| ws.ends_with(&w.id.to_string())).unwrap().1.push((user, role));
+        data.teams.iter_mut().find(|t| t.1.to_string() == team).unwrap().3.push(MemberId(user.0));
+    }
+    let they_say = async |who: &Client<'_, _>| {
+        who.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": "Approve" })).await.0
+    };
+    assert_eq!(they_say(&bob).await, 403, "ann started it");
+    memory.data().runs.iter_mut().for_each(|(_, s)| s.started_by = None);
+    assert_eq!(they_say(&gus).await, 403, "a guest");
+    let (status, listed) = bob.json(Method::POST, &format!("{ws}{answer}"), json!({ "answer": "Approve" })).await;
     assert_eq!(
         (status, &listed[0]["answer"], &listed[0]["choices"]),
         (200, &json!("Approve"), &json!(["Approve", "Reject"]))
@@ -4088,7 +4103,7 @@ impl RecurringTaskStore for Memory {
     async fn change_recurring_task(
         &self,
         workspace: WorkspaceId,
-        _: MemberId,
+        _: Option<MemberId>,
         id: bento_domain::RecurringTaskId,
         details: &bento_domain::RecurringTaskDetails,
         now: DateTime<Utc>,

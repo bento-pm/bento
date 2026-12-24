@@ -305,14 +305,14 @@ impl Issues {
         let here = match &self.scope {
             Some(Scope::Team(team) | Scope::View(_, team)) => *team == issue.team,
             Some(Scope::Assigned) => issue.assignee.as_ref() == Some(&self.me),
-            Some(Scope::Created) => issue.creator == self.me,
+            Some(Scope::Created) => issue.creator.as_ref() == Some(&self.me),
             Some(Scope::Project(project)) => {
                 issue.project.as_ref() == Some(project)
                     && self.milestone.as_ref().is_none_or(|only| issue.milestone.as_ref() == Some(only))
             }
             Some(Scope::Cycle(cycle)) => issue.cycle.as_ref() == Some(cycle),
             Some(Scope::Member(member, PersonTab::Assigned)) => issue.assignee.as_ref() == Some(member),
-            Some(Scope::Member(member, PersonTab::Created)) => issue.creator == *member,
+            Some(Scope::Member(member, PersonTab::Created)) => issue.creator.as_ref() == Some(member),
             Some(Scope::Member(_, PersonTab::Mentioned)) => self.mentioned.contains(&issue.id),
             None => false,
         };
@@ -1185,7 +1185,7 @@ pub mod tests {
             priority,
             estimate: None,
             due_date: None,
-            creator: "m1".into(),
+            creator: Some("m1".into()),
             assignee: None,
             created_at: String::new(),
             updated_at: format!("2026-12-{id:0>2}"),
