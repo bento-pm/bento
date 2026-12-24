@@ -303,7 +303,7 @@ impl State {
 
 /// Launch: each agent of the team on any of its runners, then on each runner it has.
 fn launcher(s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
-    let agents: Vec<_> = s.detail.agents().collect();
+    let agents: Vec<_> = s.detail.startable(&s.issues).collect();
     if agents.is_empty() {
         return None;
     }

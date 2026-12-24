@@ -696,7 +696,8 @@ fn bulk_bar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
         .gutter(4.0)
         .min_width(200.0)
         .open_state(&list.bulk_assignee_menu, |s: &mut State| &mut s.issues.bulk_assignee_menu);
-    let members = std::iter::once(None).chain(list.people().into_iter().map(|person| Some(person.id.clone())));
+    let people = list.people().into_iter().filter(|person| list.assignable(person));
+    let members = std::iter::once(None).chain(people.map(|person| Some(person.id.clone())));
     let menu = members.fold(menu, |menu, member| {
         let of = Trait::Assignee(member.clone());
         let item = MenuItem::new(list.name_of(&of)).key(format!("bulk-{}", of.key()));

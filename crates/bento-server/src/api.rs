@@ -142,6 +142,7 @@ fn workspace_body(w: bento_domain::Workspace) -> Workspace {
         url_key: w.url_key,
         color: w.color,
         member: w.member.to_string(),
+        create_agents: w.create_agents,
         members: w.members,
         last_change: w.last_change,
     }

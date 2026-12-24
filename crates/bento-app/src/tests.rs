@@ -1,10 +1,10 @@
 //! The screens without a window or a server: each test answers the requests itself.
 
 use bento_api::{
-    Account, Action, Activity, ActivityPage, ApiKey, ApiKeyCreated, Bytes, Change, Comment, Email, IdentityProvider,
-    IdentityProviders, Instance, Issue, IssuePage, KeyScope, Label, Labels, LiveMessage, LiveRequest, Notification,
-    NotificationActor, NotificationIssue, NotificationKind, Priority, Role, SignInProvider, StateCategory, Storage,
-    StorageSetting, Team, TeamPerson, Workspace,
+    Account, Action, Activity, ActivityPage, Agent, ApiKey, ApiKeyCreated, Bytes, Change, Comment, Email,
+    IdentityProvider, IdentityProviders, Instance, Issue, IssuePage, KeyScope, Label, Labels, LiveMessage, LiveRequest,
+    Notification, NotificationActor, NotificationIssue, NotificationKind, Priority, Role, SignInProvider,
+    StateCategory, Storage, StorageSetting, Team, TeamPerson, Workspace,
 };
 use bento_collab::Document;
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
@@ -25,6 +25,7 @@ fn workspace(id: &str, role: Role) -> Workspace {
         icon: None,
         member: "m1".into(),
         role,
+        create_agents: false,
         members: 2,
         last_change: 7,
     }
@@ -57,7 +58,8 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
 const SIDE: [&str; 4] = ["/links", "/attachments", "/agent-sessions", "/runners"];
 
-struct App(Runtime<State>, f64);
+/// The app, the time of its last frame, and the agents it may not start: the others it may.
+struct App(Runtime<State>, f64, Vec<String>);
 
 impl App {
     fn open(route: Route) -> Self {
@@ -70,7 +72,7 @@ impl App {
             s.route = route;
             s.setup(std::sync::Arc::new(|| {}));
         });
-        Self(rt, 0.0)
+        Self(rt, 0.0, Vec::new())
     }
 
     fn signed_in(route: Route, account: Account) -> Self {
@@ -123,9 +125,32 @@ impl App {
         }
     }
 
+    /// Answers which agents they may start, asked with the people, wherever it is: all the agents known, but those
+    /// the test says. The agents page asks its own list, and its tests answer it.
+    fn skip_startable(&mut self) {
+        if self.0.state.route == Route::Agents {
+            return;
+        }
+        let asked = |sent: &(crate::client::Request, _)| sent.0.method == "GET" && sent.0.path.ends_with("/agents");
+        while let Some(at) = self.0.state.client.sent.iter().position(asked) {
+            let (_, then) = self.0.state.client.sent.remove(at);
+            let people = self.0.state.issues.people();
+            let agents: Vec<Agent> = people
+                .iter()
+                .filter(|person| person.user.is_none())
+                .map(|person| agent(&person.id, &person.name, !self.2.contains(&person.id)))
+                .collect();
+            let reply = json(&agents).into_bytes();
+            self.0.update(move |s, tx| then(s, Ok(reply), tx));
+            self.1 += 1.0;
+            self.0.frame(self.1);
+        }
+    }
+
     fn frame(&mut self) {
         self.1 += 1.0;
         self.0.frame(self.1);
+        self.skip_startable();
         // What is on screen has a name, takes the focus and is large enough to press, whatever a test does.
         let by_design = |issue: &rune::A11yIssue| {
             // A page and a list take the keys for what is in them; Rune knows no such roles.
@@ -1544,6 +1569,21 @@ fn c_starts_an_issue_from_anywhere_in_the_shell() {
     assert!(app.0.state.compose.open);
 }
 
+/// An agent of the workspace, the workspace's, granted to all of it.
+fn agent(id: &str, name: &str, may_start: bool) -> Agent {
+    Agent {
+        id: id.into(),
+        name: name.into(),
+        mode: bento_api::LaunchMode::Headless,
+        settings: serde_json::Map::new(),
+        owner: None,
+        on_owner_leave: bento_api::OnOwnerLeave::Transfer,
+        grants: vec![bento_api::AgentGrant::default()],
+        may_start,
+        created_at: "2026-12-23T10:00:00Z".into(),
+    }
+}
+
 fn member(id: &str, name: &str, role: Role) -> bento_api::Member {
     bento_api::Member {
         id: id.into(),
@@ -2709,6 +2749,71 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
         serde_json::json!({ "agent": "a1", "runs_on": ["big"] })
     );
+}
+
+#[test]
+fn pickers_offer_only_the_agents_they_may_start() {
+    let mut app = App::signed_in(issue_route("ENG-1"), account(false));
+    app.2 = vec!["a2".into()];
+    app.answer("GET /api/v1/workspaces/a/issues/ENG-1", Ok(&json(&issue("1", "eng-todo", Priority::None))));
+    app.answer("GET /api/v1/workspaces/a/teams/eng/states", Ok(&json(&states("eng"))));
+    let agent =
+        |id: &str, name: &str| TeamPerson { id: id.into(), user: None, name: name.into(), avatar: None, joined: true };
+    let mut team: Vec<TeamPerson> = serde_json::from_str(&people()).unwrap();
+    team.extend([agent("a1", "Reviewer"), agent("a2", "Bob's")]);
+    app.answer("GET /api/v1/workspaces/a/teams/eng/members", Ok(&json(&team)));
+    app.answer(&format!("GET {ISSUE}/activity"), Ok(&happened("e1", Action::Created)));
+    app.answer(&format!("GET {ISSUE}/comments"), Ok("[]"));
+    app.answer(&format!("GET {ISSUE}/subscription"), Ok(r#"{"subscribed":true}"#));
+
+    let offered: Vec<String> = app.0.state.detail.startable(&app.0.state.issues).map(|a| a.id.clone()).collect();
+    assert_eq!(offered, ["a1"], "Bob's agent is not granted to them");
+    let people = app.0.state.issues.people();
+    let assignable: Vec<&str> =
+        people.iter().filter(|p| app.0.state.issues.assignable(p)).map(|p| p.id.as_str()).collect();
+    assert!(assignable.contains(&"a1") && !assignable.contains(&"a2") && assignable.contains(&"m1"), "{assignable:?}");
+    app.click("agent-launch-button");
+    assert!(app.0.find("agent-launch-a1").is_some() && app.0.find("agent-launch-a2").is_none());
+}
+
+#[test]
+fn a_member_let_make_agents_manages_theirs_and_who_may_start_them() {
+    let mut me = account(false);
+    me.workspaces = vec![Workspace { create_agents: true, ..workspace("a", Role::Member) }];
+    let mut app = App::signed_in(Route::Agents, me);
+    assert_eq!(*app.route(), Route::Agents, "let in, a member");
+    let mine = Agent { owner: Some("m1".into()), grants: vec![], ..agent("a1", "Mine", true) };
+    let theirs = Agent { owner: Some("m2".into()), ..agent("a2", "Theirs", false) };
+    app.answer("GET /api/v1/workspaces/a/agents", Ok(&json(&vec![mine.clone(), theirs])));
+    let people = vec![member("m1", "Ada", Role::Member), member("m2", "Bob", Role::Member)];
+    app.answer("GET /api/v1/workspaces/a/members", Ok(&json(&people)));
+    assert!(app.0.find("agent-a1").is_some() && app.0.find("agent-a2").is_none(), "theirs only");
+
+    app.click("edit-agent-a1");
+    assert!(app.0.find("agent-grant-button").is_some(), "who may start it, once it is open");
+    app.click("agent-grant-button");
+    app.click("agent-grant-member-m2");
+    let granted =
+        Agent { grants: vec![bento_api::AgentGrant { member: Some("m2".into()), team: None }], ..mine.clone() };
+    let sent = app.answer("POST /api/v1/workspaces/a/agents/a1/grants", Ok(&json(&granted)));
+    assert_eq!(sent, r#"{"member":"m2"}"#);
+    assert!(app.0.find("agent-grant-0").is_some());
+    app.click("agent-ungrant-0");
+    app.answer("DELETE /api/v1/workspaces/a/agents/a1/grants?member=m2", Ok(&json(&mine)));
+    assert!(app.0.find("agent-grant-0").is_none());
+}
+
+#[test]
+fn an_admin_lets_a_member_make_agents() {
+    let mut app = App::signed_in(Route::Members, account(false));
+    let bob = member("m2", "Bob", Role::Member);
+    app.answer("GET /api/v1/workspaces/a/members", Ok(&json(&vec![member("m1", "Ada", Role::Admin), bob.clone()])));
+    app.answer("GET /api/v1/workspaces/a/invitations", Ok("[]"));
+    assert!(app.0.find("create-agents-m1").is_none(), "an admin always may");
+    app.click("create-agents-m2");
+    let let_in = bento_api::Member { create_agents: true, ..bob };
+    let sent = app.answer("PUT /api/v1/workspaces/a/members/m2/permissions", Ok(&json(&vec![let_in])));
+    assert_eq!(sent, r#"{"create_agents":true}"#);
 }
 
 #[test]

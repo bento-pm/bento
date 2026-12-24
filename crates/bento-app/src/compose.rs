@@ -531,7 +531,7 @@ fn assignee_menu(s: &State, t: &Theme) -> Menu {
         .lead(icon(&icons::NOBODY, 16.0).color(t.text_secondary).a11y_hidden())
         .checked(form.assignee.is_none());
     let menu = menu.item(nobody.on_select(|s: &mut State| s.compose.assignee = None));
-    form.people.iter().fold(menu, |menu, person| {
+    form.people.iter().filter(|person| s.issues.assignable(person)).fold(menu, |menu, person| {
         let id = person.id.clone();
         let item = MenuItem::new(person.name.clone())
             .key(format!("compose-assignee-{id}"))

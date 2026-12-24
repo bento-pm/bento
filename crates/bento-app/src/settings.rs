@@ -166,6 +166,8 @@ impl Page<'_> {
         }
         if self.account.current().is_some_and(Workspace::is_admin) {
             sidebar = sidebar.child(item(&icons::WEBHOOK, "Webhooks", Route::Webhooks, *route == Route::Webhooks));
+        }
+        if self.account.current().is_some_and(Workspace::makes_agents) {
             sidebar = sidebar.child(item(&icons::AGENT, "Agents", Route::Agents, *route == Route::Agents));
         }
         if self.account.is_admin {

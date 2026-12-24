@@ -14807,6 +14807,10 @@
             "type": "string",
             "description": "One of `rules::COLORS`."
           },
+          "create_agents": {
+            "type": "boolean",
+            "description": "They may make agents of their own, as admins always may."
+          },
           "icon": {
             "type": [
               "string",

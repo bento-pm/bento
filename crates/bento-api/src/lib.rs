@@ -192,12 +192,20 @@ pub struct Workspace {
     /// Id of their membership.
     pub member: String,
     pub role: Role,
+    /// They may make agents of their own, as admins always may.
+    #[serde(default)]
+    pub create_agents: bool,
     pub members: i64,
     /// The number of its last change: what is loaded after this can be followed from there.
     pub last_change: i64,
 }
 
 impl Workspace {
+    /// Admins and owners, and the members they let.
+    pub fn makes_agents(&self) -> bool {
+        self.is_admin() || self.create_agents
+    }
+
     /// Admins and owners.
     pub fn is_admin(&self) -> bool {
         matches!(self.role, Role::Admin | Role::Owner)
