@@ -143,6 +143,16 @@ impl Resolve for PublicOnly {
     }
 }
 
+/// A client for URLs given by someone outside. `guard`: only to public addresses, whatever a name resolves to.
+pub fn outside(guard: bool, agent: &str) -> reqwest::Result<Client> {
+    // No proxy: it would resolve the name itself. No redirect: it could lead anywhere.
+    let mut builder = Client::builder().redirect(Policy::none()).no_proxy().timeout(TIMEOUT).user_agent(agent);
+    if guard {
+        builder = builder.dns_resolver(Arc::new(PublicOnly));
+    }
+    builder.build()
+}
+
 /// Sends deliveries over HTTP.
 pub struct Sender {
     client: Client,
@@ -156,13 +166,7 @@ impl Sender {
     }
 
     fn build(guard: bool) -> reqwest::Result<Self> {
-        // No proxy: it would resolve the name itself. No redirect: it could lead anywhere.
-        let mut builder =
-            Client::builder().redirect(Policy::none()).no_proxy().timeout(TIMEOUT).user_agent("Bento-Webhooks");
-        if guard {
-            builder = builder.dns_resolver(Arc::new(PublicOnly));
-        }
-        Ok(Self { client: builder.build()?, guard })
+        Ok(Self { client: outside(guard, "Bento-Webhooks")?, guard })
     }
 
     /// One try. A 2xx answer is a delivery.

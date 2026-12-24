@@ -21,7 +21,7 @@ fn refusal(e: &StoreError) -> Refusal {
     }
 }
 
-async fn manager(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
+pub(super) async fn manager(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
     signed_in(req, stores).await?;
     own_workspace(req, stores, id).await
 }
