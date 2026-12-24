@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use bento_domain::ports::{IssueStore, Result, StoreError};
 use bento_domain::{
     ChangeOp, CycleId, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Kind, LabelId,
-    MemberId, MilestoneId, NewIssue, NewNotification, Priority, ProjectId, PurgedIssues, Relation, RelationKind,
-    TeamId, TeamKey, WorkflowStateId, WorkspaceId,
+    MemberId, MilestoneId, NewIssue, NewNotification, Priority, ProjectId, PurgedIssues, RecurringTaskId, Relation,
+    RelationKind, TeamId, TeamKey, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
@@ -32,6 +32,7 @@ struct Row {
     project_id: Option<Uuid>,
     milestone_id: Option<Uuid>,
     cycle_id: Option<Uuid>,
+    recurring_task_id: Option<Uuid>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     started_at: Option<DateTime<Utc>>,
@@ -46,7 +47,7 @@ macro_rules! select {
         concat!(
             "SELECT i.id, i.team_id, t.key, i.number, i.title, i.state_id, i.priority, i.estimate, i.due_date,
                     i.creator_id, i.assignee_id, i.project_id, i.milestone_id, i.cycle_id, i.created_at, i.updated_at,
-                    i.started_at, i.completed_at, i.canceled_at, i.deleted_at, i.parent_id,
+                    i.started_at, i.completed_at, i.canceled_at, i.deleted_at, i.parent_id, i.recurring_task_id,
                     ARRAY(SELECT x.label_id FROM issue_labels x WHERE x.issue_id = i.id ORDER BY x.label_id) AS labels
              FROM issues i JOIN teams t ON t.id = i.team_id ",
             $rest
@@ -65,14 +66,7 @@ impl TryFrom<Row> for Issue {
             number: row.number,
             title: row.title,
             state: WorkflowStateId(row.state_id),
-            priority: match row.priority {
-                0 => Priority::None,
-                1 => Priority::Urgent,
-                2 => Priority::High,
-                3 => Priority::Medium,
-                4 => Priority::Low,
-                other => return Err(StoreError::backend(format!("unknown priority {other}"))),
-            },
+            priority: priority_of(row.priority)?,
             estimate: row.estimate.map(u8::try_from).transpose().map_err(StoreError::backend)?,
             due_date: row.due_date,
             creator: MemberId(row.creator_id),
@@ -82,6 +76,7 @@ impl TryFrom<Row> for Issue {
             project: row.project_id.map(ProjectId),
             milestone: row.milestone_id.map(MilestoneId),
             cycle: row.cycle_id.map(CycleId),
+            recurring_task: row.recurring_task_id.map(RecurringTaskId),
             created_at: row.created_at,
             updated_at: row.updated_at,
             started_at: row.started_at,
@@ -92,7 +87,18 @@ impl TryFrom<Row> for Issue {
     }
 }
 
-fn priority(priority: Priority) -> i16 {
+pub(crate) fn priority_of(n: i16) -> Result<Priority> {
+    match n {
+        0 => Ok(Priority::None),
+        1 => Ok(Priority::Urgent),
+        2 => Ok(Priority::High),
+        3 => Ok(Priority::Medium),
+        4 => Ok(Priority::Low),
+        other => Err(StoreError::backend(format!("unknown priority {other}"))),
+    }
+}
+
+pub(crate) fn priority(priority: Priority) -> i16 {
     match priority {
         Priority::None => 0,
         Priority::Urgent => 1,
@@ -229,6 +235,7 @@ async fn log_change(tx: &mut PgConnection, workspace: WorkspaceId, issue: &Issue
     payload.extend([
         ("from".into(), json!(from)),
         ("creator".into(), json!(issue.creator)),
+        ("recurring_task".into(), json!(issue.recurring_task)),
         ("created_at".into(), json!(issue.created_at)),
         ("updated_at".into(), json!(issue.updated_at)),
         ("started_at".into(), json!(issue.started_at)),
@@ -273,19 +280,18 @@ async fn next_number(tx: &mut PgConnection, workspace: WorkspaceId, team: TeamId
 }
 
 /// Sorted, without twice the same.
-fn sorted(labels: &[LabelId]) -> Vec<LabelId> {
+pub(crate) fn sorted(labels: &[LabelId]) -> Vec<LabelId> {
     let mut labels = labels.to_vec();
     labels.sort_by_key(|label| label.0);
     labels.dedup();
     labels
 }
 
-/// Gives the issue these labels. `Invalid`: one is not shared nor of the team, or two are of one group.
-async fn set_labels(
+/// `Invalid("labels")`: one is not shared nor of the team, or two are of one group.
+pub(crate) async fn check_labels(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
     team: TeamId,
-    id: IssueId,
     labels: &[LabelId],
 ) -> Result<()> {
     let ids: Vec<Uuid> = labels.iter().map(|label| label.0).collect();
@@ -299,9 +305,19 @@ async fn set_labels(
     .fetch_one(&mut *tx)
     .await
     .map_err(error)?;
-    if !fit {
-        return Err(StoreError::Invalid("labels".into()));
-    }
+    if fit { Ok(()) } else { Err(StoreError::Invalid("labels".into())) }
+}
+
+/// Gives the issue these labels. `Invalid` as for `check_labels`.
+async fn set_labels(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    team: TeamId,
+    id: IssueId,
+    labels: &[LabelId],
+) -> Result<()> {
+    check_labels(tx, workspace, team, labels).await?;
+    let ids: Vec<Uuid> = labels.iter().map(|label| label.0).collect();
     sqlx::query("DELETE FROM issue_labels WHERE issue_id = $1 AND label_id <> ALL($2)")
         .bind(id.0)
         .bind(&ids)
@@ -347,7 +363,7 @@ async fn check_cycle(tx: &mut PgConnection, team: TeamId, cycle: Option<CycleId>
     if open { Ok(()) } else { Err(StoreError::Invalid("cycle".into())) }
 }
 
-async fn check_assignee(tx: &mut PgConnection, team: TeamId, assignee: Option<MemberId>) -> Result<()> {
+pub(crate) async fn check_assignee(tx: &mut PgConnection, team: TeamId, assignee: Option<MemberId>) -> Result<()> {
     let Some(assignee) = assignee else { return Ok(()) };
     let joined: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM team_members x JOIN workspace_members m ON m.id = x.member_id
@@ -435,25 +451,29 @@ async fn tell(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId, old: 
     Ok(())
 }
 
-#[async_trait]
-impl IssueStore for Postgres {
-    async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &NewIssue) -> Result<IssueId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
-        let number = next_number(&mut tx, workspace, team).await?;
-        check_assignee(&mut tx, team, new.assignee).await?;
-        if let Some(parent) = new.parent {
-            // A new issue has no sub-issue yet: no loop to fear, nor a lock to take.
-            check_parent(&mut tx, workspace, IssueId::new(), parent).await?;
-        }
-        projects::take_in(&mut tx, workspace, new.project, new.milestone, team).await?;
-        check_cycle(&mut tx, team, new.cycle).await?;
-        let description = documents::insert(&mut tx, workspace, &new.description).await?;
-        let id = IssueId::new();
-        let added = sqlx::query(
+/// Creates an issue, with its events, notifications and agent session, in the caller's transaction.
+pub(crate) async fn insert(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    team: TeamId,
+    new: &NewIssue,
+) -> Result<IssueId> {
+    let number = next_number(tx, workspace, team).await?;
+    check_assignee(tx, team, new.assignee).await?;
+    if let Some(parent) = new.parent {
+        // A new issue has no sub-issue yet: no loop to fear, nor a lock to take.
+        check_parent(tx, workspace, IssueId::new(), parent).await?;
+    }
+    projects::take_in(tx, workspace, new.project, new.milestone, team).await?;
+    check_cycle(tx, team, new.cycle).await?;
+    let description = documents::insert(tx, workspace, &new.description).await?;
+    let id = IssueId::new();
+    let added = sqlx::query(
             "INSERT INTO issues (id, workspace_id, team_id, number, title, description_id, state_id, priority,
                                  estimate, due_date, creator_id, assignee_id, parent_id, project_id, milestone_id,
-                                 cycle_id, started_at, completed_at, canceled_at)
-             SELECT $1, $2, $3, $4, $5, $6, s.id, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+                                 cycle_id, recurring_task_id, started_at, completed_at, canceled_at)
+             SELECT $1, $2, $3, $4, $5, $6, s.id, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
                     CASE WHEN s.category IN ('started', 'completed') THEN now() END,
                     CASE WHEN s.category = 'completed' THEN now() END,
                     CASE WHEN s.category = 'canceled' THEN now() END
@@ -475,25 +495,34 @@ impl IssueStore for Postgres {
         .bind(new.project.map(|project| project.0))
         .bind(new.milestone.map(|milestone| milestone.0))
         .bind(new.cycle.map(|cycle| cycle.0))
+        .bind(new.recurring_task.map(|task| task.0))
         .execute(&mut *tx)
         .await
         .map_err(error)?;
-        if added.rows_affected() == 0 {
-            return Err(StoreError::Invalid("state".into()));
-        }
-        if !new.labels.is_empty() {
-            set_labels(&mut tx, workspace, team, id, &sorted(&new.labels)).await?;
-        }
-        let issue = lock(&mut tx, workspace, id).await?;
-        log::event(&mut tx, workspace, by, "issue.created", ("issue", id.0), &fields(&issue).into()).await?;
-        let followers: Vec<MemberId> = std::iter::once(by).chain(new.assignee).collect();
-        inbox::subscribe(&mut tx, workspace, id, &followers).await?;
-        if let Some(assignee) = new.assignee {
-            let what = NewNotification::about_issue(Kind::Assigned, id);
-            inbox::notify(&mut tx, workspace, Some(by), &[assignee], &what).await?;
-        }
-        agent_sessions::assigned(&mut tx, workspace, by, id, (None, new.assignee)).await?;
-        log_change(&mut tx, workspace, &issue, None).await?;
+    if added.rows_affected() == 0 {
+        return Err(StoreError::Invalid("state".into()));
+    }
+    if !new.labels.is_empty() {
+        set_labels(tx, workspace, team, id, &sorted(&new.labels)).await?;
+    }
+    let issue = lock(tx, workspace, id).await?;
+    log::event(tx, workspace, by, "issue.created", ("issue", id.0), &fields(&issue).into()).await?;
+    let followers: Vec<MemberId> = std::iter::once(by).chain(new.assignee).collect();
+    inbox::subscribe(tx, workspace, id, &followers).await?;
+    if let Some(assignee) = new.assignee {
+        let what = NewNotification::about_issue(Kind::Assigned, id);
+        inbox::notify(tx, workspace, Some(by), &[assignee], &what).await?;
+    }
+    agent_sessions::assigned(tx, workspace, by, id, (None, new.assignee)).await?;
+    log_change(tx, workspace, &issue, None).await?;
+    Ok(id)
+}
+
+#[async_trait]
+impl IssueStore for Postgres {
+    async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &NewIssue) -> Result<IssueId> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let id = insert(&mut tx, workspace, by, team, new).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
     }
@@ -549,6 +578,7 @@ impl IssueStore for Postgres {
                AND ($10 IS NULL OR i.project_id = $10)
                AND ($11 IS NULL OR i.cycle_id = $11)
                AND ($13 IS NULL OR i.state_id = $13)
+               AND ($14 IS NULL OR i.recurring_task_id = $14)
                AND ($12::text IS NULL OR i.title ILIKE $12 OR concat(t.key, '-', i.number) ILIKE $12
                     OR EXISTS (SELECT 1 FROM issue_aliases a
                                WHERE a.issue_id = i.id AND concat(a.team_key, '-', a.number) ILIKE $12)
@@ -576,6 +606,7 @@ impl IssueStore for Postgres {
                 .map(|text| format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))),
         )
         .bind(filter.state.map(|state| state.0))
+        .bind(filter.recurring_task.map(|task| task.0))
         .fetch_all(&self.0)
         .await
         .map_err(error)?
@@ -1091,6 +1122,7 @@ mod tests {
             project: None,
             milestone: None,
             cycle: None,
+            recurring_task: None,
         };
         let id = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
         let (issue, description) = f.pg.read(f.ws, &IssueRef::parse("BEN-1").unwrap()).await.unwrap();

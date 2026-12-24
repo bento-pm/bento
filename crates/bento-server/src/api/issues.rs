@@ -10,7 +10,7 @@ use bento_api::{
 use bento_domain::ports::StoreError;
 use bento_domain::{
     CycleId, Description, Event, EventId, IssueFilter, IssueId, IssueRef, LabelId, MemberId, MilestoneId, ProjectId,
-    Relation, TeamId, WorkflowStateId, Workspace, WorkspaceId,
+    RecurringTaskId, Relation, TeamId, WorkflowStateId, Workspace, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
@@ -103,13 +103,7 @@ pub(super) fn body(issue: bento_domain::Issue) -> Issue {
         description: None,
         description_version: None,
         state: issue.state.to_string(),
-        priority: match issue.priority {
-            bento_domain::Priority::None => Priority::None,
-            bento_domain::Priority::Urgent => Priority::Urgent,
-            bento_domain::Priority::High => Priority::High,
-            bento_domain::Priority::Medium => Priority::Medium,
-            bento_domain::Priority::Low => Priority::Low,
-        },
+        priority: priority_body(issue.priority),
         estimate: issue.estimate,
         due_date: issue.due_date.map(|day| day.to_string()),
         creator: issue.creator.to_string(),
@@ -125,6 +119,17 @@ pub(super) fn body(issue: bento_domain::Issue) -> Issue {
         project: issue.project.map(|project| project.to_string()),
         milestone: issue.milestone.map(|milestone| milestone.to_string()),
         cycle: issue.cycle.map(|cycle| cycle.to_string()),
+        recurring_task: issue.recurring_task.map(|task| task.to_string()),
+    }
+}
+
+pub(super) fn priority_body(priority: bento_domain::Priority) -> Priority {
+    match priority {
+        bento_domain::Priority::None => Priority::None,
+        bento_domain::Priority::Urgent => Priority::Urgent,
+        bento_domain::Priority::High => Priority::High,
+        bento_domain::Priority::Medium => Priority::Medium,
+        bento_domain::Priority::Low => Priority::Low,
     }
 }
 
@@ -142,19 +147,19 @@ pub(super) fn logged(id: Uuid, payload: &Value) -> Option<Issue> {
     serde_json::from_value(issue.into()).ok()
 }
 
-fn title(title: &str) -> Result<String, Refusal> {
+pub(super) fn title(title: &str) -> Result<String, Refusal> {
     let title = title.trim();
     if rules::valid_title(title) { Ok(title.into()) } else { Err(Refusal::invalid(rules::TITLE_INVALID)) }
 }
 
-fn description(text: String) -> Result<String, Refusal> {
+pub(super) fn description(text: String) -> Result<String, Refusal> {
     if text.contains('\0') {
         return Err(Refusal::invalid("The description holds a character that is not text."));
     }
     Ok(text)
 }
 
-fn priority(priority: Priority) -> bento_domain::Priority {
+pub(super) fn priority(priority: Priority) -> bento_domain::Priority {
     match priority {
         Priority::None => bento_domain::Priority::None,
         Priority::Urgent => bento_domain::Priority::Urgent,
@@ -174,7 +179,7 @@ fn state(id: &str) -> Result<WorkflowStateId, Refusal> {
     Uuid::try_parse(id).map(WorkflowStateId).map_err(|_| Refusal::invalid(STATE_INVALID))
 }
 
-fn labels(ids: &[String]) -> Result<Vec<LabelId>, Refusal> {
+pub(super) fn labels(ids: &[String]) -> Result<Vec<LabelId>, Refusal> {
     let label = |id: &String| Uuid::try_parse(id).map(LabelId).map_err(|_| Refusal::invalid(LABELS_INVALID));
     ids.iter().map(label).collect()
 }
@@ -203,7 +208,7 @@ fn milestone(id: &str) -> Result<MilestoneId, Refusal> {
     Uuid::try_parse(id).map(MilestoneId).map_err(|_| Refusal::invalid(MILESTONE_INVALID))
 }
 
-fn member(id: &str) -> Result<MemberId, Refusal> {
+pub(super) fn member(id: &str) -> Result<MemberId, Refusal> {
     Uuid::try_parse(id).map(MemberId).map_err(|_| Refusal::invalid(ASSIGNEE_INVALID))
 }
 
@@ -224,6 +229,7 @@ pub struct ListQuery {
     trashed: bool,
     before: Option<IssueId>,
     label: Option<LabelId>,
+    recurring_task: Option<RecurringTaskId>,
 }
 
 /// List the issues of a team, or its trash
@@ -233,6 +239,7 @@ pub struct ListQuery {
     ("trashed" = Option<bool>, Query, description = "The trash instead of the issues"),
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
     ("label" = Option<String>, Query, description = "Only those with this label"),
+    ("recurring_task" = Option<String>, Query, description = "Only those this recurring task created"),
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "No such team", body = Problem),
@@ -247,8 +254,13 @@ pub async fn read_issues(
     let (id, team) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
     seen(&stores, &workspace, team).await?;
-    let filter =
-        IssueFilter { teams: vec![team], trashed: query.trashed, label: query.label, ..IssueFilter::default() };
+    let filter = IssueFilter {
+        teams: vec![team],
+        trashed: query.trashed,
+        label: query.label,
+        recurring_task: query.recurring_task,
+        ..IssueFilter::default()
+    };
     page(&stores, &workspace, &filter, query.before).await
 }
 
@@ -436,6 +448,7 @@ pub(super) async fn create(stores: &Stores, workspace: &Workspace, team: TeamId,
         project: project(stores, workspace, body.project.as_deref()).await?,
         milestone: body.milestone.as_deref().map(milestone).transpose()?,
         cycle: body.cycle.as_deref().map(cycle).transpose()?,
+        recurring_task: None,
     };
     let issue = stores.issues.create(workspace.id, workspace.member, team, &new).await.map_err(|e| refusal(&e))?;
     answer(stores, workspace, issue).await

@@ -18,6 +18,7 @@ mod names;
 mod oauth;
 pub mod ports;
 mod projects;
+mod recurring;
 mod teams;
 mod views;
 mod webhooks;
@@ -35,8 +36,8 @@ pub use cycles::{Cycle, CycleSettings};
 pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, SignInAttempt};
 pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocumentId, EventId, IdentityProviderId, InvitationId,
-    IssueId, LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, SavedViewId,
-    TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
+    IssueId, LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, RecurringTaskId,
+    SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
 pub use issues::{
@@ -48,6 +49,9 @@ pub use members::{Invitation, InvitationPreview, Member, NewInvitation};
 pub use names::{InvalidTeamKey, TeamKey};
 pub use oauth::{Allowed, AuthRequest, NewTokens, OAuthClient, OAuthGrant};
 pub use projects::{Milestone, MilestoneChange, Progress, Project, ProjectChange, ProjectDetails, ProjectStatus};
+pub use recurring::{
+    Fired, InvalidSchedule, IssueTemplate, RecurringTask, RecurringTaskDetails, Schedule, Skipped, Trigger,
+};
 pub use teams::{Team, TeamDetails, TeamPerson};
 pub use views::{SavedView, SavedViewDetails};
 pub use webhooks::{Delivery, DeliveryStatus, DueDelivery, NewWebhook, Outcome, Webhook};

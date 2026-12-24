@@ -1163,6 +1163,7 @@ pub mod tests {
             project: None,
             milestone: None,
             cycle: None,
+            recurring_task: None,
         }
     }
 

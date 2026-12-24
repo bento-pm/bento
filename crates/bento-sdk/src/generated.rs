@@ -156,10 +156,11 @@ impl Client {
     /// - `id`: Id of the workspace
     /// - `cycle`: Id of the cycle
     /// - `before`: The `next` of the page before
+    /// - `recurring_task`: Only those this recurring task created
     ///
     /// `GET /api/v1/workspaces/{id}/cycles/{cycle}/issues`
-    pub async fn read_cycle_issues(&self, id: &str, cycle: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/cycles/{cycle}/issues", id = segment(id), cycle = segment(cycle))).query(&[before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+    pub async fn read_cycle_issues(&self, id: &str, cycle: &str, before: Option<&str>, recurring_task: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/cycles/{cycle}/issues", id = segment(id), cycle = segment(cycle))).query(&[before.map(|v| ("before", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -679,10 +680,11 @@ impl Client {
     /// - `id`: Id of the workspace
     /// - `project`: Id of the project
     /// - `before`: The `next` of the page before
+    /// - `recurring_task`: Only those this recurring task created
     ///
     /// `GET /api/v1/workspaces/{id}/projects/{project}/issues`
-    pub async fn read_project_issues(&self, id: &str, project: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/projects/{project}/issues", id = segment(id), project = segment(project))).query(&[before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+    pub async fn read_project_issues(&self, id: &str, project: &str, before: Option<&str>, recurring_task: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/projects/{project}/issues", id = segment(id), project = segment(project))).query(&[before.map(|v| ("before", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -804,10 +806,11 @@ impl Client {
     /// - `trashed`: The trash instead of the issues
     /// - `before`: The `next` of the page before
     /// - `label`: Only those with this label
+    /// - `recurring_task`: Only those this recurring task created
     ///
     /// `GET /api/v1/workspaces/{id}/teams/{team}/issues`
-    pub async fn read_issues(&self, id: &str, team: &str, trashed: Option<bool>, before: Option<&str>, label: Option<&str>) -> Result<bento_api::IssuePage> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/issues", id = segment(id), team = segment(team))).query(&[trashed.map(|v| ("trashed", v.to_string())), before.map(|v| ("before", v.to_string())), label.map(|v| ("label", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+    pub async fn read_issues(&self, id: &str, team: &str, trashed: Option<bool>, before: Option<&str>, label: Option<&str>, recurring_task: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/issues", id = segment(id), team = segment(team))).query(&[trashed.map(|v| ("trashed", v.to_string())), before.map(|v| ("before", v.to_string())), label.map(|v| ("label", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -854,6 +857,71 @@ impl Client {
     /// `PUT /api/v1/workspaces/{id}/teams/{team}/members/{member}`
     pub async fn add_to_team(&self, id: &str, team: &str, member: &str) -> Result<Vec<bento_api::Team>> {
         let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/members/{member}", id = segment(id), team = segment(team), member = segment(member)));
+        Self::json(request).await
+    }
+
+    /// List the recurring tasks of a team
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/recurring-tasks`
+    pub async fn read_recurring_tasks(&self, id: &str, team: &str) -> Result<Vec<bento_api::RecurringTask>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+
+    /// Create a recurring task
+    ///
+    /// Each time its schedule comes, an issue is made from its template in each project it covers, unless the last one
+    /// there is still open. An agent as assignee opens a session on each issue.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `POST /api/v1/workspaces/{id}/teams/{team}/recurring-tasks`
+    pub async fn create_recurring_task(&self, id: &str, team: &str, body: &bento_api::NewRecurringTask) -> Result<bento_api::RecurringTask> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks", id = segment(id), team = segment(team))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete a recurring task
+    ///
+    /// The issues it made stay, without it.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `task`: Id of the recurring task
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}`
+    pub async fn delete_recurring_task(&self, id: &str, team: &str, task: &str) -> Result<Vec<bento_api::RecurringTask>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}", id = segment(id), team = segment(team), task = segment(task)));
+        Self::json(request).await
+    }
+
+    /// Read a recurring task
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `task`: Id of the recurring task
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}`
+    pub async fn read_recurring_task(&self, id: &str, team: &str, task: &str) -> Result<bento_api::RecurringTask> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}", id = segment(id), team = segment(team), task = segment(task)));
+        Self::json(request).await
+    }
+
+    /// Change, pause or resume a recurring task
+    ///
+    /// A new schedule, or a resume, moves the next run to the first one from now: missed runs are not made up.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `task`: Id of the recurring task
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}`
+    pub async fn change_recurring_task(&self, id: &str, team: &str, task: &str, body: &bento_api::RecurringTaskChange) -> Result<bento_api::RecurringTask> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/teams/{team}/recurring-tasks/{task}", id = segment(id), team = segment(team), task = segment(task))).json(body);
         Self::json(request).await
     }
 

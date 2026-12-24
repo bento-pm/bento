@@ -37,6 +37,7 @@ pub mod mcp;
 pub mod members;
 pub mod oauth;
 pub mod projects;
+pub mod recurring_tasks;
 pub mod teams;
 pub mod views;
 pub mod webhooks;
