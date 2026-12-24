@@ -3915,6 +3915,68 @@ async fn people_launch_agents_on_an_issue_and_cancel_them() {
 }
 
 #[actix_web::test]
+async fn only_its_owner_and_the_admins_cancel_a_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+    let one = made["workspaces"].as_array().unwrap().iter().find(|w| w["url_key"] == "one").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ws = format!("/api/v1/workspaces/{one}");
+    let team = ann.send(TestRequest::with_uri(&format!("{ws}/teams"))).await.1[0]["id"].as_str().unwrap().to_owned();
+    let issue = ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": "T" })).await.1;
+    let sessions = format!("{ws}/issues/{}/agent-sessions", issue["identifier"].as_str().unwrap());
+    let agent = ann.json(Method::POST, &format!("{ws}/agents"), json!({ "name": "R", "mode": "headless" })).await;
+    let agent = agent.1["agent"]["id"].as_str().unwrap().to_owned();
+    // Bob, Cy and Dan are plain members of the team.
+    memory.add_user("cy@b.c", false);
+    memory.add_user("dan@b.c", false);
+    let mut ids = Vec::new();
+    for email in ["bob@b.c", "cy@b.c", "dan@b.c"] {
+        let user = memory.credentials(email).await.unwrap().unwrap().user;
+        let member = MemberId(uuid::Uuid::parse_str(&user.to_string()).unwrap());
+        let mut data = memory.data();
+        data.workspaces.iter_mut().find(|(w, _, _)| w.id.to_string() == one).unwrap().1.push((user, Role::Member));
+        data.teams.iter_mut().find(|t| t.1.to_string() == team).unwrap().3.push(member);
+        ids.push(member.to_string());
+    }
+    let [bob, cy, dan] =
+        [sign_in_as(&app, "bob@b.c").await, sign_in_as(&app, "cy@b.c").await, sign_in_as(&app, "dan@b.c").await];
+    let cy_id = ids[1].clone();
+    let key = ann.json(Method::POST, &format!("{ws}/api-keys"), json!({ "name": "CI", "scope": "read" })).await.1;
+    let key = key["token"].as_str().unwrap().to_owned();
+    let launch = async || {
+        let list = bob.json(Method::POST, &sessions, json!({ "agent": agent })).await.1;
+        let cancel = format!("{sessions}/{}/cancel", list[0]["id"].as_str().unwrap());
+        bob.json(
+            Method::POST,
+            &format!("{sessions}/{}/invited", list[0]["id"].as_str().unwrap()),
+            json!({ "member": cy_id }),
+        )
+        .await;
+        cancel
+    };
+
+    // Bob started it: Cy, invited to answer, does not cancel it, nor Dan, nor an admin's key that only reads.
+    let cancel = launch().await;
+    let (status, said) = cy.json(Method::POST, &cancel, Value::Null).await;
+    assert_eq!((status, &said["message"]), (403, &json!("Only the owner of this session, or an admin, cancels it.")));
+    assert_eq!(dan.json(Method::POST, &cancel, Value::Null).await.0, 403);
+    assert_eq!(with_key(&app, &key, TestRequest::post().uri(&cancel)).await.0, 403);
+    // An admin does.
+    let (status, list) = ann.json(Method::POST, &cancel, Value::Null).await;
+    assert_eq!((status, &list[0]["status"]), (200, &json!("canceled")));
+    // Its owner does.
+    let cancel = launch().await;
+    let (status, list) = bob.json(Method::POST, &cancel, Value::Null).await;
+    assert_eq!((status, &list[0]["status"]), (200, &json!("canceled")));
+}
+
+#[actix_web::test]
 async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     let dir = tempfile::tempdir().unwrap();
     let (memory, stores, files) = fixture(dir.path()).await;

@@ -1,5 +1,5 @@
 //! The runs of agents on an issue (#50). Assigning the issue to an agent opens one; anyone who may change the issue
-//! opens one by hand, or cancels one.
+//! opens one by hand; its owner or an admin cancels it (ADR-0015).
 
 use actix_web::HttpRequest;
 use actix_web::http::StatusCode;
@@ -26,6 +26,7 @@ const NOT_RUNNING: &str = "This session is not running: canceled, ended, or take
 const AGENTS_ONLY: &str = "Only an agent's API key runs sessions.";
 const NOT_YOURS: &str = "Only its owner, an admin, or those they invited answer this session.";
 const NOT_OWNER: &str = "Only the owner of this session, or an admin, invites others to answer it.";
+const NOT_OWNER_CANCEL: &str = "Only the owner of this session, or an admin, cancels it.";
 const INVITE_INVALID: &str = "Invite a member of this workspace who sees this issue.";
 const NOT_WAITING: &str = "This session is not waiting for an answer.";
 const ANSWERED: &str = "This session was answered already: its agent has not taken it up yet.";
@@ -286,14 +287,14 @@ pub async fn launch_agent(
 
 /// Cancel an agent session
 ///
-/// Its runner sees it at its next heartbeat, and stops.
+/// By its owner or an admin. Its runner sees it at its next heartbeat, and stops.
 #[utoipa::path(tag = "agent-sessions", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("issue" = String, Path, description = "Id or identifier of the issue, such as ENG-123"),
     ("session" = String, Path, description = "Id of the session"),
 ), responses(
     (status = 200, description = "Canceled: the sessions of the issue, the last first", body = Vec<AgentSession>),
-    (status = 403, description = "Not a member of the issue's team, or a key that only reads", body = Problem),
+    (status = 403, description = "Not its owner nor an admin, or a key that only reads", body = Problem),
     (status = 404, description = "No such session on this issue", body = Problem),
     (status = 409, description = "It has already ended", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
@@ -305,11 +306,7 @@ pub async fn cancel_agent_session(
 ) -> Answer<Vec<AgentSession>> {
     let (id, name, session) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = own(&stores, &workspace, &name).await?;
-    let sessions = stores.sessions.sessions(id, issue.id).await.map_err(|e| refusal(&e))?;
-    if !sessions.iter().any(|s| s.id == session) {
-        return Err(not_found());
-    }
+    let issue = owned(&stores, &workspace, &name, session, NOT_OWNER_CANCEL).await?;
     stores.sessions.cancel(id, workspace.member, session).await.map_err(|e| refusal(&e))?;
     list(&stores, &workspace, issue.id).await
 }
@@ -325,12 +322,13 @@ async fn owned(
     workspace: &Workspace,
     name: &str,
     session: AgentSessionId,
+    refused: &'static str,
 ) -> Result<bento_domain::Issue, Refusal> {
     let (issue, _, _) = find(stores, workspace, name).await?;
     let sessions = stores.sessions.sessions(workspace.id, issue.id).await.map_err(|e| refusal(&e))?;
     let found = sessions.iter().find(|s| s.id == session).ok_or_else(not_found)?;
     if found.owner != Some(workspace.member) && !workspace.is_admin() {
-        return Err(Refusal::new(StatusCode::FORBIDDEN, NOT_OWNER));
+        return Err(Refusal::new(StatusCode::FORBIDDEN, refused));
     }
     Ok(issue)
 }
@@ -400,7 +398,7 @@ pub async fn invite_to_answer(
 ) -> Answer<Vec<AgentSession>> {
     let (id, name, session) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = owned(&stores, &workspace, &name, session).await?;
+    let issue = owned(&stores, &workspace, &name, session, NOT_OWNER).await?;
     let member = uuid::Uuid::try_parse(&sent.member).map(MemberId).map_err(|_| Refusal::invalid(INVITE_INVALID))?;
     let teams = stores.teams.list(id, member).await.map_err(|e| refusal(&e))?;
     if !teams.iter().any(|team| team.id == issue.team) {
@@ -431,7 +429,7 @@ pub async fn uninvite_to_answer(
 ) -> Answer<Vec<AgentSession>> {
     let (id, name, session, member) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = owned(&stores, &workspace, &name, session).await?;
+    let issue = owned(&stores, &workspace, &name, session, NOT_OWNER).await?;
     stores.sessions.invite(id, workspace.member, session, member, false).await.map_err(|e| refusal(&e))?;
     list(&stores, &workspace, issue.id).await
 }

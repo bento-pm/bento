@@ -27,8 +27,8 @@ whoever runs it.
 The question an agent asks is answered by the session's **owner**, by the admins, and by those either of them
 **invited** to answer that session. The owner is who started it; for one a scheduled tick opened, who created the task,
 while they are in the workspace and in the issue's team; otherwise it has none, and only the admins (and those they
-invite) answer. An invited member must see the issue: a guest, only in a team they are in. This holds for every
-agent session.
+invite) answer. An invited member must see the issue: a guest, only in a team they are in. Only the owner and the
+admins **cancel** a session: an invited member answers it, nothing more. This holds for every agent session.
 
 A task's followers hear of its auto-closes. Each of them may choose, for themselves, to **follow every issue it
 creates** too: the fire subscribes them to each one. Saving the task keeps each kept follower's choice.

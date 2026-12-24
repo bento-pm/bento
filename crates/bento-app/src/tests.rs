@@ -2746,6 +2746,53 @@ fn its_owner_an_admin_or_who_they_invited_answers_a_run() {
         assert_eq!(s.may_answer(&run(None, &[])), admin, "no owner: the admins only, {role:?}");
         assert!(s.may_answer(&run(None, &["m1"])), "invited, {role:?}");
         assert_eq!(s.may_invite(&run(Some("m2"), &["m1"])), admin, "invited is not owning, {role:?}");
+        assert!(s.may_cancel(&run(Some("m1"), &[])), "the owner cancels, {role:?}");
+        assert_eq!(s.may_cancel(&run(Some("m2"), &["m1"])), admin, "invited answers, does not cancel, {role:?}");
+        assert_eq!(s.may_cancel(&run(None, &[])), admin, "no owner: the admins only, {role:?}");
+    }
+}
+
+#[test]
+fn only_its_owner_or_an_admin_sees_cancel_on_a_run() {
+    let run = |owner: &str| bento_api::AgentSession {
+        id: "s1".into(),
+        issue: "1".into(),
+        agent: "a1".into(),
+        started_by: Some(owner.into()),
+        owner: Some(owner.into()),
+        invited: vec!["m1".into()],
+        status: bento_api::SessionStatus::Running,
+        runs_on: vec![],
+        runner: Some("big".into()),
+        external_url: None,
+        input_tokens: 0,
+        output_tokens: 0,
+        cost_micros: 0,
+        summary: None,
+        branch: None,
+        pull_request: None,
+        waiting_for: None,
+        choices: vec![],
+        answer: None,
+        lease_until: None,
+        created_at: "2026-12-23T10:00:00.000Z".into(),
+        updated_at: "2026-12-23T10:00:00.000Z".into(),
+        ended_at: None,
+    };
+    // `m1` signs in, a plain member of the team, invited to answer a run of `m2`'s.
+    for (role, owner, shown) in [(Role::Member, "m2", false), (Role::Member, "m1", true), (Role::Admin, "m2", true)] {
+        let account = Account { workspaces: vec![workspace("a", role)], ..account(false) };
+        let mut app = App::signed_in(issue_route("ENG-1"), account);
+        app.answer("GET /api/v1/workspaces/a/issues/ENG-1", Ok(&json(&issue("1", "eng-todo", Priority::None))));
+        app.answer("GET /api/v1/workspaces/a/teams/eng/states", Ok(&json(&states("eng"))));
+        app.answer("GET /api/v1/workspaces/a/teams/eng/members", Ok(&people()));
+        app.answer(&format!("GET {ISSUE}/activity"), Ok(&happened("e1", Action::Created)));
+        app.answer(&format!("GET {ISSUE}/comments"), Ok("[]"));
+        app.answer(&format!("GET {ISSUE}/subscription"), Ok(r#"{"subscribed":true}"#));
+        app.0.update(|s, _| s.load_sessions());
+        app.answer(&format!("GET {ISSUE}/agent-sessions"), Ok(&json(&vec![run(owner)])));
+        assert!(app.0.find("agent-session-s1").is_some(), "{role:?} {owner}");
+        assert_eq!(app.0.find("agent-cancel-s1").is_some(), shown, "{role:?}, owned by {owner}");
     }
 }
 
