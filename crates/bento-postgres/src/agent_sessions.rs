@@ -2,14 +2,14 @@ use async_trait::async_trait;
 use bento_domain::ports::{AgentSessionStore, Result, StoreError};
 use bento_domain::{
     AgentSession, AgentSessionId, ChangeOp, Held, IssueChange, IssueId, MemberId, Runner, RunnerSign, SessionEnd,
-    SessionReport, SessionStatus, Step, Usage, WorkflowStateId, WorkspaceId,
+    SessionReport, SessionStatus, Step, TeamId, Usage, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, error, issues, log, recurring_tasks};
+use crate::{Postgres, agents, error, issues, log, recurring_tasks};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -134,7 +134,8 @@ async fn changed(tx: &mut PgConnection, workspace: WorkspaceId, session: Uuid, m
 }
 
 /// A pending session, unless the agent is not one in use or already has one open on the issue. `runs_on` empty:
-/// the agent's own.
+/// the agent's own. `Invalid("granted")`: `by` may not start this agent (ADR-0016), the one check every session goes
+/// through.
 async fn open(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
@@ -143,6 +144,15 @@ async fn open(
     agent: MemberId,
     runs_on: &[String],
 ) -> Result<Option<AgentSessionId>> {
+    let team: Uuid = sqlx::query_scalar("SELECT team_id FROM issues WHERE workspace_id = $1 AND id = $2")
+        .bind(workspace.0)
+        .bind(issue.0)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+    if !agents::may_start(tx, by, TeamId(team), agent).await? {
+        return Err(StoreError::Invalid("granted".into()));
+    }
     let id = AgentSessionId::new();
     let made = sqlx::query(
         "INSERT INTO agent_sessions (id, workspace_id, issue_id, agent_id, started_by, runs_on)

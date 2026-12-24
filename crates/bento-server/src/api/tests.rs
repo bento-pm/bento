@@ -2948,8 +2948,11 @@ impl AgentSessionStore for Memory {
         runs_on: &[String],
     ) -> Result<bento_domain::AgentSessionId> {
         let mut data = self.data();
-        if !data.agents.iter().any(|(w, a)| *w == workspace && a.id == agent) {
+        let Some((_, found)) = data.agents.iter().find(|(w, a)| *w == workspace && a.id == agent) else {
             return Err(StoreError::Invalid("agent".into()));
+        };
+        if !may_start(&data, workspace, by, found) {
+            return Err(StoreError::Invalid("granted".into()));
         }
         if data.runs.iter().any(|(_, s)| s.issue == issue && s.agent == agent && s.status.is_open()) {
             return Err(StoreError::Conflict("agent_sessions_open".into()));
@@ -3161,10 +3164,43 @@ impl AgentSessionStore for Memory {
     }
 }
 
+/// Its owner, an admin, or a grant to the workspace or to them: grants to teams are left to the Postgres tests.
+fn may_start(data: &Rows, workspace: WorkspaceId, viewer: MemberId, agent: &bento_domain::Agent) -> bool {
+    let admin = data.workspaces.iter().any(|(w, members, _)| {
+        w.id == workspace && members.iter().any(|(u, r)| u.0 == viewer.0 && matches!(r, Role::Admin | Role::Owner))
+    });
+    let granted = agent
+        .grants
+        .iter()
+        .any(|g| matches!(g, bento_domain::Grantee::Workspace) || *g == bento_domain::Grantee::Member(viewer));
+    admin || agent.owner == Some(viewer) || granted
+}
+
 #[async_trait]
 impl AgentStore for Memory {
-    async fn agents(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Agent>> {
-        Ok(self.data().agents.iter().filter(|(w, _)| *w == workspace).map(|(_, a)| a.clone()).collect())
+    async fn agents(&self, workspace: WorkspaceId, viewer: MemberId) -> Result<Vec<bento_domain::Agent>> {
+        let data = self.data();
+        let of = data.agents.iter().filter(|(w, _)| *w == workspace);
+        Ok(of
+            .map(|(_, a)| bento_domain::Agent { may_start: may_start(&data, workspace, viewer, a), ..a.clone() })
+            .collect())
+    }
+    async fn grant_agent(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        agent: MemberId,
+        to: bento_domain::Grantee,
+        on: bool,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let found =
+            data.agents.iter_mut().find(|(w, a)| *w == workspace && a.id == agent).ok_or(StoreError::NotFound)?;
+        found.1.grants.retain(|g| *g != to);
+        if on {
+            found.1.grants.push(to);
+        }
+        Ok(())
     }
     async fn add_agent(&self, workspace: WorkspaceId, by: MemberId, new: &bento_domain::NewAgent) -> Result<MemberId> {
         let id = MemberId::new();
@@ -3180,6 +3216,10 @@ impl AgentStore for Memory {
                 name: d.name,
                 mode: d.mode,
                 settings: d.settings,
+                owner: Some(by),
+                on_owner_leave: bento_domain::OnOwnerLeave::Transfer,
+                grants: Vec::new(),
+                may_start: false,
                 created_at: DateTime::UNIX_EPOCH,
             };
             data.agents.push((workspace, agent));
@@ -3834,7 +3874,8 @@ async fn an_admin_makes_agents_that_act_with_their_own_key() {
     assert_eq!(&me.1["workspaces"][0]["member"], &json!(id));
     let teams = format!("/api/v1/workspaces/{one}/teams");
     assert_eq!(with_key(&app, &token, TestRequest::with_uri(&teams)).await.0, 200);
-    assert_eq!(with_key(&app, &token, TestRequest::with_uri(&agents)).await.0, 403);
+    let seen = with_key(&app, &token, TestRequest::with_uri(&agents)).await;
+    assert_eq!((seen.0, &seen.1[0]["settings"], &seen.1[0]["may_start"]), (200, &json!({}), &json!(false)));
 
     let changed = json!({ "name": "Triage", "mode": "interactive" });
     let (status, agent) = ann.json(Method::PATCH, &format!("{agents}/{id}"), changed).await;
@@ -3859,7 +3900,7 @@ async fn an_admin_makes_agents_that_act_with_their_own_key() {
     let bob_id = memory.data().users.iter().find(|(u, _)| u.email == "bob@b.c").unwrap().0.id;
     let workspace = WorkspaceId(one.parse().unwrap());
     memory.data().workspaces.iter_mut().find(|(w, _, _)| w.id == workspace).unwrap().1.push((bob_id, Role::Member));
-    assert_eq!(bob.send(TestRequest::with_uri(&agents)).await.0, 403);
+    assert_eq!(bob.send(TestRequest::with_uri(&agents)).await.0, 200, "they see them");
     assert_eq!(bob.bytes(Method::DELETE, &format!("{agents}/{id}"), b"").await.0, 403);
 
     let (status, left) = ann.bytes(Method::DELETE, &format!("{agents}/{id}"), b"").await;
@@ -3932,7 +3973,11 @@ async fn only_its_owner_and_the_admins_cancel_a_session() {
     let sessions = format!("{ws}/issues/{}/agent-sessions", issue["identifier"].as_str().unwrap());
     let agent = ann.json(Method::POST, &format!("{ws}/agents"), json!({ "name": "R", "mode": "headless" })).await;
     let agent = agent.1["agent"]["id"].as_str().unwrap().to_owned();
-    // Bob, Cy and Dan are plain members of the team.
+    // Bob, Cy and Dan are plain members of the team. Ann's agent is no one else's to start until she grants it.
+    let workspace = WorkspaceId(uuid::Uuid::parse_str(&one).unwrap());
+    let agent_id = MemberId(uuid::Uuid::parse_str(&agent).unwrap());
+    let grant =
+        async |on| memory.grant_agent(workspace, agent_id, agent_id, bento_domain::Grantee::Workspace, on).await;
     memory.add_user("cy@b.c", false);
     memory.add_user("dan@b.c", false);
     let mut ids = Vec::new();
@@ -3947,6 +3992,12 @@ async fn only_its_owner_and_the_admins_cancel_a_session() {
     let [bob, cy, dan] =
         [sign_in_as(&app, "bob@b.c").await, sign_in_as(&app, "cy@b.c").await, sign_in_as(&app, "dan@b.c").await];
     let cy_id = ids[1].clone();
+    let may_start = async || bob.send(TestRequest::with_uri(&format!("{ws}/agents"))).await.1[0]["may_start"].clone();
+    assert_eq!(may_start().await, json!(false));
+    let refused = bob.json(Method::POST, &sessions, json!({ "agent": agent })).await;
+    assert_eq!(refused.0, 403, "{}", refused.1);
+    grant(true).await.unwrap();
+    assert_eq!(may_start().await, json!(true));
     let key = ann.json(Method::POST, &format!("{ws}/api-keys"), json!({ "name": "CI", "scope": "read" })).await.1;
     let key = key["token"].as_str().unwrap().to_owned();
     let launch = async || {

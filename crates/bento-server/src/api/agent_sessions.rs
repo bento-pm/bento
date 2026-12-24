@@ -21,6 +21,7 @@ use crate::Stores;
 
 const AGENT_INVALID: &str = "Pick an agent of this workspace that sees this issue: add it to the team first.";
 const OPEN: &str = "This agent already has a session open on this issue.";
+pub(super) const NOT_GRANTED: &str = "Only its owner, an admin, or those it is granted to start this agent.";
 const ENDED: &str = "This session has already ended.";
 const NOT_RUNNING: &str = "This session is not running: canceled, ended, or taken back after its lease ran out.";
 const AGENTS_ONLY: &str = "Only an agent's API key runs sessions.";
@@ -45,6 +46,7 @@ pub(super) fn refusal(e: &StoreError) -> Refusal {
         StoreError::NotFound => not_found(),
         StoreError::Conflict(_) => Refusal::new(StatusCode::CONFLICT, OPEN),
         StoreError::Invalid(what) if what == "agent" => Refusal::invalid(AGENT_INVALID),
+        StoreError::Invalid(what) if what == "granted" => Refusal::new(StatusCode::FORBIDDEN, NOT_GRANTED),
         StoreError::Invalid(what) if what == "status" => Refusal::new(StatusCode::CONFLICT, ENDED),
         e => Refusal::failed(e),
     }
@@ -476,7 +478,7 @@ fn sign(name: &str, labels: &[String]) -> Result<bento_domain::RunnerSign, Refus
 
 /// The agent whose key calls, and its settings.
 async fn agent(stores: &Stores, workspace: &Workspace) -> Result<bento_domain::Agent, Refusal> {
-    let agents = stores.agents.agents(workspace.id).await.map_err(|e| Refusal::failed(&e))?;
+    let agents = stores.agents.agents(workspace.id, workspace.member).await.map_err(|e| Refusal::failed(&e))?;
     agents
         .into_iter()
         .find(|a| a.id == workspace.member)

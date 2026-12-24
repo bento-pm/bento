@@ -48,6 +48,9 @@ fn refusal(e: &StoreError) -> Refusal {
         }
         StoreError::Invalid(what) if what == "subscribers" => Refusal::invalid(SUBSCRIBERS_INVALID),
         StoreError::Invalid(what) if what == "schedule" => Refusal::invalid("This schedule never runs."),
+        StoreError::Invalid(what) if what == "granted" => {
+            Refusal::new(StatusCode::FORBIDDEN, super::agent_sessions::NOT_GRANTED)
+        }
         e => Refusal::failed(e),
     }
 }

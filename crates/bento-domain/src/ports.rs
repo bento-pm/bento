@@ -13,15 +13,16 @@ use futures_core::Stream;
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
     AuthRequest, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description,
-    DocumentId, DueDelivery, Event, EventId, ExternalIdentity, Fired, Held, IdentityProvider, IdentityProviderDetails,
-    IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId,
-    IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone,
-    MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook, Notice,
-    Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange,
-    ProjectDetails, ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, Relation, Role,
-    Runner, RunnerSign, SavedView, SavedViewDetails, SavedViewId, SessionEnd, SessionReport, SessionStatus,
-    SignInAttempt, Step, StoredImage, Team, TeamDetails, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook,
-    WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails, WorkspaceId,
+    DocumentId, DueDelivery, Event, EventId, ExternalIdentity, Fired, Grantee, Held, IdentityProvider,
+    IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
+    IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member,
+    MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens,
+    NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence,
+    Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails,
+    RecurringTaskId, Relation, Role, Runner, RunnerSign, SavedView, SavedViewDetails, SavedViewId, SessionEnd,
+    SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Team, TeamDetails, TeamId, TeamPerson, Trigger,
+    Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails,
+    WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -166,8 +167,8 @@ pub trait OAuthStore: Send + Sync {
 /// The agents of a workspace (#134). Each change writes `events` (ADR-0004); the caller checks first that `by` may do it.
 #[async_trait]
 pub trait AgentStore: Send + Sync {
-    /// Those not deactivated, by name.
-    async fn agents(&self, workspace: WorkspaceId) -> Result<Vec<Agent>>;
+    /// Those not deactivated, by name, with whether `viewer` may start each.
+    async fn agents(&self, workspace: WorkspaceId, viewer: MemberId) -> Result<Vec<Agent>>;
     /// With its first key, which writes. `Conflict`: an agent has that name.
     async fn add_agent(&self, workspace: WorkspaceId, by: MemberId, agent: &NewAgent) -> Result<MemberId>;
     /// `Conflict`: another agent has that name.
@@ -180,6 +181,15 @@ pub trait AgentStore: Send + Sync {
     ) -> Result<()>;
     /// Its keys stop at once. What it wrote stays, under its name.
     async fn deactivate_agent(&self, workspace: WorkspaceId, by: MemberId, agent: MemberId) -> Result<()>;
+    /// Grants it to `to`, or takes the grant back. `Invalid("grantee")`: a member or team of another workspace.
+    async fn grant_agent(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        agent: MemberId,
+        to: Grantee,
+        on: bool,
+    ) -> Result<()>;
     /// Revokes its other keys.
     async fn replace_agent_key(
         &self,

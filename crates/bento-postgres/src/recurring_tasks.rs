@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::issues::{check_assignee, check_labels, priority, priority_of, sorted};
-use crate::{Postgres, comments, error, inbox, issues, log};
+use crate::{Postgres, agents, comments, error, inbox, issues, log};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -497,6 +497,28 @@ impl RecurringTaskStore for Postgres {
             Err(StoreError::Invalid(_)) => None,
             Err(e) => return Err(e),
         };
+        // A tick acts as its team (ADR-0016): an agent not granted to it, nor to the workspace, refuses every issue.
+        // It pauses, saying why, rather than fail at each tick.
+        if by.is_none()
+            && let Some(agent) = assignee
+            && !agents::may_start(&mut tx, None, task.team, agent).await?
+        {
+            sqlx::query(
+                "UPDATE recurring_tasks SET paused = TRUE, next_run_at = NULL, lease_until = NULL WHERE id = $1",
+            )
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+            let paused = RecurringTaskDetails { paused: true, ..task.details.clone() };
+            let mut payload = payload(task.team, &paused, None);
+            if let Some(fields) = payload.as_object_mut() {
+                fields.insert("reason".into(), json!("agent_not_granted"));
+            }
+            log::event(&mut tx, workspace, by, "recurring_task.changed", ("recurring_task", id.0), &payload).await?;
+            tx.commit().await.map_err(error)?;
+            return Ok(Fired::default());
+        }
         let no_project = projects.is_empty();
         // Who chose to follow every issue it creates, not its auto-closes only.
         let following: Vec<MemberId> = sqlx::query_scalar(
@@ -570,8 +592,8 @@ impl RecurringTaskStore for Postgres {
 mod tests {
     use bento_domain::ports::{AgentSessionStore, AgentStore, EventStore, IssueStore, ProjectStore, TeamStore};
     use bento_domain::{
-        AgentDetails, IssueChange, IssueFilter, IssueRef, LaunchMode, NewAgent, NewApiKey, Priority, ProjectDetails,
-        StateCategory, TeamDetails, TeamKey,
+        AgentDetails, Grantee, IssueChange, IssueFilter, IssueRef, LaunchMode, NewAgent, NewApiKey, Priority,
+        ProjectDetails, StateCategory, TeamDetails, TeamKey,
     };
     use chrono::TimeDelta;
     use sqlx::PgPool;
@@ -754,6 +776,17 @@ mod tests {
         );
         f.due(id).await;
         let next = Utc::now().checked_add_signed(TimeDelta::days(7)).unwrap();
+        // Not granted to the team, a tick would start it for no one: the task pauses, saying why.
+        let refused = f.pg.fire(f.ws, None, id, Trigger::Schedule(next)).await.unwrap();
+        assert_eq!((refused.created.len(), refused.skipped.len()), (0, 0));
+        let task = f.pg.recurring_task(f.ws, id).await.unwrap();
+        assert_eq!((task.details.paused, task.next_run_at), (true, None));
+        let events = f.pg.about(f.ws, id.0, None, 100).await.unwrap();
+        assert_eq!(events.last().map(|e| e.payload["reason"].clone()), Some(json!("agent_not_granted")));
+        f.pg.grant_agent(f.ws, f.root, agent, Grantee::Team(f.team), true).await.unwrap();
+        let resumed = RecurringTaskDetails { paused: false, ..task.details };
+        f.pg.change_recurring_task(f.ws, Some(f.root), id, &resumed, Utc::now()).await.unwrap();
+        f.due(id).await;
         let fired = f.pg.fire(f.ws, None, id, Trigger::Schedule(next)).await.unwrap();
         assert_eq!((fired.created.len(), fired.skipped.len()), (2, 0), "all the projects of the team");
         let mut projects = Vec::new();
@@ -979,6 +1012,7 @@ mod tests {
         let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
         let agent = f.pg.add_agent(f.ws, f.root, &NewAgent { details, key }).await.unwrap();
         f.pg.join(f.ws, f.root, f.team, agent).await.unwrap();
+        f.pg.grant_agent(f.ws, f.root, agent, Grantee::Team(f.team), true).await.unwrap();
         agent
     }
 

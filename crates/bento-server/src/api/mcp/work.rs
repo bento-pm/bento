@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::{Ctx, Done, Tool};
 use crate::api::teams::{not_found, seen};
-use crate::api::{Refusal, comments, cycles, inbox, issues, labels, members, projects, teams};
+use crate::api::{Refusal, agents, comments, cycles, inbox, issues, labels, members, projects, teams};
 
 const TEAM_MISSING: &str = "Give the team: its key, such as ENG, or its id.";
 const STATE_INVALID: &str = "This state is not one of the team's.";
@@ -146,6 +146,13 @@ pub fn tools() -> Vec<Tool> {
             writes: false,
             input: || object(json!({})),
             run: |ctx, _| Box::pin(list_members(ctx)),
+        },
+        Tool {
+            name: "list_agents",
+            description: "The agents this member may start: assign them an issue to start a session.",
+            writes: false,
+            input: || object(json!({})),
+            run: |ctx, _| Box::pin(list_agents(ctx)),
         },
         Tool {
             name: "read_inbox",
@@ -398,6 +405,14 @@ async fn list_members(ctx: &Ctx) -> Result<Done, Refusal> {
     let rows = list.iter().map(|m| format!("{} <{}>, {:?} (id {})", m.name, m.email, m.role, m.id));
     let text = lines(format!("{} members.", list.len()), rows);
     listed("members", list, text)
+}
+
+async fn list_agents(ctx: &Ctx) -> Result<Done, Refusal> {
+    let mut list = agents::list(&ctx.stores, &ctx.workspace).await?.0;
+    list.retain(|agent| agent.may_start);
+    let rows = list.iter().map(|a| format!("{}, {:?} (id {})", a.name, a.mode, a.id));
+    let text = lines(format!("{} agents.", list.len()), rows);
+    listed("agents", list, text)
 }
 
 async fn read_inbox(ctx: &Ctx) -> Result<Done, Refusal> {

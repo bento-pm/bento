@@ -28,7 +28,7 @@ pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDet
 pub use agent_sessions::{
     AGENT_SESSIONS_MAX, AgentSession, Held, Runner, RunnerSign, SessionEnd, SessionReport, SessionStatus, Step, Usage,
 };
-pub use agents::{Agent, AgentDetails, LaunchMode, NewAgent};
+pub use agents::{Agent, AgentDetails, Grantee, LaunchMode, NewAgent, OnOwnerLeave};
 pub use api_keys::{ApiKey, KeyBearer, NewApiKey};
 pub use attachments::{Attachment, attachment_key};
 pub use comments::Comment;
