@@ -242,6 +242,27 @@ pub(crate) async fn member_left(tx: &mut PgConnection, workspace: WorkspaceId, m
     Ok(())
 }
 
+/// A member left a team: they are no longer the assignee of its tasks, nor follow them when it is private, as they
+/// no longer see it. In the caller's transaction.
+pub(crate) async fn left_team(tx: &mut PgConnection, team: TeamId, member: MemberId) -> Result<()> {
+    sqlx::query("UPDATE recurring_tasks SET assignee_id = NULL WHERE team_id = $1 AND assignee_id = $2")
+        .bind(team.0)
+        .bind(member.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    sqlx::query(
+        "DELETE FROM recurring_task_subscribers s USING recurring_tasks r
+         WHERE s.task_id = r.id AND r.team_id = $1 AND s.member_id = $2 AND (SELECT private FROM teams WHERE id = $1)",
+    )
+    .bind(team.0)
+    .bind(member.0)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    Ok(())
+}
+
 #[async_trait]
 impl RecurringTaskStore for Postgres {
     async fn recurring_tasks(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<RecurringTask>> {
@@ -868,6 +889,31 @@ mod tests {
         let fired = f.pg.fire(f.ws, None, id, Trigger::Schedule(next)).await.unwrap();
         assert_eq!(fired.created.len(), 1);
         assert_eq!(f.issue(fired.created[0]).await.creator, None);
+    }
+
+    #[sqlx::test]
+    async fn a_member_who_leaves_a_team_leaves_its_tasks(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
+        let private =
+            bento_domain::TeamDetails { key: "OPS".to_owned().try_into().unwrap(), name: "Ops".into(), private: true };
+        let ops = TeamStore::create(&f.pg, f.ws, f.root, &private).await.unwrap();
+        for team in [f.team, ops] {
+            f.pg.join(f.ws, f.root, team, bob).await.unwrap();
+        }
+        let mut sent = details(&[]);
+        sent.subscribers = vec![bob];
+        sent.template.assignee = Some(bob);
+        let public = f.create(&sent).await.unwrap();
+        let hidden = f.pg.create_recurring_task(f.ws, f.root, ops, &sent, Utc::now()).await.unwrap();
+
+        for team in [f.team, ops] {
+            f.pg.leave(f.ws, f.root, team, bob).await.unwrap();
+        }
+        // Still sees the public team: still follows its task. No longer sees the private one.
+        let (public, hidden) = (f.get(public).await, f.get(hidden).await);
+        assert_eq!((&public.details.subscribers, public.details.template.assignee), (&vec![bob], None));
+        assert_eq!((hidden.details.subscribers.as_slice(), hidden.details.template.assignee), (&[][..], None));
     }
 
     #[sqlx::test]
