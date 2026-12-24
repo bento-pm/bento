@@ -16,6 +16,7 @@ use crate::Stores;
 use crate::auth::{self, Caller};
 use crate::config::PUBLIC_URL;
 
+mod documents;
 mod identity;
 mod work;
 
@@ -60,7 +61,7 @@ pub struct Tool {
 }
 
 fn tools() -> impl Iterator<Item = Tool> {
-    identity::tools().into_iter().chain(work::tools())
+    identity::tools().into_iter().chain(work::tools()).chain(documents::tools())
 }
 
 fn listed(tool: &Tool) -> Value {

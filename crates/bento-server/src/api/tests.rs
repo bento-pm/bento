@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use utoipa_actix_web::AppExt;
 
 use bento_api::{Bytes, LiveRequest};
+use bento_collab::Document;
 
 use super::*;
 
@@ -84,6 +85,12 @@ struct Rows {
     resets: Vec<(String, UserId)>,
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
+}
+
+impl Rows {
+    fn typed(&self, issue: IssueId) -> Vec<Vec<u8>> {
+        self.updates.iter().filter(|(id, _)| *id == issue).map(|(_, update)| update.clone()).collect()
+    }
 }
 
 #[derive(Default)]
@@ -716,10 +723,16 @@ impl IssueStore for Memory {
             IssueRef::Id(id) => i.id == *id,
             IssueRef::Identifier(key, number) => i.key == *key && i.number == *number,
         };
-        let found = data.issues.iter().find(|(ws, i, _)| *ws == workspace && named(i));
-        found
-            .map(|(_, i, text)| (i.clone(), Description { text: text.clone(), version: 7 }))
-            .ok_or(StoreError::NotFound)
+        let (_, issue, text) =
+            data.issues.iter().find(|(ws, i, _)| *ws == workspace && named(i)).ok_or(StoreError::NotFound)?;
+        let typed = data.typed(issue.id);
+        // What was typed live is the text once there is some, each update one version after the 7th.
+        let text = if typed.is_empty() {
+            text.clone()
+        } else {
+            Document::from_updates(typed.iter().map(Vec::as_slice)).unwrap().markdown()
+        };
+        Ok((issue.clone(), Description { text, version: i64::try_from(typed.len()).unwrap().saturating_add(7) }))
     }
     async fn list(&self, _: WorkspaceId, f: &IssueFilter, before: Option<IssueId>, n: u16) -> Result<Vec<Issue>> {
         let data = self.data();
@@ -746,11 +759,24 @@ impl IssueStore for Memory {
         if change.assignee.flatten().is_some_and(|member| !self.data().teams.iter().any(|t| t.3.contains(&member))) {
             return Err(StoreError::Invalid("assignee".into()));
         }
+        if self.data().issues.iter().any(|(_, i, _)| i.id == issue && i.trashed_at.is_some()) {
+            return Err(StoreError::NotFound);
+        }
         if let Some(new) = &change.description {
-            if new.version != 7 {
-                return Err(StoreError::Invalid("version".into()));
+            let mut data = self.data();
+            let typed = data.typed(issue);
+            let since = usize::try_from(new.version.saturating_sub(7))
+                .ok()
+                .filter(|_| new.version >= 7)
+                .filter(|since| *since <= typed.len());
+            let since = since.ok_or_else(|| StoreError::Invalid("version".into()))?;
+            if typed.is_empty() {
+                data.issues.iter_mut().find(|(_, i, _)| i.id == issue).unwrap().2 = new.text.clone();
+            } else {
+                // As Postgres does: the text is written on the version it was read at, then merged.
+                let read = Document::from_updates(typed[..since].iter().map(Vec::as_slice)).unwrap();
+                data.updates.push((issue, read.set_markdown(&new.text)));
             }
-            self.data().issues.iter_mut().find(|(_, i, _)| i.id == issue).unwrap().2 = new.text.clone();
         }
         self.edit(issue, |i| {
             i.title = change.title.clone().unwrap_or(i.title.clone());
@@ -3699,4 +3725,5 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
 }
 
 mod mcp;
+mod mcp_documents;
 mod mcp_work;
