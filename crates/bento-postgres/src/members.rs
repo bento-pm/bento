@@ -205,6 +205,7 @@ impl MemberStore for Postgres {
             .execute(&mut *tx)
             .await
             .map_err(error)?;
+        crate::recurring_tasks::member_left(&mut tx, workspace, by, member).await?;
         sqlx::query("UPDATE users SET current_workspace_id = NULL WHERE id = $1 AND current_workspace_id = $2")
             .bind(user)
             .bind(workspace.0)

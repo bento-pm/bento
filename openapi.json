@@ -12158,6 +12158,13 @@
             ],
             "description": "None: unread."
           },
+          "task": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the recurring task, for `task_paused`."
+          },
           "to": {
             "type": [
               "string",
@@ -12229,7 +12236,8 @@
           "assigned",
           "commented",
           "state_changed",
-          "auto_closed"
+          "auto_closed",
+          "task_paused"
         ]
       },
       "OAuthConsent": {

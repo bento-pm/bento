@@ -1572,6 +1572,7 @@ fn told(id: &str, kind: NotificationKind, read: bool) -> Notification {
         comment: (kind == NotificationKind::Commented).then(|| "Looks good to me".into()),
         from: Some("Todo".into()),
         to: Some("In Progress".into()),
+        task: None,
         created_at: "2026-12-20T10:00:00.000Z".into(),
         read_at: read.then(|| "2026-12-20T11:00:00.000Z".into()),
     }
@@ -1706,6 +1707,26 @@ fn the_inbox_is_read_cleared_and_opens_the_issues() {
     app.changes(9, vec![Change::Inbox]);
     app.answer(&format!("GET {inbox}"), Ok(&json(&Vec::<Notification>::new())));
     assert!(app.0.find("empty-state").is_some());
+}
+
+#[test]
+fn a_paused_recurring_task_is_told_without_an_issue() {
+    let paused = Notification {
+        issue: None,
+        actor: None,
+        from: None,
+        to: None,
+        task: Some("Bump deps".into()),
+        ..told("n1", NotificationKind::TaskPaused, false)
+    };
+    let mut app = App::signed_in_told(Route::Inbox, account(false), std::slice::from_ref(&paused));
+    app.frame();
+    app.press(Key::Text("j".into()));
+    // Its name stands for the issue it has not: no issue to open.
+    assert_eq!(app.0.state.inbox.selected.as_deref(), Some("n1"));
+    assert!(app.0.find("inbox-preview").is_some() && app.0.find("inbox-toggle-read").is_some());
+    assert!(app.0.find("inbox-open").is_none());
+    assert_eq!(crate::inbox::sentence(&paused), "paused the recurring task: who created it left the workspace");
 }
 
 #[test]
