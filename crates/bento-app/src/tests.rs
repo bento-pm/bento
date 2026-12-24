@@ -2690,3 +2690,125 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         serde_json::json!({ "agent": "a1", "runs_on": ["big"] })
     );
 }
+
+fn oauth_request() -> bento_api::OAuthRequest {
+    bento_api::OAuthRequest {
+        client_id: "https://claude.ai/oauth/claude-code-client-metadata".into(),
+        client_name: "Claude Code".into(),
+        client_site: Some("https://claude.ai/code".into()),
+        redirect_uri: "http://127.0.0.1:33418/callback".into(),
+        workspaces: vec![workspace("a", Role::Admin), workspace("b", Role::Member)],
+    }
+}
+
+/// Signed in on the consent page, with only its own requests left to answer.
+fn consent_at(token: &str) -> App {
+    let mut app = App::open_sized(Route::Consent(token.into()), 1000.0);
+    app.0.update(|s, tx| s.sign_in(account(false), tx));
+    app.frame();
+    app.0.state.client.sent.retain(|(r, _)| r.path.starts_with("/api/v1/oauth/"));
+    app
+}
+
+#[test]
+fn an_application_is_allowed_in_the_chosen_workspace_and_the_browser_goes_back_to_it() {
+    let mut app = consent_at("ab12");
+    let path = "/api/v1/oauth/requests/ab12";
+    app.answer(&format!("GET {path}"), Ok(&json(&oauth_request())));
+    let consent = &app.0.state.consent;
+    assert_eq!((consent.workspace.as_str(), consent.scope), ("a", KeyScope::Read), "the current one, read only");
+    assert!(app.0.find("consent-allow").is_some() && app.0.find("consent-deny").is_some());
+
+    app.click("consent-workspace-b");
+    app.click("consent-scope-write");
+    app.click("consent-allow");
+    let back = "http://127.0.0.1:33418/callback?code=c0de&state=xyz";
+    let sent =
+        app.answer(&format!("POST {path}/allow"), Ok(&json(&bento_api::OAuthRedirect { redirect_to: back.into() })));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
+        serde_json::json!({ "workspace": "b", "scope": "write" })
+    );
+    assert_eq!(app.0.take_url_requests(), [back]);
+    assert!(app.0.state.busy && app.0.find("consent-leaving").is_some(), "answered: nothing left to press");
+
+    let mut app = consent_at("ab12");
+    app.answer(&format!("GET {path}"), Ok(&json(&oauth_request())));
+    app.click("consent-deny");
+    let back = "http://127.0.0.1:33418/callback?error=access_denied";
+    app.answer(&format!("DELETE {path}"), Ok(&json(&bento_api::OAuthRedirect { redirect_to: back.into() })));
+    assert_eq!(app.0.take_url_requests(), [back]);
+}
+
+#[test]
+fn an_expired_or_made_up_request_says_so_and_asks_nothing() {
+    let mut app = consent_at("ab12");
+    app.answer("GET /api/v1/oauth/requests/ab12", Err(404));
+    assert!(app.0.find("consent-gone").is_some() && app.0.find("consent-allow").is_none());
+
+    // Answered meanwhile, in another tab.
+    let mut app = consent_at("ab12");
+    app.answer("GET /api/v1/oauth/requests/ab12", Ok(&json(&oauth_request())));
+    app.click("consent-allow");
+    app.answer("POST /api/v1/oauth/requests/ab12/allow", Err(404));
+    assert!(app.0.find("consent-gone").is_some());
+
+    // Into the path of the API, it would be another request.
+    let app = consent_at("../../me");
+    assert!(app.0.state.client.sent.is_empty() && app.0.find("consent-gone").is_some());
+}
+
+#[test]
+fn signing_in_comes_back_to_the_page_of_this_site_it_was_asked_for() {
+    let signed_in = |route: Route, next: Option<&str>| {
+        let mut app = App::open(route);
+        app.0.update(|s, _| s.login.next = next.map(Into::into));
+        app.0.update(|s, tx| s.sign_in(account(false), tx));
+        app.frame();
+        app.route().clone()
+    };
+    assert_eq!(signed_in(Route::Login, Some("/oauth/consent?request=ab12")), Route::Consent("ab12".into()));
+    assert_eq!(signed_in(Route::Login, None), Route::Issues);
+    assert_eq!(signed_in(Route::Inbox, Some("/settings/api-keys")), Route::Inbox, "only from the login");
+
+    // The session ended on the consent page: it is where signing in again leads.
+    let mut app = consent_at("ab12");
+    app.answer("GET /api/v1/oauth/requests/ab12", Err(401));
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.frame();
+    assert_eq!((app.route(), app.0.state.login.next.as_deref()), (&Route::Login, Some("/oauth/consent?request=ab12")));
+}
+
+#[test]
+fn a_connected_app_is_listed_and_revoked_once_confirmed() {
+    let mut app = App::open_sized(Route::ConnectedApps, 1000.0);
+    app.0.update(|s, tx| s.sign_in(account(false), tx));
+    app.frame();
+    app.0.state.client.sent.retain(|(r, _)| r.path.ends_with("/oauth-grants"));
+    let grant = |id: &str, name: &str| bento_api::OAuthGrant {
+        id: id.into(),
+        client_name: name.into(),
+        client_site: Some("https://cursor.com".into()),
+        scope: KeyScope::Read,
+        created_at: "2026-12-21T10:00:00Z".into(),
+        last_used_at: Some("2026-12-23T09:30Z".into()),
+    };
+    let path = "/api/v1/workspaces/a/oauth-grants";
+    app.answer(&format!("GET {path}"), Ok(&json(&[grant("g1", "Cursor"), grant("g2", "Claude Code")])));
+    assert!(app.0.find("app-g1").is_some() && app.0.find("app-g2").is_some());
+
+    app.click("revoke-app-g1");
+    assert!(app.0.state.client.sent.is_empty(), "nothing yet");
+    app.click("cancel-revoke-app-g1");
+    assert!(app.0.find("confirm-revoke-app-g1").is_none() && app.0.find("revoke-app-g1").is_some());
+    app.click("revoke-app-g1");
+    app.click("confirm-revoke-app-g1");
+    app.answer(&format!("DELETE {path}/g1"), Ok(&json(&[grant("g2", "Claude Code")])));
+    assert!(app.0.find("app-g1").is_none() && app.0.find("app-g2").is_some());
+    assert_eq!(app.0.state.notice, Some(Notice::Done("Cursor can no longer use Bento as you.".into())));
+
+    app.click("revoke-app-g2");
+    app.click("confirm-revoke-app-g2");
+    app.answer(&format!("DELETE {path}/g2"), Ok("[]"));
+    assert!(app.0.find("no-apps").is_some());
+}

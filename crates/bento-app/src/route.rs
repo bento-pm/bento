@@ -60,6 +60,10 @@ pub enum Route {
     Members,
     /// The keys programs use the current workspace with.
     ApiKeys,
+    /// The applications the signed-in member let act as them over OAuth, in the current workspace.
+    ConnectedApps,
+    /// `/oauth/consent?request={token}`: an application asks to act as the signed-in person.
+    Consent(String),
     /// Where the events of the current workspace are sent.
     Webhooks,
     /// The members of the current workspace that are programs.
@@ -120,6 +124,8 @@ impl Route {
             ["settings", "labels"] => Self::Labels,
             ["settings", "members"] => Self::Members,
             ["settings", "api-keys"] => Self::ApiKeys,
+            ["settings", "connected-apps"] => Self::ConnectedApps,
+            ["oauth", "consent"] => Self::Consent(query_value(url, "request").unwrap_or_default()),
             ["settings", "webhooks"] => Self::Webhooks,
             ["settings", "agents"] => Self::Agents,
             ["settings", "storage"] => Self::Storage,
@@ -228,6 +234,8 @@ impl Route {
             Self::Labels => "/settings/labels",
             Self::Members => "/settings/members",
             Self::ApiKeys => "/settings/api-keys",
+            Self::ConnectedApps => "/settings/connected-apps",
+            Self::Consent(token) => return format!("/oauth/consent?request={}", encode(token)),
             Self::Webhooks => "/settings/webhooks",
             Self::Agents => "/settings/agents",
             Self::Storage => "/settings/storage",
@@ -264,6 +272,8 @@ impl Route {
             Self::Labels => "Labels",
             Self::Members => "Members",
             Self::ApiKeys => "API keys",
+            Self::ConnectedApps => "Connected apps",
+            Self::Consent(_) => "Allow an application",
             Self::Webhooks => "Webhooks",
             Self::Agents => "Agents",
             Self::Storage => "Storage",
@@ -290,12 +300,42 @@ impl Route {
             | Self::CreatedIssues
             | Self::Person { .. }
             | Self::Invite(_)
+            | Self::Consent(_)
             | Self::NotFound => {
                 format!("{title} · Bento")
             }
             _ => format!("{title} · Settings · Bento"),
         }
     }
+}
+
+/// The value of `name` in the query of a URL, decoded.
+pub fn query_value(url: &str, name: &str) -> Option<String> {
+    let query = url.split('#').next()?.split_once('?')?.1;
+    let raw = query.split('&').find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))?;
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut rest = raw.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        let hex = tail.get(..2).filter(|hex| hex.iter().all(u8::is_ascii_hexdigit));
+        let escaped = hex.and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        match (byte, escaped) {
+            (b'%', Some(escaped)) => {
+                bytes.push(escaped);
+                rest = tail.get(2..).unwrap_or_default();
+            }
+            _ => {
+                bytes.push(if byte == b'+' { b' ' } else { byte });
+                rest = tail;
+            }
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// For a value in a query: all but letters, digits and `-._~` escaped.
+pub fn encode(value: &str) -> String {
+    let keep = |b: u8| b.is_ascii_alphanumeric() || b"-._~".contains(&b);
+    value.bytes().map(|b| if keep(b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 #[cfg(test)]
@@ -332,6 +372,7 @@ mod tests {
             Route::Labels,
             Route::Members,
             Route::ApiKeys,
+            Route::ConnectedApps,
             Route::Webhooks,
             Route::Agents,
             Route::Storage,
@@ -341,9 +382,24 @@ mod tests {
             assert_eq!(Route::parse(&route.url()), route);
             assert_eq!(Route::parse(&format!("https://bento.example{}?saved=1#top", route.url())), route);
         }
+        let consent = Route::Consent("ab12".into());
+        assert_eq!(Route::parse(&consent.url()), consent);
+        assert_eq!(Route::parse("https://bento.example/oauth/consent?x=1&request=ab12#top"), consent);
+        assert_eq!(Route::parse("/oauth/consent"), Route::Consent(String::new()));
         assert_eq!(Route::parse("/settings"), Route::Preferences);
         assert_eq!(Route::parse("https://bento.example"), Route::Issues);
         assert_eq!(Route::parse("/settings/billing"), Route::NotFound);
         assert_eq!(Route::parse("/acme/people/0199/followed"), Route::NotFound);
+    }
+
+    #[test]
+    fn a_query_value_is_read_as_the_browser_wrote_it() {
+        let next = "/oauth/consent?request=ab12&x=a b";
+        let url = format!("/login?problem=failed&next={}", encode(next));
+        assert_eq!(query_value(&url, "next").as_deref(), Some(next));
+        assert_eq!(query_value("/login?next=%2Fa+b%2", "next").as_deref(), Some("/a b%2"));
+        assert_eq!(query_value("/login?nextdoor=1", "next"), None);
+        assert_eq!(query_value("/login#next=1", "next"), None);
+        assert_eq!(query_value("/login?next=%FF", "next"), None, "not UTF-8");
     }
 }

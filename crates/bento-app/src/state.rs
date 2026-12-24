@@ -73,6 +73,8 @@ pub struct State {
     pub email: EmailForm,
     pub providers: crate::providers::Providers,
     pub keys: crate::api_keys::Keys,
+    pub apps: crate::connected_apps::Apps,
+    pub consent: crate::consent::Consent,
     pub hooks: crate::webhooks::Hooks,
     pub agents: crate::agents::Agents,
     pub images: Images,
@@ -97,7 +99,7 @@ impl Default for State {
             shortcuts: false,
             palette: crate::palette::Palette::default(),
             selects: HashMap::new(),
-            login: LoginForm { error: preference::sign_in_problem(), ..LoginForm::default() },
+            login: LoginForm { error: preference::sign_in_problem(), next: preference::next(), ..LoginForm::default() },
             profile: ProfileForm::default(),
             workspace: WorkspaceForm::default(),
             teams: Teams::default(),
@@ -116,6 +118,8 @@ impl Default for State {
             email: EmailForm::default(),
             providers: crate::providers::Providers::default(),
             keys: crate::api_keys::Keys::default(),
+            apps: crate::connected_apps::Apps::default(),
+            consent: crate::consent::Consent::default(),
             hooks: crate::webhooks::Hooks::default(),
             agents: crate::agents::Agents::default(),
             images: Images::default(),
@@ -230,7 +234,7 @@ impl State {
             }
             _ if route.in_shell() && account.current().is_none() => Route::Workspaces,
             Route::Workspace(id) if !administers(id) => Route::Workspaces,
-            Route::Teams | Route::NewTeam | Route::Team(_) | Route::Labels | Route::ApiKeys
+            Route::Teams | Route::NewTeam | Route::Team(_) | Route::Labels | Route::ApiKeys | Route::ConnectedApps
                 if account.current().is_none() =>
             {
                 Route::Workspaces
@@ -298,6 +302,8 @@ impl State {
             }
             Route::SignIn => self.open_providers(),
             Route::ApiKeys => self.open_keys(),
+            Route::ConnectedApps => self.open_apps(),
+            Route::Consent(_) => self.open_consent(),
             Route::Webhooks => self.open_webhooks(),
             Route::Agents => self.open_agents(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
@@ -376,9 +382,10 @@ impl State {
     }
 
     pub fn sign_in(&mut self, account: Account, tx: &mut Tx) {
+        let next = self.login.next.take().filter(|_| self.route == Route::Login).map(|next| Route::parse(&next));
         self.login = LoginForm { server: std::mem::take(&mut self.login.server), ..LoginForm::default() };
         self.set_account(account);
-        self.show(self.route.clone(), tx);
+        self.show(next.unwrap_or_else(|| self.route.clone()), tx);
     }
 
     /// Forgets who was signed in, here only.
@@ -398,6 +405,10 @@ impl State {
         self.compose = Compose::default();
         self.members = crate::members::Members::default();
         self.projects = crate::projects::Projects::default();
+        // Signed in again, they come back to what the application asked.
+        if matches!(self.route, Route::Consent(_)) {
+            self.login.next = Some(self.route.url());
+        }
         // These links are for those signed out too.
         let keep = matches!(self.route, Route::Invite(_) | Route::ResetPassword(_) | Route::ForgotPassword);
         let route = if keep { self.route.clone() } else { Route::Login };

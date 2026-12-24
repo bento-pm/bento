@@ -88,6 +88,12 @@ mod platform {
         let url = window().and_then(|w| w.location().href().ok()).unwrap_or_default();
         Route::parse(&url)
     }
+
+    /// `location.assign`, as Rune opens only web links and an application may wait at its own scheme.
+    pub fn leave(url: &str, _: &mut rune::Tx) -> Result<(), String> {
+        let location = window().ok_or("no window")?.location();
+        location.assign(url).map_err(|e| format!("{e:?}"))
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -117,6 +123,10 @@ mod platform {
     pub fn current_route() -> Route {
         Route::Issues
     }
+
+    pub fn leave(url: &str, tx: &mut rune::Tx) -> Result<(), String> {
+        tx.open_url(url).map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -128,4 +138,9 @@ pub fn sign_in_problem() -> Option<String> {
     bento_api::rules::sign_in_problem(code).map(str::to_owned)
 }
 
-pub use platform::{current_route, set_theme, theme};
+/// The path of this site to open once signed in, as `/oauth/authorize` asks with `/login?next=`.
+pub fn next() -> Option<String> {
+    crate::route::query_value(&platform::query(), "next").filter(|next| bento_api::rules::safe_next(next))
+}
+
+pub use platform::{current_route, leave, set_theme, theme};
