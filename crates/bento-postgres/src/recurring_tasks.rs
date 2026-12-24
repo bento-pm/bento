@@ -878,10 +878,10 @@ mod tests {
             f.pg.fire(f.ws, Some(f.root), id, Trigger::RunNow).await.unwrap().created[0]
         };
 
-        // A pull request, a failure: the issue waits for a person.
+        // A pull request, to review; a failure: the issue waits for a person.
         let opened = fire(0, vec![bob]).await;
         let pr = end(Some("Bumped"), Some("https://github.com/o/r/pull/1"), SessionStatus::Succeeded);
-        assert_eq!(run(opened, &pr).await, StateCategory::Backlog);
+        assert_eq!(run(opened, &pr).await, StateCategory::Started);
         let failed = fire(1, vec![bob]).await;
         assert_eq!(run(failed, &end(Some("Broke"), None, SessionStatus::Failed)).await, StateCategory::Backlog);
         assert!(comments(opened).await.is_empty() && comments(failed).await.is_empty());
@@ -902,7 +902,8 @@ mod tests {
         let others = f.pg.notifications(f.ws, f.root, 50).await.unwrap();
         let mut others: Vec<Kind> = others.iter().map(|n| n.kind).collect();
         others.sort_by_key(|kind| kind.as_str());
-        assert_eq!(others, [Kind::Commented, Kind::StateChanged], "who follows the issue only, as usual");
+        // The pull request's move to review, then the close: who follows the issues only, as usual.
+        assert_eq!(others, [Kind::Commented, Kind::StateChanged, Kind::StateChanged]);
         let silent = fire(3, Vec::new()).await;
         assert_eq!(run(silent, &end(None, None, SessionStatus::Succeeded)).await, StateCategory::Completed);
         assert!(comments(silent).await[0].body.starts_with("Nothing to do"), "a default text");

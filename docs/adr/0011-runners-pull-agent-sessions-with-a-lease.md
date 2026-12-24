@@ -31,6 +31,9 @@ sessions, headless or interactive. A runner calls Bento with the agent's API key
   the runner still only pulls.
 - A runner that waits for a person to pick a session, rather than claiming, says it is there with
   `POST /runners/presence`, so it stays listed online.
+- A session that finishes `succeeded` with a pull request moves its issue to its team's review state, the last
+  `started` one, as a change by the agent in the same transaction, unless it is there already or closed: what is left
+  is a review.
 
 Claims use `FOR UPDATE SKIP LOCKED`, so runners of the same agent never take the same session. Steps are
 `agent_session.step` events of the session, in the transaction that keeps them (ADR-0004). They are many, so they go

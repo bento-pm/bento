@@ -1,15 +1,15 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AgentSessionStore, Result, StoreError};
 use bento_domain::{
-    AgentSession, AgentSessionId, ChangeOp, Held, IssueId, MemberId, Runner, RunnerSign, SessionEnd, SessionReport,
-    SessionStatus, Step, Usage, WorkspaceId,
+    AgentSession, AgentSessionId, ChangeOp, Held, IssueChange, IssueId, MemberId, Runner, RunnerSign, SessionEnd,
+    SessionReport, SessionStatus, Step, Usage, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, error, log, recurring_tasks};
+use crate::{Postgres, error, issues, log, recurring_tasks};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -243,6 +243,34 @@ async fn running(
         (SessionStatus::Running | SessionStatus::Waiting, issue) => Ok(issue),
         _ => Err(StoreError::Invalid("status".into())),
     }
+}
+
+/// A session succeeded with a pull request: the agent moves its issue to its team's review state, the last `started`
+/// one, as any change, in the caller's transaction (ADR-0011). An issue there already, closed, or of a team without
+/// one stays.
+async fn to_review(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    agent: MemberId,
+    issue: IssueId,
+    end: &SessionEnd,
+) -> Result<()> {
+    if end.status != SessionStatus::Succeeded || end.pull_request.is_none() {
+        return Ok(());
+    }
+    let review: Option<Uuid> = sqlx::query_scalar(
+        "SELECT r.id FROM issues i JOIN workflow_states s ON s.id = i.state_id
+         JOIN LATERAL (SELECT d.id FROM workflow_states d WHERE d.team_id = i.team_id AND d.category = 'started'
+                       ORDER BY d.position DESC, d.id DESC LIMIT 1) r ON r.id <> i.state_id
+         WHERE i.id = $1 AND i.deleted_at IS NULL AND s.category NOT IN ('completed', 'canceled')",
+    )
+    .bind(issue.0)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(error)?;
+    let Some(review) = review else { return Ok(()) };
+    let change = IssueChange { state: Some(WorkflowStateId(review)), ..IssueChange::default() };
+    issues::change(tx, workspace, agent, (issue, &change), &[]).await
 }
 
 async fn add_usage(tx: &mut PgConnection, session: AgentSessionId, usage: Usage) -> Result<()> {
@@ -634,6 +662,7 @@ impl AgentSessionStore for Postgres {
         log::event(&mut tx, workspace, agent, "agent_session.finished", ("agent_session", session.0), &payload).await?;
         changed(&mut tx, workspace, session.0, payload).await?;
         recurring_tasks::finished(&mut tx, workspace, agent, IssueId(issue), end).await?;
+        to_review(&mut tx, workspace, agent, IssueId(issue), end).await?;
         tx.commit().await.map_err(error)
     }
 
@@ -754,6 +783,75 @@ mod tests {
                 .await
                 .unwrap();
         assert!(teams.iter().all(|t| t.as_str().is_some()), "the live view sends them to who sees the team: {teams:?}");
+    }
+
+    #[sqlx::test]
+    async fn a_pull_request_moves_its_issue_to_review(pool: PgPool) {
+        use bento_domain::{IssueRef, StateCategory, TeamDetails, TeamKey};
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0).id;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
+        let details = AgentDetails { name: "Coder".into(), mode: LaunchMode::Headless, settings: Default::default() };
+        let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
+        let agent = pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap();
+        let states = pg.states(ws, team).await.unwrap();
+        let named = |name: &str| states.iter().find(|s| s.name == name).unwrap().id;
+        let runner = RunnerSign { name: "r".into(), labels: vec![] };
+        let state = |issue| {
+            let pg = &pg;
+            async move { IssueStore::read(pg, ws, &IssueRef::Id(issue)).await.unwrap().0.state }
+        };
+        let run = |team, state, status, pull_request: Option<&str>| {
+            let (pg, runner) = (&pg, &runner);
+            let pull_request = pull_request.map(str::to_owned);
+            async move {
+                let new = NewIssue { title: "T".into(), state, ..NewIssue::default() };
+                let issue = IssueStore::create(pg, ws, admin, team, &new).await.unwrap();
+                let session = pg.launch(ws, admin, issue, agent, &[]).await.unwrap();
+                let (_, token) = pg.claim(ws, agent, runner, Some(session), 60).await.unwrap().unwrap();
+                let end = SessionEnd { status, summary: None, branch: None, pull_request, usage: Usage::default() };
+                pg.finish(ws, agent, session, token, &end).await.unwrap();
+                issue
+            }
+        };
+        let pr = Some("https://github.com/o/r/pull/1");
+
+        let backlog = run(team, Some(named("Backlog")), SessionStatus::Succeeded, pr).await;
+        assert_eq!(state(backlog).await, named("In Review"), "the last started state");
+        let by_agent: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM events WHERE name = 'issue.updated' AND actor_id = $1 AND subject_id = $2",
+        )
+        .bind(agent.0)
+        .bind(backlog.0)
+        .fetch_one(&pg.0)
+        .await
+        .unwrap();
+        assert_eq!(by_agent, 1, "by the agent, as any change");
+
+        for (from, status, pull_request) in [
+            ("In Review", SessionStatus::Succeeded, pr),
+            ("Done", SessionStatus::Succeeded, pr),
+            ("Canceled", SessionStatus::Succeeded, pr),
+            ("Backlog", SessionStatus::Failed, pr),
+            ("Backlog", SessionStatus::Succeeded, None),
+        ] {
+            let issue = run(team, Some(named(from)), status, pull_request).await;
+            assert_eq!(state(issue).await, named(from), "{from}, {status:?}, {pull_request:?}: stays");
+        }
+
+        let key = TeamKey::try_from("NOS".to_owned()).unwrap();
+        let bare =
+            TeamStore::create(&pg, ws, admin, &TeamDetails { key, name: "N".into(), private: false }).await.unwrap();
+        pg.join(ws, admin, bare, agent).await.unwrap();
+        sqlx::query("DELETE FROM workflow_states WHERE team_id = $1 AND category = 'started'")
+            .bind(bare.0)
+            .execute(&pg.0)
+            .await
+            .unwrap();
+        let first = pg.states(ws, bare).await.unwrap().into_iter().find(|s| s.category == StateCategory::Backlog);
+        let issue = run(bare, first.as_ref().map(|s| s.id), SessionStatus::Succeeded, pr).await;
+        assert_eq!(Some(state(issue).await), first.map(|s| s.id), "no review state: stays");
     }
 
     #[sqlx::test]
