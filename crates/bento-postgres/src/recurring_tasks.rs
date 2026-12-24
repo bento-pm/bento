@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 use bento_domain::ports::{RecurringTaskStore, Result, StoreError};
 use bento_domain::{
-    Fired, IssueId, IssueTemplate, LabelId, MemberId, NewIssue, ProjectId, RecurringTask, RecurringTaskDetails,
-    RecurringTaskId, Schedule, Skipped, TeamId, Trigger, WorkspaceId,
+    Fired, IssueChange, IssueId, IssueTemplate, Kind, LabelId, MemberId, NewIssue, NewNotification, ProjectId,
+    RecurringTask, RecurringTaskDetails, RecurringTaskId, Schedule, SessionEnd, SessionStatus, Skipped, TeamId,
+    Trigger, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -10,7 +11,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::issues::{check_assignee, check_labels, priority, priority_of, sorted};
-use crate::{Postgres, error, log};
+use crate::{Postgres, comments, error, inbox, issues, log};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -184,6 +185,49 @@ async fn lock(tx: &mut PgConnection, workspace: WorkspaceId, id: RecurringTaskId
         .await
         .map_err(error)?
         .try_into()
+}
+
+/// The session of an occurrence succeeded without a pull request: its run had nothing to do, so the agent closes the
+/// issue with the run's summary, and the task's subscribers are told, in the caller's transaction (ADR-0007). Any
+/// other end, or an issue no task made or that is closed already, is left to people.
+pub(crate) async fn finished(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    agent: MemberId,
+    issue: IssueId,
+    end: &SessionEnd,
+) -> Result<()> {
+    if end.status != SessionStatus::Succeeded || end.pull_request.is_some() {
+        return Ok(());
+    }
+    let found: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT i.recurring_task_id, (SELECT d.id FROM workflow_states d WHERE d.team_id = i.team_id
+                                      AND d.category = 'completed' ORDER BY d.position, d.id LIMIT 1)
+         FROM issues i JOIN workflow_states s ON s.id = i.state_id
+         WHERE i.id = $1 AND i.recurring_task_id IS NOT NULL AND i.deleted_at IS NULL
+           AND s.category NOT IN ('completed', 'canceled')",
+    )
+    .bind(issue.0)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(error)?;
+    let Some((task, Some(done))) = found else { return Ok(()) };
+    let subscribers: Vec<Uuid> =
+        sqlx::query_scalar("SELECT member_id FROM recurring_task_subscribers WHERE task_id = $1 ORDER BY 1")
+            .bind(task)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(error)?;
+    let subscribers: Vec<MemberId> = subscribers.into_iter().map(MemberId).collect();
+    // The task's subscribers hear of the close only, the comment in it; the issue's others, as of any change.
+    let close = IssueChange { state: Some(WorkflowStateId(done)), ..IssueChange::default() };
+    issues::change(tx, workspace, agent, (issue, &close), &subscribers).await?;
+    let body = end.summary.as_deref().unwrap_or("Nothing to do: the run succeeded without a pull request.");
+    let comment = comments::insert(tx, workspace, agent, issue, None, body).await?;
+    let commented = NewNotification::about_comment(Kind::Commented, issue, comment);
+    inbox::notify_subscribers(tx, workspace, Some(agent), &commented, &subscribers).await?;
+    let closed = NewNotification::about_comment(Kind::AutoClosed, issue, comment);
+    inbox::notify(tx, workspace, Some(agent), &subscribers, &closed).await
 }
 
 #[async_trait]
@@ -689,6 +733,91 @@ mod tests {
         let fired = f.pg.fire(f.ws, Some(f.root), id, Trigger::RunNow).await.unwrap();
         assert_eq!(fired.created.len(), 1);
         assert_eq!(f.issue(fired.created[0]).await.project, Some(api));
+    }
+
+    #[sqlx::test]
+    async fn an_occurrence_whose_run_had_nothing_to_do_closes_by_itself(pool: PgPool) {
+        use bento_domain::ports::{CommentStore, InboxStore, WebhookStore};
+        use bento_domain::{NewIssue, RunnerSign, SessionEnd, SessionStatus, Usage};
+        let f = Fixture::new(pool).await;
+        f.project("API", f.team).await;
+        let made = AgentDetails { name: "Deps".into(), mode: LaunchMode::Headless, settings: Default::default() };
+        let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
+        let agent = f.pg.add_agent(f.ws, f.root, &NewAgent { details: made, key }).await.unwrap();
+        f.pg.join(f.ws, f.root, f.team, agent).await.unwrap();
+        let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
+        let hook = bento_domain::NewWebhook {
+            url: "https://x.example".into(),
+            event_names: vec!["recurring_task.fired".into()],
+            sealed_secret: vec![1],
+        };
+        f.pg.add_webhook(f.ws, f.root, &hook).await.unwrap();
+        let runner = RunnerSign { name: "box".into(), labels: Vec::new() };
+        let end = |summary: Option<&str>, pull_request: Option<&str>, status| SessionEnd {
+            status,
+            summary: summary.map(Into::into),
+            branch: None,
+            pull_request: pull_request.map(Into::into),
+            usage: Usage::default(),
+        };
+        // Runs the session of an issue to its end; the category of the issue's state after it.
+        let run = async |issue: IssueId, end: &SessionEnd| {
+            let session = f.pg.sessions(f.ws, issue).await.unwrap()[0].id;
+            let (_, claim) = f.pg.claim(f.ws, agent, &runner, Some(session), 60).await.unwrap().unwrap();
+            f.pg.finish(f.ws, agent, session, claim, end).await.unwrap();
+            let state = f.issue(issue).await.state;
+            f.pg.states(f.ws, f.team).await.unwrap().into_iter().find(|s| s.id == state).unwrap().category
+        };
+        let comments = async |issue: IssueId| CommentStore::list(&f.pg, f.ws, issue).await.unwrap();
+        let fire = async |n: usize, subscribers: Vec<MemberId>| {
+            let mut sent = details(&[]);
+            sent.name = format!("Bump deps {n}");
+            sent.template.assignee = Some(agent);
+            sent.subscribers = subscribers;
+            let id = f.create(&sent).await.unwrap();
+            f.pg.fire(f.ws, Some(f.root), id, Trigger::RunNow).await.unwrap().created[0]
+        };
+
+        // A pull request, a failure: the issue waits for a person.
+        let opened = fire(0, vec![bob]).await;
+        let pr = end(Some("Bumped"), Some("https://github.com/o/r/pull/1"), SessionStatus::Succeeded);
+        assert_eq!(run(opened, &pr).await, StateCategory::Backlog);
+        let failed = fire(1, vec![bob]).await;
+        assert_eq!(run(failed, &end(Some("Broke"), None, SessionStatus::Failed)).await, StateCategory::Backlog);
+        assert!(comments(opened).await.is_empty() && comments(failed).await.is_empty());
+        assert!(f.pg.notifications(f.ws, bob, 50).await.unwrap().is_empty());
+
+        // Nothing to do: closed by the agent, with the summary, and the task's subscribers told why.
+        let idle = fire(2, vec![bob]).await;
+        inbox::subscribe(&mut f.pg.0.acquire().await.unwrap(), f.ws, idle, &[bob]).await.unwrap();
+        let quiet = end(Some("Everything is up to date."), None, SessionStatus::Succeeded);
+        assert_eq!(run(idle, &quiet).await, StateCategory::Completed);
+        let said = comments(idle).await;
+        assert_eq!((said.len(), said[0].author, said[0].body.as_str()), (1, agent, "Everything is up to date."));
+        let told = f.pg.notifications(f.ws, bob, 50).await.unwrap();
+        assert_eq!(told.len(), 1, "once, of the close: {told:?}");
+        assert_eq!((told[0].kind, told[0].issue.as_ref().map(|i| i.id)), (Kind::AutoClosed, Some(idle)));
+        assert_eq!(told[0].comment.as_deref(), Some("Everything is up to date."));
+        assert_eq!(told[0].actor.as_ref().map(|a| a.member), Some(agent));
+        let others = f.pg.notifications(f.ws, f.root, 50).await.unwrap();
+        let mut others: Vec<Kind> = others.iter().map(|n| n.kind).collect();
+        others.sort_by_key(|kind| kind.as_str());
+        assert_eq!(others, [Kind::Commented, Kind::StateChanged], "who follows the issue only, as usual");
+        let silent = fire(3, Vec::new()).await;
+        assert_eq!(run(silent, &end(None, None, SessionStatus::Succeeded)).await, StateCategory::Completed);
+        assert!(comments(silent).await[0].body.starts_with("Nothing to do"), "a default text");
+
+        // An issue no task made stays as it was.
+        let new = NewIssue { title: "By hand".into(), assignee: Some(agent), ..NewIssue::default() };
+        let by_hand = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
+        assert_eq!(run(by_hand, &quiet).await, StateCategory::Backlog);
+        assert!(comments(by_hand).await.is_empty());
+
+        // Each firing is queued for the webhook that names it.
+        let queued = WebhookStore::take_due(&f.pg, 50, 60).await.unwrap();
+        let fired: Vec<_> = queued.iter().filter(|d| d.event_name == "recurring_task.fired").collect();
+        assert_eq!((fired.len(), queued.len()), (4, 4), "only what it names");
+        assert_eq!(fired[0].body["payload"]["created"].as_array().map(Vec::len), Some(1));
     }
 
     #[sqlx::test]

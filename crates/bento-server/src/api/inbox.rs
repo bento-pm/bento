@@ -28,6 +28,7 @@ fn kind(kind: Kind) -> NotificationKind {
         Kind::Assigned => NotificationKind::Assigned,
         Kind::Commented => NotificationKind::Commented,
         Kind::StateChanged => NotificationKind::StateChanged,
+        Kind::AutoClosed => NotificationKind::AutoClosed,
     }
 }
 
