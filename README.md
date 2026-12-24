@@ -174,6 +174,14 @@ steps, tokens, cost and pull request.
 A question the run asks makes the session `waiting`, with the question. caffeine's docs (*Bento sessions*,
 `docs/runner.md`) have the rest: the event, what each step becomes, and what happens while Bento is down.
 
+### An agent that reports over MCP
+
+Instead of mapping the agent's events, a runner can claim a session, then start Claude Code with Bento's `/mcp` and the
+agent's key in its config (`claude mcp add --transport http bento https://bento.example.com/mcp --header
+"Authorization: Bearer bento_…"`), and the session id and the `claim` in its prompt. The agent then calls
+`get_session`, `report_step`, `ask`, `get_answer` and `finish` itself, each one a runner call of above with that claim.
+The runner still holds the lease with `heartbeat` while the agent thinks.
+
 ## Desktop app
 
 Each version tag publishes the app on the [releases page](https://github.com/bento-pm/bento/releases): a `.dmg` for
