@@ -1,0 +1,25 @@
+[package]
+name = "bento-git"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+description = "Ties the merge requests and CI of GitHub, GitLab and Forgejo repositories to Bento issues"
+
+[lints]
+workspace = true
+
+[dependencies]
+bento-sdk = { path = "../bento-sdk" }
+actix-web = { version = "4.24.2", default-features = false, features = ["macros"] }
+async-trait.workspace = true
+aws-lc-rs = "1.20"
+hex = "0.4.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
+tracing.workspace = true
+tracing-subscriber = "0.3.24"

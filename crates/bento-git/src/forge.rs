@@ -1,0 +1,139 @@
+//! What `bento-git` asks of a forge, whichever it is: its merge requests, their CI, and its webhooks.
+
+use actix_web::http::header::HeaderMap;
+use async_trait::async_trait;
+use bento_sdk::types::{CiStatus, LinkProvider, LinkState};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ForgeError {
+    #[error("the forge answered {0}")]
+    Status(u16),
+    #[error(transparent)]
+    Http(#[from] reqwest::Error),
+}
+
+/// A merge request (a pull request on GitHub and Forgejo), as Bento links it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeRequest {
+    pub number: i64,
+    pub url: String,
+    pub title: String,
+    pub body: String,
+    /// The branch it merges.
+    pub branch: String,
+    /// The commit at its head, whose CI it shows.
+    pub sha: String,
+    pub state: LinkState,
+}
+
+/// The CI of a commit: its status, and where its run is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ci {
+    pub status: CiStatus,
+    pub url: Option<String>,
+}
+
+/// What a webhook tells.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Told {
+    /// A merge request was opened, changed, pushed to, merged or closed.
+    MergeRequest(MergeRequest),
+    /// The CI of this commit moved.
+    Ci { sha: String },
+    /// Nothing `bento-git` follows.
+    Other,
+}
+
+#[async_trait]
+pub trait Forge: Send + Sync {
+    fn provider(&self) -> LinkProvider;
+
+    /// Whether these headers say a webhook of this kind of forge.
+    fn sent_by(&self, headers: &HeaderMap) -> bool;
+
+    /// Whether the body is signed with the repository's webhook secret.
+    fn verify(&self, headers: &HeaderMap, body: &[u8]) -> bool;
+
+    /// The repository a webhook is about, `owner/name`, and what it tells.
+    fn read(&self, headers: &HeaderMap, body: &[u8]) -> Option<(String, Told)>;
+
+    async fn merge_request(&self, number: i64) -> Result<MergeRequest, ForgeError>;
+
+    async fn open_merge_requests(&self) -> Result<Vec<MergeRequest>, ForgeError>;
+
+    async fn ci(&self, sha: &str) -> Result<Ci, ForgeError>;
+}
+
+/// The issue keys a text names, such as `ENG-12`: letters and digits that start with a letter, a dash, a number.
+pub fn issue_keys(text: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+        for (at, _) in word.match_indices('-') {
+            let (team, number) =
+                (word.get(..at).unwrap_or_default(), word.get(at.saturating_add(1)..).unwrap_or_default());
+            let team = team.rsplit('-').next().unwrap_or_default();
+            let number: String = number.chars().take_while(char::is_ascii_digit).collect();
+            let starts = team.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+            if starts && team.len() <= 10 && !number.is_empty() {
+                let key = format!("{}-{number}", team.to_ascii_uppercase());
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// The keys a merge request says it closes once merged: "Closes ENG-12", "fixes eng-3", "Resolved: ENG-4".
+pub fn closed_keys(text: &str) -> Vec<String> {
+    const VERBS: [&str; 9] = ["close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved"];
+    let words: Vec<&str> =
+        text.split(|c: char| c.is_whitespace() || c == ':' || c == ',').filter(|w| !w.is_empty()).collect();
+    let mut keys = Vec::new();
+    for pair in words.windows(2) {
+        if let [verb, key] = pair
+            && VERBS.contains(&verb.to_ascii_lowercase().as_str())
+        {
+            keys.extend(issue_keys(key).into_iter().filter(|key| !keys.contains(key)).collect::<Vec<_>>());
+        }
+    }
+    keys
+}
+
+/// HMAC-SHA256 of the body with the secret, as lowercase hex, the way GitHub and Forgejo sign.
+pub fn signed(secret: &str, body: &[u8], hex_signature: &str) -> bool {
+    let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, secret.as_bytes());
+    hex::decode(hex_signature.trim()).is_ok_and(|tag| aws_lc_rs::hmac::verify(&key, body, &tag).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_found_in_branches_titles_and_texts() {
+        assert_eq!(issue_keys("eng-12-fix-login"), ["ENG-12"]);
+        assert_eq!(issue_keys("feature/ENG-12 and OPS-3, ENG-12 again"), ["ENG-12", "OPS-3"]);
+        assert_eq!(issue_keys("Fix ENG-7: the login"), ["ENG-7"]);
+        assert!(issue_keys("v1-2 is 3-4 no 12-ENG nor ENG- nor -12").iter().all(|key| key == "V1-2"));
+        assert!(issue_keys("TOOLONGTEAMKEY-1").is_empty());
+        // A word that looks like a key, such as utf-8, is asked for and not found: no harm.
+    }
+
+    #[test]
+    fn closing_words_say_which_keys_a_merge_closes() {
+        assert_eq!(closed_keys("Closes ENG-12\n\nAlso fixes: eng-3, see OPS-1"), ["ENG-12", "ENG-3"]);
+        assert!(closed_keys("Part of ENG-12").is_empty());
+    }
+
+    #[test]
+    fn a_signature_is_checked_against_the_secret() {
+        let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, b"secret");
+        let real = hex::encode(aws_lc_rs::hmac::sign(&key, b"{}").as_ref());
+        assert!(signed("secret", b"{}", &real));
+        assert!(!signed("other", b"{}", &real));
+        assert!(!signed("secret", b"{ }", &real));
+        assert!(!signed("secret", b"{}", "not hex"));
+    }
+}

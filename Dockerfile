@@ -5,7 +5,8 @@ ENV RUSTUP_TOOLCHAIN=1.100.1
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/bento/target \
-    cargo build --release --locked -p bento-server && cp target/release/bento /usr/local/bin/bento
+    cargo build --release --locked -p bento-server -p bento-git \
+    && cp target/release/bento target/release/bento-git /usr/local/bin/
 
 FROM rust:1.100.1-trixie AS web
 WORKDIR /bento
@@ -19,6 +20,16 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     && cargo install wasm-bindgen-cli --version "$version" --locked --root /opt/wasm-bindgen \
     && PATH="/opt/wasm-bindgen/bin:$PATH" scripts/app-web --split && cp -r target/web /web
 
+# bento-git, the forge service (#188): `--target bento-git`. It needs no web client, no assets, no disk.
+FROM debian:trixie-slim AS bento-git
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/bin/bento-git /usr/local/bin/bento-git
+USER 10001
+ENV BENTO_GIT_CONFIG=/etc/bento-git/bento-git.toml
+EXPOSE 8090
+CMD ["bento-git"]
+
+# The server, the default target.
 FROM debian:trixie-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata \

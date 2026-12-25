@@ -1,6 +1,7 @@
 name: Image
 
-# The server's image, on ghcr.io: built from main and from each version tag, scanned, then signed.
+# The images on ghcr.io, built from main and from each version tag, scanned, then signed: the server's, and bento-git's
+# (the forge service, #188) as `<repository>-git`.
 on:
   push:
     branches: [main]
@@ -13,11 +14,16 @@ permissions:
 concurrency:
   group: image-${{ github.ref }}
 
-env:
-  IMAGE: ghcr.io/${{ github.repository }}
-
 jobs:
   image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: "", suffix: "" }
+          - { target: bento-git, suffix: "-git" }
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -45,10 +51,11 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          target: ${{ matrix.target }}
           load: true
           tags: bento:scan
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.target || 'server' }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target || 'server' }}
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: bento:scan
@@ -66,10 +73,11 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          target: ${{ matrix.target }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
+          cache-from: type=gha,scope=${{ matrix.target || 'server' }}
           provenance: mode=max
           sbom: true
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4

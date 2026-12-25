@@ -1,0 +1,149 @@
+//! What `bento-git` connects: one Bento server, as one API key, and repositories on forges.
+
+use std::path::Path;
+
+use serde::Deserialize;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read {0}: {1}")]
+    Read(String, std::io::Error),
+    #[error("{0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("{0} is not set")]
+    Missing(String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Where forges send their webhooks.
+    #[serde(default = "listen")]
+    pub listen: String,
+    /// How often every open merge request is read again, in seconds: what a missed webhook dropped comes back.
+    #[serde(default = "reconcile_seconds")]
+    pub reconcile_seconds: u64,
+    pub bento: Bento,
+    #[serde(default, rename = "repository")]
+    pub repositories: Vec<Repository>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bento {
+    pub url: String,
+    /// The key `bento-git` acts as: an agent of the workspace, member of the teams whose issues it links (ADR-0009).
+    pub api_key: Secret,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForgeKind {
+    Forgejo,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Repository {
+    pub forge: ForgeKind,
+    /// The forge's address, such as `https://codeberg.org`.
+    pub url: String,
+    /// `owner/name`.
+    pub name: String,
+    pub token: Secret,
+    /// What the forge signs its webhooks with.
+    pub webhook_secret: Secret,
+}
+
+/// A secret, never in a log: `env:NAME` reads the environment, `file:/path` a file (a mounted secret), anything else
+/// is the value itself.
+#[derive(Clone, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+impl TryFrom<String> for Secret {
+    type Error = ConfigError;
+
+    fn try_from(given: String) -> Result<Self, ConfigError> {
+        let value = if let Some(name) = given.strip_prefix("env:") {
+            std::env::var(name).map_err(|_| ConfigError::Missing(name.to_owned()))?
+        } else if let Some(path) = given.strip_prefix("file:") {
+            std::fs::read_to_string(path).map_err(|e| ConfigError::Read(path.to_owned(), e))?
+        } else {
+            given
+        };
+        let value = value.trim().to_owned();
+        if value.is_empty() {
+            return Err(ConfigError::Missing("a secret".into()));
+        }
+        Ok(Self(value))
+    }
+}
+
+fn listen() -> String {
+    "0.0.0.0:8090".into()
+}
+
+fn reconcile_seconds() -> u64 {
+    300
+}
+
+impl Config {
+    pub fn load(file: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(file).map_err(|e| ConfigError::Read(file.display().to_string(), e))?;
+        Self::parse(&text)
+    }
+
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        Ok(toml::from_str(text)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secrets_come_from_the_environment_files_or_the_text() {
+        let dir = std::env::temp_dir().join(format!("bento-git-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let token = dir.join("token");
+        std::fs::write(&token, "forge-token\n").unwrap();
+        let text = format!(
+            r#"
+            [bento]
+            url = "http://bento:8080"
+            api_key = "bento_key"
+
+            [[repository]]
+            forge = "forgejo"
+            url = "https://git.example.org"
+            name = "acme/billing"
+            token = "file:{}"
+            webhook_secret = "env:PATH"
+            "#,
+            token.display()
+        );
+        let config = Config::parse(&text).unwrap();
+        assert_eq!((config.listen.as_str(), config.reconcile_seconds), ("0.0.0.0:8090", 300));
+        let repo = &config.repositories[0];
+        assert_eq!((repo.token.expose(), repo.forge), ("forge-token", ForgeKind::Forgejo));
+        assert!(!repo.webhook_secret.expose().is_empty());
+        assert_eq!(format!("{:?}", config.bento.api_key), "Secret(…)", "never in a log");
+        let missing = text.replace("env:PATH", "env:BENTO_GIT_NOT_SET");
+        assert!(Config::parse(&missing).unwrap_err().to_string().contains("BENTO_GIT_NOT_SET"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

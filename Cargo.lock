@@ -466,6 +466,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bento-git"
+version = "0.1.0-beta.1"
+dependencies = [
+ "actix-web",
+ "async-trait",
+ "aws-lc-rs",
+ "bento-sdk",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "bento-oidc"
 version = "0.1.0-beta.1"
 dependencies = [

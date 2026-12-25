@@ -250,6 +250,26 @@ agent's key in its config (`claude mcp add --transport http bento https://bento.
 `get_session`, `report_step`, `ask`, `get_answer` and `finish` itself, each one a runner call of above with that claim.
 The runner still holds the lease with `heartbeat` while the agent thinks.
 
+## Forges: bento-git
+
+`bento-git` ties the merge requests of your repositories to Bento issues. It is a service of its own, next to Bento:
+Bento runs the same without it, and shows nothing of code until an integration writes some. A merge request whose
+branch, title or description names an issue (`ENG-12`) is linked to it, with its state and its CI. It shows in the
+issue's **Code** section, as a dot in the lists, and on the run of the agent that pushed the branch. Once merged,
+"Closes ENG-12" (or *fixes*, *resolves*) moves the issue to its team's done state.
+
+1. In **Settings → Agents**, make an agent for it and add it to the teams whose issues it links. Keep its key.
+2. Write `bento-git.toml` from [the example](crates/bento-git/bento-git.example.toml): Bento's URL and the key, then
+   each repository with a forge token (`read:repository`) and a webhook secret.
+3. Run it: `ghcr.io/bento-pm/bento-git`, with the file at `/etc/bento-git/bento-git.toml`, or `cargo run -p
+   bento-git`.
+4. On each repository, add a webhook to `http://<bento-git>:8090/webhooks`, type Forgejo (or Gitea), JSON, with the
+   secret, for pull requests and commit statuses. A forge on your own network may need to allow that host
+   (`[webhook] ALLOWED_HOST_LIST`).
+
+Forgejo and Gitea are supported. GitHub and GitLab come next (#184). `task test:forge` runs it all against a real
+Forgejo in a container.
+
 ## Desktop app
 
 Each version tag publishes the app on the [releases page](https://github.com/bento-pm/bento/releases): a `.dmg` for

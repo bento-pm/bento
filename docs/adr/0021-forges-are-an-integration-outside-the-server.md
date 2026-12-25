@@ -1,0 +1,46 @@
+# ADR-0021: Forges are an integration outside the server, written on the public API
+
+- Date: 2026-12-25
+- Deciders: Max Batleforc
+- Replaces: —
+- Related: ADR-0009, ADR-0011, ADR-0020
+
+## Context
+
+Epic #184 ties merge requests, their CI and forge issues to Bento issues, for GitHub, GitLab and Forgejo. Each forge
+has its own API, webhooks, signatures and limits, and they change on their own schedule. Many instances will never
+connect one.
+
+## Decision
+
+`bento-git` is a service of its own, in this repository (`crates/bento-git`) but not in the server, with its own
+binary and image (`<repository>-git`). It acts through the public Rust SDK as one API key, an agent of the workspace
+(ADR-0009). Like `caffeine-runner` (ADR-0011), it needs no more of Bento than any other integration could use:
+
+- The server only gains generic **external links** (#185) on issues and sessions, with a state and a CI status, and
+  an issue's CI (the worst of its open merge requests) in the lists. The app shows them only where some exist, so an
+  instance without `bento-git` looks and behaves as before.
+- A `Forge` trait holds what differs: reading a merge request and its CI, listing the open ones, checking and reading
+  a webhook. One adapter per forge.
+- Webhooks make it quick, and a pass over every open merge request every few minutes makes it right: a lost webhook,
+  or a CI that sends none, is caught at the next pass.
+- An issue key in a merge request's branch, title or description links it. "Closes KEY" in a merged one completes the
+  issue. The run of an agent whose branch is the merge request's gets the link too.
+- To hear Bento's events (for two-way issue sync, #190), it lives on the network the instance allows its webhooks to
+  reach (ADR-0020).
+
+## Alternatives considered
+
+- **In the server**: one process less, but forge tokens, rate limits and three APIs inside the core. Every instance
+  would carry it, and an outage of a forge would be the server's problem.
+- **A repository of its own**: cleaner apart, but every SDK change would need a release before it could be used.
+  Here it is built and tested with the SDK it uses.
+- **Polling only**: simpler, but minutes late on every change. **Webhooks only**: quick, but a lost delivery is lost
+  for good.
+
+## Consequences
+
+- One more thing to run, configure and upgrade for those who want it, and nothing for those who do not.
+- It writes as an agent: its links and the issues it completes show under its name in the activity.
+- A merge request merged or closed while its webhook was lost stays open in Bento until the next event on it: the
+  pass reads open ones only.

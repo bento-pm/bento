@@ -34,6 +34,8 @@ jobs:
       - run: task lint
       - run: task test
       - run: task test:s3
+      # bento-git against a real Forgejo, in a container next to the job's Postgres (#191).
+      - run: task test:forge
 
   sdk-typescript:
     runs-on: ubuntu-24.04
