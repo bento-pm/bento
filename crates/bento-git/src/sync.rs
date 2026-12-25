@@ -31,6 +31,8 @@ pub trait Project: Send + Sync {
     async fn change(&self, issue: &str, change: &IssueChange) -> Result<(), bento_sdk::Error>;
     async fn comments(&self, issue: &str) -> Result<Vec<Comment>, bento_sdk::Error>;
     async fn comment(&self, issue: &str, body: &str) -> Result<(), bento_sdk::Error>;
+    async fn change_comment(&self, issue: &str, comment: &str, body: &str) -> Result<(), bento_sdk::Error>;
+    async fn delete_comment(&self, issue: &str, comment: &str) -> Result<(), bento_sdk::Error>;
     async fn labels(&self) -> Result<Vec<Label>, bento_sdk::Error>;
     async fn create_label(&self, new: &NewLabel) -> Result<Label, bento_sdk::Error>;
     async fn states(&self, team: &str) -> Result<Vec<WorkflowState>, bento_sdk::Error>;
@@ -107,6 +109,8 @@ pub struct Mirror {
     pub me_forge: String,
     pub me_bento: String,
     since: Mutex<Since>,
+    /// A webhook and the pass may compare the same comments at once: both would make the missing mirror.
+    commenting: tokio::sync::Mutex<()>,
 }
 
 impl Mirror {
@@ -133,6 +137,7 @@ impl Mirror {
             me_forge,
             me_bento,
             since: Mutex::default(),
+            commenting: tokio::sync::Mutex::default(),
         }
     }
 
@@ -318,32 +323,52 @@ impl Mirror {
         Ok(made)
     }
 
-    /// Mirrors what people commented on either side and is not on the other yet.
+    /// Mirrors what people commented on either side: a new comment is made on the other, an edited one rewrites its
+    /// mirror, and a deleted one deletes it.
     async fn comments(&self, number: i64, issue: &str) -> Result<(), TrackError> {
+        let _one_at_a_time = self.commenting.lock().await;
         let (forge, bento) = (self.forge.comments(number).await?, self.bento.comments(issue).await?);
+        let bento_mirrors = || bento.iter().filter(|b| b.author == self.me_bento && b.deleted_at.is_none());
         for comment in forge.iter().filter(|c| c.author != self.me_forge) {
-            if !bento.iter().any(|b| b.body.contains(&comment.url)) {
-                let body = format!(
-                    "{}\n\n— **{}** on {}: {}",
-                    comment.body,
-                    comment.author,
-                    crate::name(self.provider),
-                    comment.url
-                );
-                self.bento.comment(issue, &body).await?;
+            let body = format!(
+                "{}\n\n— **{}** on {}: {}",
+                comment.body,
+                comment.author,
+                crate::name(self.provider),
+                comment.url
+            );
+            match bento_mirrors().find(|b| from_forge(&b.body) == Some(comment.id)) {
+                None => self.bento.comment(issue, &body).await?,
+                Some(mirror) if !same(&mirror.body, &body) => {
+                    self.bento.change_comment(issue, &mirror.id, &body).await?
+                }
+                Some(_) => {}
             }
         }
+        for mirror in bento_mirrors() {
+            if from_forge(&mirror.body).is_some_and(|id| !forge.iter().any(|c| c.id == id)) {
+                self.bento.delete_comment(issue, &mirror.id).await?;
+            }
+        }
+        let forge_mirrors = || forge.iter().filter(|f| f.author == self.me_forge);
         let mut members = None;
         for comment in bento.iter().filter(|c| c.author != self.me_bento && c.deleted_at.is_none()) {
-            let mark = format!("<!-- bento:{} -->", comment.id);
-            if forge.iter().any(|f| f.body.contains(&mark)) {
-                continue;
-            }
             if members.is_none() {
                 members = Some(self.bento.members().await?);
             }
             let name = members.iter().flatten().find(|m| m.id == comment.author).map_or("Someone", |m| m.name.as_str());
-            self.forge.comment(number, &format!("{}\n\n— **{name}** in Bento\n\n{mark}", comment.body)).await?;
+            let body = format!("{}\n\n— **{name}** in Bento\n\n<!-- bento:{} -->", comment.body, comment.id);
+            match forge_mirrors().find(|f| from_bento(&f.body) == Some(comment.id.as_str())) {
+                None => self.forge.comment(number, &body).await?,
+                Some(mirror) if !same(&mirror.body, &body) => self.forge.edit_comment(number, mirror.id, &body).await?,
+                Some(_) => {}
+            }
+        }
+        for mirror in forge_mirrors() {
+            let kept = |id: &str| bento.iter().any(|c| c.id == id && c.deleted_at.is_none());
+            if from_bento(&mirror.body).is_some_and(|id| !kept(id)) {
+                self.forge.delete_comment(number, mirror.id).await?;
+            }
         }
         Ok(())
     }
@@ -461,6 +486,23 @@ impl Mirror {
     }
 }
 
+/// The forge comment a Bento comment mirrors, by the number its address ends with: `— **ann** on GitHub: <url>`.
+fn from_forge(body: &str) -> Option<i64> {
+    let (_, url) = body.trim_end().rsplit_once('\n')?.1.strip_prefix("— **")?.rsplit_once(": ")?;
+    let (_, anchor) = url.rsplit_once('#')?;
+    anchor.rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// The Bento comment a forge comment mirrors, by its hidden mark: `<!-- bento:<id> -->`.
+fn from_bento(body: &str) -> Option<&str> {
+    body.trim_end().strip_suffix(" -->")?.rsplit_once("<!-- bento:").map(|(_, id)| id)
+}
+
+/// Forges keep line ends and trailing space as they please.
+fn same(a: &str, b: &str) -> bool {
+    a.replace("\r\n", "\n").trim_end() == b.replace("\r\n", "\n").trim_end()
+}
+
 fn missing<T>(found: Result<T, bento_sdk::Error>) -> Result<Option<T>, bento_sdk::Error> {
     match found {
         Ok(found) => Ok(Some(found)),
@@ -516,6 +558,15 @@ impl Project for crate::track::Sdk {
     async fn comment(&self, issue: &str, body: &str) -> Result<(), bento_sdk::Error> {
         let new = bento_sdk::types::NewComment { body: body.to_owned(), parent: None };
         self.client.create_comment(&self.workspace, issue, &new).await.map(drop)
+    }
+
+    async fn change_comment(&self, issue: &str, comment: &str, body: &str) -> Result<(), bento_sdk::Error> {
+        let change = bento_sdk::types::CommentChange { body: body.to_owned() };
+        self.client.change_comment(&self.workspace, issue, comment, &change).await.map(drop)
+    }
+
+    async fn delete_comment(&self, issue: &str, comment: &str) -> Result<(), bento_sdk::Error> {
+        self.client.delete_comment(&self.workspace, issue, comment).await.map(drop)
     }
 
     async fn labels(&self) -> Result<Vec<Label>, bento_sdk::Error> {
@@ -702,6 +753,15 @@ pub mod tests {
             all.push(comment(&id, issue, "agent", body));
             Ok(())
         }
+        async fn change_comment(&self, _: &str, comment: &str, body: &str) -> Result<(), bento_sdk::Error> {
+            let mut all = self.bento_comments.lock().unwrap();
+            all.iter_mut().filter(|c| c.id == comment).for_each(|c| c.body = body.into());
+            Ok(())
+        }
+        async fn delete_comment(&self, _: &str, comment: &str) -> Result<(), bento_sdk::Error> {
+            self.bento_comments.lock().unwrap().retain(|c| c.id != comment);
+            Ok(())
+        }
         async fn labels(&self) -> Result<Vec<Label>, bento_sdk::Error> {
             Ok(self.labels.lock().unwrap().clone())
         }
@@ -801,8 +861,18 @@ pub mod tests {
         }
         async fn comment(&self, number: i64, body: &str) -> Result<(), ForgeError> {
             let mut all = self.forge_comments.lock().unwrap();
-            let url = format!("https://git.example.org/acme/r/issues/{number}#c{}", all.len());
-            all.push((number, ForgeComment { url, author: "bot".into(), body: body.into() }));
+            let id = 100_i64.checked_add(i64::try_from(all.len()).unwrap()).unwrap();
+            let url = format!("https://git.example.org/acme/r/issues/{number}#issuecomment-{id}");
+            all.push((number, ForgeComment { id, url, author: "bot".into(), body: body.into() }));
+            Ok(())
+        }
+        async fn edit_comment(&self, _: i64, id: i64, body: &str) -> Result<(), ForgeError> {
+            let mut all = self.forge_comments.lock().unwrap();
+            all.iter_mut().filter(|(_, c)| c.id == id).for_each(|(_, c)| c.body = body.into());
+            Ok(())
+        }
+        async fn delete_comment(&self, _: i64, id: i64) -> Result<(), ForgeError> {
+            self.forge_comments.lock().unwrap().retain(|(_, c)| c.id != id);
             Ok(())
         }
     }
@@ -875,8 +945,8 @@ pub mod tests {
         let both = Both::default();
         both.forge.lock().unwrap().push(forge_issue(1, "T", true, "2026-12-25T10:00:00Z"));
         both.bento.lock().unwrap().push((issue("eng-1", "T", "todo", "2026-12-25T10:00:00Z"), Some(1)));
-        let url = "https://git.example.org/acme/r/issues/1#c9";
-        let theirs = ForgeComment { url: url.into(), author: "ann".into(), body: "From the forge".into() };
+        let url = "https://git.example.org/acme/r/issues/1#issuecomment-9";
+        let theirs = ForgeComment { id: 9, url: url.into(), author: "ann".into(), body: "From the forge".into() };
         both.forge_comments.lock().unwrap().push((1, theirs));
         both.bento_comments.lock().unwrap().push(comment("k1", "eng-1", "m-cy", "From Bento"));
         let sync = both.sync(Vec::new());
@@ -891,6 +961,57 @@ pub mod tests {
         let forge = both.forge_comments.lock().unwrap().clone();
         assert_eq!(forge.len(), 2);
         assert!(forge[1].1.body.contains("**Cy** in Bento") && forge[1].1.body.contains("<!-- bento:k1 -->"));
+    }
+
+    #[tokio::test]
+    async fn edited_and_deleted_comments_rewrite_and_delete_their_mirror() {
+        let both = Both::default();
+        both.forge.lock().unwrap().push(forge_issue(1, "T", true, "2026-12-25T10:00:00Z"));
+        both.bento.lock().unwrap().push((issue("eng-1", "T", "todo", "2026-12-25T10:00:00Z"), Some(1)));
+        let url = |id: i64| format!("https://git.example.org/acme/r/issues/1#issuecomment-{id}");
+        let theirs = |id: i64, body: &str| ForgeComment { id, url: url(id), author: "ann".into(), body: body.into() };
+        both.forge_comments.lock().unwrap().extend([(1, theirs(9, "Nine")), (1, theirs(90, "Ninety"))]);
+        both.bento_comments.lock().unwrap().push(comment("k1", "eng-1", "m-cy", "Kept"));
+        both.bento_comments.lock().unwrap().push(comment("k2", "eng-1", "m-cy", "Gone soon"));
+        let sync = both.sync(Vec::new());
+        sync.forge_changed(1, &[]).await.unwrap();
+        assert_eq!(both.bento_comments.lock().unwrap().len(), 4, "#9 and #90 are told apart");
+        assert_eq!(both.forge_comments.lock().unwrap().len(), 4);
+
+        both.forge_comments.lock().unwrap().retain(|(_, c)| c.id != 90);
+        both.forge_comments
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .filter(|(_, c)| c.id == 9)
+            .for_each(|(_, c)| c.body = "Nine!".into());
+        {
+            let mut bento = both.bento_comments.lock().unwrap();
+            bento.retain(|c| c.id != "k2");
+            bento.iter_mut().filter(|c| c.id == "k1").for_each(|c| c.body = "Kept, edited".into());
+        }
+        sync.forge_changed(1, &[]).await.unwrap();
+
+        let bento: Vec<String> = both.bento_comments.lock().unwrap().iter().map(|c| c.body.clone()).collect();
+        assert_eq!(bento.len(), 2, "{bento:?}");
+        assert!(bento[1].starts_with("Nine!\n\n— **ann**") && bento[1].ends_with(&url(9)));
+        let forge: Vec<String> = both.forge_comments.lock().unwrap().iter().map(|(_, c)| c.body.clone()).collect();
+        assert_eq!(forge.len(), 2, "{forge:?}");
+        assert!(forge[1].starts_with("Kept, edited\n\n— **Cy** in Bento"));
+
+        let (bento, forge) = (both.bento_comments.lock().unwrap().clone(), both.forge_comments.lock().unwrap().clone());
+        sync.forge_changed(1, &[]).await.unwrap();
+        assert_eq!((&bento, &forge), (&*both.bento_comments.lock().unwrap(), &*both.forge_comments.lock().unwrap()));
+    }
+
+    #[test]
+    fn mirrors_say_what_they_mirror() {
+        assert_eq!(from_forge("Hi\n\n— **ann** on GitHub: https://h/o/r/issues/1#issuecomment-42"), Some(42));
+        assert_eq!(from_forge("Hi\n\n— **ann** on GitLab: https://h/o/r/-/issues/1#note_7\n"), Some(7));
+        assert_eq!(from_forge("Opened by **ann** on GitHub: https://h/o/r/issues/1"), None);
+        assert_eq!(from_forge("— **ann** wrote: see https://h/x#a-1"), None, "not the last line of a mirror");
+        assert_eq!(from_bento("Hi\n\n— **Cy** in Bento\n\n<!-- bento:k1 -->\r\n"), Some("k1"));
+        assert_eq!(from_bento("Opened in Bento as ENG-1."), None);
     }
 
     #[test]

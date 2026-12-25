@@ -140,6 +140,7 @@ impl From<RepoIssue> for ForgeIssue {
 
 #[derive(Deserialize)]
 struct RepoComment {
+    id: i64,
     html_url: String,
     user: Login,
     #[serde(default)]
@@ -271,7 +272,9 @@ impl Forge for Forgejo {
         let told = match (event, hook.pull_request, hook.sha, issue) {
             ("pull_request", Some(pull), ..) => Told::MergeRequest(pull.into()),
             ("status", _, Some(sha), _) => Told::Ci { sha },
-            ("issue_comment", .., Some(number)) if hook.action == "created" => Told::Comment { number, by },
+            ("issue_comment", .., Some(number)) if matches!(hook.action.as_str(), "created" | "edited" | "deleted") => {
+                Told::Comment { number, by }
+            }
             ("issues" | "issue_assign" | "issue_label", .., Some(number)) => {
                 let fields = match hook.action.as_str() {
                     "opened" => Field::ALL.to_vec(),
@@ -351,7 +354,10 @@ impl Issues for Forgejo {
 
     async fn comments(&self, number: i64) -> Result<Vec<ForgeComment>, ForgeError> {
         let comments: Vec<RepoComment> = self.get(&format!("/issues/{number}/comments"), &[]).await?;
-        Ok(comments.into_iter().map(|c| ForgeComment { url: c.html_url, author: c.user.login, body: c.body }).collect())
+        Ok(comments
+            .into_iter()
+            .map(|c| ForgeComment { id: c.id, url: c.html_url, author: c.user.login, body: c.body })
+            .collect())
     }
 
     async fn comment(&self, number: i64, body: &str) -> Result<(), ForgeError> {
@@ -359,6 +365,17 @@ impl Issues for Forgejo {
             .to(reqwest::Method::POST, &format!("/issues/{number}/comments"))
             .json(&serde_json::json!({ "body": body }));
         Self::sent(request).await.map(drop)
+    }
+
+    async fn edit_comment(&self, _: i64, id: i64, body: &str) -> Result<(), ForgeError> {
+        let request = self
+            .to(reqwest::Method::PATCH, &format!("/issues/comments/{id}"))
+            .json(&serde_json::json!({ "body": body }));
+        Self::sent(request).await.map(drop)
+    }
+
+    async fn delete_comment(&self, _: i64, id: i64) -> Result<(), ForgeError> {
+        Self::sent(self.to(reqwest::Method::DELETE, &format!("/issues/comments/{id}"))).await.map(drop)
     }
 }
 
@@ -435,6 +452,8 @@ mod tests {
             Told::Issue { number: 7, by: "ann".into(), fields: vec![Field::Labels] }
         );
         assert_eq!(issue("issue_comment", "created", "null"), Told::Comment { number: 7, by: "ann".into() });
+        assert_eq!(issue("issue_comment", "edited", "null"), Told::Comment { number: 7, by: "ann".into() });
+        assert_eq!(issue("issue_comment", "deleted", "null"), Told::Comment { number: 7, by: "ann".into() });
         assert_eq!(issue("issue_comment", "created", "{}"), Told::Other, "a comment on a pull request");
         assert_eq!(issue("issues", "milestoned", "null"), Told::Other);
     }

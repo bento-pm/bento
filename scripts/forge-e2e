@@ -132,16 +132,20 @@ until_ok "[ \"\$(paired .project)\" = $PROJECT ]" "the forge issue did not reach
 [ "$(paired .description)" = "Cents are lost." ] || fail "the description did not follow"
 SYNCED=$(paired .identifier)
 echo "  is $SYNCED in the project"
-forge POST "/repos/bento/billing/issues/$NUMBER/comments" -d '{"body":"Seen on the March invoices."}' >/dev/null
-has_comment() { bento GET "/workspaces/$WS/issues/$SYNCED/comments" | jq -e '.[] | select(.body | contains("March invoices"))'; }
-until_ok has_comment "the forge comment did not reach Bento"
+NOTE=$(forge POST "/repos/bento/billing/issues/$NUMBER/comments" -d '{"body":"Seen on the March invoices."}' | jq -r .id)
+has_comment() { bento GET "/workspaces/$WS/issues/$SYNCED/comments" | jq -e ".[] | select(.body | contains(\"$1\"))"; }
+until_ok "has_comment 'March invoices'" "the forge comment did not reach Bento"
+forge PATCH "/repos/bento/billing/issues/comments/$NOTE" -d '{"body":"Seen on the April invoices."}' >/dev/null
+until_ok "has_comment 'April invoices' && ! has_comment 'March invoices'" "the edit did not reach Bento"
+forge DELETE "/repos/bento/billing/issues/comments/$NOTE" >/dev/null
+until_ok "! has_comment 'April invoices'" "the deletion did not reach Bento"
 forge PATCH "/repos/bento/billing/issues/$NUMBER" -d '{"state":"closed"}' >/dev/null
 over() {
     local state; state=$(bento GET "/workspaces/$WS/issues/$SYNCED" | jq -r .state)
     bento GET "/workspaces/$WS/teams/$TEAM/states" | jq -e ".[] | select(.id==\"$state\") | select(.category==\"completed\")"
 }
 until_ok over "closing on the forge did not complete $SYNCED"
-echo "  its comment and its closing followed"
+echo "  its comment, edited then deleted, and its closing followed"
 
 echo "An issue made in the project…"
 MADE=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d "{\"title\":\"Refund flow\",\"project\":\"$PROJECT\"}" | jq -r .identifier)
@@ -150,14 +154,21 @@ until_ok "exported" "$MADE did not reach the forge"
 THERE=$(exported)
 [ "$(forge GET "/repos/bento/billing/issues/$THERE" | jq -r .title)" = "Refund flow" ] || fail "not the same issue"
 bento POST "/workspaces/$WS/issues/$MADE/comments" -d '{"body":"Needs the bank API."}' >/dev/null
-mirrored() { forge GET "/repos/bento/billing/issues/$THERE/comments" | jq -e '.[] | select(.body | contains("bank API"))'; }
-until_ok mirrored "the Bento comment did not reach the forge"
+mirrored() { forge GET "/repos/bento/billing/issues/$THERE/comments" | jq -e ".[] | select(.body | contains(\"$1\"))"; }
+until_ok "mirrored 'bank API'" "the Bento comment did not reach the forge"
+LATER=$(bento POST "/workspaces/$WS/issues/$MADE/comments" -d '{"body":"Ask finance."}' | jq -r .id)
+until_ok "mirrored 'Ask finance'" "the second Bento comment did not reach the forge"
+bento PATCH "/workspaces/$WS/issues/$MADE/comments/$LATER" -d '{"body":"Ask legal."}' >/dev/null
+until_ok "mirrored 'Ask legal' && ! mirrored 'Ask finance'" "the edit did not reach the forge"
+bento DELETE "/workspaces/$WS/issues/$MADE/comments/$LATER" >/dev/null
+until_ok "! mirrored 'Ask legal'" "the deletion did not reach the forge"
+mirrored 'bank API' >/dev/null || fail "the other comment went too"
 bento PATCH "/workspaces/$WS/issues/$MADE" -d '{"title":"Refund flow, v2"}' >/dev/null
 renamed() { [ "$(forge GET "/repos/bento/billing/issues/$THERE" | jq -r .title)" = "Refund flow, v2" ]; }
 until_ok renamed "the new title did not reach the forge"
 [ "$(bento GET "/workspaces/$WS/issues/$MADE/comments" | jq '[.[] | select(.body | contains("bank API"))] | length')" = 1 ] \
     || fail "a comment came back"
-echo "  is #$THERE on the forge, with its comment and its new title"
+echo "  is #$THERE on the forge, with its comments (one edited then deleted) and its new title"
 
 echo "Two fields changed at once, one on each side…"
 forge PATCH "/repos/bento/billing/issues/$THERE" -d '{"body":"Through the bank API."}' >/dev/null
