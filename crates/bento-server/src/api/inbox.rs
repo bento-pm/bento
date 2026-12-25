@@ -30,6 +30,8 @@ fn kind(kind: Kind) -> NotificationKind {
         Kind::StateChanged => NotificationKind::StateChanged,
         Kind::AutoClosed => NotificationKind::AutoClosed,
         Kind::AnswerWanted => NotificationKind::AnswerWanted,
+        Kind::SlaNear => NotificationKind::SlaNear,
+        Kind::SlaMissed => NotificationKind::SlaMissed,
     }
 }
 

@@ -7,6 +7,7 @@ mod api_keys;
 mod attachments;
 mod comments;
 mod cycles;
+mod flow;
 mod identity;
 mod ids;
 mod inbox;
@@ -34,6 +35,9 @@ pub use api_keys::{ApiKey, KeyBearer, NewApiKey};
 pub use attachments::{Attachment, attachment_key};
 pub use comments::Comment;
 pub use cycles::{Cycle, CycleSettings};
+pub use flow::{
+    AiMode, DueSuggestion, SLA_MINUTES_MAX, Suggestion, SuggestionAnswer, SuggestionStatus, TeamFlow, WorkspaceAi,
+};
 pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, SignInAttempt};
 pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocumentId, EventId, IdentityProviderId, InvitationId,

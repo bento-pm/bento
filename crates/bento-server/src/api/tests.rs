@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, LinkStore, Mailer,
-    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, SavedViewStore, TeamStore,
-    WebhookStore, WorkspaceStore,
+    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, SavedViewStore, SuggestionStore,
+    TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -104,6 +104,9 @@ struct Rows {
     resets: Vec<(String, UserId)>,
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
+    flows: HashMap<TeamId, bento_domain::TeamFlow>,
+    ai: HashMap<WorkspaceId, bento_domain::WorkspaceAi>,
+    suggestions: Vec<(WorkspaceId, bento_domain::Suggestion)>,
 }
 
 impl Rows {
@@ -313,6 +316,7 @@ impl TeamStore for Memory {
                 members: members.len().try_into().unwrap(),
                 joined: members.contains(&viewer),
                 cycles: data.cycle_settings.contains_key(id),
+                triage: data.flows.get(id).is_some_and(|flow| flow.triage),
             })
             .collect())
     }
@@ -353,6 +357,17 @@ impl TeamStore for Memory {
     }
     async fn leave(&self, _: WorkspaceId, _: MemberId, team: TeamId, member: MemberId) -> Result<()> {
         self.data().teams.iter_mut().filter(|t| t.1 == team).for_each(|t| t.3.retain(|m| *m != member));
+        Ok(())
+    }
+    async fn flow(&self, _: WorkspaceId, team: TeamId) -> Result<bento_domain::TeamFlow> {
+        Ok(self.data().flows.get(&team).cloned().unwrap_or_default())
+    }
+    async fn set_flow(&self, _: WorkspaceId, _: MemberId, team: TeamId, flow: &bento_domain::TeamFlow) -> Result<()> {
+        let mut data = self.data();
+        if flow.ai_agent.is_some_and(|agent| !data.agents.iter().any(|(_, a)| a.id == agent)) {
+            return Err(StoreError::Invalid("agent".into()));
+        }
+        data.flows.insert(team, flow.clone());
         Ok(())
     }
 }
@@ -719,7 +734,11 @@ impl IssueStore for Memory {
             return Err(StoreError::Invalid("state".into()));
         }
         let mut data = self.data();
+        let outside = !data.teams.iter().any(|t| t.1 == team && t.3.contains(&by));
+        let triage = outside && data.flows.get(&team).is_some_and(|flow| flow.triage);
         let issue = Issue {
+            triage,
+            sla_due_at: None,
             id: IssueId::new(),
             team,
             key: data.teams.iter().find(|t| t.1 == team).unwrap().2.key.clone(),
@@ -782,6 +801,7 @@ impl IssueStore for Memory {
                 && f.label.is_none_or(|label| i.labels.contains(&label))
                 && before.is_none_or(|before| i.id.0 < before.0)
                 && f.parent.is_none_or(|parent| i.parent == Some(parent))
+                && f.triage.is_none_or(|triage| i.triage == triage)
                 && text.as_deref().is_none_or(|text| {
                     i.title.to_lowercase().contains(text) || i.identifier().to_lowercase().contains(text)
                 })
@@ -822,7 +842,11 @@ impl IssueStore for Memory {
             i.project = change.project.unwrap_or(i.project);
             i.milestone = change.milestone.unwrap_or(if change.project.is_some() { None } else { i.milestone });
             i.cycle = change.cycle.unwrap_or(if change.team.is_some() { None } else { i.cycle });
+            i.triage = change.triage.unwrap_or(i.triage);
         })
+    }
+    async fn alert_slas(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
     }
     async fn relations(&self, _: WorkspaceId, issue: IssueId) -> Result<Vec<Relation>> {
         Ok(self.data().relations.iter().filter(|r| r.issue == issue || r.related == issue).copied().collect())
@@ -1239,6 +1263,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         webhooks: memory.clone(),
         agents: memory.clone(),
         sessions: memory.clone(),
+        suggestions: memory.clone(),
         openid: memory.clone(),
     });
     let files = Data::new(Storage::start(memory.as_ref()).await.unwrap());
@@ -2017,6 +2042,75 @@ async fn attachments_are_added_by_the_team_and_downloaded_as_files() {
     assert_eq!((status, &gone["file_name"]), (200, &json!("plan é.html")));
     assert_eq!(ann.send(TestRequest::with_uri(&file)).await.0, 404);
     assert!(files.get(&key).await.is_none());
+}
+
+#[actix_web::test]
+async fn outsiders_file_in_triage_and_members_ask_ai() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let (_, teams) = ann.send(TestRequest::with_uri(&format!("{ws}/teams"))).await;
+    let team = teams[0]["id"].as_str().unwrap().to_owned();
+    let (issues, flow) = (format!("{ws}/teams/{team}/issues"), format!("{ws}/teams/{team}/flow"));
+    let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
+    memory.data().workspaces[0].1.push((bob_id, Role::Member));
+
+    // Outside a team without triage, nothing is filed.
+    assert_eq!(bob.json(Method::POST, &issues, json!({ "title": "Help" })).await.0, 403);
+    assert_eq!(bob.json(Method::PUT, &flow, json!({ "triage": true })).await.0, 403);
+    let bad = json!({ "slas": { "urgent": 0 } });
+    assert_eq!(
+        ann.json(Method::PUT, &flow, bad).await,
+        (422, json!({ "message": "A deadline is 1 minute to a year." }))
+    );
+    let on = json!({ "triage": true, "slas": { "urgent": 60, "low": 10080 } });
+    let (status, saved) = ann.json(Method::PUT, &flow, on).await;
+    assert_eq!((status, &saved["slas"]["urgent"], &saved["slas"]["high"]), (200, &json!(60), &Value::Null));
+    assert_eq!(bob.send(TestRequest::with_uri(&flow)).await.1["triage"], json!(true));
+
+    // With it, an outsider files a request: no state, assignee nor cycle of theirs.
+    let refused = bob.json(Method::POST, &issues, json!({ "title": "Help", "state": team })).await;
+    assert_eq!(refused.0, 403);
+    let (status, filed) = bob.json(Method::POST, &issues, json!({ "title": "Help" })).await;
+    assert_eq!((status, &filed["triage"]), (200, &json!(true)));
+    let (_, own) = ann.json(Method::POST, &issues, json!({ "title": "Own" })).await;
+    assert_eq!(own["triage"], json!(false));
+    let (_, queue) = ann.send(TestRequest::with_uri(&format!("{issues}?triage=true"))).await;
+    assert_eq!(queue["issues"].as_array().unwrap().len(), 1);
+    let path = format!("{ws}/issues/{}", filed["identifier"].as_str().unwrap());
+    assert_eq!(bob.json(Method::PATCH, &path, json!({ "triage": false })).await.0, 403, "only members take it in");
+    let (status, taken) = ann.json(Method::PATCH, &path, json!({ "triage": false })).await;
+    assert_eq!((status, &taken["triage"]), (200, &json!(false)));
+
+    // AI: off at first; the admins choose how it runs.
+    let (ai, suggestion) = (format!("{ws}/ai"), format!("{path}/suggestion"));
+    assert_eq!(ann.send(TestRequest::with_uri(&ai)).await.1["mode"], json!("off"));
+    assert_eq!(ann.bytes(Method::POST, &suggestion, b"").await.0, 409);
+    let llm = json!({ "mode": "llm", "llm_url": "https://llm.example/v1/chat/completions", "llm_model": "small",
+        "llm_key": "sk-secret" });
+    assert_eq!(bob.json(Method::PUT, &ai, llm.clone()).await.0, 403);
+    let private = json!({ "mode": "llm", "llm_url": "http://10.0.0.2/v1/chat/completions", "llm_model": "small" });
+    assert_eq!(ann.json(Method::PUT, &ai, private).await.0, 422);
+    let (status, saved) = ann.json(Method::PUT, &ai, llm).await;
+    assert_eq!((status, &saved["llm_key_set"], saved.get("llm_key")), (200, &json!(true), None));
+    let sealed = memory.data().ai.values().next().unwrap().llm_key.clone().unwrap();
+    assert!(!sealed.windows(9).any(|w| w == b"sk-secret"), "sealed");
+
+    let (status, asked) = ann.bytes(Method::POST, &suggestion, b"").await;
+    assert_eq!((status, &asked["status"], &asked["via"]), (200, &json!("pending"), &json!("llm")));
+    let answer = json!({ "summary": "Help is wanted.", "priority": "high", "duplicates": [own["id"]] });
+    assert_eq!(bob.json(Method::PUT, &suggestion, answer.clone()).await.0, 403);
+    let (status, ready) = ann.json(Method::PUT, &suggestion, answer.clone()).await;
+    assert_eq!((status, &ready["status"], &ready["duplicates"]), (200, &json!("ready"), &json!([own["id"]])));
+    assert_eq!(ann.json(Method::PUT, &suggestion, answer).await.0, 404, "answered once");
+    assert_eq!(bob.send(TestRequest::with_uri(&suggestion)).await.1["summary"], json!("Help is wanted."));
+    assert_eq!(bob.bytes(Method::DELETE, &suggestion, b"").await.0, 403);
+    assert_eq!(ann.bytes(Method::DELETE, &suggestion, b"").await.0, 204);
+    assert_eq!(ann.send(TestRequest::with_uri(&suggestion)).await.0, 404);
 }
 
 #[actix_web::test]
@@ -3078,6 +3172,7 @@ impl AgentSessionStore for Memory {
                 started_by: Some(by),
                 owner: Some(by),
                 invited: Vec::new(),
+                suggest: false,
                 status: bento_domain::SessionStatus::Pending,
                 runs_on: runs_on.to_vec(),
                 runner: None,
@@ -4420,6 +4515,110 @@ mod mcp_work;
 mod oauth;
 
 /// Checks the schedule only: what it holds, and firing, are tested with the database.
+/// Enough for the routes: who may ask, answer and dismiss. The rules of the store are tested with the database.
+#[async_trait]
+impl SuggestionStore for Memory {
+    async fn ai(&self, workspace: WorkspaceId) -> Result<bento_domain::WorkspaceAi> {
+        Ok(self.data().ai.get(&workspace).cloned().unwrap_or_default())
+    }
+    async fn set_ai(&self, workspace: WorkspaceId, _: MemberId, ai: &bento_domain::WorkspaceAi) -> Result<()> {
+        let mut data = self.data();
+        let kept = data.ai.get(&workspace).and_then(|old| old.llm_key.clone());
+        data.ai.insert(workspace, bento_domain::WorkspaceAi { llm_key: ai.llm_key.clone().or(kept), ..ai.clone() });
+        Ok(())
+    }
+    async fn suggestion(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Option<bento_domain::Suggestion>> {
+        let data = self.data();
+        Ok(data.suggestions.iter().find(|(w, s)| *w == workspace && s.issue == issue).map(|(_, s)| s.clone()))
+    }
+    async fn ask_suggestion(
+        &self,
+        workspace: WorkspaceId,
+        by: Option<MemberId>,
+        issue: IssueId,
+    ) -> Result<bento_domain::Suggestion> {
+        let mut data = self.data();
+        let ai = data.ai.get(&workspace).cloned().unwrap_or_default();
+        if ai.mode == bento_domain::AiMode::Off {
+            return Err(StoreError::Invalid("off".into()));
+        }
+        let session = (ai.mode == bento_domain::AiMode::Agent).then(bento_domain::AgentSessionId::new);
+        if let (Some(id), Some(agent)) = (session, ai.agent) {
+            data.runs.push((
+                workspace,
+                bento_domain::AgentSession {
+                    id,
+                    issue,
+                    agent,
+                    started_by: by,
+                    owner: by,
+                    invited: Vec::new(),
+                    suggest: true,
+                    status: bento_domain::SessionStatus::Pending,
+                    runs_on: Vec::new(),
+                    runner: None,
+                    external_url: None,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cost_micros: 0,
+                    summary: None,
+                    branch: None,
+                    pull_request: None,
+                    waiting_for: None,
+                    choices: vec![],
+                    answer: None,
+                    lease_until: None,
+                    created_at: DateTime::UNIX_EPOCH,
+                    updated_at: DateTime::UNIX_EPOCH,
+                    ended_at: None,
+                },
+            ));
+        }
+        let asked = bento_domain::Suggestion {
+            issue,
+            status: bento_domain::SuggestionStatus::Pending,
+            via: ai.mode,
+            session,
+            asked_by: by,
+            asked_at: DateTime::UNIX_EPOCH,
+            answer: bento_domain::SuggestionAnswer::default(),
+            error: None,
+        };
+        data.suggestions.retain(|(_, s)| s.issue != issue);
+        data.suggestions.push((workspace, asked.clone()));
+        Ok(asked)
+    }
+    async fn answer_suggestion(
+        &self,
+        workspace: WorkspaceId,
+        _: Option<MemberId>,
+        issue: IssueId,
+        answer: std::result::Result<&bento_domain::SuggestionAnswer, &str>,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let (_, found) = data
+            .suggestions
+            .iter_mut()
+            .find(|(w, s)| *w == workspace && s.issue == issue && s.status == bento_domain::SuggestionStatus::Pending)
+            .ok_or(StoreError::NotFound)?;
+        match answer {
+            Ok(answer) => (found.status, found.answer) = (bento_domain::SuggestionStatus::Ready, answer.clone()),
+            Err(why) => (found.status, found.error) = (bento_domain::SuggestionStatus::Failed, Some(why.into())),
+        }
+        Ok(())
+    }
+    async fn dismiss_suggestion(&self, workspace: WorkspaceId, _: MemberId, issue: IssueId) -> Result<()> {
+        self.data().suggestions.retain(|(w, s)| !(*w == workspace && s.issue == issue));
+        Ok(())
+    }
+    async fn take_due_suggestions(&self, _: u16, _: u16) -> Result<Vec<bento_domain::DueSuggestion>> {
+        Ok(Vec::new())
+    }
+    async fn retry_suggestion(&self, _: WorkspaceId, _: IssueId, _: &str, _: i16) -> Result<()> {
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl RecurringTaskStore for Memory {
     async fn recurring_tasks(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<bento_domain::RecurringTask>> {

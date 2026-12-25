@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use bento_domain::ports::{Result, StoreError, TeamStore};
+use bento_domain::{AiMode, TeamFlow};
 use bento_domain::{
     ChangeOp, DEFAULT_STATES, MemberId, StateCategory, Team, TeamDetails, TeamId, TeamKey, TeamPerson, UserId,
     WorkflowState, WorkflowStateId, WorkspaceId,
@@ -8,9 +9,10 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::issues::{priority, priority_of};
 use crate::{Postgres, error, log};
 
-type TeamRow = (Uuid, String, String, bool, i64, bool, bool);
+type TeamRow = (Uuid, String, String, bool, i64, bool, bool, bool);
 type PersonRow = (Uuid, Option<Uuid>, String, Option<String>, bool);
 
 fn payload(details: &TeamDetails) -> Value {
@@ -90,7 +92,7 @@ impl TeamStore for Postgres {
         let rows: Vec<TeamRow> = sqlx::query_as(
             "SELECT t.id, t.key, t.name, t.private,
                     (SELECT count(*) FROM team_members x WHERE x.team_id = t.id), m.team_id IS NOT NULL,
-                    EXISTS (SELECT 1 FROM team_cycles c WHERE c.team_id = t.id)
+                    EXISTS (SELECT 1 FROM team_cycles c WHERE c.team_id = t.id), t.triage
              FROM teams t
              JOIN workspace_members v ON v.workspace_id = t.workspace_id AND v.id = $2 AND v.deactivated_at IS NULL
              LEFT JOIN team_members m ON m.team_id = t.id AND m.member_id = v.id
@@ -105,8 +107,8 @@ impl TeamStore for Postgres {
         .await
         .map_err(error)?;
         rows.into_iter()
-            .map(|(id, key, name, private, members, joined, cycles)| {
-                Ok(Team { id: TeamId(id), details: details((key, name, private))?, members, joined, cycles })
+            .map(|(id, key, name, private, members, joined, cycles, triage)| {
+                Ok(Team { id: TeamId(id), details: details((key, name, private))?, members, joined, cycles, triage })
             })
             .collect()
     }
@@ -242,6 +244,80 @@ impl TeamStore for Postgres {
             log_member(&mut tx, workspace, by, (team, member), what).await?;
             crate::recurring_tasks::left_team(&mut tx, team, member).await?;
         }
+        tx.commit().await.map_err(error)
+    }
+
+    async fn flow(&self, workspace: WorkspaceId, team: TeamId) -> Result<TeamFlow> {
+        let (triage, ai, ai_agent): (bool, Option<String>, Option<Uuid>) = sqlx::query_as(
+            "SELECT triage, ai_mode, ai_agent_id FROM teams WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL",
+        )
+        .bind(workspace.0)
+        .bind(team.0)
+        .fetch_one(&self.0)
+        .await
+        .map_err(error)?;
+        let slas: Vec<(i16, i32)> =
+            sqlx::query_as("SELECT priority, minutes FROM team_slas WHERE team_id = $1 ORDER BY priority")
+                .bind(team.0)
+                .fetch_all(&self.0)
+                .await
+                .map_err(error)?;
+        let slas = slas
+            .into_iter()
+            .map(|(level, minutes)| Ok((priority_of(level)?, u32::try_from(minutes).map_err(StoreError::backend)?)))
+            .collect::<Result<_>>()?;
+        let ai = ai
+            .map(|mode| AiMode::parse(&mode).ok_or_else(|| StoreError::backend(format!("unknown AI mode {mode}"))))
+            .transpose()?;
+        Ok(TeamFlow { triage, slas, ai, ai_agent: ai_agent.map(MemberId) })
+    }
+
+    async fn set_flow(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, flow: &TeamFlow) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        if let Some(agent) = flow.ai_agent {
+            crate::suggestions::check_agent(&mut tx, workspace, agent).await?;
+        }
+        sqlx::query(
+            "UPDATE teams SET triage = $3, ai_mode = $4, ai_agent_id = $5
+             WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL RETURNING id",
+        )
+        .bind(workspace.0)
+        .bind(team.0)
+        .bind(flow.triage)
+        .bind(flow.ai.map(AiMode::as_str))
+        .bind(flow.ai_agent.map(|agent| agent.0))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+        sqlx::query("DELETE FROM team_slas WHERE team_id = $1").bind(team.0).execute(&mut *tx).await.map_err(error)?;
+        let (levels, minutes): (Vec<i16>, Vec<i32>) = flow
+            .slas
+            .iter()
+            .map(|&(level, minutes)| Ok((priority(level), i32::try_from(minutes).map_err(StoreError::backend)?)))
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .unzip();
+        sqlx::query(
+            "INSERT INTO team_slas (workspace_id, team_id, priority, minutes)
+             SELECT $1, $2, unnest($3::smallint[]), unnest($4::int[])",
+        )
+        .bind(workspace.0)
+        .bind(team.0)
+        .bind(&levels)
+        .bind(&minutes)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        let slas: serde_json::Map<String, Value> =
+            levels.iter().zip(&minutes).map(|(level, minutes)| (level.to_string(), json!(minutes))).collect();
+        let payload = json!({
+            "triage": flow.triage,
+            "slas": slas,
+            "ai": flow.ai.map(AiMode::as_str),
+            "ai_agent": flow.ai_agent,
+        });
+        log::event(&mut tx, workspace, by, "team.flow_changed", ("team", team.0), &payload).await?;
+        log::change(&mut tx, workspace, ("team", team.0), ChangeOp::Upsert, &json!({ "triage": flow.triage })).await?;
         tx.commit().await.map_err(error)
     }
 }

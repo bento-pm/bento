@@ -49,6 +49,10 @@ pub struct Issue {
     pub completed_at: Option<DateTime<Utc>>,
     pub canceled_at: Option<DateTime<Utc>>,
     pub trashed_at: Option<DateTime<Utc>>,
+    /// Waits in its team's triage queue: someone outside the team made it, and no member took it in yet.
+    pub triage: bool,
+    /// When its team's deadline for its priority runs out, while it is open.
+    pub sla_due_at: Option<DateTime<Utc>>,
 }
 
 impl Issue {
@@ -110,6 +114,8 @@ pub struct IssueChange {
     pub cycle: Option<Option<CycleId>>,
     /// The new text, with the version it was written from: what others changed since is kept.
     pub description: Option<Description>,
+    /// `Some(false)` takes it in from triage: its deadline starts then.
+    pub triage: Option<bool>,
 }
 
 /// Which issues to list.
@@ -133,6 +139,8 @@ pub struct IssueFilter {
     pub text: Option<String>,
     /// The trash instead of the issues.
     pub trashed: bool,
+    /// Only those in triage (`true`), or only those out of it (`false`).
+    pub triage: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

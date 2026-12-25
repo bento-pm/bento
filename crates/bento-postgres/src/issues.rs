@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, agent_sessions, documents, error, inbox, log, projects};
+use crate::{Postgres, agent_sessions, documents, error, inbox, log, projects, suggestions};
 
 const PURGE_BATCH: i64 = 100;
 
@@ -39,6 +39,8 @@ struct Row {
     completed_at: Option<DateTime<Utc>>,
     canceled_at: Option<DateTime<Utc>>,
     deleted_at: Option<DateTime<Utc>>,
+    triage: bool,
+    sla_due_at: Option<DateTime<Utc>>,
 }
 
 /// A query that returns `Row`s.
@@ -48,6 +50,7 @@ macro_rules! select {
             "SELECT i.id, i.team_id, t.key, i.number, i.title, i.state_id, i.priority, i.estimate, i.due_date,
                     i.creator_id, i.assignee_id, i.project_id, i.milestone_id, i.cycle_id, i.created_at, i.updated_at,
                     i.started_at, i.completed_at, i.canceled_at, i.deleted_at, i.parent_id, i.recurring_task_id,
+                    i.triage, i.sla_due_at,
                     ARRAY(SELECT x.label_id FROM issue_labels x WHERE x.issue_id = i.id ORDER BY x.label_id) AS labels
              FROM issues i JOIN teams t ON t.id = i.team_id ",
             $rest
@@ -83,6 +86,8 @@ impl TryFrom<Row> for Issue {
             completed_at: row.completed_at,
             canceled_at: row.canceled_at,
             trashed_at: row.deleted_at,
+            triage: row.triage,
+            sla_due_at: row.sla_due_at,
         })
     }
 }
@@ -124,6 +129,7 @@ fn fields(issue: &Issue) -> Map<String, Value> {
         ("project".into(), json!(issue.project)),
         ("milestone".into(), json!(issue.milestone)),
         ("cycle".into(), json!(issue.cycle)),
+        ("triage".into(), json!(issue.triage)),
     ])
 }
 
@@ -242,6 +248,7 @@ async fn log_change(tx: &mut PgConnection, workspace: WorkspaceId, issue: &Issue
         ("completed_at".into(), json!(issue.completed_at)),
         ("canceled_at".into(), json!(issue.canceled_at)),
         ("trashed_at".into(), json!(issue.trashed_at)),
+        ("sla_due_at".into(), json!(issue.sla_due_at)),
     ]);
     log::change(tx, workspace, ("issue", issue.id.0), ChangeOp::Upsert, &payload.into()).await
 }
@@ -280,6 +287,25 @@ async fn next_number(tx: &mut PgConnection, workspace: WorkspaceId, team: TeamId
 }
 
 /// Sorted, without twice the same.
+/// Sets when the issue must be done by: from when its clock started, the deadline of its team for its priority, while
+/// it is open. A new deadline is alerted of again.
+async fn reckon_sla(tx: &mut PgConnection, id: IssueId) -> Result<()> {
+    sqlx::query(
+        "UPDATE issues i SET sla_alerted = CASE WHEN d.due IS DISTINCT FROM i.sla_due_at THEN 0 ELSE i.sla_alerted END,
+                             sla_due_at = d.due
+         FROM (SELECT x.id, CASE WHEN x.completed_at IS NULL AND x.canceled_at IS NULL THEN x.sla_started_at
+                   + (SELECT make_interval(mins => s.minutes) FROM team_slas s
+                      WHERE s.team_id = x.team_id AND s.priority = x.priority) END AS due
+               FROM issues x WHERE x.id = $1) d
+         WHERE i.id = d.id",
+    )
+    .bind(id.0)
+    .execute(tx)
+    .await
+    .map_err(error)?;
+    Ok(())
+}
+
 pub(crate) fn sorted(labels: &[LabelId]) -> Vec<LabelId> {
     let mut labels = labels.to_vec();
     labels.sort_by_key(|label| label.0);
@@ -477,41 +503,49 @@ pub(crate) async fn insert(
     let description = documents::insert(tx, workspace, &new.description).await?;
     let id = IssueId::new();
     let added = sqlx::query(
-            "INSERT INTO issues (id, workspace_id, team_id, number, title, description_id, state_id, priority,
+        "INSERT INTO issues (id, workspace_id, team_id, number, title, description_id, state_id, priority,
                                  estimate, due_date, creator_id, assignee_id, parent_id, project_id, milestone_id,
-                                 cycle_id, recurring_task_id, started_at, completed_at, canceled_at)
+                                 cycle_id, recurring_task_id, started_at, completed_at, canceled_at, triage,
+                                 sla_started_at)
              SELECT $1, $2, $3, $4, $5, $6, s.id, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
                     CASE WHEN s.category IN ('started', 'completed') THEN now() END,
                     CASE WHEN s.category = 'completed' THEN now() END,
-                    CASE WHEN s.category = 'canceled' THEN now() END
-             FROM workflow_states s WHERE s.team_id = $3 AND ($7 IS NULL OR s.id = $7) ORDER BY s.position, s.id LIMIT 1",
-        )
-        .bind(id.0)
-        .bind(workspace.0)
-        .bind(team.0)
-        .bind(number)
-        .bind(&new.title)
-        .bind(description.0)
-        .bind(new.state.map(|state| state.0))
-        .bind(priority(new.priority))
-        .bind(new.estimate.map(i16::from))
-        .bind(new.due_date)
-        .bind(by.map(|member| member.0))
-        .bind(new.assignee.map(|member| member.0))
-        .bind(new.parent.map(|parent| parent.0))
-        .bind(new.project.map(|project| project.0))
-        .bind(new.milestone.map(|milestone| milestone.0))
-        .bind(new.cycle.map(|cycle| cycle.0))
-        .bind(new.recurring_task.map(|task| task.0))
-        .execute(&mut *tx)
-        .await
-        .map_err(error)?;
+                    CASE WHEN s.category = 'canceled' THEN now() END,
+                    o.outside, CASE WHEN NOT o.outside THEN now() END
+             FROM workflow_states s,
+                  -- Someone outside a team with triage: no one (a recurring task's tick) is the team's own.
+                  LATERAL (SELECT t.triage AND $11::uuid IS NOT NULL AND NOT EXISTS (
+                               SELECT 1 FROM team_members x WHERE x.team_id = t.id AND x.member_id = $11)
+                           AS outside FROM teams t WHERE t.id = $3) o
+             WHERE s.team_id = $3 AND ($7 IS NULL OR s.id = $7) ORDER BY s.position, s.id LIMIT 1",
+    )
+    .bind(id.0)
+    .bind(workspace.0)
+    .bind(team.0)
+    .bind(number)
+    .bind(&new.title)
+    .bind(description.0)
+    .bind(new.state.map(|state| state.0))
+    .bind(priority(new.priority))
+    .bind(new.estimate.map(i16::from))
+    .bind(new.due_date)
+    .bind(by.map(|member| member.0))
+    .bind(new.assignee.map(|member| member.0))
+    .bind(new.parent.map(|parent| parent.0))
+    .bind(new.project.map(|project| project.0))
+    .bind(new.milestone.map(|milestone| milestone.0))
+    .bind(new.cycle.map(|cycle| cycle.0))
+    .bind(new.recurring_task.map(|task| task.0))
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
     if added.rows_affected() == 0 {
         return Err(StoreError::Invalid("state".into()));
     }
     if !new.labels.is_empty() {
         set_labels(tx, workspace, team, id, &sorted(&new.labels)).await?;
     }
+    reckon_sla(tx, id).await?;
     let issue = lock(tx, workspace, id).await?;
     log::event(tx, workspace, by, "issue.created", ("issue", id.0), &fields(&issue).into()).await?;
     let followers: Vec<MemberId> = by.into_iter().chain(new.assignee).collect();
@@ -521,6 +555,9 @@ pub(crate) async fn insert(
         inbox::notify(tx, workspace, by, &[assignee], &what).await?;
     }
     agent_sessions::assigned(tx, workspace, by, id, (None, new.assignee)).await?;
+    if issue.triage {
+        suggestions::arrived(tx, workspace, &issue).await?;
+    }
     log_change(tx, workspace, &issue, None).await?;
     Ok(id)
 }
@@ -565,6 +602,7 @@ pub(crate) async fn change(
         labels: change.labels.as_deref().map_or_else(|| old.labels.clone(), sorted),
         parent: change.parent.unwrap_or(old.parent),
         project: change.project.unwrap_or(old.project),
+        triage: change.triage.unwrap_or(old.triage),
         ..old.clone()
     };
     new.milestone = match change.milestone {
@@ -643,7 +681,8 @@ pub(crate) async fn change(
         "UPDATE issues i SET team_id = $2, number = $3, title = $4, state_id = s.id, priority = $6, estimate = $7,
              due_date = $8, assignee_id = $9, parent_id = $10, project_id = $11, milestone_id = $12,
              updated_at = clock_timestamp(),
-             cycle_id = $13,
+             cycle_id = $13, triage = $14,
+             sla_started_at = CASE WHEN NOT $14 THEN coalesce(i.sla_started_at, now()) END,
              started_at = CASE WHEN s.category IN ('started', 'completed') THEN coalesce(i.started_at, now())
                                WHEN s.category = 'canceled' THEN i.started_at END,
              completed_at = CASE WHEN s.category = 'completed' THEN coalesce(i.completed_at, now()) END,
@@ -663,12 +702,14 @@ pub(crate) async fn change(
     .bind(new.project.map(|project| project.0))
     .bind(new.milestone.map(|milestone| milestone.0))
     .bind(new.cycle.map(|cycle| cycle.0))
+    .bind(new.triage)
     .execute(&mut *tx)
     .await
     .map_err(error)?;
     if saved.rows_affected() == 0 {
         return Err(StoreError::Invalid("state".into()));
     }
+    reckon_sla(tx, id).await?;
     let new = lock(tx, workspace, id).await?;
     let (mut before, mut after) = (fields(&old), fields(&new));
     before.retain(|name, value| after.get(name) != Some(value));
@@ -753,6 +794,7 @@ impl IssueStore for Postgres {
                AND ($13 IS NULL OR i.state_id = $13)
                AND ($14 IS NULL OR i.recurring_task_id = $14)
                AND (NOT $15 OR i.recurring_task_id IS NOT NULL)
+               AND ($16::bool IS NULL OR i.triage = $16)
                AND ($12::text IS NULL OR i.title ILIKE $12 OR concat(t.key, '-', i.number) ILIKE $12
                     OR EXISTS (SELECT 1 FROM issue_aliases a
                                WHERE a.issue_id = i.id AND concat(a.team_key, '-', a.number) ILIKE $12)
@@ -782,6 +824,7 @@ impl IssueStore for Postgres {
         .bind(filter.state.map(|state| state.0))
         .bind(filter.recurring_task.map(|task| task.0))
         .bind(filter.recurring)
+        .bind(filter.triage)
         .fetch_all(&self.0)
         .await
         .map_err(error)?
@@ -905,12 +948,62 @@ impl IssueStore for Postgres {
     async fn unrelate(&self, workspace: WorkspaceId, by: MemberId, relation: Relation) -> Result<()> {
         set_relation(self, workspace, by, relation, false).await
     }
+
+    async fn alert_slas(&self, now: DateTime<Utc>) -> Result<u64> {
+        let mut told = 0;
+        loop {
+            let mut tx = self.0.begin().await.map_err(error)?;
+            // Near: a quarter of its time left. Another server skips those taken here.
+            let due: Vec<(Uuid, Uuid, Uuid, Option<Uuid>, DateTime<Utc>, bool)> = sqlx::query_as(
+                "SELECT id, workspace_id, team_id, assignee_id, sla_due_at, sla_due_at <= $1 FROM issues
+                 WHERE sla_due_at IS NOT NULL AND sla_alerted < 2 AND completed_at IS NULL AND canceled_at IS NULL
+                   AND deleted_at IS NULL
+                   AND (sla_due_at <= $1 OR (sla_alerted = 0 AND $1 >= sla_due_at - (sla_due_at - sla_started_at) / 4))
+                 ORDER BY sla_due_at LIMIT $2 FOR UPDATE SKIP LOCKED",
+            )
+            .bind(now)
+            .bind(PURGE_BATCH)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(error)?;
+            if due.is_empty() {
+                return Ok(told);
+            }
+            for &(id, workspace, team, assignee, due_at, missed) in &due {
+                let to: Vec<MemberId> = match assignee {
+                    Some(assignee) => vec![MemberId(assignee)],
+                    None => sqlx::query_scalar(
+                        "SELECT x.member_id FROM team_members x JOIN workspace_members m ON m.id = x.member_id
+                         WHERE x.team_id = $1 AND m.kind = 'user' AND m.deactivated_at IS NULL",
+                    )
+                    .bind(team)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(error)?
+                    .into_iter()
+                    .map(MemberId)
+                    .collect(),
+                };
+                let kind = if missed { Kind::SlaMissed } else { Kind::SlaNear };
+                let what = NewNotification::about_issue(kind, IssueId(id)).with(json!({ "due_at": due_at }));
+                inbox::notify(&mut tx, WorkspaceId(workspace), None, &to, &what).await?;
+                sqlx::query("UPDATE issues SET sla_alerted = $2 WHERE id = $1")
+                    .bind(id)
+                    .bind(if missed { 2i16 } else { 1 })
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(error)?;
+            }
+            tx.commit().await.map_err(error)?;
+            told = told.saturating_add(u64::try_from(due.len()).unwrap_or(u64::MAX));
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use bento_domain::ports::{ChangeLog, DocumentStore, EventStore, TeamStore};
-    use bento_domain::{Changes, Event, TeamDetails, WorkflowState};
+    use bento_domain::{Changes, Event, TeamDetails, TeamFlow, WorkflowState};
     use chrono::TimeDelta;
     use sqlx::PgPool;
 
@@ -1500,6 +1593,65 @@ mod tests {
         let bad = IssueChange { state: Some(started), ..to(ops) };
         assert!(matches!(f.change(id, bad).await, Err(StoreError::Invalid(what)) if what == "state"));
         assert_eq!(f.get("BEN-2").await.unwrap().team, f.team);
+    }
+
+    #[sqlx::test]
+    async fn what_outsiders_create_waits_in_triage_and_deadlines_follow_the_priority(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let ann = new_member(&f.pg, f.ws, "ann@b.c").await;
+        let new = |title: &str, priority| NewIssue { title: title.into(), priority, ..NewIssue::default() };
+        // Off: an outsider's issue is like any other.
+        let before = IssueStore::create(&f.pg, f.ws, ann, f.team, &new("Before", Priority::None)).await.unwrap();
+        assert!(!f.get(&before.to_string()).await.unwrap().triage);
+
+        let flow = TeamFlow { triage: true, slas: vec![(Priority::Urgent, 60)], ..TeamFlow::default() };
+        f.pg.set_flow(f.ws, f.root, f.team, &flow).await.unwrap();
+        assert_eq!(f.pg.flow(f.ws, f.team).await.unwrap(), flow);
+        assert!(TeamStore::list(&f.pg, f.ws, f.root).await.unwrap()[0].triage);
+        let asked = IssueStore::create(&f.pg, f.ws, ann, f.team, &new("Help", Priority::Urgent)).await.unwrap();
+        let own = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new("Own", Priority::Urgent)).await.unwrap();
+        let asked_issue = f.get(&asked.to_string()).await.unwrap();
+        assert!(asked_issue.triage && asked_issue.sla_due_at.is_none(), "no clock in triage");
+        let own_issue = f.get(&own.to_string()).await.unwrap();
+        let due = own_issue.sla_due_at.unwrap();
+        assert!(!own_issue.triage);
+        assert_eq!(due.signed_duration_since(own_issue.created_at), TimeDelta::minutes(60));
+
+        let listed = async |triage| {
+            let filter = IssueFilter { teams: vec![f.team], triage, ..IssueFilter::default() };
+            let list = IssueStore::list(&f.pg, f.ws, &filter, None, 10).await.unwrap();
+            list.into_iter().map(|issue| issue.title).collect::<Vec<_>>()
+        };
+        assert_eq!(listed(Some(true)).await, ["Help"]);
+        assert_eq!(listed(Some(false)).await, ["Own", "Before"]);
+        assert_eq!(listed(None).await.len(), 3);
+
+        // Taken in, its clock starts; a priority without a deadline has none.
+        let taken = f.change(asked, IssueChange { triage: Some(false), ..IssueChange::default() }).await.unwrap();
+        assert!(!taken.triage && taken.sla_due_at.is_some());
+        let low = IssueChange { priority: Some(Priority::Low), ..IssueChange::default() };
+        assert_eq!(f.change(asked, low).await.unwrap().sla_due_at, None);
+
+        // Near, then missed: told once each, to the members of the team while nobody is assigned.
+        let kinds = async || -> Vec<String> {
+            sqlx::query_scalar("SELECT kind FROM notifications WHERE issue_id = $1 ORDER BY created_at, kind")
+                .bind(own.0)
+                .fetch_all(&f.pg.0)
+                .await
+                .unwrap()
+        };
+        // Minutes away from the deadline.
+        let at = |due: DateTime<Utc>, minutes: i64| due.checked_add_signed(TimeDelta::minutes(minutes)).unwrap();
+        assert_eq!(f.pg.alert_slas(at(due, -30)).await.unwrap(), 0);
+        assert_eq!(f.pg.alert_slas(at(due, -10)).await.unwrap(), 1);
+        assert_eq!(f.pg.alert_slas(at(due, -5)).await.unwrap(), 0);
+        assert_eq!(kinds().await, ["sla_near"]);
+        assert_eq!(f.pg.alert_slas(at(due, 1)).await.unwrap(), 1);
+        assert_eq!(f.pg.alert_slas(at(due, 2)).await.unwrap(), 0);
+        assert_eq!(kinds().await, ["sla_near", "sla_missed"]);
+        let done = f.states(f.team).await[4].id;
+        let closed = f.change(own, IssueChange { state: Some(done), ..IssueChange::default() }).await.unwrap();
+        assert_eq!(closed.sla_due_at, None, "done stops the clock");
     }
 
     #[sqlx::test]

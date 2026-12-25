@@ -10,6 +10,8 @@ pub struct Team {
     pub joined: bool,
     /// Whether it works in cycles.
     pub cycles: bool,
+    /// Whether what people outside it create waits in its triage queue.
+    pub triage: bool,
 }
 
 /// What people edit in a team.

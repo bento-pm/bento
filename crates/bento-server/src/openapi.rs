@@ -9,8 +9,8 @@ use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
-    self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, identity, inbox, issues, labels,
-    links, live, mail, members, oauth, projects, recurring_tasks, teams, views, webhooks,
+    self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, flow, identity, inbox, issues,
+    labels, links, live, mail, members, oauth, projects, recurring_tasks, teams, views, webhooks,
 };
 
 #[derive(OpenApi)]
@@ -156,6 +156,10 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(issues::read_links)
         .service(issues::relate)
         .service(issues::unrelate)
+        .service(flow::read_suggestion)
+        .service(flow::ask_suggestion)
+        .service(flow::answer_suggestion)
+        .service(flow::dismiss_suggestion)
         .service(attachments::read_attachments)
         .service(attachments::create_attachment)
         .service(attachments::download_attachment)
@@ -195,6 +199,10 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(projects::create_milestone)
         .service(projects::change_milestone)
         .service(projects::delete_milestone)
+        .service(flow::read_flow)
+        .service(flow::set_flow)
+        .service(flow::read_ai)
+        .service(flow::set_ai)
         .service(cycles::read_cycles)
         .service(cycles::set_cycles)
         .service(cycles::change_cycle)

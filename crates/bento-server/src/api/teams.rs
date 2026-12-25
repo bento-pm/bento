@@ -71,6 +71,7 @@ pub(super) fn body(team: bento_domain::Team) -> Team {
         members: team.members,
         joined: team.joined,
         cycles: team.cycles,
+        triage: team.triage,
     }
 }
 

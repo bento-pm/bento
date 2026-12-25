@@ -22,6 +22,7 @@ struct Row {
     owner: Option<Uuid>,
     #[sqlx(default)]
     invited: Vec<Uuid>,
+    purpose: String,
     status: String,
     runs_on: Vec<String>,
     runner: Option<String>,
@@ -51,6 +52,7 @@ fn session(row: Row) -> Result<AgentSession> {
         started_by: row.started_by.map(MemberId),
         owner: row.owner.map(MemberId),
         invited: row.invited.into_iter().map(MemberId).collect(),
+        suggest: row.purpose == "suggest",
         status,
         runs_on: row.runs_on,
         runner: row.runner,
@@ -133,6 +135,18 @@ async fn changed(tx: &mut PgConnection, workspace: WorkspaceId, session: Uuid, m
     log::change(tx, workspace, ("agent_session", session), ChangeOp::Upsert, &payload).await
 }
 
+/// A session that suggests about the issue (#67), of the agent the team or workspace chose for it: who asks need not
+/// be granted the agent (ADR-0016), since an admin or the team picked it for this.
+pub(crate) async fn open_suggestion(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: Option<MemberId>,
+    issue: IssueId,
+    agent: MemberId,
+) -> Result<Option<AgentSessionId>> {
+    insert(tx, workspace, by, (issue, agent), (&[], "suggest")).await
+}
+
 /// A pending session, unless the agent is not one in use or already has one open on the issue. `runs_on` empty:
 /// the agent's own. `Invalid("granted")`: `by` may not start this agent (ADR-0016), the one check every session goes
 /// through.
@@ -153,12 +167,22 @@ async fn open(
     if !agents::may_start(tx, by, TeamId(team), agent).await? {
         return Err(StoreError::Invalid("granted".into()));
     }
+    insert(tx, workspace, by, (issue, agent), (runs_on, "work")).await
+}
+
+async fn insert(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: Option<MemberId>,
+    (issue, agent): (IssueId, MemberId),
+    (runs_on, purpose): (&[String], &str),
+) -> Result<Option<AgentSessionId>> {
     let id = AgentSessionId::new();
     let made = sqlx::query(
-        "INSERT INTO agent_sessions (id, workspace_id, issue_id, agent_id, started_by, runs_on)
+        "INSERT INTO agent_sessions (id, workspace_id, issue_id, agent_id, started_by, runs_on, purpose)
          SELECT $1, $2, $3, a.member_id, $5,
                 CASE WHEN cardinality($6::text[]) > 0 THEN $6
-                     ELSE ARRAY(SELECT jsonb_array_elements_text(a.settings -> 'runs_on')) END
+                     ELSE ARRAY(SELECT jsonb_array_elements_text(a.settings -> 'runs_on')) END, $7
          FROM agents a JOIN workspace_members m ON m.id = a.member_id
          WHERE a.workspace_id = $2 AND a.member_id = $4 AND m.deactivated_at IS NULL
          ON CONFLICT DO NOTHING",
@@ -169,6 +193,7 @@ async fn open(
     .bind(agent.0)
     .bind(by.map(|member| member.0))
     .bind(runs_on)
+    .bind(purpose)
     .execute(&mut *tx)
     .await
     .map_err(error)?;

@@ -55,6 +55,8 @@ pub struct AgentSession {
     pub owner: Option<MemberId>,
     /// Those the owner or an admin let answer it too, by id.
     pub invited: Vec<MemberId>,
+    /// Suggests about the issue instead of working on it (#67): it answers with `PUT …/suggestion`.
+    pub suggest: bool,
     pub status: SessionStatus,
     /// The labels, or the name of the runner, that may take it. Empty: any runner of the agent.
     pub runs_on: Vec<String>,

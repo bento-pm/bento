@@ -13,16 +13,16 @@ use futures_core::Stream;
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
     AuthRequest, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description,
-    DocumentId, DueDelivery, Event, EventId, ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge, Grantee, Held,
-    IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue,
-    IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId,
-    Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens,
-    NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence,
-    Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails,
-    RecurringTaskId, Relation, Role, Runner, RunnerSign, SavedView, SavedViewDetails, SavedViewId, SessionEnd,
-    SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Team, TeamDetails, TeamId, TeamPerson, Trigger,
-    Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceDetails,
-    WorkspaceId,
+    DocumentId, DueDelivery, DueSuggestion, Event, EventId, ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge,
+    Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId,
+    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
+    LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey,
+    NewInvitation, NewIssue, NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant,
+    OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, RecurringTask,
+    RecurringTaskDetails, RecurringTaskId, Relation, Role, Runner, RunnerSign, SavedView, SavedViewDetails,
+    SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Suggestion,
+    SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook,
+    WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -411,6 +411,11 @@ pub trait TeamStore: Send + Sync {
     async fn states(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<WorkflowState>>;
     async fn join(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()>;
     async fn leave(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()>;
+    /// Its triage, deadlines and AI choice.
+    async fn flow(&self, workspace: WorkspaceId, team: TeamId) -> Result<TeamFlow>;
+    /// All of it. New deadlines apply to the issues they change from now: those set before stay. Turning triage off
+    /// leaves the issues in it there, to be taken in. `Invalid("ai_agent")`: not an agent of the workspace.
+    async fn set_flow(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, flow: &TeamFlow) -> Result<()>;
 }
 
 /// Issues. The caller checks first that the person may see the team, and is in it to write.
@@ -449,6 +454,9 @@ pub trait IssueStore: Send + Sync {
     async fn relate(&self, workspace: WorkspaceId, by: MemberId, relation: Relation) -> Result<()>;
     /// Nothing when it is not there.
     async fn unrelate(&self, workspace: WorkspaceId, by: MemberId, relation: Relation) -> Result<()>;
+    /// Tells of the open issues whose deadline is near, then missed, once each: their assignee, or the members of
+    /// their team when they have none. Returns how many were told of.
+    async fn alert_slas(&self, now: DateTime<Utc>) -> Result<u64>;
 }
 
 /// Files added to issues. The caller checks who may see or change the issue, and stores the bytes.
@@ -732,6 +740,36 @@ pub trait SavedViewStore: Send + Sync {
         details: &SavedViewDetails,
     ) -> Result<()>;
     async fn delete_view(&self, workspace: WorkspaceId, by: MemberId, id: SavedViewId) -> Result<()>;
+}
+
+/// AI suggestions about issues (#67). Each change writes `events` and `change_log` (ADR-0004). Who may ask, answer
+/// or dismiss is the caller's business.
+#[async_trait]
+pub trait SuggestionStore: Send + Sync {
+    async fn ai(&self, workspace: WorkspaceId) -> Result<WorkspaceAi>;
+    /// `llm_key` `None` keeps the one it has. `Invalid("agent")`: not an agent of the workspace.
+    async fn set_ai(&self, workspace: WorkspaceId, by: MemberId, ai: &WorkspaceAi) -> Result<()>;
+    /// `None`: none was asked, or it was dismissed.
+    async fn suggestion(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Option<Suggestion>>;
+    /// Asks again, in place of the last one: an agent's session, or a call to the model by a server. `by` None: the
+    /// server, for an issue that came in triage. `Invalid("off")`: AI is off for the team, or its agent or model is
+    /// not set. `Conflict`: the agent has a session open on the issue.
+    async fn ask_suggestion(&self, workspace: WorkspaceId, by: Option<MemberId>, issue: IssueId) -> Result<Suggestion>;
+    /// Answers the one pending. `NotFound`: none is. `Invalid("duplicates")`, `Invalid("labels")` or
+    /// `Invalid("assignee")`: not of the workspace, of the team, or in it.
+    async fn answer_suggestion(
+        &self,
+        workspace: WorkspaceId,
+        by: Option<MemberId>,
+        issue: IssueId,
+        answer: std::result::Result<&SuggestionAnswer, &str>,
+    ) -> Result<()>;
+    /// Nothing when there is none.
+    async fn dismiss_suggestion(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()>;
+    /// Takes up to `limit` suggestions to make with a model, of every workspace, for `lease` seconds.
+    async fn take_due_suggestions(&self, limit: u16, lease: u16) -> Result<Vec<DueSuggestion>>;
+    /// Gives it back for later, or fails it after `tries`.
+    async fn retry_suggestion(&self, workspace: WorkspaceId, issue: IssueId, error: &str, tries: i16) -> Result<()>;
 }
 
 /// Issues that come back on a schedule (#151). Each change writes `events` (ADR-0004). Who sees a team, and who may

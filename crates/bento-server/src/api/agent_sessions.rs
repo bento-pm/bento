@@ -88,6 +88,7 @@ pub(super) fn body(s: bento_domain::AgentSession) -> AgentSession {
         agent: s.agent.to_string(),
         started_by: s.started_by.map(|member| member.to_string()),
         owner: s.owner.map(|member| member.to_string()),
+        suggest: s.suggest,
         invited: s.invited.iter().map(ToString::to_string).collect(),
         status,
         runs_on: s.runs_on,

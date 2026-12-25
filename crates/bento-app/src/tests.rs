@@ -52,11 +52,12 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
         members: 1,
         joined,
         cycles: false,
+        triage: false,
     }
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 4] = ["/links", "/attachments", "/agent-sessions", "/runners"];
+const SIDE: [&str; 7] = ["/links", "/attachments", "/agent-sessions", "/runners", "/flow", "/ai", "/suggestion"];
 
 /// The app, the time of its last frame, and the agents it may not start: the others it may.
 struct App(Runtime<State>, f64, Vec<String>);
@@ -115,12 +116,19 @@ impl App {
         };
         while let Some(at) = self.0.state.client.sent.iter().position(asked) {
             let (request, then) = self.0.state.client.sent.remove(at);
-            let reply = if request.path.ends_with("/links") {
-                json(&bento_api::IssueLinks::default()).into_bytes()
+            let path = &request.path;
+            let reply = if path.ends_with("/links") {
+                Ok(json(&bento_api::IssueLinks::default()).into_bytes())
+            } else if path.ends_with("/flow") {
+                Ok(json(&bento_api::TeamFlow::default()).into_bytes())
+            } else if path.ends_with("/ai") {
+                Ok(json(&bento_api::WorkspaceAi::default()).into_bytes())
+            } else if path.ends_with("/suggestion") {
+                Err(Failure { status: 404, message: "none".into() })
             } else {
-                b"[]".to_vec()
+                Ok(b"[]".to_vec())
             };
-            self.0.update(move |s, tx| then(s, Ok(reply), tx));
+            self.0.update(move |s, tx| then(s, reply, tx));
             self.frame();
         }
     }
@@ -2636,6 +2644,7 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         started_by: Some("m1".into()),
         owner: Some("m1".into()),
         invited: vec![],
+        suggest: false,
         status: bento_api::SessionStatus::Waiting,
         runs_on: vec![],
         runner: Some("big".into()),
@@ -2825,6 +2834,7 @@ fn its_owner_an_admin_or_who_they_invited_answers_a_run() {
         started_by: None,
         owner: owner.map(Into::into),
         invited: invited.iter().map(|&m| m.into()).collect(),
+        suggest: false,
         status: bento_api::SessionStatus::Waiting,
         runs_on: vec![],
         runner: None,
@@ -2868,6 +2878,7 @@ fn only_its_owner_or_an_admin_sees_cancel_on_a_run() {
         started_by: Some(owner.into()),
         owner: Some(owner.into()),
         invited: vec!["m1".into()],
+        suggest: false,
         status: bento_api::SessionStatus::Running,
         runs_on: vec![],
         runner: Some("big".into()),
@@ -3411,4 +3422,46 @@ fn the_issues_of_any_recurring_task_are_saved_as_the_maintenance_view() {
     app.answer(TEAM_ISSUES, Ok(&issues));
     assert!(app.0.find("issue-2").is_some() && app.0.find("issue-1").is_none());
     assert!(app.0.find("save-view-changes").is_none(), "as it was saved");
+}
+
+#[test]
+fn what_waits_in_triage_is_accepted_and_a_suggestion_is_applied() {
+    let waiting = Issue { triage: true, sla_due_at: None, ..issue("1", "eng-todo", Priority::None) };
+    let mut app = App::with_issue("ENG-1", &waiting);
+    assert!(app.0.find("triage").is_some(), "the issue says it waits in triage");
+    app.click("triage-decline");
+    assert!(app.0.state.client.sent.is_empty(), "no canceled state in this team: nothing is sent");
+    app.click("triage-accept");
+    let accepted = Issue { triage: false, ..waiting.clone() };
+    assert_eq!(app.answer(&format!("PATCH {ISSUE}"), Ok(&json(&accepted))), r#"{"triage":false}"#);
+    assert!(app.0.find("triage").is_none());
+    app.answer(&format!("GET {ISSUE}/activity?after=e1"), Ok("[]"));
+
+    let ready = bento_api::Suggestion {
+        issue: "1".into(),
+        status: bento_api::SuggestionStatus::Ready,
+        via: bento_api::AiMode::Llm,
+        session: None,
+        asked_by: Some("m1".into()),
+        asked_at: "2026-12-24T10:00:00Z".into(),
+        summary: Some("The login page fails on Safari.".into()),
+        duplicates: vec!["9".into()],
+        priority: Some(Priority::High),
+        labels: vec!["bug".into()],
+        assignee: Some("m2".into()),
+        error: None,
+    };
+    app.0.update(move |s, _| s.detail.assist.suggestion = Some(Some(ready)));
+    app.frame();
+    for key in ["ai-summary", "ai-properties", "ai-duplicate-0"] {
+        assert!(app.0.find(key).is_some(), "{key}");
+    }
+    app.click("ai-mark-duplicate-0");
+    let sent = app.answer(&format!("POST {ISSUE}/relations"), Ok(&json(&bento_api::IssueLinks::default())));
+    assert_eq!(sent, r#"{"kind":"duplicates","issue":"9"}"#);
+    app.click("ai-apply");
+    let sent = app.answer(&format!("PATCH {ISSUE}"), Ok(&json(&accepted)));
+    assert_eq!(sent, r#"{"priority":"high","assignee":"m2","labels":["bug"]}"#);
+    app.0.state.client.sent.retain(|(r, _)| !(r.method == "DELETE" && r.path == format!("{ISSUE}/suggestion")));
+    assert!(app.0.find("ai").is_none(), "applied, it is dismissed");
 }

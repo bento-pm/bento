@@ -137,6 +137,10 @@ fn generate() -> String {
             if let Some((arg, _)) = &body {
                 args.push(arg.clone());
             }
+            // One argument per parameter of the route, as the spec lists them.
+            if args.len() >= 7 {
+                out.push_str("    #[expect(clippy::too_many_arguments, reason = \"one per query parameter\")]\n");
+            }
             let args = args.iter().map(|a| format!(", {a}")).collect::<String>();
             writeln!(out, "    pub async fn {name}(&self{args}) -> Result<{returns}> {{").unwrap();
 

@@ -19,11 +19,23 @@ pub enum Kind {
     AutoClosed,
     /// An agent's session on the issue waits for an answer they may give: they own it, or were invited to.
     AnswerWanted,
+    /// The deadline of an issue they are assigned to, or of their team when it has no assignee, is near: a quarter of
+    /// its time is left. `payload`: `{ "due_at": date }`.
+    SlaNear,
+    /// That deadline was missed. `payload`: `{ "due_at": date }`.
+    SlaMissed,
 }
 
 impl Kind {
-    pub const ALL: [Self; 5] =
-        [Self::Assigned, Self::Commented, Self::StateChanged, Self::AutoClosed, Self::AnswerWanted];
+    pub const ALL: [Self; 7] = [
+        Self::Assigned,
+        Self::Commented,
+        Self::StateChanged,
+        Self::AutoClosed,
+        Self::AnswerWanted,
+        Self::SlaNear,
+        Self::SlaMissed,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -32,6 +44,8 @@ impl Kind {
             Self::StateChanged => "state_changed",
             Self::AutoClosed => "auto_closed",
             Self::AnswerWanted => "answer_wanted",
+            Self::SlaNear => "sla_near",
+            Self::SlaMissed => "sla_missed",
         }
     }
 

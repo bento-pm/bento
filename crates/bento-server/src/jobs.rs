@@ -75,6 +75,19 @@ pub async fn roll_cycles(stores: Data<Stores>) {
     }
 }
 
+/// Tells of the deadlines near and missed, every minute (#66).
+pub async fn alert_slas(stores: Data<Stores>) {
+    let mut each_minute = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        each_minute.tick().await;
+        match stores.issues.alert_slas(Utc::now()).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("told of {n} deadlines near or missed"),
+            Err(e) => tracing::error!(error = ?e, "cannot tell of the deadlines, next try in a minute"),
+        }
+    }
+}
+
 fn days_ago(days: u16) -> Option<DateTime<Utc>> {
     Utc::now().checked_sub_signed(TimeDelta::days(days.into()))
 }

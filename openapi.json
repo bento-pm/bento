@@ -2555,6 +2555,142 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/ai": {
+      "get": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Read how the workspace makes AI suggestions",
+        "operationId": "read_ai",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Off by default. The key is never shown",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceAi"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Change how the workspace makes AI suggestions",
+        "description": "`agent`: a session of the agent, which one of its runners takes and answers with `PUT …/suggestion`. `llm`: the\nserver calls an OpenAI-compatible chat completions URL, with the title and description of the issue, the labels\nand people of its team, and the titles of its other open issues. A team may choose otherwise.",
+        "operationId": "set_ai",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceAiChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceAi"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A key needs `server.instance_key` to be sealed with",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid, or the URL is in a private network",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/api-keys": {
       "get": {
         "tags": [
@@ -5983,6 +6119,291 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/suggestion": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Read the AI suggestion about an issue",
+        "operationId": "read_suggestion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The last one asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue, or none was asked about it, or it was dismissed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Answer the pending suggestion about an issue",
+        "description": "What the agent of its session sends, or a member of the team. Once, with what it suggests or with an `error`.",
+        "operationId": "answer_suggestion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestionAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Answered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Neither the agent of its session nor a member of its team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue, or no suggestion pending about it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Ask AI for a suggestion about an issue",
+        "description": "In place of the last one. It is pending until the agent or the model answers: listen for its change.",
+        "operationId": "ask_suggestion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue, or it is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AI is off for its team, or its agent is busy on the issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Dismiss the suggestion about an issue",
+        "operationId": "dismiss_suggestion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dismissed, or there was none"
+          },
+          "403": {
+            "description": "Not a member of its team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/label-groups": {
       "post": {
         "tags": [
@@ -8766,6 +9187,153 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/teams/{team}/flow": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Read how a team handles its flow of issues",
+        "operationId": "read_flow",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its triage, deadlines and AI choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamFlow"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Change how a team handles its flow of issues",
+        "description": "With triage on, someone outside the team may create issues in it: they wait in its triage queue until a member\ntakes them in. Turned off, those waiting stay there. A deadline counts from when an issue is created or taken in;\na new one counts for the issues changed from then.",
+        "operationId": "set_flow",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamFlow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamFlow"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team nor an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A deadline or the agent is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams/{team}/issues": {
       "get": {
         "tags": [
@@ -8827,6 +9395,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "triage",
+            "in": "query",
+            "description": "`true`: only those waiting in triage. `false`: only those taken in",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -8865,6 +9442,7 @@
           "issues"
         ],
         "summary": "Create an issue",
+        "description": "Someone outside a team with triage creates one too, without a state, an assignee or a cycle: it waits in the\nteam's triage queue until a member takes it in.",
         "operationId": "create_issue",
         "parameters": [
           {
@@ -8908,7 +9486,7 @@
             }
           },
           "403": {
-            "description": "Not a member of this team",
+            "description": "Not a member of this team, nor one with triage; or a field only its members set",
             "content": {
               "application/json": {
                 "schema": {
@@ -11207,6 +11785,10 @@
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
           },
+          "suggest": {
+            "type": "boolean",
+            "description": "It suggests about the issue instead of working on it: the runner answers with `PUT …/suggestion`."
+          },
           "summary": {
             "type": [
               "string",
@@ -11224,6 +11806,15 @@
             "description": "What it waits for, while `waiting`."
           }
         }
+      },
+      "AiMode": {
+        "type": "string",
+        "description": "How AI suggestions are made.",
+        "enum": [
+          "off",
+          "agent",
+          "llm"
+        ]
       },
       "ApiKey": {
         "type": "object",
@@ -11489,6 +12080,27 @@
               "links": {
                 "type": "object",
                 "description": "The links of this issue changed: read them again.",
+                "required": [
+                  "issue"
+                ],
+                "properties": {
+                  "issue": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The AI suggestion about this issue changed: read it again.",
+            "required": [
+              "suggestion"
+            ],
+            "properties": {
+              "suggestion": {
+                "type": "object",
+                "description": "The AI suggestion about this issue changed: read it again.",
                 "required": [
                   "issue"
                 ],
@@ -12419,6 +13031,13 @@
             ],
             "description": "Id of the recurring task that created it."
           },
+          "sla_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its team's deadline for its priority runs out, while it is open."
+          },
           "started_at": {
             "type": [
               "string",
@@ -12442,6 +13061,10 @@
               "null"
             ],
             "description": "When it went to the trash. It is deleted for good 30 days later."
+          },
+          "triage": {
+            "type": "boolean",
+            "description": "It waits in its team's triage queue: someone outside the team made it, and no member took it in yet."
           },
           "updated_at": {
             "type": "string"
@@ -12571,6 +13194,14 @@
             ],
             "description": "1 to 255 characters, on one line.",
             "default": null
+          },
+          "triage": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`false` takes it in from triage, `true` puts it back there. Only members of its team.",
+            "default": null
           }
         },
         "additionalProperties": false
@@ -12597,7 +13228,8 @@
           "project",
           "milestone",
           "cycle",
-          "attachments"
+          "attachments",
+          "triage"
         ]
       },
       "IssueGrouping": {
@@ -12679,7 +13311,8 @@
         "enum": [
           "all",
           "active",
-          "backlog"
+          "backlog",
+          "triage"
         ]
       },
       "IssueTemplate": {
@@ -13888,7 +14521,9 @@
           "commented",
           "state_changed",
           "auto_closed",
-          "answer_wanted"
+          "answer_wanted",
+          "sla_near",
+          "sla_missed"
         ]
       },
       "OAuthConsent": {
@@ -15130,6 +15765,49 @@
           }
         }
       },
+      "Slas": {
+        "type": "object",
+        "description": "Minutes to finish an issue of each priority. Left out: no deadline.",
+        "properties": {
+          "high": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "low": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "medium": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "urgent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "StateCategory": {
         "type": "string",
         "enum": [
@@ -15321,6 +15999,153 @@
           }
         }
       },
+      "Suggestion": {
+        "type": "object",
+        "description": "The last suggestion asked about an issue.",
+        "required": [
+          "issue",
+          "status",
+          "via",
+          "asked_at",
+          "duplicates",
+          "labels"
+        ],
+        "properties": {
+          "asked_at": {
+            "type": "string"
+          },
+          "asked_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who asked. None: the server, when the issue came in triage."
+          },
+          "assignee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duplicates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "issue": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "priority": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Priority"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent's session, when `via` is `agent`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuggestionStatus"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "via": {
+            "$ref": "#/components/schemas/AiMode",
+            "description": "`agent` or `llm`."
+          }
+        }
+      },
+      "SuggestionAnswer": {
+        "type": "object",
+        "description": "What an agent or a model suggests about an issue. Nothing changes the issue until a person applies it.",
+        "properties": {
+          "assignee": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a member of the team.",
+            "default": null
+          },
+          "duplicates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of issues it may duplicate, the likeliest first, 5 at most.",
+            "default": []
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "It could not suggest: why. The rest is then left out.",
+            "default": null
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of labels shared by the workspace or of the team.",
+            "default": []
+          },
+          "priority": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Priority"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A few sentences, at most 2000 characters.",
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "SuggestionStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "ready",
+          "failed"
+        ]
+      },
       "Team": {
         "type": "object",
         "description": "A team as one member of its workspace sees it.",
@@ -15358,6 +16183,10 @@
           "private": {
             "type": "boolean",
             "description": "Only its members and the admins of the workspace see it."
+          },
+          "triage": {
+            "type": "boolean",
+            "description": "Whether what people outside it create waits in its triage queue. They may create issues in it then."
           }
         }
       },
@@ -15406,6 +16235,48 @@
             "type": "boolean"
           }
         }
+      },
+      "TeamFlow": {
+        "type": "object",
+        "description": "How a team handles its flow of issues: triage, deadlines, AI.",
+        "properties": {
+          "ai": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiMode",
+                "description": "`None`: as the workspace says."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "ai_agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the agent that suggests when it runs as `agent`. `None`: the workspace's.",
+            "default": null
+          },
+          "slas": {
+            "$ref": "#/components/schemas/Slas",
+            "description": "1 minute to a year each. A new deadline counts for the issues changed from then.",
+            "default": {
+              "high": null,
+              "low": null,
+              "medium": null,
+              "urgent": null
+            }
+          },
+          "triage": {
+            "type": "boolean",
+            "description": "What people outside the team create waits in its triage queue.",
+            "default": false
+          }
+        },
+        "additionalProperties": false
       },
       "TeamPerson": {
         "type": "object",
@@ -15740,6 +16611,84 @@
             "type": "string"
           }
         }
+      },
+      "WorkspaceAi": {
+        "type": "object",
+        "description": "How a workspace makes AI suggestions, unless a team chose otherwise.",
+        "required": [
+          "mode",
+          "llm_key_set"
+        ],
+        "properties": {
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the agent that suggests when it runs as `agent`."
+          },
+          "llm_key_set": {
+            "type": "boolean",
+            "description": "Whether a key is kept. It is never shown again."
+          },
+          "llm_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "llm_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An OpenAI-compatible chat completions URL, such as `https://api.openai.com/v1/chat/completions`."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AiMode"
+          }
+        }
+      },
+      "WorkspaceAiChange": {
+        "type": "object",
+        "description": "What to change. A key left out keeps the one kept.",
+        "properties": {
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "llm_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Sent once: stored sealed with the instance key. Empty takes it away.",
+            "default": null
+          },
+          "llm_model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "llm_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "http:// or https://, of a public address.",
+            "default": null
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AiMode",
+            "default": "off"
+          }
+        },
+        "additionalProperties": false
       },
       "WorkspaceDetails": {
         "type": "object",

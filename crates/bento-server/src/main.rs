@@ -11,6 +11,7 @@ mod openapi;
 mod reference;
 #[rustfmt::skip]
 mod storage;
+mod suggest;
 mod webhooks;
 #[rustfmt::skip]
 mod workspace;
@@ -28,8 +29,8 @@ use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, LinkStore,
-    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, SavedViewStore, TeamStore, WebhookStore,
-    WorkspaceStore,
+    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, SavedViewStore, SuggestionStore,
+    TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -64,6 +65,7 @@ pub struct Stores {
     pub webhooks: Arc<dyn WebhookStore>,
     pub agents: Arc<dyn AgentStore>,
     pub sessions: Arc<dyn AgentSessionStore>,
+    pub suggestions: Arc<dyn SuggestionStore>,
     pub openid: Arc<dyn OpenIdClient>,
 }
 
@@ -144,6 +146,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         webhooks: postgres.clone(),
         agents: postgres.clone(),
         sessions: postgres.clone(),
+        suggestions: postgres.clone(),
         openid: Arc::new(OpenId::new()?),
     });
     auth::ensure_admin(&stores).await?;
@@ -159,9 +162,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         None => tracing::warn!("server.instance_key is not set: webhooks cannot be made, and none are sent"),
     }
+    tokio::spawn(suggest::run(stores.clone(), seal.clone()));
     let seal = Data::new(seal);
     tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
     tokio::spawn(jobs::roll_cycles(stores.clone()));
+    tokio::spawn(jobs::alert_slas(stores.clone()));
     tokio::spawn(jobs::release_sessions(stores.clone()));
     tokio::spawn(jobs::fire_recurring(stores.recurring.clone()));
     let mail = Data::new(mail::Mail::start(stores.instance.as_ref()).await?);

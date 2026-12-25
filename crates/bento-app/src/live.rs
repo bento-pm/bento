@@ -176,6 +176,11 @@ impl State {
                 }
                 // The app does not show external links yet (#186).
                 Change::Links { .. } => {}
+                Change::Suggestion { issue } => {
+                    if self.detail.issue().is_some_and(|open| open.id == issue) {
+                        self.load_suggestion();
+                    }
+                }
                 Change::Team(team) => {
                     teams.push(team.id.clone());
                     self.put_team(team);

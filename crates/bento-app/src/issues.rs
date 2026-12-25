@@ -77,15 +77,17 @@ pub enum View {
     /// Started or not yet.
     Active,
     Backlog,
+    /// What people outside the team filed, until a member takes it in.
+    Triage,
 }
 
 impl View {
-    pub const ALL: [(Self, &'static str); 3] =
-        [(Self::All, "All issues"), (Self::Active, "Active"), (Self::Backlog, "Backlog")];
+    pub const ALL: [(Self, &'static str); 4] =
+        [(Self::All, "All issues"), (Self::Active, "Active"), (Self::Backlog, "Backlog"), (Self::Triage, "Triage")];
 
     fn shows(self, category: StateCategory) -> bool {
         match self {
-            Self::All => true,
+            Self::All | Self::Triage => true,
             Self::Active => matches!(category, StateCategory::Started | StateCategory::Unstarted),
             Self::Backlog => category == StateCategory::Backlog,
         }
@@ -505,7 +507,21 @@ impl Issues {
         self.arrange();
     }
 
+    /// A team's tabs keep what waits in triage to the triage tab; other lists show it as any issue.
+    fn in_tab(&self, issue: &Issue) -> bool {
+        let team = matches!(self.scope, Some(Scope::Team(_) | Scope::View(..)));
+        !team || issue.triage == (self.view == View::Triage)
+    }
+
+    /// How many wait in triage, in a team's list.
+    pub fn in_triage(&self) -> usize {
+        self.all.iter().filter(|issue| issue.triage).count()
+    }
+
     fn keeps(&self, issue: &Issue) -> bool {
+        if !self.in_tab(issue) {
+            return false;
+        }
         let shown = |state: &WorkflowState| self.shows_state(state);
         if !self.state(issue).is_none_or(shown) {
             return false;
@@ -552,6 +568,7 @@ impl Issues {
                 View::All => IssueTab::All,
                 View::Active => IssueTab::Active,
                 View::Backlog => IssueTab::Backlog,
+                View::Triage => IssueTab::Triage,
             },
             hide_closed: self.hide_closed,
             group: match self.group {
@@ -601,6 +618,7 @@ impl Issues {
             IssueTab::All => View::All,
             IssueTab::Active => View::Active,
             IssueTab::Backlog => View::Backlog,
+            IssueTab::Triage => View::Triage,
         };
         self.hide_closed = filter.hide_closed;
         self.group = match filter.group {
@@ -1154,6 +1172,7 @@ pub fn applied(issue: &Issue, change: &IssueChange) -> Issue {
         cycle,
         description: _,
         description_version: _,
+        triage,
     } = change.clone();
     after.title = title.unwrap_or(after.title);
     after.state = state.unwrap_or(after.state);
@@ -1166,6 +1185,7 @@ pub fn applied(issue: &Issue, change: &IssueChange) -> Issue {
     after.project = project.unwrap_or(after.project);
     after.milestone = milestone.unwrap_or(after.milestone);
     after.cycle = cycle.unwrap_or(after.cycle);
+    after.triage = triage.unwrap_or(after.triage);
     after
 }
 
@@ -1186,6 +1206,7 @@ pub fn undo(before: &Issue, change: &IssueChange) -> IssueChange {
         cycle: change.cycle.as_ref().map(|_| before.cycle.clone()),
         description: None,
         description_version: None,
+        triage: change.triage.map(|_| before.triage),
     }
 }
 
@@ -1219,6 +1240,8 @@ pub mod tests {
             milestone: None,
             cycle: None,
             recurring_task: None,
+            triage: false,
+            sla_due_at: None,
         }
     }
 

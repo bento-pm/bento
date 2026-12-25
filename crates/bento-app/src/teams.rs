@@ -181,6 +181,7 @@ impl State {
             return self.show(Route::Teams, tx);
         }
         self.load_team_people();
+        self.load_flow();
     }
 
     fn load_team_people(&mut self) {
@@ -331,7 +332,7 @@ impl Page<'_> {
         link(line, Route::Team(team.id.clone()))
     }
 
-    pub fn team_form(&self) -> El {
+    pub fn team_form(&mut self) -> El {
         let (t, form, narrow, width) = (self.t, &self.s.teams.form, self.narrow(), self.control_width());
         let editing = self.s.edited_team();
         if editing.is_none() && self.s.route != Route::NewTeam {
@@ -411,11 +412,14 @@ impl Page<'_> {
                 .child(section(t, "Recurring tasks", false))
                 .child(card(t, [link(line, Route::RecurringTasks(team.id.clone()))]));
         }
-        if editing.is_none() || form.people.is_empty() {
+        if editing.is_none() {
             return page;
         }
-        let people = form.people.iter().map(|person| self.person_row(person, may_change));
-        page.child(section(t, "Members", false)).child(card(t, people))
+        if !form.people.is_empty() {
+            let people: Vec<El> = form.people.iter().map(|person| self.person_row(person, may_change)).collect();
+            page = page.child(section(t, "Members", false)).child(card(t, people));
+        }
+        page.children(self.team_flow(may_change))
     }
 
     fn person_row(&self, person: &TeamPerson, may_change: bool) -> El {
