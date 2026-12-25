@@ -10,7 +10,7 @@ use sqlx::PgConnection;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use crate::{Postgres, api_keys, error, log};
+use crate::{Postgres, agent_sessions, api_keys, error, log};
 
 /// Whether the member `$by` may start the agent `a` (ADR-0016): they own it, are an admin or owner of the workspace,
 /// or a grant covers them, a team they are in, or the workspace. `$by` NULL is a scheduled tick acting as the team
@@ -142,6 +142,61 @@ async fn revoke_keys(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId
     Ok(())
 }
 
+/// Its keys stop, and its open sessions are canceled: its runners stop at their next call (ADR-0011). `payload` adds to
+/// what its event says.
+async fn deactivate(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    agent: MemberId,
+    mut payload: Value,
+) -> Result<()> {
+    let name: String =
+        sqlx::query_scalar("UPDATE workspace_members SET deactivated_at = now() WHERE id = $1 RETURNING name")
+            .bind(agent.0)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(error)?;
+    revoke_keys(tx, workspace, by, agent).await?;
+    agent_sessions::cancel_open(tx, workspace, by, agent).await?;
+    if let Some(fields) = payload.as_object_mut() {
+        fields.insert("name".into(), json!(name));
+    }
+    log::event(tx, workspace, by, "agent.deactivated", ("member", agent.0), &payload).await?;
+    log::change(tx, workspace, ("member", agent.0), ChangeOp::Delete, &json!({})).await
+}
+
+/// `owner` left the workspace (#196), in the transaction of their leaving: each agent of theirs passes to the
+/// workspace, its grants unchanged, or is deactivated, as was chosen for it. Should they come back, it stays so.
+pub(crate) async fn owner_left(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    owner: MemberId,
+) -> Result<()> {
+    let owned: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "UPDATE agents a SET owner_id = NULL FROM workspace_members m
+         WHERE m.id = a.member_id AND a.workspace_id = $1 AND a.owner_id = $2 AND m.deactivated_at IS NULL
+         RETURNING a.member_id, a.on_owner_leave, m.name",
+    )
+    .bind(workspace.0)
+    .bind(owner.0)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(error)?;
+    for (agent, leave, name) in owned {
+        let agent = MemberId(agent);
+        if OnOwnerLeave::parse(&leave) == Some(OnOwnerLeave::Deactivate) {
+            deactivate(tx, workspace, by, agent, json!({ "reason": "owner_left", "owner": owner })).await?;
+        } else {
+            let payload = json!({ "name": name, "owner": owner });
+            log::event(tx, workspace, by, "agent.transferred", ("member", agent.0), &payload).await?;
+            log::change(tx, workspace, ("member", agent.0), ChangeOp::Upsert, &json!({ "owner": null })).await?;
+        }
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl AgentStore for Postgres {
     async fn agents(&self, workspace: WorkspaceId, viewer: MemberId) -> Result<Vec<Agent>> {
@@ -230,15 +285,7 @@ impl AgentStore for Postgres {
     async fn deactivate_agent(&self, workspace: WorkspaceId, by: MemberId, agent: MemberId) -> Result<()> {
         let mut tx = self.0.begin().await.map_err(error)?;
         active(&mut tx, workspace, agent).await?;
-        let name: String =
-            sqlx::query_scalar("UPDATE workspace_members SET deactivated_at = now() WHERE id = $1 RETURNING name")
-                .bind(agent.0)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(error)?;
-        revoke_keys(&mut tx, workspace, by, agent).await?;
-        log::event(&mut tx, workspace, by, "agent.deactivated", ("member", agent.0), &json!({ "name": name })).await?;
-        log::change(&mut tx, workspace, ("member", agent.0), ChangeOp::Delete, &json!({})).await?;
+        deactivate(&mut tx, workspace, by, agent, json!({})).await?;
         tx.commit().await.map_err(error)
     }
 

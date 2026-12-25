@@ -228,6 +228,7 @@ impl MemberStore for Postgres {
             .await
             .map_err(error)?;
         crate::recurring_tasks::member_left(&mut tx, workspace, member).await?;
+        crate::agents::owner_left(&mut tx, workspace, by, member).await?;
         sqlx::query("UPDATE users SET current_workspace_id = NULL WHERE id = $1 AND current_workspace_id = $2")
             .bind(user)
             .bind(workspace.0)
@@ -419,7 +420,8 @@ impl MemberStore for Postgres {
 
 #[cfg(test)]
 mod tests {
-    use bento_domain::ports::{AccountStore, TeamStore, WorkspaceStore};
+    use bento_domain::ports::{AccountStore, AgentStore, ApiKeyStore, IssueStore, TeamStore, WorkspaceStore};
+    use bento_domain::{AgentDetails, Grantee, LaunchMode, NewAgent, NewApiKey, NewIssue, OnOwnerLeave};
     use chrono::TimeDelta;
     use sqlx::PgPool;
 
@@ -544,5 +546,55 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(names, ["member.role_changed", "member.role_changed", "member.removed", "member.joined"]);
+    }
+
+    #[sqlx::test]
+    async fn an_owner_who_leaves_passes_their_agents_on_or_deactivates_them(pool: PgPool) {
+        let pg = Postgres(pool);
+        let (ws, owner) = workspace(&pg).await;
+        let bob = new_member(&pg, ws, "bob@b.c").await;
+        let team = TeamStore::list(&pg, ws, owner).await.unwrap().remove(0).id;
+        let make = async |name: &str, on_owner_leave| {
+            let details = AgentDetails {
+                name: name.into(),
+                mode: LaunchMode::Headless,
+                settings: Default::default(),
+                on_owner_leave,
+            };
+            let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: name.into(), expires_at: None };
+            let agent = pg.add_agent(ws, bob, &NewAgent { details, key }).await.unwrap();
+            pg.join(ws, owner, team, agent).await.unwrap();
+            agent
+        };
+        let kept = make("Kept", OnOwnerLeave::Transfer).await;
+        let gone = make("Gone", OnOwnerLeave::Deactivate).await;
+        pg.grant_agent(ws, bob, kept, Grantee::Team(team), true).await.unwrap();
+        let issue = IssueStore::create(&pg, ws, owner, team, &NewIssue { title: "T".into(), ..NewIssue::default() })
+            .await
+            .unwrap();
+        let open = bento_domain::ports::AgentSessionStore::launch(&pg, ws, bob, issue, gone, &[]).await.unwrap();
+
+        pg.remove(ws, owner, bob).await.unwrap();
+        let agents = pg.agents(ws, owner).await.unwrap();
+        assert_eq!(agents.iter().map(|a| a.id).collect::<Vec<_>>(), [kept], "the other is deactivated");
+        assert_eq!((agents[0].owner, agents[0].grants.as_slice()), (None, [Grantee::Team(team)].as_slice()));
+        assert!(pg.key_bearer("Gone").await.unwrap().is_none() && pg.key_bearer("Kept").await.unwrap().is_some());
+        let session = bento_domain::ports::AgentSessionStore::sessions(&pg, ws, issue).await.unwrap().remove(0);
+        assert_eq!((session.id, session.status), (open, bento_domain::SessionStatus::Canceled));
+        let said: Vec<(String, serde_json::Value)> = sqlx::query_as(
+            "SELECT name, payload FROM events WHERE name IN ('agent.transferred', 'agent.deactivated') ORDER BY name",
+        )
+        .fetch_all(&pg.0)
+        .await
+        .unwrap();
+        assert_eq!(said[0].0, "agent.deactivated");
+        assert_eq!((&said[0].1["reason"], &said[0].1["owner"]), (&json!("owner_left"), &json!(bob)));
+        assert_eq!((said[1].0.as_str(), &said[1].1["name"]), ("agent.transferred", &json!("Kept")));
+
+        // Back by a new invitation, they find it the workspace's.
+        let user = pg.credentials("bob@b.c").await.unwrap().unwrap().user;
+        pg.invite(ws, owner, &invitation("bob@b.c", Role::Member, vec![], "again")).await.unwrap();
+        pg.accept("again", user).await.unwrap();
+        assert_eq!(pg.agents(ws, owner).await.unwrap()[0].owner, None);
     }
 }

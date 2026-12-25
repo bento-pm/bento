@@ -181,6 +181,29 @@ async fn open(
     Ok(Some(id))
 }
 
+/// Cancels every open session of `agent`, deactivated: its runners stop at their next call (ADR-0011).
+pub(crate) async fn cancel_open(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    agent: MemberId,
+) -> Result<()> {
+    let dropped: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "UPDATE agent_sessions SET status = 'canceled', ended_at = now(), updated_at = now()
+         WHERE workspace_id = $1 AND agent_id = $2 AND status IN ('pending', 'running', 'waiting')
+         RETURNING id, issue_id",
+    )
+    .bind(workspace.0)
+    .bind(agent.0)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(error)?;
+    for (id, issue) in dropped {
+        log_status(tx, workspace, by, "agent_session.canceled", (id, issue, agent.0), SessionStatus::Canceled).await?;
+    }
+    Ok(())
+}
+
 /// After an issue changed hands: an agent given it gets a session, one it was taken from loses those no runner took.
 pub(crate) async fn assigned(
     tx: &mut PgConnection,
