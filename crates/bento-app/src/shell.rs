@@ -32,6 +32,14 @@ pub fn view(
         crate::inbox::view(s, t, narrow, layer)
     } else if s.route == Route::Projects {
         crate::projects::list(s, t, narrow, layer)
+    } else if s.route == Route::Initiatives {
+        crate::initiatives::list(s, t)
+    } else if s.route == Route::Docs {
+        crate::initiatives::docs(s, t)
+    } else if matches!(s.route, Route::Initiative { .. }) {
+        crate::initiatives::page(s, t, window, narrow, layer)
+    } else if matches!(s.route, Route::Doc { .. }) {
+        crate::initiatives::doc(s, t, window, narrow, layer)
     } else if matches!(s.route, Route::Cycles { .. }) {
         crate::cycles::list(s, t, narrow, layer)
     } else if matches!(s.route, Route::Project { issues: false, .. }) {
@@ -172,6 +180,21 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
             )
             .key("nav-projects"),
             Route::Projects,
+        ))
+        .child(link(
+            nav_item(
+                t,
+                nav_icon(&icons::INITIATIVE),
+                "Initiatives",
+                matches!(s.route, Route::Initiatives | Route::Initiative { .. }),
+            )
+            .key("nav-initiatives"),
+            Route::Initiatives,
+        ))
+        .child(link(
+            nav_item(t, nav_icon(&icons::DOC), "Docs", matches!(s.route, Route::Docs | Route::Doc { .. }))
+                .key("nav-docs"),
+            Route::Docs,
         ))
         .child(nothing_yet(&icons::VIEWS, "Views"))
         .child(nav_section(t, "Your teams"))

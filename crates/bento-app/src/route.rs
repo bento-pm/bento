@@ -35,6 +35,18 @@ pub enum Route {
     },
     /// The projects of the teams they see.
     Projects,
+    /// The goals above projects.
+    Initiatives,
+    Initiative {
+        workspace: String,
+        id: String,
+    },
+    /// The pages of the workspace.
+    Docs,
+    Doc {
+        workspace: String,
+        id: String,
+    },
     /// The URL key of a workspace and the id of one of its projects: its overview, or its issues.
     Project {
         workspace: String,
@@ -122,6 +134,12 @@ impl Route {
             ["reset-password", token] => Self::ResetPassword((*token).to_owned()),
             ["inbox"] => Self::Inbox,
             ["projects"] => Self::Projects,
+            ["initiatives"] => Self::Initiatives,
+            ["docs"] => Self::Docs,
+            [workspace, "initiative", id] => {
+                Self::Initiative { workspace: (*workspace).to_owned(), id: (*id).to_owned() }
+            }
+            [workspace, "doc", id] => Self::Doc { workspace: (*workspace).to_owned(), id: (*id).to_owned() },
             ["settings"] | ["settings", "preferences"] => Self::Preferences,
             ["settings", "profile"] => Self::Profile,
             ["settings", "workspaces"] => Self::Workspaces,
@@ -190,6 +208,10 @@ impl Route {
                 | Self::Issue { .. }
                 | Self::Projects
                 | Self::Project { .. }
+                | Self::Initiatives
+                | Self::Initiative { .. }
+                | Self::Docs
+                | Self::Doc { .. }
                 | Self::Cycles { .. }
                 | Self::Cycle { .. }
         )
@@ -197,6 +219,14 @@ impl Route {
 
     pub fn is_issue(&self) -> bool {
         matches!(self, Self::Issue { .. })
+    }
+
+    pub fn is_initiative(&self) -> bool {
+        matches!(self, Self::Initiative { .. })
+    }
+
+    pub fn is_doc(&self) -> bool {
+        matches!(self, Self::Doc { .. })
     }
 
     /// The URL key of the workspace the screen is in, when the URL says it.
@@ -207,6 +237,8 @@ impl Route {
             | Self::Person { workspace, .. }
             | Self::Issue { workspace, .. }
             | Self::Project { workspace, .. }
+            | Self::Initiative { workspace, .. }
+            | Self::Doc { workspace, .. }
             | Self::Cycles { workspace, .. }
             | Self::Cycle { workspace, .. } => Some(workspace),
             _ => None,
@@ -220,6 +252,10 @@ impl Route {
             Self::ResetPassword(token) => return format!("/reset-password/{token}"),
             Self::Inbox => "/inbox",
             Self::Projects => "/projects",
+            Self::Initiatives => "/initiatives",
+            Self::Docs => "/docs",
+            Self::Initiative { workspace, id } => return format!("/{workspace}/initiative/{id}"),
+            Self::Doc { workspace, id } => return format!("/{workspace}/doc/{id}"),
             Self::Project { workspace, id, issues } => {
                 return format!("/{workspace}/project/{id}{}", if *issues { "/issues" } else { "" });
             }
@@ -271,6 +307,8 @@ impl Route {
             Self::ResetPassword(_) => "Choose a new password",
             Self::Inbox => "Inbox",
             Self::Projects => "Projects",
+            Self::Initiatives | Self::Initiative { .. } => "Initiatives",
+            Self::Docs | Self::Doc { .. } => "Docs",
             Self::Project { .. } => "Project",
             Self::Cycles { .. } => "Cycles",
             Self::Cycle { .. } => "Cycle",
@@ -316,6 +354,10 @@ impl Route {
             | Self::Inbox
             | Self::Projects
             | Self::Project { .. }
+            | Self::Initiatives
+            | Self::Initiative { .. }
+            | Self::Docs
+            | Self::Doc { .. }
             | Self::Issues
             | Self::CreatedIssues
             | Self::View { .. }
@@ -371,6 +413,10 @@ mod tests {
             Route::ResetPassword("abc123".into()),
             Route::Inbox,
             Route::Projects,
+            Route::Initiatives,
+            Route::Docs,
+            Route::Initiative { workspace: "acme".into(), id: "0199".into() },
+            Route::Doc { workspace: "acme".into(), id: "0199".into() },
             Route::Project { workspace: "acme".into(), id: "0199".into(), issues: false },
             Route::Project { workspace: "acme".into(), id: "0199".into(), issues: true },
             Route::Cycles { workspace: "acme".into(), key: "ENG".into() },

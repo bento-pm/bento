@@ -9,8 +9,8 @@ use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
-    self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, flow, identity, inbox, issues,
-    labels, links, live, mail, members, oauth, projects, recurring_tasks, teams, views, webhooks,
+    self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, flow, identity, inbox, initiatives,
+    issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, teams, views, webhooks,
 };
 
 #[derive(OpenApi)]
@@ -34,6 +34,8 @@ use crate::api::{
         (name = "labels", description = "Labels of issues, and their groups"),
         (name = "views", description = "Named filters over the issues of a team, personal or shared"),
         (name = "projects", description = "Projects across teams, and their milestones"),
+        (name = "initiatives", description = "Goals above projects, seen by the whole workspace"),
+        (name = "docs", description = "Pages of the workspace, alone or of a project or an initiative"),
         (name = "cycles", description = "The weeks a team works in, one after the other"),
         (name = "recurring-tasks", description = "Issues that come back on a schedule, in the projects of a team"),
         (name = "inbox", description = "What someone is told about, and the issues they follow"),
@@ -199,6 +201,16 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(projects::create_milestone)
         .service(projects::change_milestone)
         .service(projects::delete_milestone)
+        .service(initiatives::read_initiatives)
+        .service(initiatives::create_initiative)
+        .service(initiatives::read_initiative)
+        .service(initiatives::change_initiative)
+        .service(initiatives::delete_initiative)
+        .service(initiatives::read_docs)
+        .service(initiatives::create_doc)
+        .service(initiatives::read_doc)
+        .service(initiatives::change_doc)
+        .service(initiatives::delete_doc)
         .service(flow::read_flow)
         .service(flow::set_flow)
         .service(flow::read_ai)

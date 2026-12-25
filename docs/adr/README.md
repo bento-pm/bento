@@ -18,3 +18,4 @@
 | [0015](0015-recurring-tasks-create-issues-as-no-one.md) | A recurring task only creates issues, once per tick, as no one in particular | 2026-12-24 |
 | [0016](0016-an-agent-has-an-owner-and-grants.md) | An agent has an owner and grants, checked where every session opens | 2026-12-25 |
 | [0017](0017-ai-suggests-and-a-member-applies.md) | AI only suggests, through an agent or a model the workspace names, and a member applies | 2026-12-25 |
+| [0018](0018-initiatives-and-docs-above-projects.md) | Initiatives and docs sit above projects, and a doc is seen as what it belongs to | 2026-12-25 |

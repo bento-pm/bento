@@ -123,7 +123,15 @@ impl State {
                         if first || s.edited_team().is_none() { s.open_team(tx) } else { s.load_team_people() }
                     } else if s.detail.issue().is_some() {
                         s.refresh_issue();
-                    } else if matches!(s.route, Route::Projects | Route::Project { issues: false, .. }) {
+                    } else if matches!(
+                        s.route,
+                        Route::Projects
+                            | Route::Project { issues: false, .. }
+                            | Route::Initiatives
+                            | Route::Initiative { .. }
+                            | Route::Docs
+                            | Route::Doc { .. }
+                    ) {
                         // The leads are people of the workspace, read through a team.
                         if s.issues.people().is_empty() {
                             s.load_people();

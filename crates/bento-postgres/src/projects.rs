@@ -4,8 +4,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{ProjectStore, Result, StoreError};
 use bento_domain::{
-    ChangeOp, Description, DocumentId, IssueId, MemberId, Milestone, MilestoneChange, MilestoneId, Progress, Project,
-    ProjectChange, ProjectDetails, ProjectId, ProjectStatus, TeamId, WorkspaceId,
+    ChangeOp, Description, DocumentId, InitiativeId, IssueId, MemberId, Milestone, MilestoneChange, MilestoneId,
+    Progress, Project, ProjectChange, ProjectDetails, ProjectId, ProjectStatus, TeamId, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -34,7 +34,7 @@ macro_rules! select {
     ($rest:literal) => {
         concat!(
             "SELECT p.id, p.name, p.summary, p.color, p.status, p.lead_id, p.start_date, p.target_date, p.creator_id,
-                    p.created_at, p.updated_at, p.started_at, p.completed_at, p.canceled_at,
+                    p.created_at, p.updated_at, p.started_at, p.completed_at, p.canceled_at, p.initiative_id,
                     ARRAY(SELECT x.team_id FROM project_teams x WHERE x.project_id = p.id ORDER BY x.team_id) AS teams,
                     ",
             progress!("i.project_id = p.id"),
@@ -62,6 +62,7 @@ struct Row {
     canceled_at: Option<DateTime<Utc>>,
     teams: Vec<Uuid>,
     progress: String,
+    initiative_id: Option<Uuid>,
 }
 
 /// `issues/started/completed`, as `progress!` writes it.
@@ -89,6 +90,7 @@ impl TryFrom<Row> for Project {
                 start_date: row.start_date,
                 target_date: row.target_date,
                 teams: row.teams.into_iter().map(TeamId).collect(),
+                initiative: row.initiative_id.map(InitiativeId),
             },
             creator: row.creator_id.map(MemberId),
             progress: progress(&row.progress)?,
@@ -138,6 +140,7 @@ fn fields(details: &ProjectDetails) -> serde_json::Map<String, Value> {
         ("start_date".into(), json!(details.start_date)),
         ("target_date".into(), json!(details.target_date)),
         ("teams".into(), json!(details.teams)),
+        ("initiative".into(), json!(details.initiative)),
     ])
 }
 
@@ -181,6 +184,11 @@ async fn check(tx: &mut PgConnection, workspace: WorkspaceId, details: &ProjectD
         if !active {
             return Err(StoreError::Invalid("lead".into()));
         }
+    }
+    if let Some(initiative) = details.initiative
+        && !crate::initiatives::exists(tx, workspace, initiative).await?
+    {
+        return Err(StoreError::Invalid("initiative".into()));
     }
     Ok(())
 }
@@ -389,10 +397,10 @@ impl ProjectStore for Postgres {
         let id = ProjectId::new();
         sqlx::query(
             "INSERT INTO projects (id, workspace_id, name, summary, color, description_id, status, lead_id, start_date,
-                                   target_date, creator_id, started_at, completed_at, canceled_at)
+                                   target_date, creator_id, started_at, completed_at, canceled_at, initiative_id)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
                      CASE WHEN $7 IN ('started', 'paused', 'completed') THEN now() END,
-                     CASE WHEN $7 = 'completed' THEN now() END, CASE WHEN $7 = 'canceled' THEN now() END)",
+                     CASE WHEN $7 = 'completed' THEN now() END, CASE WHEN $7 = 'canceled' THEN now() END, $12)",
         )
         .bind(id.0)
         .bind(workspace.0)
@@ -405,6 +413,7 @@ impl ProjectStore for Postgres {
         .bind(details.start_date)
         .bind(details.target_date)
         .bind(by.0)
+        .bind(details.initiative.map(|i| i.0))
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -477,7 +486,7 @@ impl ProjectStore for Postgres {
         }
         sqlx::query(
             "UPDATE projects SET name = $2, summary = $3, color = $4, status = $5, lead_id = $6, start_date = $7,
-                 target_date = $8, updated_at = clock_timestamp(),
+                 target_date = $8, initiative_id = $9, updated_at = clock_timestamp(),
                  started_at = CASE WHEN $5 IN ('started', 'paused', 'completed') THEN coalesce(started_at, now())
                                    WHEN $5 = 'canceled' THEN started_at END,
                  completed_at = CASE WHEN $5 = 'completed' THEN coalesce(completed_at, now()) END,
@@ -492,6 +501,7 @@ impl ProjectStore for Postgres {
         .bind(new.lead.map(|lead| lead.0))
         .bind(new.start_date)
         .bind(new.target_date)
+        .bind(new.initiative.map(|i| i.0))
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -532,6 +542,8 @@ impl ProjectStore for Postgres {
             .execute(&mut *tx)
             .await
             .map_err(error)?;
+        // Out of the project, they would show to those who do not see its teams.
+        crate::docs::delete_of_project(&mut tx, workspace, by, id).await?;
         log::event(&mut tx, workspace, by, "project.deleted", ("project", id.0), &json!({ "issues": held.len() }))
             .await?;
         // shortcut: one change per issue of the project, in this transaction. Do it in batches if that shows.

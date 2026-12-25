@@ -57,7 +57,8 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 7] = ["/links", "/attachments", "/agent-sessions", "/runners", "/flow", "/ai", "/suggestion"];
+const SIDE: [&str; 9] =
+    ["/links", "/attachments", "/agent-sessions", "/runners", "/flow", "/ai", "/suggestion", "/docs", "/initiatives"];
 
 /// The app, the time of its last frame, and the agents it may not start: the others it may.
 struct App(Runtime<State>, f64, Vec<String>);
@@ -1806,6 +1807,7 @@ fn project(id: &str, name: &str) -> bento_api::Project {
         description: None,
         description_version: None,
         milestones: None,
+        initiative: None,
         created_at: String::new(),
         updated_at: String::new(),
         started_at: None,
@@ -3464,4 +3466,81 @@ fn what_waits_in_triage_is_accepted_and_a_suggestion_is_applied() {
     assert_eq!(sent, r#"{"priority":"high","assignee":"m2","labels":["bug"]}"#);
     app.0.state.client.sent.retain(|(r, _)| !(r.method == "DELETE" && r.path == format!("{ISSUE}/suggestion")));
     assert!(app.0.find("ai").is_none(), "applied, it is dismissed");
+}
+
+fn initiative(id: &str, name: &str, projects: Vec<String>) -> bento_api::Initiative {
+    bento_api::Initiative {
+        id: id.into(),
+        name: name.into(),
+        status: bento_api::InitiativeStatus::Active,
+        owner: None,
+        target_date: Some("2027-06-30".into()),
+        creator: Some("m1".into()),
+        projects,
+        progress: bento_api::Progress { issues: 4, started: 1, completed: 2 },
+        description: None,
+        description_version: None,
+        created_at: "2026-12-25T10:00:00Z".into(),
+        updated_at: "2026-12-25T10:00:00Z".into(),
+    }
+}
+
+fn doc(id: &str, title: &str, initiative: Option<&str>) -> bento_api::Doc {
+    bento_api::Doc {
+        id: id.into(),
+        title: title.into(),
+        project: None,
+        initiative: initiative.map(Into::into),
+        creator: Some("m1".into()),
+        content: None,
+        content_version: None,
+        created_at: "2026-12-25T10:00:00Z".into(),
+        updated_at: "2026-12-25T10:00:00Z".into(),
+    }
+}
+
+#[test]
+fn an_initiative_shows_its_projects_and_docs_and_a_new_doc_opens_at_once() {
+    const WS: &str = "/api/v1/workspaces/a";
+    let mut app = App::signed_in(Route::Initiatives, account(false));
+    let goal = initiative("i1", "Launch v1", vec!["p1".into()]);
+    app.answer_any(&format!("GET {WS}/projects"), &json(&vec![project("p1", "Launch")]));
+    app.0.state.client.sent.clear();
+    let (list, docs) = (vec![goal.clone()], vec![doc("d1", "Plan", Some("i1")), doc("d2", "Guide", None)]);
+    app.0.update(move |s, _| (s.initiatives.list, s.initiatives.docs) = (Some(list), Some(docs)));
+    app.frame();
+    assert!(app.0.find("initiative-i1").is_some());
+
+    app.click("initiative-i1");
+    assert_eq!(app.route(), &Route::Initiative { workspace: "team-a".into(), id: "i1".into() });
+    let full = bento_api::Initiative { description: Some("Ship it".into()), description_version: Some(1), ..goal };
+    app.answer_any(&format!("GET {WS}/initiatives/i1"), &json(&full));
+    app.0.state.client.sent.clear();
+    app.frame();
+    for key in ["initiative-progress", "initiative-project-p1", "doc-d1"] {
+        assert!(app.0.find(key).is_some(), "{key}");
+    }
+    assert!(app.0.find("doc-d2").is_none(), "a doc of no initiative is not listed here");
+
+    app.click("initiative-status-button");
+    app.click("initiative-status-completed");
+    let done = bento_api::Initiative { status: bento_api::InitiativeStatus::Completed, ..full.clone() };
+    assert_eq!(app.answer(&format!("PATCH {WS}/initiatives/i1"), Ok(&json(&done))), r#"{"status":"completed"}"#);
+
+    app.click("docs-of-new");
+    let made = doc("d3", "Untitled", Some("i1"));
+    let sent: bento_api::NewDoc =
+        serde_json::from_str(&app.answer(&format!("POST {WS}/docs"), Ok(&json(&made)))).unwrap();
+    assert_eq!((sent.title.as_str(), sent.initiative.as_deref()), ("Untitled", Some("i1")));
+    assert_eq!(app.route(), &Route::Doc { workspace: "team-a".into(), id: "d3".into() });
+    let written = bento_api::Doc { content: Some(String::new()), content_version: Some(0), ..made };
+    app.answer_any(&format!("GET {WS}/docs/d3"), &json(&written));
+    app.0.state.client.sent.clear();
+    app.frame();
+    assert!(app.0.find("doc-title").is_some() && app.0.find("doc-parent").is_some());
+
+    app.click("doc-delete");
+    app.click("doc-delete-sure");
+    app.answer(&format!("DELETE {WS}/docs/d3"), Ok(""));
+    assert_eq!(app.route(), &Route::Docs);
 }

@@ -186,12 +186,12 @@ pub fn bar(t: &Theme, progress: Progress, width: f32) -> El {
 }
 
 /// `2026-12-31` as `Dec 31`, with the year only when it is not this one's.
-fn short_day(date: &str) -> String {
+pub(crate) fn short_day(date: &str) -> String {
     day(date)
 }
 
 /// A date as it is typed: nothing is no date.
-fn typed_day(text: &str) -> Result<Option<String>, &'static str> {
+pub(crate) fn typed_day(text: &str) -> Result<Option<String>, &'static str> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
@@ -267,6 +267,9 @@ impl State {
             self.leave_project(tx);
             self.projects.open_error = None;
             tx.focus_when_shown(PAGE, false);
+            // Its page lists its docs and names its initiative.
+            self.load_docs();
+            self.know_initiatives();
         }
         if self.issues.people().is_empty() {
             self.load_people();
@@ -361,7 +364,7 @@ impl State {
     }
 
     /// Sends a change of the open project; the answer is the project.
-    fn save_project(&mut self, change: &ProjectChange) {
+    pub(crate) fn save_project(&mut self, change: &ProjectChange) {
         let Some(path) = self.project_path() else { return };
         self.send_project("PATCH", &path, Body::json(change));
     }
@@ -551,6 +554,7 @@ impl State {
             start_date,
             target_date,
             teams: form.teams.clone(),
+            initiative: None,
             description: form.description.text.trim().to_owned(),
         };
         self.projects.form.sending = true;
@@ -588,7 +592,7 @@ enum Field {
     Target,
 }
 
-fn line(t: &Theme, key: &str) -> El {
+pub(crate) fn line(t: &Theme, key: &str) -> El {
     el().key(key.to_owned()).h(HAIRLINE).fill(t.border)
 }
 
@@ -602,7 +606,7 @@ fn tab(t: &Theme, name: &str, active: bool) -> El {
     }
 }
 
-fn failed(t: &Theme, error: &str, retry: fn(&mut State, &mut Tx)) -> El {
+pub(crate) fn failed(t: &Theme, error: &str, retry: fn(&mut State, &mut Tx)) -> El {
     let words = label(error.to_owned(), UI, t.danger_text).wrap().role("alert");
     let again = small_button(t, "Try again", Tone::Secondary).key("projects-retry").on_press(retry);
     col().grow(1.0).center().gap(12.0).px(16.0).child(words).child(again)
@@ -699,7 +703,7 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     view.child(body)
 }
 
-fn lead_photo(s: &State, lead: Option<&str>) -> El {
+pub(crate) fn lead_photo(s: &State, lead: Option<&str>) -> El {
     let person = lead.and_then(|id| s.issues.people().into_iter().find(|person| person.id == id));
     match person {
         Some(person) => small_photo(&person.name, person.avatar.as_deref().and_then(|path| s.images.get(path)))
@@ -759,7 +763,7 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
 }
 
 /// A property of a project, in its small rounded box, which opens its menu.
-fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
+pub(crate) fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
     row()
         .h(28.0)
         .px(8.0)
@@ -775,7 +779,7 @@ fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
 }
 
 /// `wire` says where what is typed goes. It is for the input: on the box around it, a screen reader finds no field.
-fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit, wire: impl FnOnce(El) -> El) -> El {
+pub(crate) fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit, wire: impl FnOnce(El) -> El) -> El {
     let input = text_input(value, MINI_MEDIUM)
         .single_line()
         .key(key.to_owned())
@@ -902,7 +906,7 @@ fn team_names(s: &State, teams: &[String]) -> String {
     }
 }
 
-fn person_name(s: &State, lead: Option<&str>) -> Option<String> {
+pub(crate) fn person_name(s: &State, lead: Option<&str>) -> Option<String> {
     let lead = lead?;
     Some(
         s.issues
@@ -1198,7 +1202,8 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     content = content
         .child(section_title(t, "Description"))
         .child(blocks::view(s, t, &name, text, editable))
-        .child(milestones(s, t, project, editable, layer));
+        .child(milestones(s, t, project, editable, layer))
+        .child(crate::initiatives::docs_of(s, t, Some(&project.id), None));
     let body = col()
         .key(PAGE)
         .grow(1.0)
@@ -1215,7 +1220,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     col().h_full().child(header(s, t, project, false, narrow, layer)).child(line(t, "project-header-line")).child(body)
 }
 
-fn section_title(t: &Theme, name: &str) -> El {
+pub(crate) fn section_title(t: &Theme, name: &str) -> El {
     label(name.to_owned(), MINI_MEDIUM, t.text_secondary).role("heading").level(2).mt(8.0)
 }
 
@@ -1291,6 +1296,7 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .child(status_chip)
             .child(lead_chip)
             .child(teams_chip)
+            .child(crate::initiatives::project_chip(s, t, project, false, layer))
             .child(date("Start", &project.start_date))
             .child(date("Target", &project.target_date));
     }
@@ -1312,6 +1318,7 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .open_state(&s.projects.lead_menu, |s: &mut State| &mut s.projects.lead_menu)
             .trigger(lead_chip.key("project-lead-button"))
             .build(&t.kit, layer);
+    let initiative = crate::initiatives::project_chip(s, t, project, true, layer);
     let teams = teams_menu(s, &c, State::toggle_project_team)
         .open_state(&s.projects.teams_menu, |s: &mut State| &mut s.projects.teams_menu)
         .trigger(teams_chip.key("project-teams-button"))
@@ -1341,7 +1348,7 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
                 }
             })
     });
-    row_.child(status).child(lead).child(teams).child(start).child(target).child(color)
+    row_.child(status).child(lead).child(teams).child(initiative).child(start).child(target).child(color)
 }
 
 /// How far it went, as a card: the share done, a bar, and what is left.

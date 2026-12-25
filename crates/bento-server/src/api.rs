@@ -30,6 +30,7 @@ pub mod cycles;
 pub mod flow;
 pub mod identity;
 pub mod inbox;
+pub mod initiatives;
 pub mod issues;
 pub mod labels;
 pub mod links;
