@@ -403,8 +403,8 @@ impl Mirror {
                                 self.pair(&forge, &issue, None, &Field::ALL).await?;
                                 issue
                             }
-                            // Made by us, its link lost; or closed, and closed ones are not wanted.
-                            None if forge.author == self.me_forge || (!forge.open && !self.closed) => return Ok(()),
+                            // Closed, and closed ones are not wanted.
+                            None if !forge.open && !self.closed => return Ok(()),
                             None => self.import(&forge).await?,
                         };
                         self.comments(forge.number, &issue.id).await
@@ -425,6 +425,8 @@ impl Mirror {
                     }
                     next.bento = next.bento.max(at);
                     let synced = async {
+                        // Lists leave the description out: compared as it is, it would empty the forge's.
+                        let Some(issue) = &self.bento.read(&issue.id).await? else { return Ok(()) };
                         let number = match self.bento.external_ref(&issue.id).await? {
                             Some(external) if self.ours(&external) => {
                                 let number = i64::try_from(external.number).unwrap_or_default();
@@ -651,8 +653,11 @@ pub mod tests {
             found.1 = Some(i64::try_from(external.number).unwrap());
             Ok(())
         }
+        /// As Bento lists them: without their description.
         async fn issues(&self, _: &str) -> Result<Vec<Issue>, bento_sdk::Error> {
-            Ok(self.bento.lock().unwrap().iter().map(|(i, _)| i.clone()).collect())
+            let listed =
+                |(i, _): &(Issue, Option<i64>)| Issue { description: None, description_version: None, ..i.clone() };
+            Ok(self.bento.lock().unwrap().iter().map(listed).collect())
         }
         async fn create(&self, _: &str, new: &NewIssue) -> Result<Issue, bento_sdk::Error> {
             let mut all = self.bento.lock().unwrap();
@@ -849,6 +854,20 @@ pub mod tests {
         both.forge.lock().unwrap()[0].updated_at = "2026-12-25T13:00:00+01:00".into();
         sync.reconcile().await;
         assert_eq!(both.issue("eng-1").description.as_deref(), Some("Newer on the forge"), "12:00 UTC is after 11:00");
+    }
+
+    #[tokio::test]
+    async fn the_pass_compares_whole_issues_not_the_list_without_descriptions() {
+        let both = Both::default();
+        // Closed on both sides: the first pass lists the forge's open issues only, so this one comes from Bento's list.
+        both.forge.lock().unwrap().push(forge_issue(1, "T", false, "2026-12-25T10:00:00Z"));
+        both.bento.lock().unwrap().push((issue("eng-1", "T", "done", "2026-12-25T11:00:00Z"), Some(1)));
+        let fresh = issue("eng-2", "New", "todo", "2026-12-25T11:00:00Z");
+        both.bento.lock().unwrap().push((fresh, None));
+        both.sync(Vec::new()).reconcile().await;
+        assert_eq!(both.forge_issue(1).body, "Body", "Bento was written last, and has the same description");
+        let exported = both.forge.lock().unwrap().iter().find(|i| i.title == "New").cloned().unwrap();
+        assert_eq!(exported.body, "Body", "exported with its description");
     }
 
     #[tokio::test]

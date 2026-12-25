@@ -278,7 +278,9 @@ With `[repository.issues]`, it also keeps the repository's issues and a project'
 description, open or closed, labels, assignees (for the logins you map) and comments. An issue opened on either side
 appears on the other. Changes made in Bento reach it through a Bento webhook to `http://<bento-git>:8090/bento`, with
 its secret in `[bento] webhook_secret`; for Bento to send there, list its network in `server.webhook_private_networks`.
-Removing the section stops the sync and keeps every issue.
+Removing the section stops the sync and keeps every issue. Give `bento-git` a forge account of its own (a bot user,
+or a GitHub App's token): what that account writes is never read back, so with a person's token, their own
+comments and edits would not reach Bento.
 
 `task test:forge` runs it all against a real Forgejo in a container; GitHub and GitLab are tested on recorded
 answers of their APIs.

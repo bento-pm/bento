@@ -81,6 +81,7 @@ impl Service {
     // shortcut: one that was merged or closed while a webhook was lost stays open in Bento until the next event on
     // it; read the recently closed ones too if that shows.
     async fn reconcile(&self) {
+        tracing::info!("pass started");
         for repo in &self.repos {
             let open = match repo.forge.open_merge_requests().await {
                 Ok(open) => open,
@@ -95,9 +96,11 @@ impl Service {
                 }
             }
         }
+        tracing::info!("merge requests read again");
         for sync in self.repos.iter().filter_map(|repo| repo.sync.as_ref()) {
             sync.reconcile().await;
         }
+        tracing::info!("pass done");
     }
 
     /// Acts on a verified Bento event made by someone else.
@@ -208,7 +211,12 @@ async fn main() -> Result<(), StartError> {
     let config = Config::load(&file)?;
     let client = bento_sdk::Client::new(&config.bento.url, config.bento.api_key.expose())?;
     let workspace = client.read_account().await?.current_workspace.ok_or(StartError::NoWorkspace)?;
-    let http = reqwest::Client::builder().user_agent(concat!("bento-git/", env!("CARGO_PKG_VERSION"))).build()?;
+    // A forge that stops answering must not hold the pass forever.
+    let http = reqwest::Client::builder()
+        .user_agent(concat!("bento-git/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .build()?;
     let sdk = Sdk { client, workspace };
     let me = me(&sdk).await?;
     let mut repos = Vec::new();
