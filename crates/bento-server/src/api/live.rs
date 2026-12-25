@@ -700,6 +700,13 @@ pub(super) async fn next(
                 }
             }
             ("agent_session", _) => {}
+            ("links", _) if seen(named("team")).is_some() => {
+                let change = Change::Links { issue: change.entity_id.to_string() };
+                if !changes.contains(&change) {
+                    changes.push(change);
+                }
+            }
+            ("links", _) => {}
             // Nobody gets what this does not know how to hide.
             (entity, _) => tracing::warn!("changes of {entity} are not sent"),
         }

@@ -12,6 +12,7 @@ mod ids;
 mod inbox;
 mod issues;
 mod labels;
+mod links;
 mod log;
 mod members;
 mod names;
@@ -44,6 +45,7 @@ pub use issues::{
     Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues, Relation, RelationKind,
 };
 pub use labels::{Label, LabelDetails, LabelGroup};
+pub use links::{CiStatus, ExternalLink, ExternalRef, Forge, LinkKind, LinkProvider, LinkState, host};
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
 pub use members::{Invitation, InvitationPreview, Member, NewInvitation};
 pub use names::{InvalidTeamKey, TeamKey};

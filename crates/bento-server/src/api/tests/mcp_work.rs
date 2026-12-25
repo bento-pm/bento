@@ -98,6 +98,28 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
     );
     let said = rest(format!("{ws}/issues/ENG-2/comments")).await;
     assert_eq!(said[0]["body"], "Seen.");
+    let link = bento_domain::ExternalLink {
+        issue: IssueId(changed["id"].as_str().unwrap().parse().unwrap()),
+        session: None,
+        kind: bento_domain::LinkKind::MergeRequest,
+        provider: bento_domain::LinkProvider::Github,
+        url: "https://github.com/o/r/pull/7".into(),
+        title: Some("Fix it".into()),
+        state: Some(bento_domain::LinkState::Open),
+        ci_status: bento_domain::CiStatus::Failure,
+        ci_url: None,
+        attachment: None,
+        attachment_at: None,
+        updated_at: Utc::now(),
+    };
+    let workspace = memory.data().workspaces[0].0.id;
+    memory.data().external_links.push((workspace, link));
+    let text = call(&read, "get_issue", json!({ "issue": "ENG-2" })).await["content"][0]["text"].clone();
+    let text = text.as_str().unwrap();
+    assert!(
+        text.contains("Links:\n- github merge_request Fix it (open, failure): https://github.com/o/r/pull/7"),
+        "{text}"
+    );
     let read_back = call(&read, "list_comments", json!({ "issue": "ENG-2" })).await;
     assert_eq!(read_back["structuredContent"]["comments"], said);
     assert!(read_back["content"][0]["text"].as_str().unwrap().contains("Seen."));

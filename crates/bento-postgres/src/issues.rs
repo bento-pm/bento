@@ -1261,6 +1261,129 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
+    async fn a_link_is_kept_once_per_url_with_its_attachment(pool: PgPool) {
+        use bento_domain::ports::{AttachmentStore, LinkStore};
+        use bento_domain::{Attachment, AttachmentId, CiStatus, ExternalLink, LinkKind, LinkProvider, LinkState};
+        let f = Fixture::new(pool).await;
+        let (issue, other) = (f.add("Ship").await, f.add("Other").await);
+        let file = |issue| Attachment {
+            id: AttachmentId::new(),
+            issue,
+            comment: None,
+            file_name: "page.png".into(),
+            content_type: "image/png".into(),
+            size: 3,
+            uploaded_by: f.root,
+            created_at: Utc::now(),
+        };
+        let (shot, newer, elsewhere) = (file(issue), file(issue), file(other));
+        for a in [&shot, &newer, &elsewhere] {
+            AttachmentStore::create(&f.pg, f.ws, f.root, a).await.unwrap();
+        }
+        let page = ExternalLink {
+            issue,
+            session: None,
+            kind: LinkKind::Page,
+            provider: LinkProvider::Vitrine,
+            url: "https://pages.example/p/1".into(),
+            title: Some("Dashboard".into()),
+            state: None,
+            ci_status: CiStatus::None,
+            ci_url: None,
+            attachment: Some(shot.id),
+            attachment_at: None,
+            updated_at: Utc::now(),
+        };
+        let (written, replaced) = LinkStore::upsert(&f.pg, f.ws, f.root, &page).await.unwrap();
+        assert_eq!((written.attachment, replaced), (Some(shot.id), None));
+        assert!(written.attachment_at.is_some(), "with its date");
+        let said = f.events(issue).await.pop().unwrap();
+        assert_eq!((said.name.as_str(), &said.payload["after"]["title"]), ("issue.link_changed", &json!("Dashboard")));
+        let change = f.last_change().await;
+        assert_eq!((change.entity.as_str(), &change.payload["team"]), ("links", &json!(f.team)));
+
+        // Same URL: changed, not added; without an attachment it keeps it.
+        let renamed = ExternalLink { title: Some("Board".into()), attachment: None, ..page.clone() };
+        LinkStore::upsert(&f.pg, f.ws, f.root, &renamed).await.unwrap();
+        let list = LinkStore::list(&f.pg, f.ws, issue).await.unwrap();
+        assert_eq!((list.len(), list[0].title.as_deref(), list[0].attachment), (1, Some("Board"), Some(shot.id)));
+        // A new one replaces it, and the old is deleted.
+        let (_, replaced) =
+            LinkStore::upsert(&f.pg, f.ws, f.root, &ExternalLink { attachment: Some(newer.id), ..page.clone() })
+                .await
+                .unwrap();
+        assert_eq!(replaced, Some(shot.id));
+        assert!(matches!(AttachmentStore::read(&f.pg, f.ws, shot.id).await, Err(StoreError::NotFound)));
+        // Another issue's is refused, and a page has no state.
+        let foreign = ExternalLink { attachment: Some(elsewhere.id), ..page.clone() };
+        let refused = LinkStore::upsert(&f.pg, f.ws, f.root, &foreign).await;
+        assert!(matches!(&refused, Err(StoreError::Invalid(w)) if w == "attachment"), "{refused:?}");
+        let stated = ExternalLink { state: Some(LinkState::Open), ..page.clone() };
+        assert!(matches!(LinkStore::upsert(&f.pg, f.ws, f.root, &stated).await, Err(StoreError::Invalid(_))));
+
+        // Deleting the attachment leaves the link; deleting the link deletes its attachment.
+        let mr = ExternalLink {
+            kind: LinkKind::MergeRequest,
+            provider: LinkProvider::Github,
+            url: "https://github.com/o/r/pull/9".into(),
+            state: Some(LinkState::Merged),
+            ci_status: CiStatus::Success,
+            attachment: None,
+            ..page.clone()
+        };
+        LinkStore::upsert(&f.pg, f.ws, f.root, &mr).await.unwrap();
+        AttachmentStore::delete(&f.pg, f.ws, f.root, newer.id).await.unwrap();
+        let said = f.events(issue).await.pop().unwrap();
+        assert_eq!(said.name, "issue.link_changed", "its link is told it lost it");
+        assert_eq!(
+            (&said.payload["before"]["attachment"], &said.payload["after"]["attachment"]),
+            (&json!(newer.id), &Value::Null)
+        );
+        let list = LinkStore::list(&f.pg, f.ws, issue).await.unwrap();
+        assert_eq!(
+            list.iter().map(|l| (l.url.as_str(), l.attachment)).collect::<Vec<_>>(),
+            [(page.url.as_str(), None), (mr.url.as_str(), None)]
+        );
+        let with = ExternalLink { attachment: Some(elsewhere.id), issue: other, ..mr.clone() };
+        LinkStore::upsert(&f.pg, f.ws, f.root, &with).await.unwrap();
+        assert_eq!(LinkStore::delete(&f.pg, f.ws, f.root, other, &mr.url).await.unwrap(), Some(elsewhere.id));
+        assert!(matches!(AttachmentStore::read(&f.pg, f.ws, elsewhere.id).await, Err(StoreError::NotFound)));
+        assert!(matches!(LinkStore::delete(&f.pg, f.ws, f.root, other, &mr.url).await, Err(StoreError::NotFound)));
+        let gone = f.events(other).await.pop().unwrap().payload;
+        assert_eq!((gone["before"]["url"].as_str(), &gone["after"]), (Some(mr.url.as_str()), &Value::Null));
+
+        f.pg.trash(f.ws, f.root, issue).await.unwrap();
+        assert!(matches!(LinkStore::upsert(&f.pg, f.ws, f.root, &mr).await, Err(StoreError::NotFound)));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_external_ref_is_unique_in_the_workspace_and_finds_its_issue(pool: PgPool) {
+        use bento_domain::ports::LinkStore;
+        use bento_domain::{ExternalRef, Forge, LinkProvider};
+        let f = Fixture::new(pool).await;
+        let (one, two) = (f.add("One").await, f.add("Two").await);
+        let at = ExternalRef { provider: LinkProvider::Forgejo, repository: "o/r".into(), number: 12 };
+        assert_eq!(f.pg.external_ref(f.ws, one).await.unwrap(), None);
+        f.pg.set_external_ref(f.ws, f.root, one, Some(&at)).await.unwrap();
+        assert_eq!(f.pg.external_ref(f.ws, one).await.unwrap(), Some(at.clone()));
+        assert_eq!(f.pg.find_external_ref(f.ws, &at).await.unwrap(), one);
+        let said = f.events(one).await.pop().unwrap().payload;
+        assert_eq!(said["after"]["external_ref"]["repository"], "o/r");
+        let taken = f.pg.set_external_ref(f.ws, f.root, two, Some(&at)).await;
+        assert!(matches!(taken, Err(StoreError::Conflict(_))), "{taken:?}");
+        f.pg.set_external_ref(f.ws, f.root, one, None).await.unwrap();
+        assert!(matches!(f.pg.find_external_ref(f.ws, &at).await, Err(StoreError::NotFound)));
+        f.pg.set_external_ref(f.ws, f.root, two, Some(&at)).await.unwrap();
+        assert_eq!(f.pg.find_external_ref(f.ws, &at).await.unwrap(), two, "free again");
+
+        let forges = [Forge { host: "git.example".into(), provider: LinkProvider::Forgejo }];
+        f.pg.set_forges(f.ws, f.root, &forges).await.unwrap();
+        assert_eq!(f.pg.forges(f.ws).await.unwrap(), forges);
+        f.pg.set_forges(f.ws, f.root, &[]).await.unwrap();
+        assert_eq!(f.pg.forges(f.ws).await.unwrap(), []);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
     async fn issues_are_found_by_identifier_title_description_and_comment(pool: PgPool) {
         let f = Fixture::new(pool).await;
         let ops = f.team("OPS", false).await;

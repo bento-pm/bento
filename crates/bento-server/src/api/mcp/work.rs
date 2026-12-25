@@ -5,7 +5,7 @@ use std::iter::once;
 
 use actix_web::http::StatusCode;
 use bento_api::{Issue, IssueChange, IssuePage, NewComment, NewIssue};
-use bento_domain::{CycleId, IssueFilter, IssueId, LabelId, MemberId, ProjectId, TeamId, WorkflowStateId};
+use bento_domain::{CiStatus, CycleId, IssueFilter, IssueId, LabelId, MemberId, ProjectId, TeamId, WorkflowStateId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -310,7 +310,20 @@ struct Named {
 async fn get_issue(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
     let Named { issue } = args(given)?;
     let (issue, description, _) = issues::find(&ctx.stores, &ctx.workspace, &issue).await?;
-    issue_done("", issues::full(issue, description))
+    let links = ctx.stores.links.list(ctx.workspace.id, issue.id).await.map_err(|e| Refusal::failed(&e))?;
+    let mut done = issue_done("", issues::full(issue, description))?;
+    let rows = links.iter().map(|l| {
+        let title = l.title.as_deref().map(|t| format!(" {t}")).unwrap_or_default();
+        let state =
+            [l.state.map(|s| s.as_str()), Some(l.ci_status).filter(|c| *c != CiStatus::None).map(|c| c.as_str())];
+        let state = state.into_iter().flatten().collect::<Vec<_>>().join(", ");
+        let state = if state.is_empty() { state } else { format!(" ({state})") };
+        format!("- {} {}{title}{state}: {}", l.provider.as_str(), l.kind.as_str(), l.url)
+    });
+    if !links.is_empty() {
+        done.text = lines(format!("{}\nLinks:", done.text), rows);
+    }
+    Ok(done)
 }
 
 async fn create_issue(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {

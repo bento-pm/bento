@@ -6,7 +6,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, error, inbox, log};
+use crate::{Postgres, error, inbox, links, log};
 
 type Row = (Uuid, Uuid, Option<Uuid>, Uuid, String, DateTime<Utc>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
 
@@ -169,6 +169,14 @@ impl CommentStore for Postgres {
         if deleted.rows_affected() == 0 {
             return Err(StoreError::NotFound);
         }
+        let held: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM attachments WHERE workspace_id = $1 AND comment_id = $2")
+                .bind(workspace.0)
+                .bind(id.0)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(error)?;
+        let shown = links::showing(&mut tx, &held).await?;
         let files: Vec<Uuid> =
             sqlx::query_scalar("DELETE FROM attachments WHERE workspace_id = $1 AND comment_id = $2 RETURNING id")
                 .bind(workspace.0)
@@ -177,6 +185,7 @@ impl CommentStore for Postgres {
                 .await
                 .map_err(error)?;
         logged(&mut tx, workspace, by, "comment.deleted", id).await?;
+        links::unattached(&mut tx, workspace, by, shown).await?;
         tx.commit().await.map_err(error)?;
         Ok(files.into_iter().map(AttachmentId).collect())
     }

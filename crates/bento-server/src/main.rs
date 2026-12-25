@@ -27,8 +27,8 @@ use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
-    DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, MemberStore,
-    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, SavedViewStore, TeamStore, WebhookStore,
+    DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, LinkStore,
+    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, SavedViewStore, TeamStore, WebhookStore,
     WorkspaceStore,
 };
 use bento_oidc::OpenId;
@@ -48,6 +48,7 @@ pub struct Stores {
     pub issues: Arc<dyn IssueStore>,
     pub comments: Arc<dyn CommentStore>,
     pub attachments: Arc<dyn AttachmentStore>,
+    pub links: Arc<dyn LinkStore>,
     pub labels: Arc<dyn LabelStore>,
     pub views: Arc<dyn SavedViewStore>,
     pub projects: Arc<dyn ProjectStore>,
@@ -127,6 +128,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         issues: postgres.clone(),
         comments: postgres.clone(),
         attachments: postgres.clone(),
+        links: postgres.clone(),
         labels: postgres.clone(),
         views: postgres.clone(),
         projects: postgres.clone(),

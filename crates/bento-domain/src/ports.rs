@@ -13,10 +13,10 @@ use futures_core::Stream;
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
     AuthRequest, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description,
-    DocumentId, DueDelivery, Event, EventId, ExternalIdentity, Fired, Grantee, Held, IdentityProvider,
-    IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
-    IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Member,
-    MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens,
+    DocumentId, DueDelivery, Event, EventId, ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge, Grantee, Held,
+    IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue,
+    IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId,
+    Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens,
     NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence,
     Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails,
     RecurringTaskId, Relation, Role, Runner, RunnerSign, SavedView, SavedViewDetails, SavedViewId, SessionEnd,
@@ -461,6 +461,46 @@ pub trait AttachmentStore: Send + Sync {
     async fn create(&self, workspace: WorkspaceId, by: MemberId, attachment: &Attachment) -> Result<()>;
     /// Gives what it was, to delete its bytes after. `NotFound` too when the issue is in the trash.
     async fn delete(&self, workspace: WorkspaceId, by: MemberId, id: AttachmentId) -> Result<Attachment>;
+}
+
+/// What is outside Bento, attached to issues and their sessions. The caller checks who may see or change the issue,
+/// and deletes the bytes of the attachments it returns.
+#[async_trait]
+pub trait LinkStore: Send + Sync {
+    /// The oldest first.
+    async fn list(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<ExternalLink>>;
+    /// Adds it, or changes the one of the issue at its URL. Without an attachment it keeps the one it had; with a new
+    /// one it deletes the old, whose id it returns. `NotFound`: the issue is in the trash. `Invalid("attachment")` or
+    /// `Invalid("session")`: one of another issue.
+    async fn upsert(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        link: &ExternalLink,
+    ) -> Result<(ExternalLink, Option<AttachmentId>)>;
+    /// Deletes it with its attachment, whose id it returns. `NotFound` when it is not there.
+    async fn delete(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        issue: IssueId,
+        url: &str,
+    ) -> Result<Option<AttachmentId>>;
+    async fn external_ref(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Option<ExternalRef>>;
+    /// None takes it away. `NotFound`: the issue is in the trash. `Conflict`: another issue has it.
+    async fn set_external_ref(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        issue: IssueId,
+        external_ref: Option<&ExternalRef>,
+    ) -> Result<()>;
+    /// The issue that has it, in the trash or not. `NotFound`: none.
+    async fn find_external_ref(&self, workspace: WorkspaceId, external_ref: &ExternalRef) -> Result<IssueId>;
+    /// Sorted by host.
+    async fn forges(&self, workspace: WorkspaceId) -> Result<Vec<Forge>>;
+    /// Replaces them all.
+    async fn set_forges(&self, workspace: WorkspaceId, by: MemberId, forges: &[Forge]) -> Result<()>;
 }
 
 /// Read side of the events. Operations write theirs in their own transaction.

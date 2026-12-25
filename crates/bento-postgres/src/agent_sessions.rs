@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, agents, error, inbox, issues, log, recurring_tasks};
+use crate::{Postgres, agents, error, inbox, issues, links, log, recurring_tasks};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -716,6 +716,9 @@ impl AgentSessionStore for Postgres {
         log::event(&mut tx, workspace, agent, "agent_session.finished", ("agent_session", session.0), &payload).await?;
         changed(&mut tx, workspace, session.0, payload).await?;
         recurring_tasks::finished(&mut tx, workspace, agent, IssueId(issue), end).await?;
+        if let Some(url) = end.pull_request.as_deref().filter(|url| !url.is_empty()) {
+            links::pull_request(&mut tx, workspace, agent, (IssueId(issue), session), url).await?;
+        }
         to_review(&mut tx, workspace, agent, IssueId(issue), end).await?;
         tx.commit().await.map_err(error)
     }
@@ -881,6 +884,11 @@ mod tests {
         };
         let pr = Some("https://github.com/o/r/pull/1");
 
+        let forgejo = bento_domain::Forge { host: "git.example".into(), provider: bento_domain::LinkProvider::Forgejo };
+        bento_domain::ports::LinkStore::set_forges(&pg, ws, admin, &[forgejo]).await.unwrap();
+        let ours = run(team, None, SessionStatus::Succeeded, Some("https://git.example/o/r/pulls/2")).await;
+        let link = bento_domain::ports::LinkStore::list(&pg, ws, ours).await.unwrap().remove(0);
+        assert_eq!(link.provider, bento_domain::LinkProvider::Forgejo, "a forge the workspace named");
         let backlog = run(team, Some(named("Backlog")), SessionStatus::Succeeded, pr).await;
         assert_eq!(state(backlog).await, named("In Review"), "the last started state");
         let by_agent: i64 = sqlx::query_scalar(
@@ -892,6 +900,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(by_agent, 1, "by the agent, as any change");
+        let links = bento_domain::ports::LinkStore::list(&pg, ws, backlog).await.unwrap();
+        assert_eq!(links.len(), 1, "its pull request is a link of the issue");
+        let link = &links[0];
+        assert_eq!(
+            (link.url.as_str(), link.provider),
+            ("https://github.com/o/r/pull/1", bento_domain::LinkProvider::Github)
+        );
+        assert!(link.session.is_some(), "and of the session");
 
         for (from, status, pull_request) in [
             ("In Review", SessionStatus::Succeeded, pr),
