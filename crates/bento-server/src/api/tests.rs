@@ -11,9 +11,9 @@ use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
-    DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, Mailer, MemberStore,
-    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, SavedViewStore, TeamStore, WebhookStore,
-    WorkspaceStore,
+    DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, LinkStore, Mailer,
+    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, SavedViewStore, TeamStore,
+    WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -58,6 +58,9 @@ struct Rows {
     told: Vec<Presence>,
     comments: Vec<Comment>,
     attachments: Vec<(WorkspaceId, Attachment)>,
+    external_links: Vec<(WorkspaceId, bento_domain::ExternalLink)>,
+    external_refs: Vec<(WorkspaceId, IssueId, bento_domain::ExternalRef)>,
+    forges: Vec<(WorkspaceId, bento_domain::Forge)>,
     labels: Vec<Label>,
     groups: Vec<LabelGroup>,
     views: Vec<SavedView>,
@@ -1111,6 +1114,100 @@ impl AttachmentStore for Memory {
     }
 }
 
+#[async_trait]
+impl LinkStore for Memory {
+    async fn list(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<bento_domain::ExternalLink>> {
+        let data = self.data();
+        Ok(data
+            .external_links
+            .iter()
+            .filter(|(w, l)| *w == workspace && l.issue == issue)
+            .map(|(_, l)| l.clone())
+            .collect())
+    }
+    async fn upsert(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        link: &bento_domain::ExternalLink,
+    ) -> Result<(bento_domain::ExternalLink, Option<AttachmentId>)> {
+        let mut data = self.data();
+        let attachment_at = match link.attachment {
+            Some(id) => {
+                match data.attachments.iter().find(|(w, a)| *w == workspace && a.id == id && a.issue == link.issue) {
+                    Some((_, a)) => Some(a.created_at),
+                    None => return Err(StoreError::Invalid("attachment".into())),
+                }
+            }
+            None => None,
+        };
+        let at =
+            data.external_links.iter().position(|(w, l)| *w == workspace && l.issue == link.issue && l.url == link.url);
+        let old = at.map(|at| data.external_links.remove(at).1);
+        let kept = old.as_ref().filter(|_| link.attachment.is_none());
+        let new = bento_domain::ExternalLink {
+            session: link.session.or(old.as_ref().and_then(|o| o.session)),
+            attachment: link.attachment.or(kept.and_then(|o| o.attachment)),
+            attachment_at: attachment_at.or(kept.and_then(|o| o.attachment_at)),
+            ..link.clone()
+        };
+        let replaced = old.and_then(|o| o.attachment).filter(|a| link.attachment.is_some_and(|new| new != *a));
+        data.attachments.retain(|(_, a)| Some(a.id) != replaced);
+        data.external_links.push((workspace, new.clone()));
+        Ok((new, replaced))
+    }
+    async fn delete(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        issue: IssueId,
+        url: &str,
+    ) -> Result<Option<AttachmentId>> {
+        let mut data = self.data();
+        let at = data.external_links.iter().position(|(w, l)| *w == workspace && l.issue == issue && l.url == url);
+        let gone = data.external_links.remove(at.ok_or(StoreError::NotFound)?).1.attachment;
+        data.attachments.retain(|(_, a)| Some(a.id) != gone);
+        Ok(gone)
+    }
+    async fn external_ref(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Option<bento_domain::ExternalRef>> {
+        let data = self.data();
+        Ok(data.external_refs.iter().find(|(w, i, _)| *w == workspace && *i == issue).map(|(.., r)| r.clone()))
+    }
+    async fn set_external_ref(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        issue: IssueId,
+        external_ref: Option<&bento_domain::ExternalRef>,
+    ) -> Result<()> {
+        let mut data = self.data();
+        if data.external_refs.iter().any(|(w, i, r)| *w == workspace && *i != issue && Some(r) == external_ref) {
+            return Err(StoreError::Conflict("issue_external_refs".into()));
+        }
+        data.external_refs.retain(|(w, i, _)| !(*w == workspace && *i == issue));
+        data.external_refs.extend(external_ref.map(|r| (workspace, issue, r.clone())));
+        Ok(())
+    }
+    async fn find_external_ref(
+        &self,
+        workspace: WorkspaceId,
+        external_ref: &bento_domain::ExternalRef,
+    ) -> Result<IssueId> {
+        let data = self.data();
+        let found = data.external_refs.iter().find(|(w, _, r)| *w == workspace && r == external_ref);
+        found.map(|(_, i, _)| *i).ok_or(StoreError::NotFound)
+    }
+    async fn forges(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Forge>> {
+        Ok(self.data().forges.iter().filter(|(w, _)| *w == workspace).map(|(_, f)| f.clone()).collect())
+    }
+    async fn set_forges(&self, workspace: WorkspaceId, _: MemberId, forges: &[bento_domain::Forge]) -> Result<()> {
+        let mut data = self.data();
+        data.forges.retain(|(w, _)| *w != workspace);
+        data.forges.extend(forges.iter().map(|f| (workspace, f.clone())));
+        Ok(())
+    }
+}
+
 /// An instance admin `ann@b.c` and a member `bob@b.c`, whose files live in `dir`.
 async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Storage>) {
     let memory = Arc::new(Memory::default());
@@ -1126,6 +1223,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         issues: memory.clone(),
         comments: memory.clone(),
         attachments: memory.clone(),
+        links: memory.clone(),
         labels: memory.clone(),
         views: memory.clone(),
         projects: memory.clone(),
@@ -4314,6 +4412,7 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     assert_eq!(memory.data().runners.len(), 2);
 }
 
+mod links;
 mod mcp;
 mod mcp_documents;
 mod mcp_session;

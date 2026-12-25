@@ -3100,6 +3100,220 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/external_refs": {
+      "get": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Find the issue at a place on a forge",
+        "operationId": "find_external_ref",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "description": "The forge",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LinkProvider"
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "description": "Such as `owner/name`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "query",
+            "description": "The number of the issue there",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The issue, in the trash or not",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Issue"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "None, or in a team they do not see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/forges": {
+      "get": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "List the forges of the workspace on domains of their own",
+        "operationId": "read_forges",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Forge"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Name the forges of the workspace on domains of their own",
+        "description": "Links to them get their provider when none is given, as those of the sessions do. Replaces the whole list.",
+        "operationId": "set_forges",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Forge"
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "By host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Forge"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/icon": {
       "put": {
         "tags": [
@@ -4883,6 +5097,441 @@
           },
           "422": {
             "description": "Empty, or too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/external_links": {
+      "get": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "List the links of an issue",
+        "operationId": "read_external_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ExternalLink"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Add a link to an issue, or change the one at its URL",
+        "description": "What is not sent is cleared, but the attachment and the session: without one, the link keeps its own.",
+        "operationId": "upsert_external_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkUpsert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalLink"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team, or the issue is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not valid, or an attachment or a session of another issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Delete a link of an issue, with its attachment",
+        "operationId": "delete_external_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "url",
+            "in": "query",
+            "description": "Its URL",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "403": {
+            "description": "Not a member of this team, or the issue is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue, or no link at this URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/external_ref": {
+      "get": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Read where an issue is on a forge",
+        "operationId": "read_external_ref",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where it is",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalRef"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue, or it has none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Say where an issue is on a forge",
+        "operationId": "set_external_ref",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalRef"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team, or the issue is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another issue of the workspace has it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Forget where an issue is on a forge",
+        "operationId": "delete_external_ref",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It has none now"
+          },
+          "403": {
+            "description": "Not a member of this team, or the issue is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
             "content": {
               "application/json": {
                 "schema": {
@@ -10829,7 +11478,39 @@
             "enum": [
               "views"
             ]
+          },
+          {
+            "type": "object",
+            "description": "The links of this issue changed: read them again.",
+            "required": [
+              "links"
+            ],
+            "properties": {
+              "links": {
+                "type": "object",
+                "description": "The links of this issue changed: read them again.",
+                "required": [
+                  "issue"
+                ],
+                "properties": {
+                  "issue": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
+        ]
+      },
+      "CiStatus": {
+        "type": "string",
+        "enum": [
+          "none",
+          "pending",
+          "running",
+          "success",
+          "failure",
+          "canceled"
         ]
       },
       "Claim": {
@@ -11224,6 +11905,106 @@
           }
         }
       },
+      "ExternalLink": {
+        "type": "object",
+        "description": "Something outside Bento attached to an issue, and maybe to one of its sessions: a merge request, a pipeline, a\npage. Its URL is unique on the issue.",
+        "required": [
+          "issue",
+          "kind",
+          "provider",
+          "url",
+          "ci_status",
+          "updated_at"
+        ],
+        "properties": {
+          "attachment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of the issue's attachments: the diff of a merge request, the capture of a page."
+          },
+          "attachment_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its attachment was uploaded, RFC 3339 in UTC."
+          },
+          "ci_status": {
+            "$ref": "#/components/schemas/CiStatus"
+          },
+          "ci_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run of the CI."
+          },
+          "issue": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LinkKind"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/LinkProvider"
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session that made it, if any."
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkState",
+                "description": "None for a `page`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ExternalRef": {
+        "type": "object",
+        "description": "Where an issue is on a forge: the number of an issue of a repository. Unique in a workspace: sync finds the Bento\nissue behind a forge issue by it.",
+        "required": [
+          "provider",
+          "repository",
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "provider": {
+            "$ref": "#/components/schemas/LinkProvider"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Such as `owner/name`."
+          }
+        }
+      },
       "FieldChange": {
         "type": "object",
         "description": "Values are written as in `Issue`: ids for a team, a state and an assignee. None: there was none.",
@@ -11245,6 +12026,24 @@
           },
           "field": {
             "$ref": "#/components/schemas/IssueField"
+          }
+        }
+      },
+      "Forge": {
+        "type": "object",
+        "description": "A forge or a page host on a domain of its own, such as a self-hosted Forgejo: links to it are known to be its.",
+        "required": [
+          "host",
+          "provider"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "Such as `git.example.com`, without a port."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/LinkProvider",
+            "description": "Not `other`."
           }
         }
       },
@@ -12053,6 +12852,103 @@
           "headless",
           "interactive"
         ]
+      },
+      "LinkKind": {
+        "type": "string",
+        "description": "What a link points to.",
+        "enum": [
+          "merge_request",
+          "issue",
+          "pipeline",
+          "page"
+        ]
+      },
+      "LinkProvider": {
+        "type": "string",
+        "description": "Where it is.",
+        "enum": [
+          "github",
+          "gitlab",
+          "forgejo",
+          "vitrine",
+          "other"
+        ]
+      },
+      "LinkState": {
+        "type": "string",
+        "enum": [
+          "open",
+          "draft",
+          "merged",
+          "closed"
+        ]
+      },
+      "LinkUpsert": {
+        "type": "object",
+        "description": "A link to add to an issue, or to change: the one at its URL.",
+        "required": [
+          "url",
+          "kind"
+        ],
+        "properties": {
+          "attachment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An attachment of this issue: it replaces the one the link had, which is deleted. None: it keeps it."
+          },
+          "ci_status": {
+            "$ref": "#/components/schemas/CiStatus"
+          },
+          "ci_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LinkKind"
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkProvider",
+                "description": "None: guessed from the URL, `other` when it does not tell."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A session of this issue."
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkState",
+                "description": "Not for a `page`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        }
       },
       "LiveMessage": {
         "oneOf": [
@@ -14932,6 +15828,10 @@
     {
       "name": "attachments",
       "description": "Files added to an issue or a comment"
+    },
+    {
+      "name": "external-links",
+      "description": "What is outside Bento, linked to an issue or a session, and where an issue is on a forge"
     },
     {
       "name": "labels",

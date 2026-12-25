@@ -126,6 +126,35 @@ pub fn valid_webhook_url(url: &str) -> bool {
         && !url.contains(char::is_whitespace)
 }
 
+pub const LINK_TITLE_MAX: usize = 500;
+pub const LINK_INVALID: &str = "Give an http or https URL, and at most 500 characters of title; a page has no state.";
+
+/// `url` is already trimmed. Any address: a link is only shown, the server never opens it.
+pub fn valid_link_url(url: &str) -> bool {
+    valid_webhook_url(url) && url.split_once("://").is_some_and(|(_, rest)| !rest.is_empty())
+}
+
+pub const REPOSITORY_INVALID: &str = "Give a provider, a repository such as owner/name, and a number from 1.";
+pub const FORGES_MAX: usize = 50;
+pub const FORGES_INVALID: &str =
+    "Give at most 50 hosts, each once, such as git.example.com, and a provider other than other.";
+
+/// `repository` is already trimmed: `owner/name`, or deeper for a group, as a forge names it.
+pub fn valid_repository(repository: &str) -> bool {
+    (1..=200).contains(&repository.len())
+        && !repository.contains(char::is_whitespace)
+        && !repository.starts_with('/')
+        && !repository.ends_with('/')
+}
+
+/// `host` is already trimmed and lowercase: a name with no scheme, port or path.
+pub fn valid_host(host: &str) -> bool {
+    (1..=253).contains(&host.len())
+        && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+}
+
 /// `name` is already trimmed: the last part of a path, as a browser or a file dialog gives it.
 pub fn valid_file_name(name: &str) -> bool {
     (1..=255).contains(&name.chars().count())
@@ -299,6 +328,15 @@ mod tests {
     #[test]
     fn webhooks_name_events_and_full_urls() {
         assert!(valid_event_name("issue.created") && valid_event_name("api_key.revoked"));
+        assert!(valid_repository("o/r") && valid_repository("group/sub/r"));
+        assert!(!valid_repository("") && !valid_repository("/o/r") && !valid_repository("o r"));
+        assert!(valid_host("git.example.com") && valid_host("localhost"));
+        assert!(
+            !valid_host("Git.example")
+                && !valid_host("git.example:3000")
+                && !valid_host("https://g")
+                && !valid_host("")
+        );
         for bad in ["issue", "issue.", ".created", "Issue.created", "issue.created.now", "issue.*", ""] {
             assert!(!valid_event_name(bad), "{bad}");
         }

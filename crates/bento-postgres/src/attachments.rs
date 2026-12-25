@@ -7,7 +7,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::issues::{lock_open, retold};
-use crate::{Postgres, error, log};
+use crate::{Postgres, error, links, log};
 
 type Row = (Uuid, Uuid, Option<Uuid>, String, String, i64, Uuid, DateTime<Utc>);
 
@@ -90,6 +90,7 @@ impl AttachmentStore for Postgres {
         let of = self.read(workspace, id).await?;
         let mut tx = self.0.begin().await.map_err(error)?;
         lock_open(&mut tx, workspace, of.issue).await?;
+        let shown = links::showing(&mut tx, &[id.0]).await?;
         let gone = sqlx::query("DELETE FROM attachments WHERE workspace_id = $1 AND id = $2")
             .bind(workspace.0)
             .bind(id.0)
@@ -100,6 +101,7 @@ impl AttachmentStore for Postgres {
             return Err(StoreError::NotFound);
         }
         told(&mut tx, workspace, by, &of, false).await?;
+        links::unattached(&mut tx, workspace, by, shown).await?;
         tx.commit().await.map_err(error)?;
         Ok(of)
     }

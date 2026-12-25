@@ -13,6 +13,7 @@ pub mod inbox;
 mod instance;
 mod issues;
 mod labels;
+mod links;
 mod log;
 mod members;
 mod oauth;

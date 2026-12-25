@@ -176,6 +176,29 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Find the issue at a place on a forge
+    ///
+    /// - `id`: Id of the workspace
+    /// - `provider`: The forge
+    /// - `repository`: Such as `owner/name`
+    /// - `number`: The number of the issue there
+    ///
+    /// `GET /api/v1/workspaces/{id}/external_refs`
+    pub async fn find_external_ref(&self, id: &str, provider: bento_api::LinkProvider, repository: &str, number: i64) -> Result<bento_api::Issue> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/external_refs", id = segment(id))).query(&[Some(("provider", crate::name(&provider))), Some(("repository", repository.to_string())), Some(("number", number.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// List the forges of the workspace on domains of their own
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/forges`
+    pub async fn read_forges(&self, id: &str) -> Result<Vec<bento_api::Forge>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/forges", id = segment(id)));
+        Self::json(request).await
+    }
+
     /// Put an issue in the trash
     ///
     /// It can be restored for 30 days, then it is deleted with its files.
@@ -399,6 +422,75 @@ impl Client {
     /// `PATCH /api/v1/workspaces/{id}/issues/{issue}/comments/{comment}`
     pub async fn change_comment(&self, id: &str, issue: &str, comment: &str, body: &bento_api::CommentChange) -> Result<bento_api::Comment> {
         let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/issues/{issue}/comments/{comment}", id = segment(id), issue = segment(issue), comment = segment(comment))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete a link of an issue, with its attachment
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    /// - `url`: Its URL
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/issues/{issue}/external_links`
+    pub async fn delete_external_link(&self, id: &str, issue: &str, url: &str) -> Result<()> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/issues/{issue}/external_links", id = segment(id), issue = segment(issue))).query(&[Some(("url", url.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::bytes(request).await.map(drop)
+    }
+
+    /// List the links of an issue
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/external_links`
+    pub async fn read_external_links(&self, id: &str, issue: &str) -> Result<Vec<bento_api::ExternalLink>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/external_links", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Add a link to an issue, or change the one at its URL
+    ///
+    /// What is not sent is cleared, but the attachment and the session: without one, the link keeps its own.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `PUT /api/v1/workspaces/{id}/issues/{issue}/external_links`
+    pub async fn upsert_external_link(&self, id: &str, issue: &str, body: &bento_api::LinkUpsert) -> Result<bento_api::ExternalLink> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/issues/{issue}/external_links", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
+    /// Forget where an issue is on a forge
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/issues/{issue}/external_ref`
+    pub async fn delete_external_ref(&self, id: &str, issue: &str) -> Result<()> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/issues/{issue}/external_ref", id = segment(id), issue = segment(issue)));
+        Self::bytes(request).await.map(drop)
+    }
+
+    /// Read where an issue is on a forge
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/external_ref`
+    pub async fn read_external_ref(&self, id: &str, issue: &str) -> Result<bento_api::ExternalRef> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/external_ref", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Say where an issue is on a forge
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `PUT /api/v1/workspaces/{id}/issues/{issue}/external_ref`
+    pub async fn set_external_ref(&self, id: &str, issue: &str, body: &bento_api::ExternalRef) -> Result<bento_api::ExternalRef> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/issues/{issue}/external_ref", id = segment(id), issue = segment(issue))).json(body);
         Self::json(request).await
     }
 

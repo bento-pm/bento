@@ -31,6 +31,7 @@ pub mod identity;
 pub mod inbox;
 pub mod issues;
 pub mod labels;
+pub mod links;
 pub mod live;
 pub mod mail;
 pub mod mcp;

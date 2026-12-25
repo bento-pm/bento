@@ -174,6 +174,8 @@ impl State {
                 Change::AgentSessions { issue } => {
                     sessions_changed |= self.detail.issue().is_some_and(|open| open.id == issue);
                 }
+                // The app does not show external links yet (#186).
+                Change::Links { .. } => {}
                 Change::Team(team) => {
                     teams.push(team.id.clone());
                     self.put_team(team);

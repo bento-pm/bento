@@ -1,0 +1,399 @@
+//! External links. Whoever sees an issue reads them; whoever may change it writes them (#185).
+
+use actix_web::http::StatusCode;
+use actix_web::web::{Data, Json, Path, Query};
+use actix_web::{HttpRequest, HttpResponse, delete, get, put};
+use bento_api::{ExternalLink, ExternalRef, Forge, Issue, LinkUpsert, Problem, rules};
+use bento_domain::ports::StoreError;
+use bento_domain::{AgentSessionId, AttachmentId, LinkProvider, WorkspaceId, attachment_key};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::issues::{date, find, full, own};
+use super::members::admin;
+use super::teams::{not_found, own_workspace};
+use super::{Answer, Refusal};
+use crate::Stores;
+use crate::storage::Storage;
+
+const TRASHED: &str = "This issue is in the trash.";
+const ATTACHMENT_INVALID: &str = "The attachment is not one of this issue.";
+const SESSION_INVALID: &str = "The session is not one of this issue.";
+
+fn refusal(e: StoreError) -> Refusal {
+    match e {
+        StoreError::NotFound => Refusal::new(StatusCode::FORBIDDEN, TRASHED),
+        StoreError::Invalid(what) if what == "attachment" => Refusal::invalid(ATTACHMENT_INVALID),
+        StoreError::Invalid(what) if what == "session" => Refusal::invalid(SESSION_INVALID),
+        StoreError::Invalid(_) => Refusal::invalid(rules::LINK_INVALID),
+        e => Refusal::failed(&e),
+    }
+}
+
+/// The API and the domain spell the values of a link alike: one goes to the other through its name.
+fn to_domain<D>(value: impl Serialize, parse: fn(&str) -> Option<D>) -> Result<D, Refusal> {
+    serde_json::to_value(value).ok().as_ref().and_then(|v| v.as_str()).and_then(parse).ok_or_else(|| {
+        tracing::error!("a link value has no name in the domain");
+        Refusal::invalid(rules::LINK_INVALID)
+    })
+}
+
+fn to_api<A: DeserializeOwned>(name: &str) -> Result<A, Refusal> {
+    serde_json::from_value(serde_json::Value::String(name.to_owned()))
+        .map_err(|_| Refusal::failed(&StoreError::backend(format!("the API has no link value {name}"))))
+}
+
+pub(super) fn body(link: bento_domain::ExternalLink) -> Result<ExternalLink, Refusal> {
+    Ok(ExternalLink {
+        issue: link.issue.to_string(),
+        session: link.session.map(|s| s.to_string()),
+        kind: to_api(link.kind.as_str())?,
+        provider: to_api(link.provider.as_str())?,
+        url: link.url,
+        title: link.title,
+        state: link.state.map(|s| to_api(s.as_str())).transpose()?,
+        ci_status: to_api(link.ci_status.as_str())?,
+        ci_url: link.ci_url,
+        attachment: link.attachment.map(|a| a.to_string()),
+        attachment_at: link.attachment_at.map(date),
+        updated_at: date(link.updated_at),
+    })
+}
+
+fn url(value: &str) -> Result<String, Refusal> {
+    let url = value.trim();
+    if rules::valid_link_url(url) { Ok(url.to_owned()) } else { Err(Refusal::invalid(rules::LINK_INVALID)) }
+}
+
+fn uuid(value: Option<&str>, invalid: &str) -> Result<Option<Uuid>, Refusal> {
+    value.map(|v| v.parse().map_err(|_| Refusal::invalid(invalid))).transpose()
+}
+
+/// List the links of an issue
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "The oldest first", body = Vec<ExternalLink>),
+    (status = 404, description = "No such issue", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/issues/{issue}/external_links")]
+pub async fn read_external_links(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+) -> Answer<Vec<ExternalLink>> {
+    let (id, name) = path.into_inner();
+    let (issue, ..) = find(&stores, &own_workspace(&req, &stores, id).await?, &name).await?;
+    let list = stores.links.list(id, issue.id).await.map_err(|e| Refusal::failed(&e))?;
+    Ok(Json(list.into_iter().map(body).collect::<Result<_, _>>()?))
+}
+
+/// Add a link to an issue, or change the one at its URL
+///
+/// What is not sent is cleared, but the attachment and the session: without one, the link keeps its own.
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), request_body = LinkUpsert, responses(
+    (status = 200, description = "What it is now", body = ExternalLink),
+    (status = 403, description = "Not a member of this team, or the issue is in the trash", body = Problem),
+    (status = 404, description = "No such issue", body = Problem),
+    (status = 422, description = "Not valid, or an attachment or a session of another issue", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[put("/api/v1/workspaces/{id}/issues/{issue}/external_links")]
+pub async fn upsert_external_link(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    files: Data<Storage>,
+    path: Path<(WorkspaceId, String)>,
+    sent: Json<LinkUpsert>,
+) -> Answer<ExternalLink> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    if issue.trashed_at.is_some() {
+        return Err(Refusal::new(StatusCode::FORBIDDEN, TRASHED));
+    }
+    let sent = sent.into_inner();
+    let url = url(&sent.url)?;
+    let title = sent.title.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    let kind = to_domain(sent.kind, bento_domain::LinkKind::parse)?;
+    let page = kind == bento_domain::LinkKind::Page;
+    if title.as_ref().is_some_and(|t| t.chars().count() > rules::LINK_TITLE_MAX) || (page && sent.state.is_some()) {
+        return Err(Refusal::invalid(rules::LINK_INVALID));
+    }
+    let ci_url = sent.ci_url.as_deref().map(self::url).transpose()?;
+    let link = bento_domain::ExternalLink {
+        issue: issue.id,
+        session: uuid(sent.session.as_deref(), SESSION_INVALID)?.map(AgentSessionId),
+        kind,
+        provider: match sent.provider {
+            Some(provider) => to_domain(provider, LinkProvider::parse)?,
+            None => LinkProvider::guess(&url, &stores.links.forges(id).await.map_err(|e| Refusal::failed(&e))?),
+        },
+        url,
+        title,
+        state: sent.state.map(|s| to_domain(s, bento_domain::LinkState::parse)).transpose()?,
+        ci_status: to_domain(sent.ci_status, bento_domain::CiStatus::parse)?,
+        ci_url,
+        attachment: uuid(sent.attachment.as_deref(), ATTACHMENT_INVALID)?.map(AttachmentId),
+        attachment_at: None,
+        updated_at: chrono::Utc::now(),
+    };
+    let (saved, replaced) = stores.links.upsert(id, workspace.member, &link).await.map_err(refusal)?;
+    if let Some(replaced) = replaced {
+        files.delete(&attachment_key(id, replaced)).await;
+    }
+    Ok(Json(body(saved)?))
+}
+
+#[derive(Deserialize)]
+pub struct At {
+    // Read after who asks is known: one without it is not told it is missing.
+    #[serde(default)]
+    url: String,
+}
+
+/// Delete a link of an issue, with its attachment
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+    ("url" = String, Query, description = "Its URL"),
+), responses(
+    (status = 204, description = "Deleted"),
+    (status = 403, description = "Not a member of this team, or the issue is in the trash", body = Problem),
+    (status = 404, description = "No such issue, or no link at this URL", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[delete("/api/v1/workspaces/{id}/issues/{issue}/external_links")]
+pub async fn delete_external_link(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    files: Data<Storage>,
+    path: Path<(WorkspaceId, String)>,
+    query: Query<At>,
+) -> Result<HttpResponse, Refusal> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    if issue.trashed_at.is_some() {
+        return Err(Refusal::new(StatusCode::FORBIDDEN, TRASHED));
+    }
+    let gone = stores.links.delete(id, workspace.member, issue.id, query.url.trim()).await.map_err(|e| match e {
+        StoreError::NotFound => not_found(),
+        e => refusal(e),
+    })?;
+    if let Some(attachment) = gone {
+        files.delete(&attachment_key(id, attachment)).await;
+    }
+    Ok(HttpResponse::NoContent().finish())
+}
+
+fn external_ref(sent: ExternalRef) -> Result<bento_domain::ExternalRef, Refusal> {
+    let repository = sent.repository.trim();
+    let number = i64::try_from(sent.number).ok().filter(|n| *n > 0);
+    match number {
+        Some(number) if rules::valid_repository(repository) => Ok(bento_domain::ExternalRef {
+            provider: to_domain(sent.provider, LinkProvider::parse)?,
+            repository: repository.to_owned(),
+            number,
+        }),
+        _ => Err(Refusal::invalid(rules::REPOSITORY_INVALID)),
+    }
+}
+
+fn ref_body(r: bento_domain::ExternalRef) -> Result<ExternalRef, Refusal> {
+    Ok(ExternalRef {
+        provider: to_api(r.provider.as_str())?,
+        repository: r.repository,
+        number: u64::try_from(r.number).unwrap_or_default(),
+    })
+}
+
+/// Read where an issue is on a forge
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "Where it is", body = ExternalRef),
+    (status = 404, description = "No such issue, or it has none", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/issues/{issue}/external_ref")]
+pub async fn read_external_ref(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+) -> Answer<ExternalRef> {
+    let (id, name) = path.into_inner();
+    let (issue, ..) = find(&stores, &own_workspace(&req, &stores, id).await?, &name).await?;
+    let found = stores.links.external_ref(id, issue.id).await.map_err(|e| Refusal::failed(&e))?;
+    let found = found.ok_or_else(|| Refusal::new(StatusCode::NOT_FOUND, "This issue has no external reference."))?;
+    Ok(Json(ref_body(found)?))
+}
+
+/// Say where an issue is on a forge
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), request_body = ExternalRef, responses(
+    (status = 200, description = "Saved", body = ExternalRef),
+    (status = 403, description = "Not a member of this team, or the issue is in the trash", body = Problem),
+    (status = 404, description = "No such issue", body = Problem),
+    (status = 409, description = "Another issue of the workspace has it", body = Problem),
+    (status = 422, description = "Not valid", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[put("/api/v1/workspaces/{id}/issues/{issue}/external_ref")]
+pub async fn set_external_ref(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+    sent: Json<ExternalRef>,
+) -> Answer<ExternalRef> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    let at = external_ref(sent.into_inner())?;
+    stores.links.set_external_ref(id, workspace.member, issue.id, Some(&at)).await.map_err(|e| match e {
+        StoreError::Conflict(_) => Refusal::new(StatusCode::CONFLICT, "Another issue is there already."),
+        e => refusal(e),
+    })?;
+    Ok(Json(ref_body(at)?))
+}
+
+/// Forget where an issue is on a forge
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 204, description = "It has none now"),
+    (status = 403, description = "Not a member of this team, or the issue is in the trash", body = Problem),
+    (status = 404, description = "No such issue", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[delete("/api/v1/workspaces/{id}/issues/{issue}/external_ref")]
+pub async fn delete_external_ref(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+) -> Result<HttpResponse, Refusal> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    stores.links.set_external_ref(id, workspace.member, issue.id, None).await.map_err(refusal)?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+#[derive(Deserialize)]
+pub struct Lookup {
+    provider: bento_api::LinkProvider,
+    repository: String,
+    number: u64,
+}
+
+/// Find the issue at a place on a forge
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("provider" = bento_api::LinkProvider, Query, description = "The forge"),
+    ("repository" = String, Query, description = "Such as `owner/name`"),
+    ("number" = u64, Query, description = "The number of the issue there"),
+), responses(
+    (status = 200, description = "The issue, in the trash or not", body = Issue),
+    (status = 404, description = "None, or in a team they do not see", body = Problem),
+    (status = 422, description = "Not valid", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/external_refs")]
+pub async fn find_external_ref(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    id: Path<WorkspaceId>,
+    query: Query<Lookup>,
+) -> Answer<Issue> {
+    let workspace = own_workspace(&req, &stores, *id).await?;
+    let Lookup { provider, repository, number } = query.into_inner();
+    let at = external_ref(ExternalRef { provider, repository, number })?;
+    let issue = stores.links.find_external_ref(workspace.id, &at).await.map_err(|e| match e {
+        StoreError::NotFound => not_found(),
+        e => Refusal::failed(&e),
+    })?;
+    let (issue, description, _) = find(&stores, &workspace, &issue.to_string()).await?;
+    Ok(Json(full(issue, description)))
+}
+
+fn forges_body(list: Vec<bento_domain::Forge>) -> Result<Vec<Forge>, Refusal> {
+    list.into_iter().map(|f| Ok(Forge { host: f.host, provider: to_api(f.provider.as_str())? })).collect()
+}
+
+/// List the forges of the workspace on domains of their own
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+), responses(
+    (status = 200, description = "By host", body = Vec<Forge>),
+    (status = 404, description = "No such workspace", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/forges")]
+pub async fn read_forges(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<Forge>> {
+    let workspace = own_workspace(&req, &stores, *id).await?;
+    let list = stores.links.forges(workspace.id).await.map_err(|e| Refusal::failed(&e))?;
+    Ok(Json(forges_body(list)?))
+}
+
+/// Name the forges of the workspace on domains of their own
+///
+/// Links to them get their provider when none is given, as those of the sessions do. Replaces the whole list.
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+), request_body = Vec<Forge>, responses(
+    (status = 200, description = "By host", body = Vec<Forge>),
+    (status = 403, description = "Not an admin of this workspace", body = Problem),
+    (status = 422, description = "Not valid", body = Problem),
+), security(("session" = [])))]
+#[put("/api/v1/workspaces/{id}/forges")]
+pub async fn set_forges(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    id: Path<WorkspaceId>,
+    sent: Json<Vec<Forge>>,
+) -> Answer<Vec<Forge>> {
+    let workspace = admin(&req, &stores, *id).await?;
+    let mut list = Vec::new();
+    for forge in sent.into_inner() {
+        let host = forge.host.trim().to_ascii_lowercase();
+        let provider = to_domain(forge.provider, LinkProvider::parse)?;
+        let taken = list.iter().any(|f: &bento_domain::Forge| f.host == host);
+        if !rules::valid_host(&host) || provider == LinkProvider::Other || taken {
+            return Err(Refusal::invalid(rules::FORGES_INVALID));
+        }
+        list.push(bento_domain::Forge { host, provider });
+    }
+    if list.len() > rules::FORGES_MAX {
+        return Err(Refusal::invalid(rules::FORGES_INVALID));
+    }
+    list.sort_by(|a, b| a.host.cmp(&b.host));
+    stores.links.set_forges(workspace.id, workspace.member, &list).await.map_err(|e| Refusal::failed(&e))?;
+    Ok(Json(forges_body(list)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use bento_domain::{CiStatus, LinkKind, LinkProvider, LinkState};
+
+    use super::{to_api, to_domain};
+
+    #[test]
+    fn the_api_and_the_domain_have_the_same_values() {
+        fn both<A: serde::Serialize + serde::de::DeserializeOwned, D: Copy + PartialEq + std::fmt::Debug>(
+            all: &[D],
+            name: fn(D) -> &'static str,
+            parse: fn(&str) -> Option<D>,
+        ) {
+            for value in all {
+                let api: A = to_api(name(*value)).unwrap();
+                assert_eq!(to_domain(api, parse).ok(), Some(*value));
+            }
+        }
+        both::<bento_api::LinkKind, _>(LinkKind::ALL, LinkKind::as_str, LinkKind::parse);
+        both::<bento_api::LinkProvider, _>(LinkProvider::ALL, LinkProvider::as_str, LinkProvider::parse);
+        both::<bento_api::LinkState, _>(LinkState::ALL, LinkState::as_str, LinkState::parse);
+        both::<bento_api::CiStatus, _>(CiStatus::ALL, CiStatus::as_str, CiStatus::parse);
+    }
+}

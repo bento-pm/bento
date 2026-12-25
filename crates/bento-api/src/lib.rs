@@ -1554,6 +1554,118 @@ pub struct Attachment {
     pub created_at: String,
 }
 
+/// What a link points to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    MergeRequest,
+    Issue,
+    Pipeline,
+    /// A page, such as one published on Vitrine. It has no state.
+    Page,
+}
+
+/// Where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LinkProvider {
+    Github,
+    Gitlab,
+    Forgejo,
+    Vitrine,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LinkState {
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CiStatus {
+    #[default]
+    None,
+    Pending,
+    Running,
+    Success,
+    Failure,
+    Canceled,
+}
+
+/// Something outside Bento attached to an issue, and maybe to one of its sessions: a merge request, a pipeline, a
+/// page. Its URL is unique on the issue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ExternalLink {
+    pub issue: String,
+    /// The session that made it, if any.
+    pub session: Option<String>,
+    pub kind: LinkKind,
+    pub provider: LinkProvider,
+    pub url: String,
+    pub title: Option<String>,
+    /// None for a `page`.
+    pub state: Option<LinkState>,
+    pub ci_status: CiStatus,
+    /// The run of the CI.
+    pub ci_url: Option<String>,
+    /// One of the issue's attachments: the diff of a merge request, the capture of a page.
+    pub attachment: Option<String>,
+    /// When its attachment was uploaded, RFC 3339 in UTC.
+    pub attachment_at: Option<String>,
+    pub updated_at: String,
+}
+
+/// A link to add to an issue, or to change: the one at its URL.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LinkUpsert {
+    pub url: String,
+    pub kind: LinkKind,
+    /// None: guessed from the URL, `other` when it does not tell.
+    pub provider: Option<LinkProvider>,
+    pub title: Option<String>,
+    /// Not for a `page`.
+    pub state: Option<LinkState>,
+    #[serde(default)]
+    pub ci_status: CiStatus,
+    pub ci_url: Option<String>,
+    /// A session of this issue.
+    pub session: Option<String>,
+    /// An attachment of this issue: it replaces the one the link had, which is deleted. None: it keeps it.
+    pub attachment: Option<String>,
+}
+
+/// Where an issue is on a forge: the number of an issue of a repository. Unique in a workspace: sync finds the Bento
+/// issue behind a forge issue by it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ExternalRef {
+    pub provider: LinkProvider,
+    /// Such as `owner/name`.
+    pub repository: String,
+    pub number: u64,
+}
+
+/// A forge or a page host on a domain of its own, such as a self-hosted Forgejo: links to it are known to be its.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Forge {
+    /// Such as `git.example.com`, without a port.
+    pub host: String,
+    /// Not `other`.
+    pub provider: LinkProvider,
+}
+
 /// What someone said about an issue, in Markdown. A reply answers a comment that is not itself a reply.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1713,6 +1825,8 @@ pub enum Change {
     AgentSessions { issue: String },
     /// Saved views they see changed: read them again.
     Views,
+    /// The links of this issue changed: read them again.
+    Links { issue: String },
 }
 
 /// Why someone is told.
