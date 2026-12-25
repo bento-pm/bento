@@ -300,7 +300,7 @@ pub trait AgentSessionStore: Send + Sync {
     async fn release_expired(&self, tries: i32) -> Result<u64>;
 }
 
-/// Where the events of a workspace go out (ADR-0010). Each change writes `events` (ADR-0004); the caller checks first that
+/// Where the events of a workspace go out (ADR-0020). Each change writes `events` (ADR-0004); the caller checks first that
 /// `by` may do it. Deliveries are queued by the transaction that writes the event.
 #[async_trait]
 pub trait WebhookStore: Send + Sync {

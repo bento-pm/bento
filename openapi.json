@@ -13888,6 +13888,10 @@
               "null"
             ]
           },
+          "ci_status": {
+            "$ref": "#/components/schemas/CiStatus",
+            "description": "The worst CI status of its open merge requests. `none` without any."
+          },
           "completed_at": {
             "type": [
               "string",
@@ -14193,7 +14197,8 @@
           "state",
           "priority",
           "assignee",
-          "none"
+          "none",
+          "ci"
         ]
       },
       "IssueLinks": {
@@ -17373,6 +17378,14 @@
             "type": "boolean",
             "description": "Columns of states instead of lines.",
             "default": false
+          },
+          "ci": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CiStatus"
+            },
+            "description": "CI statuses of the issues' open merge requests; `none` for those without.",
+            "default": []
           },
           "group": {
             "$ref": "#/components/schemas/IssueGrouping",

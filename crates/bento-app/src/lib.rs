@@ -8,6 +8,7 @@ mod attachments;
 mod blocks;
 mod board;
 mod client;
+mod code;
 mod comments;
 mod compose;
 mod connected_apps;

@@ -11,7 +11,6 @@
 | [0007](0007-notifications-in-the-transaction-that-causes-them.md) | A notification is written in the transaction of what causes it | 2026-12-20 |
 | [0008](0008-accounts-from-openid-connect-providers.md) | An account is found by its issuer and subject, not by its email | 2026-12-21 |
 | [0009](0009-api-keys-act-as-a-member.md) | An API key acts as a member, in one workspace, on its content only | 2026-12-21 |
-| [0010](0010-webhooks-queued-with-their-event.md) | A webhook delivery is queued in the transaction of its event | 2026-12-23 |
 | [0011](0011-runners-pull-agent-sessions-with-a-lease.md) | Runners pull agent sessions with a lease, with the agent's key | 2026-12-23 |
 | [0012](0012-mcp-hand-written-over-streamable-http.md) | MCP is a hand-written JSON-RPC route of the server, over Streamable HTTP | 2026-12-24 |
 | [0013](0013-bento-is-the-authorization-server-of-its-mcp.md) | Bento is the OAuth authorization server of its own `/mcp` | 2026-12-24 |
@@ -20,3 +19,4 @@
 | [0017](0017-ai-suggests-and-a-member-applies.md) | AI only suggests, through an agent or a model the workspace names, and a member applies | 2026-12-25 |
 | [0018](0018-initiatives-and-docs-above-projects.md) | Initiatives and docs sit above projects, and a doc is seen as what it belongs to | 2026-12-25 |
 | [0019](0019-phones-run-the-same-rune-client.md) | Phones run the same Rune client, built without Gradle or Xcode projects | 2026-12-25 |
+| [0020](0020-webhooks-queued-with-their-event.md) | A webhook delivery is queued in the transaction of its event, and reaches only the private ranges the instance allows | 2026-12-25 |

@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 use bento_domain::ports::{IssueStore, Result, StoreError};
 use bento_domain::{
-    ChangeOp, CycleId, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Kind, LabelId,
-    MemberId, MilestoneId, NewIssue, NewNotification, Priority, ProjectId, PurgedIssues, RecurringTaskId, Relation,
-    RelationKind, TeamId, TeamKey, WorkflowStateId, WorkspaceId,
+    ChangeOp, CiStatus, CycleId, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Kind,
+    LabelId, MemberId, MilestoneId, NewIssue, NewNotification, Priority, ProjectId, PurgedIssues, RecurringTaskId,
+    Relation, RelationKind, TeamId, TeamKey, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
@@ -41,6 +41,7 @@ struct Row {
     deleted_at: Option<DateTime<Utc>>,
     triage: bool,
     sla_due_at: Option<DateTime<Utc>>,
+    ci_status: Option<String>,
 }
 
 /// A query that returns `Row`s.
@@ -51,6 +52,11 @@ macro_rules! select {
                     i.creator_id, i.assignee_id, i.project_id, i.milestone_id, i.cycle_id, i.created_at, i.updated_at,
                     i.started_at, i.completed_at, i.canceled_at, i.deleted_at, i.parent_id, i.recurring_task_id,
                     i.triage, i.sla_due_at,
+                    (SELECT l.ci_status FROM external_links l
+                      WHERE l.issue_id = i.id AND l.kind = 'merge_request' AND l.state IN ('open', 'draft')
+                        AND l.ci_status <> 'none'
+                      ORDER BY array_position(ARRAY['failure', 'canceled', 'running', 'pending', 'success'], l.ci_status)
+                      LIMIT 1) AS ci_status,
                     ARRAY(SELECT x.label_id FROM issue_labels x WHERE x.issue_id = i.id ORDER BY x.label_id) AS labels
              FROM issues i JOIN teams t ON t.id = i.team_id ",
             $rest
@@ -88,6 +94,7 @@ impl TryFrom<Row> for Issue {
             trashed_at: row.deleted_at,
             triage: row.triage,
             sla_due_at: row.sla_due_at,
+            ci_status: row.ci_status.as_deref().and_then(CiStatus::parse).unwrap_or_default(),
         })
     }
 }
@@ -1441,6 +1448,16 @@ mod tests {
         LinkStore::upsert(&f.pg, f.ws, f.root, &with).await.unwrap();
         assert_eq!(LinkStore::delete(&f.pg, f.ws, f.root, other, &mr.url).await.unwrap(), Some(elsewhere.id));
         assert!(matches!(AttachmentStore::read(&f.pg, f.ws, elsewhere.id).await, Err(StoreError::NotFound)));
+
+        // An issue's CI is the worst of its open merge requests: a merged one says nothing.
+        let ci = async || IssueStore::read(&f.pg, f.ws, &IssueRef::Id(issue)).await.unwrap().0.ci_status;
+        assert_eq!(ci().await, CiStatus::None);
+        for (n, status) in [CiStatus::Success, CiStatus::Failure, CiStatus::None].into_iter().enumerate() {
+            let url = format!("https://github.com/o/r/pull/{}", n.saturating_add(10));
+            let open = ExternalLink { url, state: Some(LinkState::Open), ci_status: status, ..mr.clone() };
+            LinkStore::upsert(&f.pg, f.ws, f.root, &open).await.unwrap();
+        }
+        assert_eq!(ci().await, CiStatus::Failure);
         assert!(matches!(LinkStore::delete(&f.pg, f.ws, f.root, other, &mr.url).await, Err(StoreError::NotFound)));
         let gone = f.events(other).await.pop().unwrap().payload;
         assert_eq!((gone["before"]["url"].as_str(), &gone["after"]), (Some(mr.url.as_str()), &Value::Null));

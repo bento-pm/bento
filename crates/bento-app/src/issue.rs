@@ -64,6 +64,7 @@ pub struct Detail {
     pub subscribed: Option<bool>,
     pub links: crate::links::Links,
     pub attachments: crate::attachments::Attachments,
+    pub code: crate::code::Code,
     /// People or issues offered for the word typed at the caret.
     pub suggest: Option<crate::refs::Suggest>,
     pub sessions: crate::sessions::Sessions,
@@ -414,6 +415,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     let content = content
         .child(blocks::view(s, t, &issue.id, issue.description.as_deref().unwrap_or_default(), editable))
         .child(crate::links::view(s, t, issue, editable, layer))
+        .children(crate::code::view(s, t))
         .children(crate::occurrences::view(s, t, issue))
         .child(crate::attachments::view(s, t, editable))
         .children(crate::sessions::view(s, t, editable, layer))

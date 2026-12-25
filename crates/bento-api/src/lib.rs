@@ -986,6 +986,9 @@ pub struct Issue {
     /// When its team's deadline for its priority runs out, while it is open.
     #[serde(default)]
     pub sla_due_at: Option<String>,
+    /// The worst CI status of its open merge requests. `none` without any.
+    #[serde(default)]
+    pub ci_status: CiStatus,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1503,6 +1506,9 @@ pub struct ViewFilter {
     pub order: IssueOrdering,
     /// Columns of states instead of lines.
     pub board: bool,
+    /// CI statuses of the issues' open merge requests; `none` for those without.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ci: Vec<CiStatus>,
 }
 
 /// A workflow state by what people read: the issue lists group the states of two teams that share them.
@@ -1537,6 +1543,8 @@ pub enum IssueGrouping {
     Priority,
     Assignee,
     None,
+    /// The CI status of their open merge requests.
+    Ci,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

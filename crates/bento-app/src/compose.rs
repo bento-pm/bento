@@ -142,6 +142,7 @@ impl State {
             }
             Trait::Priority(priority) => form.priority = *priority,
             Trait::Assignee(member) => form.assignee.clone_from(member),
+            Trait::Ci(_) => {}
         }
     }
 

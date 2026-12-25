@@ -40,13 +40,16 @@ pub enum GroupBy {
     Priority,
     Assignee,
     Nothing,
+    /// Offered only once a forge integration gave issues a CI status.
+    Ci,
 }
 
 impl GroupBy {
-    pub const ALL: [(Self, &'static str); 4] = [
+    pub const ALL: [(Self, &'static str); 5] = [
         (Self::State, "Status"),
         (Self::Priority, "Priority"),
         (Self::Assignee, "Assignee"),
+        (Self::Ci, "CI"),
         (Self::Nothing, "No grouping"),
     ];
 }
@@ -129,6 +132,7 @@ pub enum Trait {
     Priority(Priority),
     /// Id of a membership.
     Assignee(Option<String>),
+    Ci(bento_api::CiStatus),
 }
 
 impl Trait {
@@ -138,6 +142,7 @@ impl Trait {
             Self::State { category, name, .. } => format!("state-{}-{name}", category_rank(*category)),
             Self::Priority(priority) => format!("priority-{}", priority_rank(*priority)),
             Self::Assignee(member) => format!("assignee-{}", member.as_deref().unwrap_or("none")),
+            Self::Ci(status) => format!("ci-{}", ci_rank(*status)),
         }
     }
 }
@@ -150,6 +155,31 @@ fn category_rank(category: StateCategory) -> usize {
         StateCategory::Backlog => 2,
         StateCategory::Completed => 3,
         StateCategory::Canceled => 4,
+    }
+}
+
+/// What needs looking at first.
+fn ci_rank(status: bento_api::CiStatus) -> usize {
+    use bento_api::CiStatus;
+    match status {
+        CiStatus::Failure => 0,
+        CiStatus::Canceled => 1,
+        CiStatus::Running => 2,
+        CiStatus::Pending => 3,
+        CiStatus::Success => 4,
+        CiStatus::None => 5,
+    }
+}
+
+pub fn ci_name(status: bento_api::CiStatus) -> &'static str {
+    use bento_api::CiStatus;
+    match status {
+        CiStatus::None => "No CI",
+        CiStatus::Pending => "CI pending",
+        CiStatus::Running => "CI running",
+        CiStatus::Success => "CI passed",
+        CiStatus::Failure => "CI failed",
+        CiStatus::Canceled => "CI canceled",
     }
 }
 
@@ -414,7 +444,15 @@ impl Issues {
             Trait::State { name, .. } => name.clone(),
             Trait::Priority(priority) => priority_name(*priority).to_owned(),
             Trait::Assignee(member) => self.person_name(member.as_deref()),
+            Trait::Ci(status) => ci_name(*status).to_owned(),
         }
+    }
+
+    /// Whether a forge integration gave any issue a CI status: without, nothing about CI is offered.
+    pub fn has_ci(&self) -> bool {
+        self.group == GroupBy::Ci
+            || self.wanted.contains_key("ci")
+            || self.all.iter().any(|issue| issue.ci_status != bento_api::CiStatus::None)
     }
 
     pub fn state(&self, issue: &Issue) -> Option<&WorkflowState> {
@@ -434,6 +472,7 @@ impl Issues {
             }),
             GroupBy::Priority => Some(Trait::Priority(issue.priority)),
             GroupBy::Assignee => Some(Trait::Assignee(issue.assignee.clone())),
+            GroupBy::Ci => Some(Trait::Ci(issue.ci_status)),
             GroupBy::Nothing => None,
         }
     }
@@ -450,6 +489,7 @@ impl Issues {
             Trait::Assignee(member) => {
                 (usize::from(member.is_none()), 0, self.person_name(member.as_deref()).to_lowercase())
             }
+            Trait::Ci(status) => (ci_rank(*status), 0, String::new()),
         }
     }
 
@@ -575,6 +615,7 @@ impl Issues {
                 GroupBy::State => IssueGrouping::State,
                 GroupBy::Priority => IssueGrouping::Priority,
                 GroupBy::Assignee => IssueGrouping::Assignee,
+                GroupBy::Ci => IssueGrouping::Ci,
                 GroupBy::Nothing => IssueGrouping::None,
             },
             order: match self.sort {
@@ -593,6 +634,7 @@ impl Issues {
                 }
                 Trait::Priority(priority) => filter.priorities.push(*priority),
                 Trait::Assignee(member) => filter.assignees.push(member.clone()),
+                Trait::Ci(status) => filter.ci.push(*status),
             }
         }
         filter
@@ -607,8 +649,9 @@ impl Issues {
         });
         let priorities = filter.priorities.iter().map(|priority| Trait::Priority(*priority));
         let assignees = filter.assignees.iter().map(|member| Trait::Assignee(member.clone()));
+        let ci = filter.ci.iter().map(|status| Trait::Ci(*status));
         self.wanted.clear();
-        for of in states.chain(priorities).chain(assignees) {
+        for of in states.chain(priorities).chain(assignees).chain(ci) {
             self.wanted.entry(kind(&of)).or_default().insert(of.key(), of);
         }
         self.labels_wanted = filter.labels.iter().cloned().collect();
@@ -625,6 +668,7 @@ impl Issues {
             IssueGrouping::State => GroupBy::State,
             IssueGrouping::Priority => GroupBy::Priority,
             IssueGrouping::Assignee => GroupBy::Assignee,
+            IssueGrouping::Ci => GroupBy::Ci,
             IssueGrouping::None => GroupBy::Nothing,
         };
         self.sort = match filter.order {
@@ -843,6 +887,7 @@ fn kind(of: &Trait) -> &'static str {
         Trait::State { .. } => "state",
         Trait::Priority(_) => "priority",
         Trait::Assignee(_) => "assignee",
+        Trait::Ci(_) => "ci",
     }
 }
 
@@ -1242,6 +1287,7 @@ pub mod tests {
             recurring_task: None,
             triage: false,
             sla_due_at: None,
+            ci_status: bento_api::CiStatus::None,
         }
     }
 

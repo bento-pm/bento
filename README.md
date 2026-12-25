@@ -99,7 +99,10 @@ Writing a description takes a key that reads and writes.
 
 An admin of a workspace sends its events to other services in **Settings → Webhooks**: Bento posts each one as JSON,
 signed with HMAC-SHA256 in `Bento-Signature`, and tries again for an hour. Webhooks need `server.instance_key` in
-`bento.toml` (`openssl rand -base64 32`), which seals their secrets.
+`bento.toml` (`openssl rand -base64 32`), which seals their secrets. Bento never sends to a private address. To reach a service
+next to it, such as `bento-git`, whoever runs the server lists its range in `server.webhook_private_networks`
+(`["10.0.0.0/24"]`, or `BENTO__SERVER__WEBHOOK_PRIVATE_NETWORKS=10.0.0.0/24,fd00::/64`). List the narrowest one:
+every admin of a workspace can then send there (ADR-0020).
 
 An admin also makes **agents** in **Settings → Agents**: members that are programs, for coding agents and other
 runners. Each one has a key that reads and writes as it, shown once, and settings handed to its runners as they are

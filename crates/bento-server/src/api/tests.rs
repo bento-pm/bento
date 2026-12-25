@@ -857,6 +857,7 @@ impl IssueStore for Memory {
         let issue = Issue {
             triage,
             sla_due_at: None,
+            ci_status: bento_domain::CiStatus::None,
             id: IssueId::new(),
             team,
             key: data.teams.iter().find(|t| t.1 == team).unwrap().2.key.clone(),
@@ -1423,7 +1424,8 @@ macro_rules! app {
                 .app_data(Data::new($mail))
                 .app_data(Data::new(crate::limits::Limiter::default()))
                 .app_data(Data::new(live::Live::new()))
-                .app_data(Data::new(Some(crate::webhooks::Seal::new(TEST_KEY).unwrap()))),
+                .app_data(Data::new(Some(crate::webhooks::Seal::new(TEST_KEY).unwrap())))
+                .app_data(Data::new(crate::webhooks::Allowed::default())),
         )
         .await
     };

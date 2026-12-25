@@ -3,7 +3,7 @@
 - Date: 2026-12-23
 - Deciders: Max Batleforc
 - Replaces: —
-- Related: ADR-0002, ADR-0004, ADR-0009, ADR-0010
+- Related: ADR-0002, ADR-0004, ADR-0009, ADR-0020
 
 ## Context
 
@@ -37,13 +37,13 @@ sessions, headless or interactive. A runner calls Bento with the agent's API key
 
 Claims use `FOR UPDATE SKIP LOCKED`, so runners of the same agent never take the same session. Steps are
 `agent_session.step` events of the session, in the transaction that keeps them (ADR-0004). They are many, so they go
-only to the webhooks that name them (ADR-0010). Bento keeps every runner that claimed, with its labels and when it was
+only to the webhooks that name them (ADR-0020). Bento keeps every runner that claimed, with its labels and when it was
 last seen, so people pick a machine that is online.
 
 ## Alternatives considered
 
 - **Bento pushes sessions to runners** (a webhook per runner): no wait, but every runner needs an address Bento
-  reaches, and Bento must never call a private network (ADR-0010).
+  reaches, and Bento must never call a private network (ADR-0020).
 - **A WebSocket per runner**: sessions arrive at once and a cancel too, but a connection per runner on every server,
   and the same long poll is needed behind proxies that drop them.
 - **A runner key of its own**, for a machine shared by several agents: one less key per agent, but a key that acts as

@@ -126,6 +126,7 @@ pub(super) fn body(issue: bento_domain::Issue) -> Issue {
         recurring_task: issue.recurring_task.map(|task| task.to_string()),
         triage: issue.triage,
         sla_due_at: issue.sla_due_at.map(date),
+        ci_status: super::links::to_api(issue.ci_status.as_str()).unwrap_or_default(),
     }
 }
 

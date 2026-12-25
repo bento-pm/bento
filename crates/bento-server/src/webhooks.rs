@@ -1,5 +1,5 @@
-//! Sends the events of a workspace to its webhooks (ADR-0010): sealed secrets, signed bodies, tries again with a growing
-//! delay, and never to an address of a private network.
+//! Sends the events of a workspace to its webhooks (ADR-0020): sealed secrets, signed bodies, tries again with a growing
+//! delay, and never to an address of a private network but those the instance allows.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -67,20 +67,41 @@ pub fn signature(secret: &[u8], at: DateTime<Utc>, body: &[u8]) -> String {
     format!("t={t},v1={}", hex::encode(tag.as_ref()))
 }
 
+/// The private ranges whoever runs the server lets webhooks reach (`server.webhook_private_networks`).
+#[derive(Clone, Debug, Default)]
+pub struct Allowed(Arc<[ipnet::IpNet]>);
+
+impl Allowed {
+    pub fn new(networks: &[ipnet::IpNet]) -> Self {
+        Self(networks.into())
+    }
+
+    fn reaches(&self, ip: IpAddr) -> bool {
+        is_public(ip) || self.0.iter().any(|network| network.contains(&ip))
+    }
+}
+
 /// Why a URL is refused, or `None`. Names are checked again, with their addresses, at each delivery.
 pub fn url_problem(url: &str) -> Option<&'static str> {
+    webhook_url_problem(url, &Allowed::default())
+}
+
+/// `url_problem`, with the private ranges of the instance. For webhooks only: what else reads a URL stays public.
+pub fn webhook_url_problem(url: &str, allowed: &Allowed) -> Option<&'static str> {
     let Ok(url) = Url::parse(url) else { return Some("Enter a full URL, starting with https://.") };
     if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
         return Some("Enter an http:// or https:// URL, without a user name or password.");
     }
     let private = match url.host() {
         None => return Some("Enter a full URL, starting with https://."),
-        Some(url::Host::Ipv4(ip)) => !is_public(IpAddr::V4(ip)),
-        Some(url::Host::Ipv6(ip)) => !is_public(IpAddr::V6(ip)),
+        Some(url::Host::Ipv4(ip)) => !allowed.reaches(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => !allowed.reaches(IpAddr::V6(ip)),
         Some(url::Host::Domain(name)) => {
             let name = name.trim_end_matches('.').to_ascii_lowercase();
-            name == "localhost"
-                || [".localhost", ".local", ".internal", ".lan", ".home.arpa"].iter().any(|s| name.ends_with(s))
+            let local = name == "localhost"
+                || [".localhost", ".local", ".internal", ".lan", ".home.arpa"].iter().any(|s| name.ends_with(s));
+            // With ranges allowed, the resolver decides where a local name leads.
+            local && allowed.0.is_empty()
         }
     };
     private.then_some("Bento does not send to an address of a private network.")
@@ -126,15 +147,16 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         || (a == 198 && (b & 0xfe) == 18))
 }
 
-/// Resolves names as the system does, then keeps public addresses only: a name cannot lead into the private network,
-/// whatever it says at the time of the delivery.
-struct PublicOnly;
+/// Resolves names as the system does, then keeps public addresses (and the allowed ranges) only: a name cannot lead into
+/// the private network, whatever it says at the time of the delivery.
+struct PublicOnly(Allowed);
 
 impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
+        let allowed = self.0.clone();
         Box::pin(async move {
             let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let public: Vec<SocketAddr> = found.filter(|addr| is_public(addr.ip())).collect();
+            let public: Vec<SocketAddr> = found.filter(|addr| allowed.reaches(addr.ip())).collect();
             if public.is_empty() {
                 return Err("the address is in a private network".into());
             }
@@ -145,10 +167,14 @@ impl Resolve for PublicOnly {
 
 /// A client for URLs given by someone outside. `guard`: only to public addresses, whatever a name resolves to.
 pub fn outside(guard: bool, agent: &str) -> reqwest::Result<Client> {
+    client(guard.then(Allowed::default), agent)
+}
+
+fn client(guard: Option<Allowed>, agent: &str) -> reqwest::Result<Client> {
     // No proxy: it would resolve the name itself. No redirect: it could lead anywhere.
     let mut builder = Client::builder().redirect(Policy::none()).no_proxy().timeout(TIMEOUT).user_agent(agent);
-    if guard {
-        builder = builder.dns_resolver(Arc::new(PublicOnly));
+    if let Some(allowed) = guard {
+        builder = builder.dns_resolver(Arc::new(PublicOnly(allowed)));
     }
     builder.build()
 }
@@ -156,17 +182,17 @@ pub fn outside(guard: bool, agent: &str) -> reqwest::Result<Client> {
 /// Sends deliveries over HTTP.
 pub struct Sender {
     client: Client,
-    /// Off in tests only, which listen on 127.0.0.1.
-    guard: bool,
+    /// `None` in tests only, which listen on 127.0.0.1.
+    guard: Option<Allowed>,
 }
 
 impl Sender {
-    pub fn new() -> reqwest::Result<Self> {
-        Self::build(true)
+    pub fn new(allowed: Allowed) -> reqwest::Result<Self> {
+        Self::build(Some(allowed))
     }
 
-    fn build(guard: bool) -> reqwest::Result<Self> {
-        Ok(Self { client: outside(guard, "Bento-Webhooks")?, guard })
+    fn build(guard: Option<Allowed>) -> reqwest::Result<Self> {
+        Ok(Self { client: client(guard.clone(), "Bento-Webhooks")?, guard })
     }
 
     /// One try. A 2xx answer is a delivery.
@@ -177,8 +203,8 @@ impl Sender {
             error: Some(error.chars().take(300).collect()),
             retry_at: retry_at(attempts, now),
         };
-        if self.guard
-            && let Some(problem) = url_problem(&due.url)
+        if let Some(allowed) = &self.guard
+            && let Some(problem) = webhook_url_problem(&due.url, allowed)
         {
             return Outcome { retry_at: None, ..failed(None, problem.to_owned()) };
         }
@@ -316,6 +342,32 @@ mod tests {
     }
 
     #[test]
+    fn the_ranges_of_the_instance_open_to_webhooks_and_nothing_else() {
+        let allowed = Allowed::new(&["10.0.0.0/24".parse().unwrap(), "fd00::/64".parse().unwrap()]);
+        for url in ["http://10.0.0.7:8090/hooks", "http://[fd00::2]/", "http://bento-git.internal/", "http://git.lan/"]
+        {
+            assert_eq!(webhook_url_problem(url, &allowed), None, "{url}");
+        }
+        for url in
+            ["http://10.0.1.7/", "http://169.254.169.254/latest/meta-data", "http://127.0.0.1/", "http://[fd01::1]/"]
+        {
+            assert!(webhook_url_problem(url, &allowed).is_some(), "{url}");
+        }
+        assert!(url_problem("http://10.0.0.7/").is_some(), "what is not a webhook stays public");
+        assert!(url_problem("http://bento-git.internal/").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_name_resolves_into_an_allowed_range_only() {
+        let resolve = |allowed: Allowed| async move {
+            PublicOnly(allowed).resolve("localhost".parse().unwrap()).await.map(|addrs| addrs.count())
+        };
+        assert!(resolve(Allowed::default()).await.is_err());
+        let loopback = Allowed::new(&["127.0.0.0/8".parse().unwrap(), "::1/128".parse().unwrap()]);
+        assert!(resolve(loopback).await.is_ok_and(|n| n > 0));
+    }
+
+    #[test]
     fn tries_wait_longer_each_time_then_stop() {
         let now = Utc::now();
         let waits: Vec<i64> = (1..MAX_ATTEMPTS).map(|n| (retry_at(n, now).unwrap() - now).num_seconds()).collect();
@@ -357,7 +409,7 @@ mod tests {
         tokio::spawn(running);
 
         let now = Utc::now();
-        let sender = Sender::build(false).unwrap();
+        let sender = Sender::build(None).unwrap();
         let ok = sender.send(&seal(), &due(format!("http://127.0.0.1:{port}/204")), now).await;
         assert_eq!(ok, Outcome { response_status: Some(204), error: None, retry_at: None });
         let (signed, event, body) = hear.recv().await.unwrap();
@@ -376,14 +428,11 @@ mod tests {
         let gone = sender.send(&seal(), &last, now).await;
         assert!(gone.error.is_some() && gone.retry_at.is_none(), "{gone:?}");
 
-        let guarded = Sender::new().unwrap().send(&seal(), &due(format!("http://127.0.0.1:{port}/204")), now).await;
+        let guarded = Sender::new(Allowed::default())
+            .unwrap()
+            .send(&seal(), &due(format!("http://127.0.0.1:{port}/204")), now)
+            .await;
         assert_eq!(guarded.error.as_deref(), Some("Bento does not send to an address of a private network."));
         assert_eq!(guarded.retry_at, None);
-    }
-
-    #[tokio::test]
-    async fn a_name_of_the_private_network_is_not_resolved() {
-        let name: Name = "localhost".parse().unwrap();
-        assert!(PublicOnly.resolve(name).await.is_err());
     }
 }
