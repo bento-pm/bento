@@ -132,6 +132,7 @@ fn comments_of(issue_url: &str, notes: Vec<Note>) -> Vec<ForgeComment> {
         .into_iter()
         .filter(|note| !note.system)
         .map(|note| ForgeComment {
+            id: note.id,
             url: format!("{issue_url}#note_{}", note.id),
             author: note.author.username,
             body: note.body,
@@ -411,6 +412,17 @@ impl Issues for Gitlab {
             .to(reqwest::Method::POST, &format!("/issues/{number}/notes"))
             .json(&serde_json::json!({ "body": body }));
         Self::sent(request).await.map(drop)
+    }
+
+    async fn edit_comment(&self, number: i64, id: i64, body: &str) -> Result<(), ForgeError> {
+        let request = self
+            .to(reqwest::Method::PUT, &format!("/issues/{number}/notes/{id}"))
+            .json(&serde_json::json!({ "body": body }));
+        Self::sent(request).await.map(drop)
+    }
+
+    async fn delete_comment(&self, number: i64, id: i64) -> Result<(), ForgeError> {
+        Self::sent(self.to(reqwest::Method::DELETE, &format!("/issues/{number}/notes/{id}"))).await.map(drop)
     }
 }
 

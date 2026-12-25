@@ -103,6 +103,7 @@ pub struct IssueEdit {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForgeComment {
+    pub id: i64,
     pub url: String,
     pub author: String,
     pub body: String,
@@ -127,6 +128,10 @@ pub trait Issues: Send + Sync {
     async fn comments(&self, number: i64) -> Result<Vec<ForgeComment>, ForgeError>;
 
     async fn comment(&self, number: i64, body: &str) -> Result<(), ForgeError>;
+
+    async fn edit_comment(&self, number: i64, id: i64, body: &str) -> Result<(), ForgeError>;
+
+    async fn delete_comment(&self, number: i64, id: i64) -> Result<(), ForgeError>;
 }
 
 #[async_trait]

@@ -53,7 +53,9 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
 
 - Within one pass, a field changed on both sides while webhooks were lost keeps the later issue's value, not the
   later field's.
-- Edits and deletions of comments are not carried across, only new ones.
+- A mirrored comment is rewritten from its source each time the issue is synced, so an edit made to the copy itself
+  is undone; deleting the source deletes the copy. A note deleted on GitLab sends no event: its copy stays until the
+  next change to the issue.
 
 - One more thing to run, configure and upgrade for those who want it, and nothing for those who do not.
 - It writes as an agent: its links and the issues it completes show under its name in the activity.

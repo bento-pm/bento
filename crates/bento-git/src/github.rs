@@ -131,6 +131,7 @@ fn issues_of(issues: Vec<RepoIssue>) -> Vec<ForgeIssue> {
 
 #[derive(Deserialize)]
 struct RepoComment {
+    id: i64,
     html_url: String,
     user: Login,
     #[serde(default)]
@@ -298,7 +299,9 @@ fn told(event: &str, hook: Hook) -> Told {
         ("check_suite" | "check_run", ..) => {
             hook.check_suite.or(hook.check_run).map_or(Told::Other, |head| Told::Ci { sha: head.head_sha })
         }
-        ("issue_comment", _, Some(number)) if action == "created" => Told::Comment { number, by },
+        ("issue_comment", _, Some(number)) if matches!(action, "created" | "edited" | "deleted") => {
+            Told::Comment { number, by }
+        }
         ("issues", _, Some(number)) => {
             let fields = match action {
                 "opened" => Field::ALL.to_vec(),
@@ -406,7 +409,7 @@ impl Issues for Github {
         let comments: Vec<RepoComment> = self.all(&format!("/issues/{number}/comments"), &[]).await?;
         Ok(comments
             .into_iter()
-            .map(|c| ForgeComment { url: c.html_url, author: c.user.login, body: c.body.unwrap_or_default() })
+            .map(|c| ForgeComment { id: c.id, url: c.html_url, author: c.user.login, body: c.body.unwrap_or_default() })
             .collect())
     }
 
@@ -415,6 +418,17 @@ impl Issues for Github {
             .to(reqwest::Method::POST, &format!("/issues/{number}/comments"))
             .json(&serde_json::json!({ "body": body }));
         Self::sent(request).await.map(drop)
+    }
+
+    async fn edit_comment(&self, _: i64, id: i64, body: &str) -> Result<(), ForgeError> {
+        let request = self
+            .to(reqwest::Method::PATCH, &format!("/issues/comments/{id}"))
+            .json(&serde_json::json!({ "body": body }));
+        Self::sent(request).await.map(drop)
+    }
+
+    async fn delete_comment(&self, _: i64, id: i64) -> Result<(), ForgeError> {
+        Self::sent(self.to(reqwest::Method::DELETE, &format!("/issues/comments/{id}"))).await.map(drop)
     }
 }
 

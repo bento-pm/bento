@@ -109,7 +109,7 @@ impl Service {
             return;
         }
         let fields = sync::bento_fields(&event.name, &event.payload);
-        if fields.is_empty() && event.name != "comment.created" {
+        if fields.is_empty() && !event.name.starts_with("comment.") {
             return;
         }
         for sync in self.repos.iter().filter_map(|repo| repo.sync.as_ref()) {
