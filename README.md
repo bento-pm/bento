@@ -267,6 +267,12 @@ issue's **Code** section, as a dot in the lists, and on the run of the agent tha
    secret, for pull requests and commit statuses. A forge on your own network may need to allow that host
    (`[webhook] ALLOWED_HOST_LIST`).
 
+With `[repository.issues]`, it also keeps the repository's issues and a project's in sync, both ways: title,
+description, open or closed, labels, assignees (for the logins you map) and comments. An issue opened on either side
+appears on the other. Changes made in Bento reach it through a Bento webhook to `http://<bento-git>:8090/bento`, with
+its secret in `[bento] webhook_secret`; for Bento to send there, list its network in `server.webhook_private_networks`.
+Removing the section stops the sync and keeps every issue.
+
 Forgejo and Gitea are supported. GitHub and GitLab come next (#184). `task test:forge` runs it all against a real
 Forgejo in a container.
 

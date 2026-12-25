@@ -34,6 +34,10 @@ pub struct Bento {
     pub url: String,
     /// The key `bento-git` acts as: an agent of the workspace, member of the teams whose issues it links (ADR-0009).
     pub api_key: Secret,
+    /// The secret of the Bento webhook that sends `bento-git` the changes made in Bento, for two-way sync. Without it,
+    /// those reach the forges at the next pass.
+    #[serde(default)]
+    pub webhook_secret: Option<Secret>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -53,6 +57,24 @@ pub struct Repository {
     pub token: Secret,
     /// What the forge signs its webhooks with.
     pub webhook_secret: Secret,
+    /// Keep the repository's issues and a project's in sync, both ways (#190).
+    #[serde(default)]
+    pub issues: Option<IssueSync>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IssueSync {
+    /// The key of the team the issues are made in, such as `ENG`.
+    pub team: String,
+    /// The name (or id) of the project.
+    pub project: String,
+    /// Whether the first pass imports closed issues too.
+    #[serde(default)]
+    pub import_closed: bool,
+    /// Forge logins and the email of the member each is, so that assignees follow.
+    #[serde(default)]
+    pub members: std::collections::BTreeMap<String, String>,
 }
 
 /// A secret, never in a log: `env:NAME` reads the environment, `file:/path` a file (a mounted secret), anything else
@@ -133,6 +155,11 @@ mod tests {
             name = "acme/billing"
             token = "file:{}"
             webhook_secret = "env:PATH"
+
+            [repository.issues]
+            team = "ENG"
+            project = "Billing"
+            members = {{ ann = "ann@example.com" }}
             "#,
             token.display()
         );
@@ -141,6 +168,12 @@ mod tests {
         let repo = &config.repositories[0];
         assert_eq!((repo.token.expose(), repo.forge), ("forge-token", ForgeKind::Forgejo));
         assert!(!repo.webhook_secret.expose().is_empty());
+        let issues = repo.issues.as_ref().unwrap();
+        assert_eq!(
+            (issues.team.as_str(), issues.import_closed, issues.members["ann"].as_str()),
+            ("ENG", false, "ann@example.com")
+        );
+        assert!(config.bento.webhook_secret.is_none());
         assert_eq!(format!("{:?}", config.bento.api_key), "Secret(…)", "never in a log");
         let missing = text.replace("env:PATH", "env:BENTO_GIT_NOT_SET");
         assert!(Config::parse(&missing).unwrap_err().to_string().contains("BENTO_GIT_NOT_SET"));
