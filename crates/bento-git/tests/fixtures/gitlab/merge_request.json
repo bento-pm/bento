@@ -1,0 +1,19 @@
+{
+  "id": 84,
+  "iid": 4,
+  "project_id": 3,
+  "title": "ENG-12 tax table",
+  "description": "Closes ENG-12",
+  "state": "opened",
+  "created_at": "2026-12-25T09:00:00.000Z",
+  "updated_at": "2026-12-25T10:00:00.000Z",
+  "target_branch": "main",
+  "source_branch": "eng-12-tax",
+  "author": { "id": 1, "username": "ann-lab", "name": "Ann Lab" },
+  "draft": false,
+  "work_in_progress": false,
+  "merge_status": "can_be_merged",
+  "sha": "8a1b2c3d",
+  "merge_commit_sha": null,
+  "web_url": "https://gitlab.example.org/acme/billing/-/merge_requests/4"
+}

@@ -6,6 +6,8 @@
 mod config;
 mod forge;
 mod forgejo;
+mod github;
+mod gitlab;
 mod sync;
 mod track;
 
@@ -212,18 +214,10 @@ async fn main() -> Result<(), StartError> {
     let mut repos = Vec::new();
     let mut projects = Vec::new();
     for repo in &config.repositories {
-        let forgejo = |http: &reqwest::Client| {
-            forgejo::Forgejo::new(
-                http.clone(),
-                &repo.url,
-                &repo.name,
-                repo.token.expose(),
-                repo.webhook_secret.expose(),
-            )
-        };
+        let (forge, tracker) = adapter(repo, &http);
         let sync = match &repo.issues {
             Some(issues) => {
-                let synced = synced(&sdk, &me, issues, Box::new(forgejo(&http)), &repo.name).await?;
+                let synced = synced(&sdk, &me, issues, tracker, forge.provider(), &repo.name).await?;
                 if projects.contains(&synced.project) {
                     return Err(StartError::Sync(format!("two repositories sync with the project {}", issues.project)));
                 }
@@ -231,9 +225,6 @@ async fn main() -> Result<(), StartError> {
                 Some(synced)
             }
             None => None,
-        };
-        let forge: Box<dyn Forge> = match repo.forge {
-            ForgeKind::Forgejo => Box::new(forgejo(&http)),
         };
         repos.push(Repo { name: repo.name.clone(), forge, sync });
     }
@@ -259,6 +250,25 @@ async fn main() -> Result<(), StartError> {
     Ok(())
 }
 
+/// The repository's forge, twice: for its merge requests, and for its issues.
+fn adapter(repo: &config::Repository, http: &reqwest::Client) -> (Box<dyn Forge>, Box<dyn Issues>) {
+    let (url, name, token, secret) = (&repo.url, &repo.name, repo.token.expose(), repo.webhook_secret.expose());
+    match repo.forge {
+        ForgeKind::Forgejo => {
+            let new = || forgejo::Forgejo::new(http.clone(), url, name, token, secret);
+            (Box::new(new()), Box::new(new()))
+        }
+        ForgeKind::Github => {
+            let new = || github::Github::new(http.clone(), url, name, token, secret);
+            (Box::new(new()), Box::new(new()))
+        }
+        ForgeKind::Gitlab => {
+            let new = || gitlab::Gitlab::new(http.clone(), url, name, token, secret);
+            (Box::new(new()), Box::new(new()))
+        }
+    }
+}
+
 /// The membership of the key: an agent's account is its membership, a person's key acts as their membership.
 async fn me(sdk: &Sdk) -> Result<String, StartError> {
     let account = sdk.client.read_account().await?;
@@ -273,6 +283,7 @@ async fn synced(
     me: &str,
     issues: &config::IssueSync,
     forge: Box<dyn Issues>,
+    provider: bento_sdk::types::LinkProvider,
     repository: &str,
 ) -> Result<sync::Mirror, StartError> {
     let unknown = |what: &str| StartError::Sync(format!("{repository}: no {what} in Bento"));
@@ -292,7 +303,7 @@ async fn synced(
     Ok(sync::Mirror::new(
         forge,
         Box::new(sdk.clone()),
-        bento_sdk::types::LinkProvider::Forgejo,
+        provider,
         repository,
         (&team, &project),
         issues.import_closed,
@@ -362,6 +373,9 @@ mod tests {
             }
             async fn ci(&self, sha: &str) -> Result<forge::Ci, forge::ForgeError> {
                 FakeForge.ci(sha).await
+            }
+            async fn diff(&self, mr: &forge::MergeRequest) -> Result<String, forge::ForgeError> {
+                FakeForge.diff(mr).await
             }
         }
         let bento = FakeBento::default();

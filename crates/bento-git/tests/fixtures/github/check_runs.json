@@ -1,0 +1,23 @@
+{
+  "total_count": 2,
+  "check_runs": [
+    {
+      "id": 1,
+      "head_sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "html_url": "https://github.com/acme/billing/runs/1",
+      "status": "completed",
+      "conclusion": "success",
+      "name": "lint",
+      "app": { "slug": "github-actions" }
+    },
+    {
+      "id": 2,
+      "head_sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "html_url": "https://github.com/acme/billing/runs/2",
+      "status": "completed",
+      "conclusion": "failure",
+      "name": "test",
+      "app": { "slug": "github-actions" }
+    }
+  ]
+}

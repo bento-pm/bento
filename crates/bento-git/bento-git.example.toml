@@ -15,10 +15,11 @@ api_key = "env:BENTO_GIT_API_KEY"
 # webhook_secret = "env:BENTO_GIT_WEBHOOK_SECRET"
 
 [[repository]]
-forge = "forgejo"            # Forgejo or Gitea
+forge = "forgejo"            # forgejo (also Gitea), github, or gitlab
 url = "https://git.example.com"
 name = "acme/billing"
-# An access token with read access to the repository (scope read:repository).
+# An access token that reads the repository: read:repository on Forgejo, read_api on GitLab; on GitHub a fine-grained
+# token reading its pull requests, commit statuses and checks. The README lists them per forge.
 token = "env:FORGEJO_TOKEN"
 # The secret of the repository's webhook (events: pull requests, commit statuses; issues and their comments, labels
 # and assignees for two-way sync).

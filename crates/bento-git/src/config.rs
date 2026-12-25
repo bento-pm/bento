@@ -44,6 +44,8 @@ pub struct Bento {
 #[serde(rename_all = "lowercase")]
 pub enum ForgeKind {
     Forgejo,
+    Github,
+    Gitlab,
 }
 
 #[derive(Debug, Deserialize)]

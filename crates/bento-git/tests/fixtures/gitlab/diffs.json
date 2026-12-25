@@ -1,0 +1,4 @@
+[
+  { "old_path": "tax.txt", "new_path": "tax.txt", "a_mode": "100644", "b_mode": "100644", "new_file": false, "renamed_file": false, "deleted_file": false, "diff": "@@ -1 +1 @@\n-CH 7.7\n+CH 8.1\n" },
+  { "old_path": "rates.csv", "new_path": "rates.csv", "a_mode": "0", "b_mode": "100644", "new_file": true, "renamed_file": false, "deleted_file": false, "diff": "@@ -0,0 +1,2 @@\n+country,rate\n+CH,8.1" }
+]

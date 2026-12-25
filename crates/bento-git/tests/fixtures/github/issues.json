@@ -1,0 +1,34 @@
+[
+  {
+    "number": 5,
+    "html_url": "https://github.com/acme/billing/issues/5",
+    "title": "Login is slow",
+    "body": "It takes 10 s.",
+    "state": "open",
+    "user": { "login": "ann-octo", "id": 1 },
+    "labels": [ { "id": 208045946, "name": "bug", "color": "f29513", "default": true } ],
+    "assignee": { "login": "cy-octo", "id": 3 },
+    "assignees": [ { "login": "cy-octo", "id": 3 } ],
+    "comments": 0,
+    "created_at": "2026-12-25T09:00:00Z",
+    "updated_at": "2026-12-25T10:00:00Z",
+    "closed_at": null
+  },
+  {
+    "number": 7,
+    "html_url": "https://github.com/acme/billing/pull/7",
+    "title": "ENG-12 tax table",
+    "body": "Closes ENG-12",
+    "state": "open",
+    "user": { "login": "ann-octo", "id": 1 },
+    "labels": [],
+    "assignees": [],
+    "created_at": "2026-12-25T09:00:00Z",
+    "updated_at": "2026-12-25T10:00:00Z",
+    "pull_request": {
+      "url": "https://api.github.com/repos/acme/billing/pulls/7",
+      "html_url": "https://github.com/acme/billing/pull/7",
+      "merged_at": null
+    }
+  }
+]

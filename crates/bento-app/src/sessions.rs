@@ -429,7 +429,7 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
         .code()
         .filter(|link| link.session.as_deref() == Some(session.id.as_str()))
         .enumerate()
-        .map(|(n, link)| crate::code::line(t, link, format!("agent-code-{}-{n}", session.id)))
+        .map(|(n, link)| crate::code::line(s, t, link, format!("agent-code-{}-{n}", session.id)))
         .collect();
     let has_code = !code.is_empty();
     card = card.children(code);

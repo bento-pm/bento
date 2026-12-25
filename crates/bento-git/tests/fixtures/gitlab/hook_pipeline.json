@@ -1,0 +1,7 @@
+{
+  "object_kind": "pipeline",
+  "user": { "id": 1, "name": "Ann Lab", "username": "ann-lab" },
+  "project": { "id": 3, "name": "billing", "path_with_namespace": "acme/billing" },
+  "object_attributes": { "id": 61, "ref": "eng-12-tax", "sha": "8a1b2c3d", "status": "failed", "detailed_status": "failed" },
+  "merge_request": { "id": 84, "iid": 4 }
+}

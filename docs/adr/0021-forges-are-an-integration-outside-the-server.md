@@ -20,8 +20,13 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
 - The server only gains generic **external links** (#185) on issues and sessions, with a state and a CI status, and
   an issue's CI (the worst of its open merge requests) in the lists. The app shows them only where some exist, so an
   instance without `bento-git` looks and behaves as before.
-- A `Forge` trait holds what differs: reading a merge request and its CI, listing the open ones, checking and reading
-  a webhook. One adapter per forge.
+- A `Forge` trait holds what differs: reading a merge request, its CI and its diff, listing the open ones, checking
+  and reading a webhook; an `Issues` trait the issues and comments. One adapter per forge: Forgejo (and Gitea),
+  tested end to end against a real one; GitHub and GitLab, tested on recorded answers, as no throwaway instance of
+  them runs in CI.
+- A merge request's diff is kept as a snapshot, the attachment of its link, taken again at each new head commit
+  (#187): the app reads it without a forge token, and while the forge is down. Past 1 MiB or 300 files, only the
+  names of its files are kept.
 - Webhooks make it quick, and a pass over every open merge request every few minutes makes it right: a lost webhook,
   or a CI that sends none, is caught at the next pass.
 - An issue key in a merge request's branch, title or description links it. "Closes KEY" in a merged one completes the

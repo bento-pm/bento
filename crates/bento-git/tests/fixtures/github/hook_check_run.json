@@ -1,0 +1,17 @@
+{
+  "action": "completed",
+  "check_run": {
+    "id": 2,
+    "head_sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+    "status": "completed",
+    "conclusion": "failure",
+    "html_url": "https://github.com/acme/billing/runs/2"
+  },
+  "repository": {
+    "full_name": "acme/billing"
+  },
+  "sender": {
+    "login": "github-actions[bot]",
+    "id": 4
+  }
+}

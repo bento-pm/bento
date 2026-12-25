@@ -1,12 +1,12 @@
 //! Ties a merge request to the Bento issues it names (#189): a link with its state and CI on each, the run of an agent
-//! that pushed its branch, and the issue completed once a merge says it closes it.
+//! that pushed its branch, the issue completed once a merge says it closes it, and its diff at its last push (#187).
 
 use async_trait::async_trait;
 use bento_sdk::types::{
     AgentSession, Issue, IssueChange, LinkKind, LinkState, LinkUpsert, StateCategory, WorkflowState,
 };
 
-use crate::forge::{Forge, ForgeError, MergeRequest, closed_keys, issue_keys};
+use crate::forge::{Forge, ForgeError, MergeRequest, closed_keys, issue_keys, snapshot};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TrackError {
@@ -25,6 +25,10 @@ pub trait Bento: Send + Sync {
     async fn link(&self, issue: &str, link: &LinkUpsert) -> Result<(), bento_sdk::Error>;
     async fn states(&self, team: &str) -> Result<Vec<WorkflowState>, bento_sdk::Error>;
     async fn move_to(&self, issue: &str, state: &str) -> Result<(), bento_sdk::Error>;
+    /// The name of the file the link at this URL holds, if any.
+    async fn snapshot(&self, issue: &str, url: &str) -> Result<Option<String>, bento_sdk::Error>;
+    /// Attaches a file to the issue: its id.
+    async fn attach(&self, issue: &str, name: &str, body: Vec<u8>) -> Result<String, bento_sdk::Error>;
 }
 
 /// The SDK, in the workspace of its key.
@@ -60,6 +64,24 @@ impl Bento for Sdk {
         let change = IssueChange { state: Some(state.to_owned()), ..IssueChange::default() };
         self.client.change_issue(&self.workspace, issue, &change).await.map(drop)
     }
+
+    async fn snapshot(&self, issue: &str, url: &str) -> Result<Option<String>, bento_sdk::Error> {
+        let links = self.client.read_external_links(&self.workspace, issue).await?;
+        let Some(held) = links.into_iter().find(|link| link.url == url).and_then(|link| link.attachment) else {
+            return Ok(None);
+        };
+        let files = self.client.read_attachments(&self.workspace, issue).await?;
+        Ok(files.into_iter().find(|file| file.id == held).map(|file| file.file_name))
+    }
+
+    async fn attach(&self, issue: &str, name: &str, body: Vec<u8>) -> Result<String, bento_sdk::Error> {
+        Ok(self.client.create_attachment(&self.workspace, issue, name, None, body).await?.id)
+    }
+}
+
+/// The file a diff at this commit is kept in: the app shows the commit from it.
+pub fn diff_name(sha: &str) -> String {
+    format!("diff-{sha}.diff")
 }
 
 /// Links the merge request to every issue it names, in its branch, title or description. Returns how many.
@@ -72,10 +94,28 @@ pub async fn track(bento: &dyn Bento, forge: &dyn Forge, mr: &MergeRequest) -> R
     let closes =
         if mr.state == LinkState::Merged { closed_keys(&format!("{}\n{}", mr.title, mr.body)) } else { Vec::new() };
     let mut linked = 0usize;
+    let name = diff_name(&mr.sha);
+    // Fetched once for all the issues, and only for those that do not have it at this commit.
+    let mut diff: Option<Option<Vec<u8>>> = None;
     for key in keys {
         let Some(issue) = bento.issue(&key).await? else { continue };
         let sessions = bento.sessions(&issue.id).await?;
         let session = sessions.into_iter().find(|s| s.branch.as_deref() == Some(mr.branch.as_str())).map(|s| s.id);
+        let mut attachment = None;
+        if bento.snapshot(&issue.id, &mr.url).await?.as_deref() != Some(name.as_str()) {
+            if diff.is_none() {
+                diff = Some(match forge.diff(mr).await {
+                    Ok(diff) => Some(snapshot(&diff).into_bytes()),
+                    Err(e) => {
+                        tracing::warn!(url = %mr.url, error = %e, "cannot read the diff; the next push tries again");
+                        None
+                    }
+                });
+            }
+            if let Some(Some(body)) = &diff {
+                attachment = Some(bento.attach(&issue.id, &name, body.clone()).await?);
+            }
+        }
         let link = LinkUpsert {
             url: mr.url.clone(),
             kind: LinkKind::MergeRequest,
@@ -85,7 +125,7 @@ pub async fn track(bento: &dyn Bento, forge: &dyn Forge, mr: &MergeRequest) -> R
             ci_status: ci.status,
             ci_url: ci.url.clone(),
             session,
-            attachment: None,
+            attachment,
         };
         bento.link(&issue.id, &link).await?;
         linked = linked.saturating_add(1);
@@ -119,12 +159,16 @@ pub mod tests {
     use super::*;
     use crate::forge::{Ci, Told};
 
+    /// An issue, a file name and its body.
+    pub type File = (String, String, Vec<u8>);
+
     /// Bento with issues ENG-1 (open) and ENG-2 (done), and what was asked of it.
     /// Clones share what was asked.
     #[derive(Clone, Default)]
     pub struct FakeBento {
         pub links: Arc<Mutex<Vec<(String, LinkUpsert)>>>,
         pub moved: Arc<Mutex<Vec<(String, String)>>>,
+        pub files: Arc<Mutex<Vec<File>>>,
     }
 
     fn issue(id: &str, state: &str) -> Issue {
@@ -181,6 +225,19 @@ pub mod tests {
             self.moved.lock().unwrap().push((issue.to_owned(), state.to_owned()));
             Ok(())
         }
+
+        async fn snapshot(&self, issue: &str, url: &str) -> Result<Option<String>, bento_sdk::Error> {
+            let links = self.links.lock().unwrap();
+            let held = links.iter().rev().find(|(i, link)| i == issue && link.url == url && link.attachment.is_some());
+            let id = held.and_then(|(_, link)| link.attachment.clone());
+            Ok(id.and_then(|id| self.files.lock().unwrap().get(id.parse::<usize>().unwrap()).map(|f| f.1.clone())))
+        }
+
+        async fn attach(&self, issue: &str, name: &str, body: Vec<u8>) -> Result<String, bento_sdk::Error> {
+            let mut files = self.files.lock().unwrap();
+            files.push((issue.to_owned(), name.to_owned(), body));
+            Ok(files.len().saturating_sub(1).to_string())
+        }
     }
 
     /// A forge whose every commit failed its CI.
@@ -209,6 +266,9 @@ pub mod tests {
         async fn ci(&self, _: &str) -> Result<Ci, ForgeError> {
             Ok(Ci { status: CiStatus::Failure, url: Some("https://ci/1".into()) })
         }
+        async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError> {
+            Ok(format!("diff --git a/{0} b/{0}\n", mr.sha))
+        }
     }
 
     pub fn mr(state: LinkState, body: &str) -> MergeRequest {
@@ -235,6 +295,25 @@ pub mod tests {
         assert_eq!(link.session.as_deref(), Some("s1"), "the run that pushed the branch");
         assert_eq!(links[1].1.session, None);
         assert!(bento.moved.lock().unwrap().is_empty(), "open: nothing is closed");
+        drop(links);
+        let files = bento.files.lock().unwrap().clone();
+        assert_eq!(files.len(), 2, "its diff on each issue");
+        assert_eq!(
+            (files[0].1.as_str(), files[0].2.as_slice()),
+            ("diff-abc.diff", b"diff --git a/abc b/abc\n".as_slice())
+        );
+        assert_eq!(bento.links.lock().unwrap()[0].1.attachment.as_deref(), Some("0"));
+    }
+
+    #[tokio::test]
+    async fn the_diff_is_taken_again_after_a_push_only() {
+        let bento = FakeBento::default();
+        track(&bento, &FakeForge, &mr(LinkState::Open, "")).await.unwrap();
+        track(&bento, &FakeForge, &mr(LinkState::Open, "")).await.unwrap();
+        assert_eq!(bento.files.lock().unwrap().len(), 1, "the same commit");
+        assert_eq!(bento.links.lock().unwrap()[1].1.attachment, None, "the link keeps the one it has");
+        track(&bento, &FakeForge, &MergeRequest { sha: "def".into(), ..mr(LinkState::Open, "") }).await.unwrap();
+        assert_eq!(bento.files.lock().unwrap()[1].1, "diff-def.diff");
     }
 
     #[tokio::test]

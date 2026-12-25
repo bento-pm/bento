@@ -1,0 +1,8 @@
+{
+  "object_kind": "note",
+  "event_type": "note",
+  "user": { "id": 3, "name": "Cy Lab", "username": "cy-lab" },
+  "project": { "id": 3, "name": "billing", "path_with_namespace": "acme/billing" },
+  "object_attributes": { "id": 302, "note": "Seen it too.", "noteable_type": "Issue", "system": false, "url": "https://gitlab.example.org/acme/billing/-/issues/9#note_302" },
+  "issue": { "id": 76, "iid": 9, "title": "Login is slow" }
+}
