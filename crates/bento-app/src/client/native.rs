@@ -3,6 +3,7 @@
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpStream};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
@@ -17,7 +18,7 @@ use ureq::Agent;
 use ureq::http::{self, HeaderMap};
 use ureq::tls::{RootCerts, TlsConfig};
 
-use super::{Body, Client, Failure, Heard, Reply, Request};
+use super::{Body, Client, Failure, Heard, Reply, Request, saved};
 
 const SERVICE: &str = "dev.bento.client";
 const COOKIE: &str = "bento_session";
@@ -88,8 +89,30 @@ pub fn spawn(work: impl FnOnce() + Send + 'static) {
 
 #[cfg_attr(test, expect(dead_code, reason = "tests answer the requests themselves"))]
 pub fn send(client: &Client, request: Request, then: impl FnOnce(Reply) + Send + 'static) {
-    let session = client.session.clone();
-    spawn(move || then(exchange(&session, request).map(|(_, body)| body)));
+    let (session, offline) = (client.session.clone(), client.offline.clone());
+    spawn(move || {
+        // A read is kept for when the server is out of reach; a change is not.
+        let file = (request.method == "GET" && session.token.is_some())
+            .then(saved::folder)
+            .flatten()
+            .map(|folder| saved::file(&folder, &session.server, &request.path));
+        let reply = exchange(&session, request).map(|(_, body)| body);
+        then(match (reply, file) {
+            (Ok(body), Some(file)) => {
+                saved::keep(&file, &body);
+                offline.store(false, Ordering::Relaxed);
+                Ok(body)
+            }
+            (Err(failure), Some(file)) if failure.status == 0 => match saved::read(&file) {
+                Some(body) => {
+                    offline.store(true, Ordering::Relaxed);
+                    Ok(body)
+                }
+                None => Err(failure),
+            },
+            (reply, _) => reply,
+        });
+    });
 }
 
 /// An open WebSocket. Dropping it closes it once everything is said, which ends its threads.

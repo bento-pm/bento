@@ -200,8 +200,28 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
         .child(nav_section(t, "Your teams"))
         .children(teams)
         .child(el().grow(1.0))
+        .children(offline_card(s, t))
         .children(update_card(s, t))
         .child(signed_in(s, t, account, workspace))
+}
+
+/// The server is out of reach: the pages are those this device saved, and nothing can be changed.
+fn offline_card(s: &State, t: &Theme) -> Option<El> {
+    s.client.offline().then(|| {
+        col()
+            .key("offline")
+            .mx(4.0)
+            .mb(8.0)
+            .px(12.0)
+            .py(12.0)
+            .gap(4.0)
+            .radius(radius::CARD)
+            .fill(t.shade_hover)
+            .border(HAIRLINE, t.border_solid)
+            .role("status")
+            .child(label("Offline", UI_MEDIUM, t.text))
+            .child(label("Showing what this device saved. Changes need the server.", MINI, t.text_secondary).wrap())
+    })
 }
 
 /// A newer version of the desktop app, above who is signed in, as in Linear.
