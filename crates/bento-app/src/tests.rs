@@ -3573,3 +3573,15 @@ fn on_a_phone_the_sidebar_opens_over_the_page_and_closes_on_the_way() {
     app.click("drawer-scrim");
     assert!(app.0.find("drawer").is_none(), "and so does a tap beside it");
 }
+
+#[test]
+fn what_the_device_saved_says_so() {
+    let mut app = App::signed_in(Route::Projects, account(false));
+    assert!(app.0.find("offline").is_none());
+    app.0.update(|s, _| s.client.offline.store(true, std::sync::atomic::Ordering::Relaxed));
+    app.frame();
+    assert!(app.0.find("offline").is_some(), "the sidebar tells the server is out of reach");
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.frame();
+    assert!(!app.0.state.client.offline(), "signing out forgets it, with what was saved");
+}

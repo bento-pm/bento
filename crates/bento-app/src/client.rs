@@ -1,5 +1,7 @@
 //! Calls to the server. They run off the UI thread; `poll` hands the answers to the state.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use bento_api::{LiveRequest, Problem};
@@ -18,6 +20,8 @@ mod transport;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod door;
+#[cfg(not(target_arch = "wasm32"))]
+mod saved;
 #[cfg(not(target_arch = "wasm32"))]
 pub use door::{Back, Door};
 #[cfg(not(target_arch = "wasm32"))]
@@ -105,6 +109,8 @@ pub struct Client {
     pub sent: Vec<(Request, Then)>,
     #[cfg(not(target_arch = "wasm32"))]
     pub session: Session,
+    /// Whether the last read came from this device, the server out of reach. Never on the web.
+    pub offline: Arc<AtomicBool>,
 }
 
 impl Default for Client {
@@ -119,11 +125,16 @@ impl Default for Client {
             sent: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             session: Session::default(),
+            offline: Arc::default(),
         }
     }
 }
 
 impl Client {
+    pub fn offline(&self) -> bool {
+        self.offline.load(Ordering::Relaxed)
+    }
+
     pub fn set_waker(&mut self, wake: Waker) {
         self.wake = Some(wake);
     }
@@ -218,9 +229,17 @@ impl Client {
     /// Forgets the session on this device, and keeps the server for the next login.
     pub fn forget(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.session.token.take().is_some() {
-            let session = self.session.clone();
-            transport::spawn(move || session.store());
+        {
+            if self.session.token.take().is_some() {
+                let session = self.session.clone();
+                transport::spawn(move || session.store());
+            }
+            // What was read stays with who read it.
+            #[cfg(not(test))]
+            if let Some(folder) = saved::folder() {
+                transport::spawn(move || saved::clear(&folder));
+            }
+            self.offline.store(false, Ordering::Relaxed);
         }
     }
 

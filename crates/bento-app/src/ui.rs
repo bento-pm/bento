@@ -366,7 +366,9 @@ fn phone_frame(s: &State, t: &Theme, window: (f32, f32), sidebar: El, main: El, 
         .size(40.0, 40.0)
         .hover_fill(t.tertiary_hover)
         .on_press(|s: &mut State| s.drawer = true);
-    let bar = row().key("compact-bar").h(44.0).px(4.0).center_y().fill(t.chrome).child(open);
+    let offline =
+        s.client.offline().then(|| label("Offline", MINI_MEDIUM, t.text_secondary).key("offline").role("status"));
+    let bar = row().key("compact-bar").h(44.0).px(4.0).center_y().fill(t.chrome).child(open).children(offline);
     let main = main.grow(1.0).min_h(0.0).w_full().fill(t.base).role("main");
     col().w_full().h_full().child(bar).child(el().w_full().h(HAIRLINE).fill(t.border).a11y_hidden()).child(main)
 }

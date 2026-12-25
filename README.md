@@ -300,6 +300,10 @@ workflow*):
 
 Neither is in a store yet. Phones do not check for updates: the next version comes the same way as the first one.
 
+**Offline**, the desktop and phone apps show what they last read: each page seen is kept on the device, and shown when
+the server cannot be reached, with *Offline* in the sidebar. Nothing can be changed until it is back. Signing out
+deletes what was kept. The browser keeps nothing.
+
 ## Dev
 
 Needs [mise](https://mise.jdx.dev), rustup, and docker or podman.
