@@ -1,15 +1,15 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AgentSessionStore, Result, StoreError};
 use bento_domain::{
-    AgentSession, AgentSessionId, ChangeOp, Held, IssueChange, IssueId, MemberId, Runner, RunnerSign, SessionEnd,
-    SessionReport, SessionStatus, Step, TeamId, Usage, WorkflowStateId, WorkspaceId,
+    AgentSession, AgentSessionId, ChangeOp, Held, IssueChange, IssueId, Kind, MemberId, NewNotification, Runner,
+    RunnerSign, SessionEnd, SessionReport, SessionStatus, Step, TeamId, Usage, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, agents, error, issues, log, recurring_tasks};
+use crate::{Postgres, agents, error, inbox, issues, log, recurring_tasks};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -619,31 +619,40 @@ impl AgentSessionStore for Postgres {
         let mut tx = self.0.begin().await.map_err(error)?;
         let issue = running(&mut tx, workspace, agent, session, claim).await?;
         // Saying where it is takes up the answer, if any: the runner got it, or moved on.
-        let (status, waiting_for, choices, external_url): (String, Option<String>, Vec<String>, Option<String>) =
-            sqlx::query_as(
-                "UPDATE agent_sessions
+        type Reported = (String, Option<String>, Vec<String>, Option<String>, String);
+        let (status, waiting_for, choices, external_url, was): Reported = sqlx::query_as(
+            "UPDATE agent_sessions
                  SET status = coalesce($2, status),
                      waiting_for = CASE coalesce($2, status) WHEN 'waiting' THEN coalesce($3, waiting_for) END,
                      choices = CASE WHEN coalesce($2, status) <> 'waiting' THEN '{}'
                                     WHEN $2 IS NULL THEN choices ELSE coalesce($5, '{}') END,
                      answer = CASE WHEN $2 IS NULL THEN answer END,
                      external_url = coalesce($4, external_url), updated_at = now()
-                 WHERE id = $1 RETURNING status, waiting_for, choices, external_url",
-            )
-            .bind(session.0)
-            .bind(report.status.map(SessionStatus::as_str))
-            .bind(&report.waiting_for)
-            .bind(&report.external_url)
-            .bind(&report.choices)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(error)?;
+                 WHERE id = $1 RETURNING status, waiting_for, choices, external_url,
+                                         (SELECT o.status FROM agent_sessions o WHERE o.id = $1)",
+        )
+        .bind(session.0)
+        .bind(report.status.map(SessionStatus::as_str))
+        .bind(&report.waiting_for)
+        .bind(&report.external_url)
+        .bind(&report.choices)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
         let payload = json!({
             "issue": issue, "agent": agent, "status": status, "waiting_for": waiting_for, "choices": choices,
             "external_url": external_url,
         });
         log::event(&mut tx, workspace, agent, "agent_session.updated", ("agent_session", session.0), &payload).await?;
         changed(&mut tx, workspace, session.0, payload).await?;
+        if status == SessionStatus::Waiting.as_str() && was != status {
+            // Those who may answer, but the admins, who are many and answer only when no one else does.
+            let row: Row =
+                sqlx::query_as(select!("WHERE s.id = $1")).bind(session.0).fetch_one(&mut *tx).await.map_err(error)?;
+            let to: Vec<MemberId> = row.owner.into_iter().chain(row.invited).map(MemberId).collect();
+            let what = NewNotification::about_issue(Kind::AnswerWanted, IssueId(issue));
+            inbox::notify(&mut tx, workspace, Some(agent), &to, &what).await?;
+        }
         tx.commit().await.map_err(error)
     }
 
@@ -1102,5 +1111,51 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!((steps, sent), (2, 0), "steps are kept, not sent to a webhook that names no event");
+    }
+
+    #[sqlx::test]
+    async fn a_waiting_session_tells_who_may_answer_it(pool: PgPool) {
+        use bento_domain::ports::InboxStore;
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0).id;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
+        let [bob, cy, dan] = [
+            crate::teams::tests::new_member(&pg, ws, "bob@b.c").await,
+            crate::teams::tests::new_member(&pg, ws, "cy@b.c").await,
+            crate::teams::tests::new_member(&pg, ws, "dan@b.c").await,
+        ];
+        for member in [bob, cy, dan] {
+            pg.join(ws, admin, team, member).await.unwrap();
+        }
+        let details = AgentDetails {
+            name: "Planner".into(),
+            mode: LaunchMode::Headless,
+            settings: Default::default(),
+            on_owner_leave: Default::default(),
+        };
+        let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
+        let agent = pg.add_agent(ws, bob, &NewAgent { details, key }).await.unwrap();
+        let issue = IssueStore::create(&pg, ws, admin, team, &NewIssue { title: "T".into(), ..NewIssue::default() })
+            .await
+            .unwrap();
+        let session = pg.launch(ws, bob, issue, agent, &[]).await.unwrap();
+        AgentSessionStore::invite(&pg, ws, bob, session, cy, true).await.unwrap();
+        let runner = RunnerSign { name: "laptop".into(), labels: vec![] };
+        let (_, claim) = pg.claim(ws, agent, &runner, None, 60).await.unwrap().unwrap();
+        let told = async |member| {
+            let list = pg.notifications(ws, member, 10).await.unwrap();
+            list.iter().filter(|n| n.kind == Kind::AnswerWanted).count()
+        };
+        let waiting = SessionReport {
+            status: Some(SessionStatus::Waiting),
+            waiting_for: Some("A plan".into()),
+            ..SessionReport::default()
+        };
+        pg.report(ws, agent, session, claim, &waiting).await.unwrap();
+        assert_eq!([told(bob).await, told(cy).await, told(dan).await, told(admin).await], [1, 1, 0, 0]);
+        // Still waiting, or saying more of it, tells no one again.
+        pg.report(ws, agent, session, claim, &waiting).await.unwrap();
+        assert_eq!([told(bob).await, told(cy).await], [1, 1]);
     }
 }

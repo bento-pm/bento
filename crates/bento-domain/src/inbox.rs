@@ -17,10 +17,13 @@ pub enum Kind {
     /// An issue of a recurring task they follow was closed by itself: its run had nothing to do. The comment says
     /// what the run found.
     AutoClosed,
+    /// An agent's session on the issue waits for an answer they may give: they own it, or were invited to.
+    AnswerWanted,
 }
 
 impl Kind {
-    pub const ALL: [Self; 4] = [Self::Assigned, Self::Commented, Self::StateChanged, Self::AutoClosed];
+    pub const ALL: [Self; 5] =
+        [Self::Assigned, Self::Commented, Self::StateChanged, Self::AutoClosed, Self::AnswerWanted];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -28,6 +31,7 @@ impl Kind {
             Self::Commented => "commented",
             Self::StateChanged => "state_changed",
             Self::AutoClosed => "auto_closed",
+            Self::AnswerWanted => "answer_wanted",
         }
     }
 
