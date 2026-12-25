@@ -1,4 +1,4 @@
-// The description of an issue or a project, written with others over the live WebSocket (ADR-0005). It is a Yjs
+// The description of an issue, a project or an initiative, or the text of a doc, written with others over the live WebSocket (ADR-0005). It is a Yjs
 // document whose text named `markdown` is the Markdown of the description; the server speaks Yjs v1, base64 in JSON.
 import WebSocket from "ws";
 import * as Y from "yjs";
@@ -17,7 +17,8 @@ export interface DocumentOptions {
   token: string;
   /** Id of the workspace. */
   workspace: string;
-  /** Id or identifier of the issue, such as `ENG-123`, or `project:<id>` for the description of a project. */
+  /** Id or identifier of the issue, such as `ENG-123`; `project:<id>` or `initiative:<id>` for their description;
+   * `doc:<id>` for the text of a doc. */
   issue: string;
   /** A copy kept from before: what it has and the server lacks is sent. */
   doc?: Y.Doc;

@@ -477,7 +477,9 @@ pub fn list(s: &State, t: &Theme) -> El {
 
 /// What a doc belongs to, in words.
 fn parent_name(s: &State, doc: &Doc) -> String {
-    let project = doc.project.as_ref().and_then(|id| s.projects.list.iter().flatten().find(|p| p.id == *id));
+    // The open project counts too: opened by its link, the list of projects may not be read yet.
+    let mut known = s.projects.list.iter().flatten().chain(s.projects.open.as_ref());
+    let project = doc.project.as_ref().and_then(|id| known.find(|p| p.id == *id));
     let initiative = doc.initiative.as_ref().and_then(|id| s.initiatives.list.iter().flatten().find(|i| i.id == *id));
     match (project, initiative) {
         (Some(project), _) => project.name.clone(),

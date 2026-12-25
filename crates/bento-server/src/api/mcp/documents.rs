@@ -1,25 +1,27 @@
-//! Descriptions of issues and projects as Markdown. A new text is merged as a Yrs update from the version it was
+//! Descriptions of issues, projects and initiatives, and the text of docs, as Markdown. A new text is merged as a Yrs update from the version it was
 //! written from, as over REST, so people writing live see it arrive and keep what they typed (ADR-0005).
 
-use bento_api::{IssueChange, ProjectChange};
-use bento_domain::{Description, ProjectId};
+use bento_api::{DocChange, InitiativeChange, IssueChange, NewDoc, ProjectChange};
+use bento_domain::{Description, DocId, InitiativeId, ProjectId};
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::work::{args, done, required};
 use super::{Ctx, Done, Tool};
-use crate::api::live::PROJECT;
+use crate::api::live::{DOC, INITIATIVE, PROJECT};
 use crate::api::teams::not_found;
-use crate::api::{Refusal, issues, projects};
+use crate::api::{Refusal, initiatives, issues, projects};
 
-const DOCUMENT: &str = "An issue's identifier (ENG-42) or id, for its description; `project:<id>` for a project's.";
+const DOCUMENT: &str = "An issue's identifier (ENG-42) or id, for its description; `project:<id>` or \
+                        `initiative:<id>` for theirs; `doc:<id>` for the text of a doc.";
 
 pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "get_document",
-            description: "Read the description of an issue or a project, in Markdown, with its version.",
+            description: "Read the description of an issue, a project or an initiative, or a doc, in Markdown, with \
+                          its version.",
             writes: false,
             input: || required(json!({ "document": { "type": "string", "description": DOCUMENT } }), &["document"]),
             run: |ctx, args| Box::pin(get_document(ctx, args)),
@@ -41,18 +43,43 @@ pub fn tools() -> Vec<Tool> {
             },
             run: |ctx, args| Box::pin(edit_document(ctx, args)),
         },
+        Tool {
+            name: "create_doc",
+            description: "Write a new doc: of the whole workspace, or of one project or one initiative.",
+            writes: true,
+            input: || {
+                required(
+                    json!({
+                        "title": { "type": "string" },
+                        "markdown": { "type": "string", "description": "Its text." },
+                        "project": { "type": "string", "description": "Id of a project. Not with `initiative`." },
+                        "initiative": { "type": "string", "description": "Id of an initiative." },
+                    }),
+                    &["title"],
+                )
+            },
+            run: |ctx, args| Box::pin(create_doc(ctx, args)),
+        },
     ]
 }
 
 enum Of {
     Issue(String),
     Project(ProjectId),
+    Initiative(InitiativeId),
+    Doc(DocId),
 }
 
 fn of(name: &str) -> Result<Of, Refusal> {
-    match name.strip_prefix(PROJECT) {
-        Some(id) => Uuid::try_parse(id).map(|id| Of::Project(ProjectId(id))).map_err(|_| not_found()),
-        None => Ok(Of::Issue(name.to_owned())),
+    let id = |id: &str| Uuid::try_parse(id).map_err(|_| not_found());
+    if let Some(project) = name.strip_prefix(PROJECT) {
+        Ok(Of::Project(ProjectId(id(project)?)))
+    } else if let Some(initiative) = name.strip_prefix(INITIATIVE) {
+        Ok(Of::Initiative(InitiativeId(id(initiative)?)))
+    } else if let Some(doc) = name.strip_prefix(DOC) {
+        Ok(Of::Doc(DocId(id(doc)?)))
+    } else {
+        Ok(Of::Issue(name.to_owned()))
     }
 }
 
@@ -84,6 +111,12 @@ async fn get_document(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
             (issue.identifier(), description)
         }
         Of::Project(id) => (format!("{PROJECT}{id}"), projects::visible(stores, workspace, id).await?.1),
+        Of::Initiative(id) => {
+            let initiative = initiatives::initiative_answer(stores, workspace, id).await?.0;
+            let (text, version) = (initiative.description.unwrap_or_default(), initiative.description_version);
+            (format!("{INITIATIVE}{id}"), Description { text, version: version.unwrap_or_default() })
+        }
+        Of::Doc(id) => (format!("{DOC}{id}"), initiatives::visible_doc(stores, workspace, id).await?.1),
     };
     document_done(name, Some(text), Some(version))
 }
@@ -111,5 +144,33 @@ async fn edit_document(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
             let project = projects::change(stores, workspace, id, change).await?.0;
             document_done(format!("{PROJECT}{id}"), project.description, project.description_version)
         }
+        Of::Initiative(id) => {
+            let change = InitiativeChange { description, description_version, ..InitiativeChange::default() };
+            let initiative = initiatives::change_one(stores, workspace, id, change).await?.0;
+            document_done(format!("{INITIATIVE}{id}"), initiative.description, initiative.description_version)
+        }
+        Of::Doc(id) => {
+            let change =
+                DocChange { content: description, content_version: description_version, ..DocChange::default() };
+            let doc = initiatives::change_a_doc(stores, workspace, id, change).await?.0;
+            document_done(format!("{DOC}{id}"), doc.content, doc.content_version)
+        }
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewOne {
+    title: String,
+    #[serde(default)]
+    markdown: String,
+    project: Option<String>,
+    initiative: Option<String>,
+}
+
+async fn create_doc(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
+    let NewOne { title, markdown, project, initiative } = args(given)?;
+    let new = NewDoc { title, project, initiative, content: markdown };
+    let doc = initiatives::new_doc(&ctx.stores, &ctx.workspace, new).await?.0;
+    document_done(format!("{DOC}{}", doc.id), doc.content, doc.content_version)
 }

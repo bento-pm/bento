@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::{Ctx, Done, Tool};
 use crate::api::teams::{not_found, seen};
-use crate::api::{Refusal, agents, comments, cycles, inbox, issues, labels, members, projects, teams};
+use crate::api::{Refusal, agents, comments, cycles, inbox, initiatives, issues, labels, members, projects, teams};
 
 const TEAM_MISSING: &str = "Give the team: its key, such as ENG, or its id.";
 const STATE_INVALID: &str = "This state is not one of the team's.";
@@ -125,6 +125,22 @@ pub fn tools() -> Vec<Tool> {
             writes: false,
             input: || object(json!({})),
             run: |ctx, _| Box::pin(list_projects(ctx)),
+        },
+        Tool {
+            name: "list_initiatives",
+            description: "The initiatives of the workspace: goals that group projects, with the progress of those \
+                          this member sees.",
+            writes: false,
+            input: || object(json!({})),
+            run: |ctx, _| Box::pin(list_initiatives(ctx)),
+        },
+        Tool {
+            name: "list_docs",
+            description: "The docs this member sees, the last changed first, without their text: read one with \
+                          get_document.",
+            writes: false,
+            input: || object(json!({})),
+            run: |ctx, _| Box::pin(list_docs(ctx)),
         },
         Tool {
             name: "list_cycles",
@@ -385,6 +401,37 @@ async fn list_projects(ctx: &Ctx) -> Result<Done, Refusal> {
     let list = projects::list(&ctx.stores, &ctx.workspace).await?.0;
     let text = lines(format!("{} projects.", list.len()), list.iter().map(|p| format!("{} (id {})", p.name, p.id)));
     listed("projects", list, text)
+}
+
+async fn list_initiatives(ctx: &Ctx) -> Result<Done, Refusal> {
+    let list = initiatives::list_initiatives(&ctx.stores, &ctx.workspace).await?.0;
+    let rows = list.iter().map(|i| {
+        let target = i.target_date.as_deref().map(|day| format!(", target {day}")).unwrap_or_default();
+        format!(
+            "{}, {}{target}, {} projects, {}% done (id {})",
+            i.name,
+            i.status.name(),
+            i.projects.len(),
+            i.progress.percent(),
+            i.id
+        )
+    });
+    let text = lines(format!("{} initiatives.", list.len()), rows);
+    listed("initiatives", list, text)
+}
+
+async fn list_docs(ctx: &Ctx) -> Result<Done, Refusal> {
+    let list = initiatives::list_docs(&ctx.stores, &ctx.workspace).await?.0;
+    let rows = list.iter().map(|d| {
+        let of = match (&d.project, &d.initiative) {
+            (Some(project), _) => format!(", of project {project}"),
+            (None, Some(initiative)) => format!(", of initiative {initiative}"),
+            (None, None) => String::new(),
+        };
+        format!("{}{of} (document doc:{})", d.title, d.id)
+    });
+    let text = lines(format!("{} docs.", list.len()), rows);
+    listed("docs", list, text)
 }
 
 #[derive(serde::Deserialize)]

@@ -38,4 +38,4 @@ show to those who do not see it.
 ## Consequences
 
 - Reading one initiative also lists the projects the reader sees, so it costs one query more than a project does.
-- The MCP and the TypeScript runner do not know initiatives and docs yet.
+- The MCP tools read initiatives and docs, and write their texts, by the same names as the live connection.
