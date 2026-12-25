@@ -49,6 +49,8 @@ pub struct State {
     pub go_to: bool,
     /// The list of shortcuts is open.
     pub shortcuts: bool,
+    /// On a phone, the sidebar is open over the page.
+    pub drawer: bool,
     pub palette: crate::palette::Palette,
     /// The lists of the settings, by the key of their field.
     pub selects: HashMap<String, SelectState>,
@@ -102,6 +104,7 @@ impl Default for State {
             menu: MenuState::default(),
             go_to: false,
             shortcuts: false,
+            drawer: false,
             palette: crate::palette::Palette::default(),
             selects: HashMap::new(),
             login: LoginForm { error: preference::sign_in_problem(), next: preference::next(), ..LoginForm::default() },
@@ -167,7 +170,8 @@ impl State {
 
     /// Finds the session of the last visit: in the browser's cookie, or the system's keychain.
     pub fn start(&mut self) {
-        #[cfg(not(any(test, target_arch = "wasm32")))]
+        // A phone's client comes from its store, or an APK: no package to offer.
+        #[cfg(not(any(test, target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         self.check_update();
         #[cfg(target_arch = "wasm32")]
         self.load();
@@ -265,6 +269,7 @@ impl State {
 
     /// Fills the screen from what the server last said.
     fn enter(&mut self, route: Route, tx: &mut Tx) {
+        self.drawer = false;
         let from_issue = self.route.is_issue();
         if from_issue {
             self.leave_issue(tx);
@@ -541,7 +546,10 @@ impl State {
 #[cfg(not(target_arch = "wasm32"))]
 impl State {
     /// Asks GitHub once per launch. Offline, or when GitHub says no, nothing is shown.
-    #[cfg_attr(test, expect(dead_code, reason = "tests never ask GitHub"))]
+    #[cfg_attr(
+        any(test, target_os = "android", target_os = "ios"),
+        expect(dead_code, reason = "tests never ask GitHub, and phones do not update from it")
+    )]
     fn check_update(&mut self) {
         self.client.run(crate::update::check, |s, found, _| match found {
             Ok(update) => s.update = update,

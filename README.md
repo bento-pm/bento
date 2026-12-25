@@ -1,7 +1,7 @@
 # bento
 
 Self-hosted issue tracker, Linear-style. Rust (actix-web) + Postgres, with one [Rune](https://github.com/anomalyco/rune)
-client for the desktop and the browser.
+client for the desktop, phones and the browser.
 
 ## Self-host
 
@@ -282,6 +282,22 @@ publishes the rest unsigned. Settings → Secrets and variables → Actions:
 
 Unsigned, macOS says the app is damaged (`xattr -dr com.apple.quarantine /Applications/Bento.app` lets it open) and
 Windows SmartScreen warns before the installer runs.
+
+## Phone apps
+
+The same client runs on Android and iOS. Under 600 points wide, the page takes the whole screen and the sidebar opens
+over it from the button at the top. The [Mobile workflow](.github/workflows/mobile.yaml) builds both on each pull
+request and tag, as the run's artifacts:
+
+- **Android**: `android-arm64-v8a` holds an APK for phones from Android 8. It is signed with a key made for the build,
+  so it installs from a file (allow it in the phone's settings), but not over an APK of another run: uninstall that
+  one first. `task app:android` builds it locally, with `ANDROID_HOME` (platform and build-tools 35 or newer), an NDK
+  and `kotlinc`; `-- --abi x86_64` for the emulator.
+- **iOS**: `ios-simulator` holds `Bento.app` for the simulator. `task app:ios -- --install` builds it on a Mac with
+  Xcode and opens it in the booted simulator. Running it on an iPhone needs an Apple developer certificate and a
+  provisioning profile, which Rune's `scripts/ios-app` takes (`--target device --sign …`).
+
+Neither is in a store yet. Phones do not check for updates: the next version comes the same way as the first one.
 
 ## Dev
 

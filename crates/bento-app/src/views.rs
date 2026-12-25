@@ -258,7 +258,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
 
 fn overlay(t: &Theme, key: &str, panel: El, window: (f32, f32)) -> El {
     el().key(key.to_owned())
-        .absolute(0.0, 0.0)
+        .absolute(crate::ui::origin().0, crate::ui::origin().1)
         .size(window.0, window.1)
         .center()
         .fill(t.overlay)

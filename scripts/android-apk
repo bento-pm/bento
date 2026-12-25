@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Builds the Android client into target/android/bento-<abi>.apk, without Gradle, as Rune builds its own (its
+# scripts/android-run.sh): the library of bento-android, Rune's Kotlin activity, the manifest and the icon.
+# The APK is signed with a key made for the build: it installs, it is not for a store.
+# Usage: scripts/android-apk [--release] [--abi arm64-v8a|x86_64]
+# Needs ANDROID_HOME (platform and build-tools 35+), an NDK (ANDROID_NDK_HOME, or under ANDROID_HOME/ndk), kotlinc
+# and keytool.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+profile=debug
+cargo_profile=()
+abi=arm64-v8a
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --release) profile=release; cargo_profile=(--release) ;;
+        --abi) shift; abi="${1:?--abi needs a value}" ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+case "$abi" in
+    arm64-v8a) target=aarch64-linux-android ;;
+    x86_64) target=x86_64-linux-android ;;
+    *) echo "unsupported ABI: $abi (arm64-v8a or x86_64)" >&2; exit 2 ;;
+esac
+
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?set ANDROID_HOME}}"
+ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+if [ -z "$ndk" ]; then ndk=$(ls -1d "$sdk"/ndk/* 2>/dev/null | sort -V | tail -n 1); fi
+[ -d "$ndk" ] || { echo "no Android NDK: set ANDROID_NDK_HOME" >&2; exit 1; }
+jar="$(ls -1d "$sdk"/platforms/android-* | sort -V | tail -n 1)/android.jar"
+tools="$(ls -1d "$sdk"/build-tools/* | sort -V | tail -n 1)"
+bin="$ndk/toolchains/llvm/prebuilt/$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64/bin"
+
+# The NDK's compiler for the C that rustls and the rest carry, at the lowest version the manifest takes.
+env_target="${target//-/_}"
+upper="$(printf '%s' "$env_target" | tr '[:lower:]' '[:upper:]')"
+export "CC_$env_target=$bin/${target}26-clang" "AR_$env_target=$bin/llvm-ar"
+export "CARGO_TARGET_${upper}_LINKER=$bin/${target}26-clang"
+cargo build -q --locked -p bento-android --target "$target" ${cargo_profile[@]+"${cargo_profile[@]}"}
+
+# The Kotlin side of Rune, from the version Cargo.lock pins.
+rune=$(cargo metadata --format-version 1 --locked | python3 -c '
+import json, pathlib, sys
+packages = json.load(sys.stdin)["packages"]
+print(next(pathlib.Path(p["manifest_path"]).parent for p in packages if p["name"] == "rune"))')
+
+out=target/android/$abi
+rm -rf "$out"
+mkdir -p "$out/dex" "$out/apk/lib/$abi"
+"$tools/aapt2" compile --dir crates/bento-android/res -o "$out/res.zip"
+"$tools/aapt2" link -I "$jar" --manifest crates/bento-android/AndroidManifest.xml -R "$out/res.zip" --auto-add-overlay \
+    -o "$out/unaligned.apk"
+kotlinc -nowarn -cp "$jar" -jvm-target 11 -d "$out/classes.jar" "$rune"/android/src/main/java/dev/rune/*.kt 2>/dev/null
+stdlib="$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar"
+# d8 warns about Kotlin's metadata, newer than it knows: shown only when it fails.
+if ! said=$("$tools/d8" --lib "$jar" --min-api 26 --output "$out/dex" "$out/classes.jar" "$stdlib" 2>&1); then
+    echo "$said" >&2
+    exit 1
+fi
+
+cp "$out"/dex/classes*.dex "$out/apk/"
+"$bin/llvm-strip" --strip-debug -o "$out/apk/lib/$abi/libbento_android.so" \
+    "target/$target/$profile/libbento_android.so"
+(
+    cd "$out/apk"
+    zip -q ../unaligned.apk classes*.dex
+    # Stored, so zipalign puts it on 16 KiB pages, as Android 15 devices want.
+    zip -q -0 ../unaligned.apk "lib/$abi/libbento_android.so"
+)
+"$tools/zipalign" -f -P 16 4 "$out/unaligned.apk" "$out/aligned.apk"
+# Kept from one build to the next, so that a new APK installs over the last one.
+keystore=target/android/build.keystore
+if [ ! -f "$keystore" ]; then
+    keytool -genkeypair -noprompt -keystore "$keystore" -storepass android -keypass android -alias bento \
+        -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Bento build" >/dev/null 2>&1
+fi
+apk="target/android/bento-$abi.apk"
+"$tools/apksigner" sign 2>/dev/null --ks "$keystore" --ks-pass pass:android --key-pass pass:android --out "$apk" \
+    "$out/aligned.apk"
+echo "$apk"

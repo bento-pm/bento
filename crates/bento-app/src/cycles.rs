@@ -768,7 +768,7 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
     layer.push(
         col()
             .key("cycles-settings-overlay")
-            .absolute(0.0, 0.0)
+            .absolute(crate::ui::origin().0, crate::ui::origin().1)
             .w_full()
             .h_full()
             .items_center()

@@ -455,14 +455,18 @@ pub fn list(s: &State, t: &Theme) -> El {
                 let count = initiative.projects.len();
                 let projects = format!("{count} project{}", if count == 1 { "" } else { "s" });
                 let target = initiative.target_date.as_deref().map(short_day).unwrap_or_default();
-                let line = row_line(t)
+                let mut line = row_line(t)
                     .child(icon(&icons::INITIATIVE, 16.0).color(t.text_secondary).a11y_hidden())
-                    .child(label(initiative.name.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0))
-                    .child(label(status_name(initiative.status), MINI, t.text_secondary).w(72.0))
-                    .child(row().w(28.0).child(lead_photo(s, initiative.owner.as_deref())))
-                    .child(label(target.clone(), MINI, t.text_secondary).w(72.0))
-                    .child(label(projects.clone(), MINI, t.text_secondary).w(72.0))
-                    .child(percent(t, initiative.progress));
+                    .child(label(initiative.name.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0));
+                // A phone shows the name and how far it went; the rest is on its page.
+                if !crate::ui::compact() {
+                    line = line
+                        .child(label(status_name(initiative.status), MINI, t.text_secondary).w(72.0))
+                        .child(row().w(28.0).child(lead_photo(s, initiative.owner.as_deref())))
+                        .child(label(target.clone(), MINI, t.text_secondary).w(72.0))
+                        .child(label(projects.clone(), MINI, t.text_secondary).w(72.0));
+                }
+                let line = line.child(percent(t, initiative.progress));
                 let mut words = format!("{}, {}", initiative.name, status_name(initiative.status));
                 if !target.is_empty() {
                     words = format!("{words}, target {target}");
@@ -492,11 +496,13 @@ fn doc_rows<'a>(s: &'a State, t: &'a Theme, docs: impl Iterator<Item = &'a Doc> 
     docs.map(move |doc| {
         let parent = parent_name(s, doc);
         let changed = doc.updated_at.get(..10).map(short_day).unwrap_or_default();
-        let line = row_line(t)
+        let mut line = row_line(t)
             .child(icon(&icons::DOC, 16.0).color(t.text_secondary).a11y_hidden())
-            .child(label(doc.title.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0))
-            .child(label(parent.clone(), MINI, t.text_secondary).truncate().w(160.0))
-            .child(label(changed.clone(), MINI, t.text_secondary).w(72.0));
+            .child(label(doc.title.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0));
+        if !crate::ui::compact() {
+            line = line.child(label(parent.clone(), MINI, t.text_secondary).truncate().w(160.0));
+        }
+        let line = line.child(label(changed.clone(), MINI, t.text_secondary).w(72.0));
         let mut words = doc.title.clone();
         if !parent.is_empty() {
             words = format!("{words}, in {parent}");
@@ -591,7 +597,7 @@ fn crumb(t: &Theme, name: &str, to: Route, key: &str) -> El {
 }
 
 /// The page of an initiative: its name, status, owner and target date, its description, its projects and docs.
-pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut Vec<El>) -> El {
+pub fn page(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) -> El {
     let Some(initiative) = &s.initiatives.open else {
         let body = match &s.initiatives.open_error {
             Some(error) => failed(t, error, |s, _| {
@@ -617,7 +623,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     if editable {
         head = head.child(delete_button(s, t, "initiative-delete", State::delete_initiative));
     }
-    let room = window.0 - crate::ui::sidebar_width(narrow) - 8.0 - 48.0;
+    let room = crate::ui::main_width(window) - 48.0;
     let mut content = col().key("initiative-text").w(TEXT.min(room)).gap(20.0);
     if let Some(message) = &s.notice {
         content = content.child(notice(t, message).mb(0.0));
@@ -753,7 +759,7 @@ fn projects_of(s: &State, t: &Theme, initiative: &Initiative) -> El {
 }
 
 /// The page of a doc: its title, what it belongs to, and its text.
-pub fn doc(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut Vec<El>) -> El {
+pub fn doc(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) -> El {
     let Some(doc) = &s.initiatives.doc else {
         let body = match &s.initiatives.doc_error {
             Some(error) => failed(t, error, |s, _| {
@@ -779,7 +785,7 @@ pub fn doc(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut V
     if editable {
         head = head.child(delete_button(s, t, "doc-delete", State::delete_doc));
     }
-    let room = window.0 - crate::ui::sidebar_width(narrow) - 8.0 - 48.0;
+    let room = crate::ui::main_width(window) - 48.0;
     let mut content = col().key("doc-text").w(TEXT.min(room)).gap(16.0);
     if let Some(message) = &s.notice {
         content = content.child(notice(t, message).mb(0.0));

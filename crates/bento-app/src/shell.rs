@@ -37,9 +37,9 @@ pub fn view(
     } else if s.route == Route::Docs {
         crate::initiatives::docs(s, t)
     } else if matches!(s.route, Route::Initiative { .. }) {
-        crate::initiatives::page(s, t, window, narrow, layer)
+        crate::initiatives::page(s, t, window, layer)
     } else if matches!(s.route, Route::Doc { .. }) {
-        crate::initiatives::doc(s, t, window, narrow, layer)
+        crate::initiatives::doc(s, t, window, layer)
     } else if matches!(s.route, Route::Cycles { .. }) {
         crate::cycles::list(s, t, narrow, layer)
     } else if matches!(s.route, Route::Project { issues: false, .. }) {
@@ -53,7 +53,7 @@ pub fn view(
     crate::views::dialog(s, t, window, layer);
     crate::palette::dialog(s, t, window, layer);
     crate::shortcuts::dialog(s, t, window, layer);
-    frame(t, narrow, sidebar, main)
+    frame(s, t, window, sidebar, main, layer)
 }
 
 /// The keys no control took: G then S opens the settings, as in Linear.

@@ -19,3 +19,4 @@
 | [0016](0016-an-agent-has-an-owner-and-grants.md) | An agent has an owner and grants, checked where every session opens | 2026-12-25 |
 | [0017](0017-ai-suggests-and-a-member-applies.md) | AI only suggests, through an agent or a model the workspace names, and a member applies | 2026-12-25 |
 | [0018](0018-initiatives-and-docs-above-projects.md) | Initiatives and docs sit above projects, and a doc is seen as what it belongs to | 2026-12-25 |
+| [0019](0019-phones-run-the-same-rune-client.md) | Phones run the same Rune client, built without Gradle or Xcode projects | 2026-12-25 |

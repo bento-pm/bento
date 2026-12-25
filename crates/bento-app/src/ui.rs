@@ -6,6 +6,7 @@ use rune::{
     Align, Color, El, Icon, LiveRegion, SecretInput, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row,
     secret_input, text, text_input,
 };
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::icons;
 use crate::route::Route;
@@ -323,9 +324,13 @@ pub fn nav_section(t: &Theme, name: &str) -> El {
 }
 
 /// The window around a screen: the sidebar in the chrome, the content in an inset panel.
-pub fn frame(t: &Theme, narrow: bool, sidebar: El, main: El) -> El {
-    let sidebar =
-        sidebar.w(sidebar_width(narrow)).h_full().gap(1.0).pt(8.0).px(8.0).pb(12.0).role("navigation").label("Sidebar");
+pub fn frame(s: &State, t: &Theme, window: (f32, f32), sidebar: El, main: El, layer: &mut Vec<El>) -> El {
+    let narrow = window.0 <= crate::theme::NARROW;
+    let sidebar = sidebar.gap(1.0).pt(8.0).px(8.0).pb(12.0).role("navigation").label("Sidebar");
+    if window.0 <= crate::theme::COMPACT {
+        return phone_frame(s, t, window, sidebar, main, layer);
+    }
+    let sidebar = sidebar.w(sidebar_width(narrow)).h_full();
     let main = main
         .grow(1.0)
         .min_w(0.0)
@@ -337,6 +342,64 @@ pub fn frame(t: &Theme, narrow: bool, sidebar: El, main: El) -> El {
         .border(HAIRLINE, t.border)
         .role("main");
     row().w_full().h_full().items_stretch().child(sidebar).child(main)
+}
+
+/// On a phone: the page on the whole screen, under a bar whose button opens the sidebar over it.
+fn phone_frame(s: &State, t: &Theme, window: (f32, f32), sidebar: El, main: El, layer: &mut Vec<El>) -> El {
+    if s.drawer {
+        let close = |s: &mut State| s.drawer = false;
+        let panel =
+            sidebar.key("drawer").w(280.0_f32.min(window.0 - 48.0)).h(window.1).fill(t.chrome).modal(true, close);
+        let scrim = el().key("drawer-scrim").grow(1.0).h(window.1).a11y_hidden().on_press(close);
+        layer.push(
+            row()
+                .key("drawer-layer")
+                .absolute(crate::ui::origin().0, crate::ui::origin().1)
+                .size(window.0, window.1)
+                .fill(t.overlay)
+                .child(panel)
+                .child(scrim),
+        );
+    }
+    let open = icon_button(t, &icons::MENU, "Open the menu")
+        .key("drawer-open")
+        .size(40.0, 40.0)
+        .hover_fill(t.tertiary_hover)
+        .on_press(|s: &mut State| s.drawer = true);
+    let bar = row().key("compact-bar").h(44.0).px(4.0).center_y().fill(t.chrome).child(open);
+    let main = main.grow(1.0).min_h(0.0).w_full().fill(t.base).role("main");
+    col().w_full().h_full().child(bar).child(el().w_full().h(HAIRLINE).fill(t.border).a11y_hidden()).child(main)
+}
+
+/// What the root view found of the screen, for the frame it draws: where the safe area starts (the bits of two
+/// `f32`), and whether it is a phone's.
+static LEFT: AtomicU32 = AtomicU32::new(0);
+static TOP: AtomicU32 = AtomicU32::new(0);
+static COMPACT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_screen(left: f32, top: f32, width: f32) {
+    LEFT.store(left.to_bits(), Ordering::Relaxed);
+    TOP.store(top.to_bits(), Ordering::Relaxed);
+    COMPACT.store(width <= crate::theme::COMPACT, Ordering::Relaxed);
+}
+
+/// Where what covers the window starts: below the status bar of a phone, beside its notch.
+pub fn origin() -> (f32, f32) {
+    (f32::from_bits(LEFT.load(Ordering::Relaxed)), f32::from_bits(TOP.load(Ordering::Relaxed)))
+}
+
+/// A phone's screen: the page alone, with fewer columns.
+pub fn compact() -> bool {
+    COMPACT.load(Ordering::Relaxed)
+}
+
+/// How wide the page is beside the sidebar, or without it on a phone.
+pub fn main_width(window: (f32, f32)) -> f32 {
+    if window.0 <= crate::theme::COMPACT {
+        window.0
+    } else {
+        window.0 - sidebar_width(window.0 <= crate::theme::NARROW) - 8.0
+    }
 }
 
 pub const fn sidebar_width(narrow: bool) -> f32 {

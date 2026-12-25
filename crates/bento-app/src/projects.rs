@@ -628,14 +628,22 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
         .px(16.0)
         .gap(12.0)
         .center_y()
-        .child(label("Projects", UI_MEDIUM, t.text).role("heading").level(1))
-        .child(tabs)
-        .child(spacer());
+        .child(label("Projects", UI_MEDIUM, t.text).role("heading").level(1));
+    // On a phone the tabs go below, where they fit.
+    let compact = crate::ui::compact();
+    if !compact {
+        header = header.child(tabs.clone());
+    }
+    header = header.child(spacer());
     if s.may_change_projects() {
         let new = small_button(t, "New project", Tone::Primary).key("projects-new").has_popup(HasPopup::Dialog);
         header = header.child(new.on_press(State::open_new_project));
     }
-    let mut view = col().key("projects").child(header).child(line(t, "projects-line"));
+    let mut view = col().key("projects").child(header);
+    if compact {
+        view = view.child(row().key("projects-tabs").px(16.0).pb(8.0).child(tabs));
+    }
+    let mut view = view.child(line(t, "projects-line"));
     if let Some(message) = &s.notice {
         view = view.child(col().px(16.0).pt(16.0).child(notice(t, message)));
     }
@@ -1071,7 +1079,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
     layer.push(
         col()
             .key("project-new-dialog")
-            .absolute(0.0, 0.0)
+            .absolute(crate::ui::origin().0, crate::ui::origin().1)
             .w_full()
             .h_full()
             .items_center()
@@ -1189,7 +1197,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         return col().key(PAGE).h_full().child(body);
     };
     let editable = s.may_change_projects();
-    let room = window.0 - crate::ui::sidebar_width(narrow) - 8.0 - 48.0;
+    let room = crate::ui::main_width(window) - 48.0;
     let mut content = col().key("project-text").w(TEXT.min(room)).gap(20.0);
     if let Some(message) = &s.notice {
         content = content.child(notice(t, message).mb(0.0));
@@ -1710,7 +1718,7 @@ fn delete_dialog(s: &State, t: &Theme, project: &Project, deleting: &Deleting, w
         .child(body)
         .child(row().gap(8.0).child(spacer()).child(cancel).child(action));
     el().key("project-delete-dialog")
-        .absolute(0.0, 0.0)
+        .absolute(crate::ui::origin().0, crate::ui::origin().1)
         .size(window.0, window.1)
         .center()
         .fill(t.overlay)

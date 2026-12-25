@@ -64,6 +64,7 @@ icons! {
     STORAGE = r#"<ellipse cx="8" cy="4" rx="5.5" ry="2"/><path d="M2.5 4v8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V4M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/>"#;
     RECURRING = r#"<path d="M2.5 7A5.5 5.5 0 0 1 12.5 4.5M13.5 9a5.5 5.5 0 0 1-10 2.5"/><path d="M12.5 1.5v3h-3M3.5 14.5v-3h3"/>"#;
     // "No issues": the same target as `ISSUES`, with the thinner stroke of its 48px drawing.
+    MENU = r#"<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>"#;
     INITIATIVE = r#"<circle cx="8" cy="8" r="5.8"/><circle cx="8" cy="8" r="2.6"/><path d="M8 1v2M8 13v2"/>"#;
     DOC = r#"<path d="M4 1.8h5.2L12.5 5v9.2H4z"/><path d="M9 1.8V5h3.5M6 8h4.5M6 10.8h4.5"/>"#;
     EMPTY = r#"<g stroke-width=".5"><circle cx="8" cy="8" r="5.67"/><circle cx="8" cy="8" r="2"/></g>"#;

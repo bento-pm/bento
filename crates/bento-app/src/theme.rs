@@ -24,6 +24,8 @@ pub const CODE: TextStyle = TextStyle::new(11.0, 450.0).lh(19.5).mono();
 
 /// Under this width the sidebar narrows and the settings rows stack.
 pub const NARROW: f32 = 760.0;
+/// A phone: the sidebar opens over the page.
+pub const COMPACT: f32 = 600.0;
 pub const HAIRLINE: f32 = 0.5;
 
 /// How round a box is, by what it is. A circle or a pill is half its height instead.

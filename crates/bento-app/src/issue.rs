@@ -23,9 +23,7 @@ use crate::projects::Projects;
 use crate::route::Route;
 use crate::state::{State, request};
 use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM, radius};
-use crate::ui::{
-    Tone, icon_button, label, link, notice, opens_on, sidebar_width, small_button, small_photo, team_mark,
-};
+use crate::ui::{Tone, icon_button, label, link, notice, opens_on, small_button, small_photo, team_mark};
 
 pub const PAGE: &str = "issue-page";
 const PADDING: f32 = 24.0;
@@ -389,7 +387,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         return col().child(body.key(PAGE).grow(1.0).center().gap(GAP).px(PADDING));
     };
     let wide = window.0 >= WIDE;
-    let room = window.0 - sidebar_width(narrow) - 8.0 - PADDING * 2.0 - if wide { ASIDE } else { 0.0 };
+    let room = crate::ui::main_width(window) - PADDING * 2.0 - if wide { ASIDE } else { 0.0 };
     let editable = s.may_edit(issue);
     let mut properties = Some(properties(s, t, issue, editable, layer));
 

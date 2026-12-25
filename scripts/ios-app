@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Builds the iOS client into target/ios/Bento.app, for the simulator unless told otherwise, with the bundling script of
+# the Rune version Cargo.lock pins (its scripts/ios-app): the app's own binary, which Rune starts as on the desktop.
+# Not signed for a device: that needs a certificate and a provisioning profile, passed through to Rune's script.
+# Usage: scripts/ios-app [--release] [--install] [other options of Rune's scripts/ios-app]
+# Needs macOS with Xcode, and the Rust target (rustup target add aarch64-apple-ios-sim).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+rune=$(cargo metadata --format-version 1 --locked | python3 -c '
+import json, pathlib, sys
+packages = json.load(sys.stdin)["packages"]
+print(next(pathlib.Path(p["manifest_path"]).parents[2] for p in packages if p["name"] == "rune"))')
+# iOS takes only digits and dots: 0.1.0-beta.1 is 0.1.0.
+version=$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)
+CARGO_TARGET_DIR="$PWD/target" "$rune/scripts/ios-app" --manifest-path "$PWD/Cargo.toml" -p bento-app --bin bento-app \
+    --name Bento --display-name Bento --bundle-id dev.bento.client --version "${version%%-*}" \
+    --icon assets/img/bento-symbol-256.png --out target/ios "$@"
