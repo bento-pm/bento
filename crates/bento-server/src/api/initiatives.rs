@@ -118,7 +118,7 @@ fn initiative_body(initiative: bento_domain::Initiative, seen: &[bento_domain::P
     }
 }
 
-async fn initiative_answer(stores: &Stores, workspace: &Workspace, id: InitiativeId) -> Answer<Initiative> {
+pub(super) async fn initiative_answer(stores: &Stores, workspace: &Workspace, id: InitiativeId) -> Answer<Initiative> {
     let (initiative, Description { text, version }) =
         stores.initiatives.initiative(workspace.id, id).await.map_err(|e| refusal(&e))?;
     let seen = projects(stores, workspace).await?;
@@ -140,9 +140,12 @@ pub async fn read_initiatives(
     stores: Data<Stores>,
     id: Path<WorkspaceId>,
 ) -> Answer<Vec<Initiative>> {
-    let workspace = own_workspace(&req, &stores, *id).await?;
+    list_initiatives(&stores, &own_workspace(&req, &stores, *id).await?).await
+}
+
+pub(super) async fn list_initiatives(stores: &Stores, workspace: &Workspace) -> Answer<Vec<Initiative>> {
     let list = stores.initiatives.initiatives(workspace.id).await.map_err(|e| refusal(&e))?;
-    let seen = projects(&stores, &workspace).await?;
+    let seen = projects(stores, workspace).await?;
     Ok(Json(list.into_iter().map(|i| initiative_body(i, &seen)).collect()))
 }
 
@@ -217,9 +220,16 @@ pub async fn change_initiative(
     body: Json<InitiativeChange>,
 ) -> Answer<Initiative> {
     let (id, initiative) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    may_change(&workspace)?;
-    let body = body.into_inner();
+    change_one(&stores, &own_workspace(&req, &stores, id).await?, initiative, body.into_inner()).await
+}
+
+pub(super) async fn change_one(
+    stores: &Stores,
+    workspace: &Workspace,
+    initiative: InitiativeId,
+    body: InitiativeChange,
+) -> Answer<Initiative> {
+    may_change(workspace)?;
     let change = bento_domain::InitiativeChange {
         name: body.name.as_deref().map(name).transpose()?,
         status: body.status.map(status),
@@ -232,7 +242,7 @@ pub async fn change_initiative(
         .change_initiative(workspace.id, workspace.member, initiative, &change)
         .await
         .map_err(|e| refusal(&e))?;
-    initiative_answer(&stores, &workspace, initiative).await
+    initiative_answer(stores, workspace, initiative).await
 }
 
 /// Delete an initiative
@@ -296,7 +306,7 @@ pub(super) async fn visible_doc(
     if sees(doc.parent, &projects(stores, workspace).await?) { Ok((doc, content)) } else { Err(not_found()) }
 }
 
-async fn doc_answer(stores: &Stores, workspace: &Workspace, id: DocId) -> Answer<Doc> {
+pub(super) async fn doc_answer(stores: &Stores, workspace: &Workspace, id: DocId) -> Answer<Doc> {
     let (doc, Description { text, version }) = visible_doc(stores, workspace, id).await?;
     Ok(Json(Doc { content: Some(text), content_version: Some(version), ..doc_body(doc) }))
 }
@@ -331,8 +341,11 @@ async fn parent(
 ), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/docs")]
 pub async fn read_docs(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<Doc>> {
-    let workspace = own_workspace(&req, &stores, *id).await?;
-    let seen = projects(&stores, &workspace).await?;
+    list_docs(&stores, &own_workspace(&req, &stores, *id).await?).await
+}
+
+pub(super) async fn list_docs(stores: &Stores, workspace: &Workspace) -> Answer<Vec<Doc>> {
+    let seen = projects(stores, workspace).await?;
     let list = stores.docs.docs(workspace.id).await.map_err(|e| refusal(&e))?;
     Ok(Json(list.into_iter().filter(|doc| sees(doc.parent, &seen)).map(doc_body).collect()))
 }
@@ -351,18 +364,20 @@ pub async fn create_doc(
     id: Path<WorkspaceId>,
     new: Json<NewDoc>,
 ) -> Answer<Doc> {
-    let workspace = own_workspace(&req, &stores, *id).await?;
-    may_change(&workspace)?;
-    let new = new.into_inner();
+    new_doc(&stores, &own_workspace(&req, &stores, *id).await?, new.into_inner()).await
+}
+
+pub(super) async fn new_doc(stores: &Stores, workspace: &Workspace, new: NewDoc) -> Answer<Doc> {
+    may_change(workspace)?;
     let title = name(&new.title)?;
-    let parent = parent(&stores, &workspace, new.project.as_deref(), new.initiative.as_deref()).await?;
+    let parent = parent(stores, workspace, new.project.as_deref(), new.initiative.as_deref()).await?;
     let content = text(new.content)?;
     let made = stores
         .docs
         .create_doc(workspace.id, workspace.member, &title, parent, &content)
         .await
         .map_err(|e| refusal(&e))?;
-    doc_answer(&stores, &workspace, made).await
+    doc_answer(stores, workspace, made).await
 }
 
 /// Read a doc
@@ -400,10 +415,12 @@ pub async fn change_doc(
     body: Json<DocChange>,
 ) -> Answer<Doc> {
     let (id, doc) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    let (old, _) = visible_doc(&stores, &workspace, doc).await?;
-    may_change(&workspace)?;
-    let body = body.into_inner();
+    change_a_doc(&stores, &own_workspace(&req, &stores, id).await?, doc, body.into_inner()).await
+}
+
+pub(super) async fn change_a_doc(stores: &Stores, workspace: &Workspace, doc: DocId, body: DocChange) -> Answer<Doc> {
+    let (old, _) = visible_doc(stores, workspace, doc).await?;
+    may_change(workspace)?;
     let new_parent = match (&body.project, &body.initiative) {
         (None, None) => None,
         (project, initiative) => {
@@ -415,7 +432,7 @@ pub async fn change_doc(
             // One given takes the other out unless it is given too.
             let project = project.clone().unwrap_or(if initiative.is_some() { None } else { old_project });
             let initiative = initiative.clone().unwrap_or(if body.project.is_some() { None } else { old_initiative });
-            Some(parent(&stores, &workspace, project.as_deref(), initiative.as_deref()).await?)
+            Some(parent(stores, workspace, project.as_deref(), initiative.as_deref()).await?)
         }
     };
     let change = bento_domain::DocChange {
@@ -424,7 +441,7 @@ pub async fn change_doc(
         content: written(body.content, body.content_version)?,
     };
     stores.docs.change_doc(workspace.id, workspace.member, doc, &change).await.map_err(|e| refusal(&e))?;
-    doc_answer(&stores, &workspace, doc).await
+    doc_answer(stores, workspace, doc).await
 }
 
 /// Delete a doc

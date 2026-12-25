@@ -41,11 +41,13 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
 
     let listed = with_key(&app, &read, rpc("tools/list", json!({}))).await.1;
     let names: Vec<_> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].clone()).collect();
-    assert_eq!(names.len(), 21, "{names:?}");
+    assert_eq!(names.len(), 24, "{names:?}");
 
     let reads = [
         ("list_teams", json!({}), rest(format!("{ws}/teams")).await, Some("teams")),
         ("list_projects", json!({}), rest(format!("{ws}/projects")).await, Some("projects")),
+        ("list_initiatives", json!({}), rest(format!("{ws}/initiatives")).await, Some("initiatives")),
+        ("list_docs", json!({}), rest(format!("{ws}/docs")).await, Some("docs")),
         ("list_labels", json!({}), rest(format!("{ws}/labels")).await, None),
         ("list_members", json!({}), rest(format!("{ws}/members")).await, Some("members")),
         ("read_inbox", json!({}), rest(format!("{ws}/notifications")).await, Some("notifications")),

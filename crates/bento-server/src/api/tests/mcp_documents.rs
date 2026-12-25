@@ -101,4 +101,23 @@ async fn a_description_is_read_and_merged_with_what_is_typed_live() {
     assert_eq!(got, json!({ "document": name, "markdown": "Goals.", "version": 0 }));
     let nowhere = call(&read, "get_document", json!({ "document": "project:nope" })).await;
     assert_eq!(nowhere["content"][0]["text"], "Not found.");
+
+    // An initiative's description and a doc's text, the same way; a new doc of a project.
+    let (_, goal) =
+        bob.json(Method::POST, &format!("{ws}/initiatives"), json!({ "name": "V1", "description": "Why." })).await;
+    let name = format!("initiative:{}", goal["id"].as_str().unwrap());
+    let got = call(&read, "get_document", json!({ "document": name })).await["structuredContent"].clone();
+    assert_eq!(got["markdown"], "Why.", "{got}");
+    let edit = json!({ "document": name, "markdown": "Why not.", "version": got["version"] });
+    assert_eq!(call(&write, "edit_document", edit).await["structuredContent"]["markdown"], "Why not.");
+    let new = json!({ "title": "Spec", "markdown": "Rules.", "project": project["id"] });
+    assert_eq!(call(&read, "create_doc", new.clone()).await["content"][0]["text"], "This API key only reads.");
+    let made = call(&write, "create_doc", new).await["structuredContent"].clone();
+    let doc = made["document"].as_str().unwrap().to_owned();
+    assert!(doc.starts_with("doc:") && made["markdown"] == "Rules.", "{made}");
+    let edit = json!({ "document": doc, "markdown": "New rules.", "version": made["version"] });
+    assert_eq!(call(&write, "edit_document", edit).await["structuredContent"]["markdown"], "New rules.");
+    let id = doc.trim_start_matches("doc:");
+    let (_, rest_doc) = bob.json(Method::GET, &format!("{ws}/docs/{id}"), Value::Null).await;
+    assert_eq!((&rest_doc["content"], &rest_doc["project"]), (&json!("New rules."), &project["id"]));
 }
