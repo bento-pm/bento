@@ -19,6 +19,11 @@ tasks:
     cmds:
       - cargo test --workspace
 
+  test:forge:
+    desc: Run bento-git against a real Forgejo in a container (needs podman or docker, jq, and `task db`)
+    cmds:
+      - scripts/forge-e2e
+
   test:s3:
     desc: Test the S3 storage against a local S3 server (needs podman or docker)
     env:

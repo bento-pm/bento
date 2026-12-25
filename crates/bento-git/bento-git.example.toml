@@ -1,0 +1,21 @@
+# bento-git: ties the merge requests and CI of your repositories to Bento issues. Copy to bento-git.toml.
+# A secret is `env:NAME` (an environment variable), `file:/path` (a mounted secret), or the value itself.
+
+# Where forges send their webhooks: http://<this host>:8090/webhooks
+listen = "0.0.0.0:8090"
+# Every open merge request is read again this often (seconds): what a lost webhook dropped comes back.
+reconcile_seconds = 300
+
+[bento]
+url = "https://bento.example.com"
+# The key of an agent made for it (Settings → Agents), added to the teams whose issues it links.
+api_key = "env:BENTO_GIT_API_KEY"
+
+[[repository]]
+forge = "forgejo"            # Forgejo or Gitea
+url = "https://git.example.com"
+name = "acme/billing"
+# An access token with read access to the repository (scope read:repository).
+token = "env:FORGEJO_TOKEN"
+# The secret of the repository's webhook (events: pull requests, commit statuses).
+webhook_secret = "env:FORGEJO_WEBHOOK_SECRET"

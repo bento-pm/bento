@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# bento-git against a real Forgejo (#191): a pull request that names an issue is linked to it, its CI shows, and its
+# merge closes the issue. Starts Forgejo in a container (host network), a Bento server on a database of its own, and
+# bento-git, then tears them down.
+# Needs podman or docker, curl, jq, and DATABASE_URL: a Postgres whose user may create databases.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+FORGE_IMAGE=${FORGE_IMAGE:-codeberg.org/forgejo/forgejo:16}
+FORGE=http://127.0.0.1:3300
+BENTO=http://127.0.0.1:8098
+GIT=http://127.0.0.1:8097
+ENGINE=$(command -v podman || command -v docker)
+WORK=$(mktemp -d)
+CONTAINER=bento-forge-e2e-$$
+DB_URL="${DATABASE_URL%/*}/bento_forge_e2e"
+
+cleanup() {
+    [ -n "${GIT_PID:-}" ] && kill "$GIT_PID" 2>/dev/null
+    [ -n "${BENTO_PID:-}" ] && kill "$BENTO_PID" 2>/dev/null
+    "$ENGINE" rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
+}
+trap cleanup EXIT
+fail() { echo "FAIL: $*" >&2; echo "--- bento-git" >&2; tail -30 "$WORK/git.log" >&2 || true; exit 1; }
+# Waits up to 60 s for a command to succeed.
+until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
+
+cargo build -q --locked -p bento-server -p bento-git
+
+echo "Forgejo…"
+"$ENGINE" run -d --name "$CONTAINER" --network host \
+    -e FORGEJO__security__INSTALL_LOCK=true -e FORGEJO__server__HTTP_PORT=3300 \
+    -e FORGEJO__server__ROOT_URL=$FORGE/ -e FORGEJO__server__DISABLE_SSH=true \
+    -e FORGEJO__database__DB_TYPE=sqlite3 -e FORGEJO__webhook__ALLOWED_HOST_LIST=loopback \
+    -e FORGEJO__webhook__DELIVER_TIMEOUT=10 "$FORGE_IMAGE" >/dev/null
+until_ok "curl -sf $FORGE/api/v1/version" "Forgejo did not start"
+"$ENGINE" exec -u git "$CONTAINER" forgejo admin user create --admin --username bento --password e2e-password-1 \
+    --email e2e@forge.test --must-change-password=false >/dev/null
+FORGE_TOKEN=$(curl -sf -u bento:e2e-password-1 -H 'content-type: application/json' \
+    -d '{"name":"e2e","scopes":["write:repository","write:user"]}' "$FORGE/api/v1/users/bento/tokens" | jq -r .sha1)
+forge() { local method=$1 path=$2; shift 2; curl -sf -X "$method" -H "Authorization: token $FORGE_TOKEN" -H 'content-type: application/json' "$FORGE/api/v1$path" "$@"; }
+
+echo "Bento…"
+psql "$DATABASE_URL" -qc "DROP DATABASE IF EXISTS bento_forge_e2e" -c "CREATE DATABASE bento_forge_e2e" 2>/dev/null \
+    || "$ENGINE" exec bento-dev-db psql -U bento -d bento -qc "DROP DATABASE IF EXISTS bento_forge_e2e" -c "CREATE DATABASE bento_forge_e2e"
+BENTO_CONFIG=/nonexistent BENTO__DATABASE__URL=$DB_URL BENTO__SERVER__PORT=8098 BENTO__SERVER__PUBLIC_URL=$BENTO \
+    ADMIN_PASSWORD=e2e-password-1 ./target/debug/bento >"$WORK/bento.log" 2>&1 &
+BENTO_PID=$!
+until_ok "curl -sf $BENTO/api/v1/instance" "Bento did not start"
+curl -sf -c "$WORK/jar" -H 'content-type: application/json' \
+    -d '{"email":"admin@bento.local","password":"e2e-password-1"}' "$BENTO/api/v1/session" >/dev/null
+bento() { local method=$1 path=$2; shift 2; curl -sf -b "$WORK/jar" -X "$method" -H 'content-type: application/json' "$BENTO/api/v1$path" "$@"; }
+WS=$(bento GET /me | jq -r .current_workspace)
+TEAM=$(bento GET "/workspaces/$WS/teams" | jq -r '.[0].id')
+KEY=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d '{"title":"Tax table"}' | jq -r .identifier)
+AGENT=$(bento POST "/workspaces/$WS/agents" -d '{"name":"bento-git","mode":"headless"}')
+bento PUT "/workspaces/$WS/teams/$TEAM/members/$(echo "$AGENT" | jq -r .agent.id)" >/dev/null
+BRANCH="$(echo "$KEY" | tr '[:upper:]' '[:lower:]')-tax"
+
+echo "A repository, its webhook, and bento-git…"
+forge POST /user/repos -d '{"name":"billing","auto_init":true,"default_branch":"main"}' >/dev/null
+forge POST /repos/bento/billing/contents/tax.txt \
+    -d "{\"content\":\"$(printf 'CH 8.1\n' | base64)\",\"message\":\"Tax table\",\"branch\":\"main\",\"new_branch\":\"$BRANCH\"}" >/dev/null
+forge POST /repos/bento/billing/hooks -d "{\"type\":\"forgejo\",\"active\":true,\"events\":[\"pull_request\",\"status\"],
+    \"config\":{\"url\":\"$GIT/webhooks\",\"content_type\":\"json\",\"secret\":\"hook-secret\"}}" >/dev/null
+cat >"$WORK/bento-git.toml" <<EOF
+listen = "127.0.0.1:8097"
+reconcile_seconds = 5
+[bento]
+url = "$BENTO"
+api_key = "env:E2E_BENTO_KEY"
+[[repository]]
+forge = "forgejo"
+url = "$FORGE"
+name = "bento/billing"
+token = "env:E2E_FORGE_TOKEN"
+webhook_secret = "hook-secret"
+EOF
+E2E_BENTO_KEY=$(echo "$AGENT" | jq -r .token) E2E_FORGE_TOKEN=$FORGE_TOKEN BENTO_GIT_CONFIG=$WORK/bento-git.toml \
+    ./target/debug/bento-git >"$WORK/git.log" 2>&1 &
+GIT_PID=$!
+until_ok "curl -sf $GIT/health" "bento-git did not start"
+
+link() { bento GET "/workspaces/$WS/issues/$KEY/external_links" | jq -r ".[] | select(.kind==\"merge_request\") | $1"; }
+
+echo "A pull request that names $KEY…"
+forge POST /repos/bento/billing/pulls -d "{\"head\":\"$BRANCH\",\"base\":\"main\",\"title\":\"Tax table\",\"body\":\"Closes $KEY\"}" >/dev/null
+until_ok "[ \"\$(link .state)\" = open ]" "the pull request is not linked to $KEY"
+echo "  linked, open"
+
+echo "Its CI fails…"
+SHA=$(forge GET /repos/bento/billing/pulls/1 | jq -r .head.sha)
+forge POST "/repos/bento/billing/statuses/$SHA" -d '{"state":"failure","target_url":"http://ci.test/runs/1","context":"ci/test"}' >/dev/null
+until_ok "[ \"\$(link .ci_status)\" = failure ]" "the CI status did not reach Bento"
+[ "$(link .ci_url)" = http://ci.test/runs/1 ] || fail "the CI run is not linked"
+echo "  CI failed, with its run"
+
+echo "It is merged…"
+forge POST /repos/bento/billing/pulls/1/merge -d '{"Do":"merge"}' >/dev/null
+until_ok "[ \"\$(link .state)\" = merged ]" "the merge did not reach Bento"
+done_state() {
+    local state; state=$(bento GET "/workspaces/$WS/issues/$KEY" | jq -r .state)
+    bento GET "/workspaces/$WS/teams/$TEAM/states" | jq -e ".[] | select(.id==\"$state\") | select(.category==\"completed\")"
+}
+until_ok done_state "$KEY was not completed by 'Closes $KEY'"
+echo "  merged, and $KEY is done"
+echo "OK"
