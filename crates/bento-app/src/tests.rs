@@ -69,7 +69,11 @@ impl App {
     }
 
     fn open_sized(route: Route, height: f32) -> Self {
-        let mut rt = Runtime::new(State::default(), view, (1280.0, height), Env { system_dark: true, scale: 1.0 });
+        Self::open_at(route, (1280.0, height))
+    }
+
+    fn open_at(route: Route, size: (f32, f32)) -> Self {
+        let mut rt = Runtime::new(State::default(), view, size, Env { system_dark: true, scale: 1.0 });
         rt.update(|s, _| {
             s.route = route;
             s.setup(std::sync::Arc::new(|| {}));
@@ -83,7 +87,15 @@ impl App {
 
     /// Signed in, with these in their inbox.
     fn signed_in_told(route: Route, account: Account, inbox: &[Notification]) -> Self {
-        let mut app = Self::open(route);
+        Self::signed_in_at(Self::open(route), account, inbox)
+    }
+
+    /// Signed in on a phone's screen.
+    fn phone(route: Route, account: Account) -> Self {
+        Self::signed_in_at(Self::open_at(route, (390.0, 844.0)), account, &[])
+    }
+
+    fn signed_in_at(mut app: Self, account: Account, inbox: &[Notification]) -> Self {
         let ws = account.current_workspace.as_ref().map(|id| format!("GET /api/v1/workspaces/{id}"));
         app.0.update(move |s, tx| s.sign_in(account, tx));
         app.frame();
@@ -3543,4 +3555,21 @@ fn an_initiative_shows_its_projects_and_docs_and_a_new_doc_opens_at_once() {
     app.click("doc-delete-sure");
     app.answer(&format!("DELETE {WS}/docs/d3"), Ok(""));
     assert_eq!(app.route(), &Route::Docs);
+}
+
+#[test]
+fn on_a_phone_the_sidebar_opens_over_the_page_and_closes_on_the_way() {
+    let mut app = App::phone(Route::Projects, account(false));
+    app.answer("GET /api/v1/workspaces/a/projects", Ok(&json(&vec![project("p1", "Launch")])));
+    app.answer(PEOPLE, Ok(&people()));
+    assert!(app.0.find("project-p1").is_some() && app.0.find("projects-tabs").is_some());
+    assert!(app.0.find("nav-docs").is_none(), "the sidebar waits behind its button");
+    app.click("drawer-open");
+    assert!(app.0.find("drawer").is_some());
+    app.click("nav-docs");
+    assert_eq!(app.route(), &Route::Docs);
+    assert!(app.0.find("drawer").is_none(), "going somewhere closes it");
+    app.click("drawer-open");
+    app.click("drawer-scrim");
+    assert!(app.0.find("drawer").is_none(), "and so does a tap beside it");
 }

@@ -274,7 +274,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     layer.push(
         col()
             .key("palette-dialog")
-            .absolute(0.0, 0.0)
+            .absolute(crate::ui::origin().0, crate::ui::origin().1)
             .size(window.0, window.1)
             .items_center()
             .pt(top)

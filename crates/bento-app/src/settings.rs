@@ -13,7 +13,7 @@ use crate::theme::{CODE, HAIRLINE, MINI, NARROW, TITLE, Theme, UI, UI_MEDIUM, ra
 use crate::ui::{
     LogoSize, Tone, button, button_box, card, chevron, field, frame, label, link, locked_field, logo, name_and_help,
     nav_icon, nav_item, nav_section, notice, photo, pill, secret_field, section, select_look, setting, setting_with,
-    sidebar_width, small_button, workspace_logo,
+    small_button, workspace_logo,
 };
 
 /// What a settings screen is drawn with.
@@ -32,7 +32,7 @@ impl Page<'_> {
 
     /// The width between the gutters, which shrink with the window.
     fn content_width(&self) -> f32 {
-        let panel = self.window.0 - sidebar_width(self.narrow()) - 8.0;
+        let panel = crate::ui::main_width(self.window);
         (panel - 2.0 * (self.window.0 * 0.04).clamp(16.0, 48.0)).min(960.0)
     }
 
@@ -117,7 +117,8 @@ impl Page<'_> {
                 .child(label(name, UI, t.text_secondary).group_color(t.text));
             main = main.child(link(crumb, to));
         }
-        frame(t, self.narrow(), self.sidebar(), main)
+        let sidebar = self.sidebar();
+        frame(self.s, self.t, self.window, sidebar, main, self.layer)
     }
 
     fn sidebar(&self) -> El {
@@ -430,7 +431,7 @@ impl Page<'_> {
             .child(confirm)
             .child(actions().mt(16.0).child(cancel).child(delete));
         el().key("delete-dialog")
-            .absolute(0.0, 0.0)
+            .absolute(crate::ui::origin().0, crate::ui::origin().1)
             .size(self.window.0, self.window.1)
             .center()
             .fill(t.overlay)

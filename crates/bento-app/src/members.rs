@@ -558,7 +558,7 @@ impl IntoDialog for El {
     /// Over the page, which darkens.
     fn into_dialog(self, t: &Theme, window: (f32, f32)) -> El {
         el().key("invite-dialog")
-            .absolute(0.0, 0.0)
+            .absolute(crate::ui::origin().0, crate::ui::origin().1)
             .size(window.0, window.1)
             .center()
             .fill(t.overlay)

@@ -12,6 +12,16 @@ tasks:
       - cargo build --release -p bento-app
       - cargo packager --release -p bento-app --formats {{.CLI_ARGS | default "dmg"}}
 
+  app:android:
+    desc: "Build the Android client into target/android (usage: task app:android [-- --release --abi x86_64])"
+    cmds:
+      - scripts/android-apk {{.CLI_ARGS}}
+
+  app:ios:
+    desc: "Build the iOS client for the simulator into target/ios, on macOS (usage: task app:ios [-- --install])"
+    cmds:
+      - scripts/ios-app {{.CLI_ARGS}}
+
   app:web:
     desc: "Compile the client for the browser into target/web (usage: task app:web [-- --dev])"
     cmds:
