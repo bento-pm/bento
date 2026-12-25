@@ -62,6 +62,17 @@ impl Field {
     pub const ALL: [Self; 5] = [Self::Title, Self::Body, Self::State, Self::Labels, Self::Assignee];
 }
 
+/// What an `edited` webhook of GitHub or Forgejo changed, by the keys of its `changes`: both when it does not say.
+pub fn edited(changes: Option<&serde_json::Value>) -> Vec<Field> {
+    let changed = |key: &str| changes.and_then(|changes| changes.get(key)).is_some();
+    let fields: Vec<Field> = [("title", Field::Title), ("body", Field::Body)]
+        .into_iter()
+        .filter(|(key, _)| changed(key))
+        .map(|(_, f)| f)
+        .collect();
+    if fields.is_empty() { vec![Field::Title, Field::Body] } else { fields }
+}
+
 /// An issue of the repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForgeIssue {
@@ -136,6 +147,25 @@ pub trait Forge: Send + Sync {
     async fn open_merge_requests(&self) -> Result<Vec<MergeRequest>, ForgeError>;
 
     async fn ci(&self, sha: &str) -> Result<Ci, ForgeError>;
+
+    /// The unified diff (git format) of the merge request, as the forge gives it.
+    async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError>;
+}
+
+/// Past this, a diff is kept as the list of its files (#187).
+pub const DIFF_BYTES: usize = 1024 * 1024;
+pub const DIFF_FILES: usize = 300;
+/// The first line of a diff cut down to its files.
+pub const TOO_LARGE: &str = "bento: too large, only its files are listed";
+
+/// What is kept of a diff: all of it, or past the limits only the line that names each file and whether it is binary.
+pub fn snapshot(diff: &str) -> String {
+    let files = diff.lines().filter(|line| line.starts_with("diff --git ")).count();
+    if diff.len() <= DIFF_BYTES && files <= DIFF_FILES {
+        return diff.to_owned();
+    }
+    let kept = diff.lines().filter(|line| line.starts_with("diff --git ") || line.starts_with("Binary files "));
+    std::iter::once(TOO_LARGE).chain(kept).collect::<Vec<_>>().join("\n") + "\n"
 }
 
 /// The issue keys a text names, such as `ENG-12`: letters and digits that start with a letter, a dash, a number.
@@ -184,6 +214,30 @@ pub fn signed(secret: &str, body: &[u8], hex_signature: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edit_names_what_it_changed() {
+        let body = serde_json::json!({ "body": { "from": "old" } });
+        assert_eq!(edited(Some(&body)), [Field::Body], "a title changed on the other side is kept");
+        assert_eq!(edited(None), [Field::Title, Field::Body]);
+    }
+
+    #[test]
+    fn a_large_diff_keeps_its_files_only() {
+        let file = |n: usize| format!("diff --git a/f{n} b/f{n}\n--- a/f{n}\n+++ b/f{n}\n@@ -1 +1 @@\n-a\n+b\n");
+        let small: String = (0..3).map(file).collect();
+        assert_eq!(snapshot(&small), small);
+        let many: String = (0..301).map(file).collect();
+        let kept = snapshot(&many);
+        assert_eq!(kept.lines().next(), Some(TOO_LARGE));
+        assert_eq!(kept.lines().count(), 302);
+        assert!(!kept.contains("+b"));
+        let big = format!("{}Binary files a/x.png and b/x.png differ\n{}", file(0), "+".repeat(DIFF_BYTES));
+        assert_eq!(
+            snapshot(&big),
+            format!("{TOO_LARGE}\ndiff --git a/f0 b/f0\nBinary files a/x.png and b/x.png differ\n")
+        );
+    }
 
     #[test]
     fn keys_are_found_in_branches_titles_and_texts() {

@@ -223,7 +223,10 @@ pub fn files<'a>(
 /// The files added to the issue itself. Dropping files anywhere on the page adds them here.
 pub fn view(s: &State, t: &Theme, editable: bool) -> El {
     let page = &s.detail.attachments;
-    let own: Vec<&Attachment> = page.list.iter().filter(|file| file.comment.is_none()).collect();
+    // A merge request's diff shows under it, in the code (#187).
+    let held =
+        |file: &Attachment| s.detail.code.list.iter().any(|link| link.attachment.as_deref() == Some(file.id.as_str()));
+    let own: Vec<&Attachment> = page.list.iter().filter(|file| file.comment.is_none() && !held(file)).collect();
     let mut heading = row().gap(8.0).center_y().child(label("Attachments", SECTION, t.title).role("heading").level(2));
     if !own.is_empty() {
         heading = heading.child(label(own.len().to_string(), MINI, t.text_secondary));

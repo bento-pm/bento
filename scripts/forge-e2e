@@ -104,6 +104,9 @@ echo "A pull request that names $KEY…"
 forge POST /repos/bento/billing/pulls -d "{\"head\":\"$BRANCH\",\"base\":\"main\",\"title\":\"Tax table\",\"body\":\"Closes $KEY\"}" >/dev/null
 until_ok "[ \"\$(link .state)\" = open ]" "the pull request is not linked to $KEY"
 echo "  linked, open"
+until_ok "[ \"\$(link .attachment)\" != null ]" "its diff was not kept"
+bento GET "/workspaces/$WS/attachments/$(link .attachment)" | grep -q '^+CH 8.1' || fail "the diff is not the pull request's"
+echo "  with its diff"
 
 echo "Its CI fails…"
 SHA=$(forge GET /repos/bento/billing/pulls/1 | jq -r .head.sha)
@@ -155,4 +158,16 @@ until_ok renamed "the new title did not reach the forge"
 [ "$(bento GET "/workspaces/$WS/issues/$MADE/comments" | jq '[.[] | select(.body | contains("bank API"))] | length')" = 1 ] \
     || fail "a comment came back"
 echo "  is #$THERE on the forge, with its comment and its new title"
+
+echo "Two fields changed at once, one on each side…"
+forge PATCH "/repos/bento/billing/issues/$THERE" -d '{"body":"Through the bank API."}' >/dev/null
+bento PATCH "/workspaces/$WS/issues/$MADE" -d '{"title":"Refund flow, v3"}' >/dev/null
+both() {
+    [ "$(bento GET "/workspaces/$WS/issues/$MADE" | jq -r .description)" = "Through the bank API." ] \
+        && [ "$(forge GET "/repos/bento/billing/issues/$THERE" | jq -r .title)" = "Refund flow, v3" ]
+}
+until_ok both "one of the two changes was lost"
+sleep 6
+both || fail "the pass undid one of them"
+echo "  both kept"
 echo "OK"

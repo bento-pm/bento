@@ -227,6 +227,8 @@ struct Hook {
     #[serde(default)]
     action: String,
     #[serde(default)]
+    changes: Option<serde_json::Value>,
+    #[serde(default)]
     issue: Option<RepoIssue>,
     #[serde(default)]
     sender: Option<Login>,
@@ -273,7 +275,7 @@ impl Forge for Forgejo {
             ("issues" | "issue_assign" | "issue_label", .., Some(number)) => {
                 let fields = match hook.action.as_str() {
                     "opened" => Field::ALL.to_vec(),
-                    "edited" => vec![Field::Title, Field::Body],
+                    "edited" => crate::forge::edited(hook.changes.as_ref()),
                     "closed" | "reopened" => vec![Field::State],
                     "label_updated" | "label_cleared" => vec![Field::Labels],
                     "assigned" | "unassigned" => vec![Field::Assignee],
@@ -297,6 +299,10 @@ impl Forge for Forgejo {
 
     async fn ci(&self, sha: &str) -> Result<Ci, ForgeError> {
         Ok(ci_of(self.get(&format!("/commits/{sha}/status"), &[]).await?))
+    }
+
+    async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError> {
+        Ok(Self::sent(self.to(reqwest::Method::GET, &format!("/pulls/{}.diff", mr.number))).await?.text().await?)
     }
 }
 

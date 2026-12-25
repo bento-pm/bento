@@ -1,0 +1,18 @@
+[
+  {
+    "id": 76,
+    "iid": 9,
+    "project_id": 3,
+    "title": "Login is slow",
+    "description": "It takes 10 s.",
+    "state": "opened",
+    "created_at": "2026-12-25T09:00:00.000Z",
+    "updated_at": "2026-12-25T10:00:00.000Z",
+    "closed_at": null,
+    "labels": ["bug"],
+    "author": { "id": 1, "username": "ann-lab", "name": "Ann Lab" },
+    "assignees": [ { "id": 3, "username": "cy-lab", "name": "Cy Lab" } ],
+    "assignee": { "id": 3, "username": "cy-lab", "name": "Cy Lab" },
+    "web_url": "https://gitlab.example.org/acme/billing/-/issues/9"
+  }
+]

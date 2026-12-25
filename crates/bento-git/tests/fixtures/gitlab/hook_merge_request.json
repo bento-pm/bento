@@ -1,0 +1,21 @@
+{
+  "object_kind": "merge_request",
+  "event_type": "merge_request",
+  "user": { "id": 1, "name": "Ann Lab", "username": "ann-lab" },
+  "project": { "id": 3, "name": "billing", "path_with_namespace": "acme/billing", "web_url": "https://gitlab.example.org/acme/billing" },
+  "object_attributes": {
+    "id": 84,
+    "iid": 4,
+    "title": "Draft: ENG-12 tax table",
+    "description": "Closes ENG-12",
+    "state": "opened",
+    "action": "update",
+    "source_branch": "eng-12-tax",
+    "target_branch": "main",
+    "url": "https://gitlab.example.org/acme/billing/-/merge_requests/4",
+    "last_commit": { "id": "8a1b2c3d", "message": "Tax table", "url": "https://gitlab.example.org/acme/billing/-/commit/8a1b2c3d" },
+    "draft": true,
+    "work_in_progress": true
+  },
+  "changes": {}
+}

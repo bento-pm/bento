@@ -1,0 +1,16 @@
+{
+  "state": "success",
+  "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+  "total_count": 1,
+  "statuses": [
+    {
+      "id": 1,
+      "state": "success",
+      "description": "Build passed",
+      "target_url": "https://ci.example.org/builds/1",
+      "context": "ci/legacy",
+      "created_at": "2026-12-25T10:01:00Z"
+    }
+  ],
+  "repository": { "full_name": "acme/billing" }
+}

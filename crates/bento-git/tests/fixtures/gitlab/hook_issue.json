@@ -1,0 +1,20 @@
+{
+  "object_kind": "issue",
+  "event_type": "issue",
+  "user": { "id": 1, "name": "Ann Lab", "username": "ann-lab" },
+  "project": { "id": 3, "name": "billing", "path_with_namespace": "acme/billing" },
+  "object_attributes": {
+    "id": 76,
+    "iid": 9,
+    "title": "Login is slow, on mobile",
+    "description": "It takes 10 s.",
+    "state": "opened",
+    "action": "update",
+    "url": "https://gitlab.example.org/acme/billing/-/issues/9"
+  },
+  "changes": {
+    "title": { "previous": "Login is slow", "current": "Login is slow, on mobile" },
+    "labels": { "previous": [], "current": [ { "id": 5, "title": "bug" } ] },
+    "updated_at": { "previous": "2026-12-25T10:00:00Z", "current": "2026-12-25T11:00:00Z" }
+  }
+}

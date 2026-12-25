@@ -1,0 +1,4 @@
+[
+  { "id": 301, "body": "added ~bug label", "author": { "id": 1, "username": "ann-lab" }, "system": true, "noteable_type": "Issue", "noteable_iid": 9 },
+  { "id": 302, "body": "Seen it too.", "author": { "id": 3, "username": "cy-lab" }, "system": false, "noteable_type": "Issue", "noteable_iid": 9 }
+]

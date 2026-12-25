@@ -3634,6 +3634,58 @@ fn the_code_of_an_issue_shows_only_when_a_forge_wrote_some() {
 }
 
 #[test]
+fn a_merge_request_shows_its_diff_file_by_file_and_hides_it_from_the_attachments() {
+    use bento_api::{CiStatus, LinkKind};
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    let diff = "diff --git a/src/tax.rs b/src/tax.rs\n--- a/src/tax.rs\n+++ b/src/tax.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n+more\n same\n\
+                diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n";
+    let held = bento_api::ExternalLink {
+        attachment: Some("f1".into()),
+        ..forge_link("https://git.example/o/r/pulls/3", LinkKind::MergeRequest, CiStatus::Success)
+    };
+    let file: bento_api::Attachment = serde_json::from_value(serde_json::json!({
+        "id": "f1", "issue": "1", "comment": null, "file_name": "diff-0123456789abcdef.diff", "content_type": "text/x-diff",
+        "size": 120, "uploaded_by": "u1", "created_at": "2026-12-25T10:00:00Z"
+    }))
+    .unwrap();
+    app.0.update(move |s, _| {
+        s.detail.code.list = vec![held];
+        s.detail.attachments.list = vec![file];
+    });
+    app.frame();
+    assert!(app.0.find("attachment-f1").is_none(), "the diff is under its merge request, not an attachment");
+    app.click("code-0-changes");
+    app.answer("GET /api/v1/workspaces/a/attachments/f1", Ok(diff));
+    let changes = app.0.state.detail.code.changes.as_ref().unwrap();
+    let diff = changes.diff.as_ref().unwrap();
+    assert_eq!(diff.files.len(), 2);
+    assert_eq!((diff.files[0].path.as_str(), diff.files[0].added, diff.files[0].removed), ("src/tax.rs", 2, 1));
+    assert!(diff.files[1].binary && diff.files[1].hunks.is_empty());
+    assert!(app.0.find("code-0-file-0").is_some() && app.0.find("code-0-hunks-0").is_none(), "folded at first");
+    app.click("code-0-file-0");
+    assert!(app.0.find("code-0-hunks-0").is_some());
+    app.click("code-0-file-1");
+    assert!(!app.0.state.detail.code.changes.as_ref().unwrap().open.contains(&1), "a binary file only shows its name");
+    app.click("code-0-changes");
+    assert!(app.0.find("code-0-diff").is_none(), "folded away");
+}
+
+#[test]
+fn a_diff_reads_file_by_file() {
+    let diff = crate::code::parse(
+        "diff --git a/old.rs b/new.rs\nsimilarity index 90%\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/x b/x\n",
+    );
+    assert_eq!(
+        diff.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["new.rs", "x"],
+        "a rename shows its new name"
+    );
+    assert_eq!(diff.files[0].hunks, "@@ -1 +1 @@\n-a\n+b\n");
+    let large = crate::code::parse("bento: too large, only its files are listed\ndiff --git a/x b/x\n");
+    assert!(large.too_large && large.files.len() == 1);
+}
+
+#[test]
 fn ci_shows_in_the_list_and_its_menus_only_once_an_issue_has_some() {
     let plain = issue("1", "eng-todo", Priority::None);
     let app = App::with_issues(vec![plain.clone()]);
