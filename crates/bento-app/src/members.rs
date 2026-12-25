@@ -1,8 +1,8 @@
 //! Who is in the current workspace, who is asked to join, and the page an invitation's link opens.
 
 use bento_api::{
-    Account, Credentials, Invitation, InvitationCreated, InvitationPreview, Member, NewInvitation, Role, RoleChange,
-    SignUp, rules,
+    Account, Credentials, Invitation, InvitationCreated, InvitationPreview, Member, MemberPermissions, NewInvitation,
+    Role, RoleChange, SignUp, rules,
 };
 use rune::{Align, Autofill, El, HasPopup, LiveRegion, SecretInput, TextEdit, Tx, col, el, icon, row, spacer};
 use rune_kit::SelectOption;
@@ -125,6 +125,19 @@ impl State {
                 s.load();
             },
         );
+    }
+
+    fn set_create_agents(&mut self, member: String, on: bool) {
+        let Some(path) = self.members_path() else { return };
+        let body = Body::json(&MemberPermissions { create_agents: on });
+        let then = move |s: &mut State, saved: Result<Vec<Member>, Failure>, _: &mut Tx| {
+            let ok = saved.is_ok();
+            s.got_members(saved);
+            if ok {
+                s.done(if on { "They may make agents now." } else { "They no longer make agents." });
+            }
+        };
+        self.change(request("PUT", &format!("{path}/{member}/permissions"), body), then);
     }
 
     fn remove_member(&mut self, member: String, name: String) {
@@ -357,6 +370,29 @@ impl Page<'_> {
             line = line.child(select_look(t, select));
         } else {
             line = line.child(pill(t, member.role.name()));
+        }
+        // Admins and owners always may; for the others, the admins say.
+        if me.is_admin() && matches!(member.role, Role::Member | Role::Guest) {
+            let (id, on) = (member.id.clone(), member.create_agents);
+            let toggle = row()
+                .key(format!("create-agents-{}", member.id))
+                .h(32.0)
+                .px(8.0)
+                .gap(8.0)
+                .center_y()
+                .radius(radius::CONTROL)
+                .hover_fill(t.translucent)
+                .role("checkbox")
+                .checked(on)
+                .label(format!("{} makes agents", member.name))
+                .disabled(busy)
+                .child(tick(t, on))
+                .child(label("Makes agents", UI, t.text));
+            line = line.child(if busy {
+                toggle
+            } else {
+                toggle.on_press(move |s: &mut State| s.set_create_agents(id.clone(), !on))
+            });
         }
         let action = if is_me {
             Some(small_button(t, "Leave", Tone::Ghost).key("leave").on_press(State::leave_workspace))

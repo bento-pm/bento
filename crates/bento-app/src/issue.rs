@@ -83,6 +83,11 @@ impl Detail {
         self.people.iter().filter(|person| person.user.is_none())
     }
 
+    /// The agents of its team that `issues` says they may start.
+    pub fn startable<'a>(&'a self, issues: &'a crate::issues::Issues) -> impl Iterator<Item = &'a TeamPerson> {
+        self.agents().filter(|person| issues.assignable(person))
+    }
+
     /// The people of its team, not its agents.
     pub fn persons(&self) -> impl Iterator<Item = &TeamPerson> {
         self.people.iter().filter(|person| person.user.is_some())
@@ -655,7 +660,9 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let nobody = MenuItem::new("No assignee").key(format!("issue-assignee-{NOBODY}")).lead(glyph(t, &icons::NOBODY));
     let nobody = nobody.checked(issue.assignee.is_none());
     let people = people.item(nobody.on_select(change(IssueChange { assignee: Some(None), ..IssueChange::default() })));
-    let people = page.people.iter().fold(people, |menu, person| {
+    // The agent it has stays, so the menu says who it is.
+    let offered = |person: &&TeamPerson| s.issues.assignable(person) || issue.assignee.as_ref() == Some(&person.id);
+    let people = page.people.iter().filter(offered).fold(people, |menu, person| {
         let item = MenuItem::new(person.name.clone())
             .key(format!("issue-assignee-{}", person.id))
             .lead(person_mark(s, t, person));

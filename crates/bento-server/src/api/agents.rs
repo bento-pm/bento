@@ -151,11 +151,8 @@ pub async fn create_agent(
     sent: Json<AgentDetails>,
 ) -> Answer<AgentKey> {
     let workspace = person(&req, &stores, *id).await?;
-    if !workspace.is_admin() {
-        let people = stores.members.members(*id).await.map_err(|e| refusal(&e))?;
-        if !people.iter().any(|m| m.id == workspace.member && m.create_agents) {
-            return Err(Refusal::new(StatusCode::FORBIDDEN, NOT_ALLOWED));
-        }
+    if !workspace.makes_agents() {
+        return Err(Refusal::new(StatusCode::FORBIDDEN, NOT_ALLOWED));
     }
     let details = checked(&sent)?;
     let (key, token) = new_key();

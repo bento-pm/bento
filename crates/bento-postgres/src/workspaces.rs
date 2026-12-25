@@ -5,13 +5,13 @@ use uuid::Uuid;
 
 use crate::{Postgres, error, teams};
 
-type WorkspaceRow = (Uuid, String, String, String, bool, i64, Uuid, String, i64, i64);
+type WorkspaceRow = (Uuid, String, String, String, bool, i64, Uuid, String, bool, i64, i64);
 
 /// A workspace as one of its members sees it: join `workspace_members m` after it.
 macro_rules! workspaces {
     () => {
         "SELECT w.id, w.name, w.url_key, w.color, w.icon_key IS NOT NULL,
-        extract(epoch FROM w.updated_at)::bigint, m.id, m.role,
+        extract(epoch FROM w.updated_at)::bigint, m.id, m.role, m.create_agents,
         (SELECT count(*) FROM workspace_members x
          WHERE x.workspace_id = w.id AND x.kind = 'user' AND x.deactivated_at IS NULL),
         w.change_seq
@@ -20,11 +20,11 @@ macro_rules! workspaces {
 }
 
 fn workspace(
-    (id, name, url_key, color, has_icon, version, member, role, members, last_change): WorkspaceRow,
+    (id, name, url_key, color, has_icon, version, member, role, create_agents, members, last_change): WorkspaceRow,
 ) -> Result<Workspace> {
     let role = Role::parse(&role).ok_or_else(|| StoreError::backend(format!("unknown role {role}")))?;
     let (id, member) = (WorkspaceId(id), MemberId(member));
-    Ok(Workspace { id, name, url_key, color, has_icon, version, member, role, members, last_change })
+    Ok(Workspace { id, name, url_key, color, has_icon, version, member, role, create_agents, members, last_change })
 }
 
 #[async_trait]

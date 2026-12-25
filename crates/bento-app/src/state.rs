@@ -250,7 +250,8 @@ impl State {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
-            Route::Webhooks | Route::Agents if !account.current().is_some_and(Workspace::is_admin) => Route::Workspaces,
+            Route::Webhooks if !account.current().is_some_and(Workspace::is_admin) => Route::Workspaces,
+            Route::Agents if !account.current().is_some_and(Workspace::makes_agents) => Route::Workspaces,
             Route::Storage | Route::Email | Route::SignIn if !account.is_admin => Route::NotFound,
             _ => route,
         }

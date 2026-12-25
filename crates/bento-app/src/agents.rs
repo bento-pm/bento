@@ -1,8 +1,9 @@
-//! The agents of the current workspace, for its admins (#134): members that are programs, each with its own key.
+//! The agents of the current workspace (#134): members that are programs, each with its own key. Its admins see them
+//! all; who they let make agents, their own (ADR-0016). Who manages one changes it, its key, and who may start it.
 
-use bento_api::{Agent, AgentDetails, AgentKey, LaunchMode, rules};
+use bento_api::{Agent, AgentDetails, AgentGrant, AgentKey, LaunchMode, Member, OnOwnerLeave, rules};
 use rune::{Autofill, El, TextEdit, Tx, col, row};
-use rune_kit::SelectOption;
+use rune_kit::{Menu, MenuItem, MenuState, SelectOption};
 use serde_json::{Map, Value};
 
 use crate::client::{Body, Failure};
@@ -12,6 +13,11 @@ use crate::settings::{Page, actions};
 use crate::state::{State, request};
 use crate::theme::{MINI, Theme, UI, UI_MEDIUM};
 use crate::ui::{Tone, button, card, field, label, locked_field, section, select_look, setting, small_button};
+
+const LEAVES: [(&str, OnOwnerLeave, &str); 2] = [
+    ("transfer", OnOwnerLeave::Transfer, "It passes to the workspace"),
+    ("deactivate", OnOwnerLeave::Deactivate, "It is deactivated"),
+];
 
 const MODES: [(&str, LaunchMode, &str); 2] = [
     ("headless", LaunchMode::Headless, "Headless: a runner goes on alone"),
@@ -24,10 +30,14 @@ pub struct Agents {
     name: TextEdit,
     mode: LaunchMode,
     settings: TextEdit,
+    on_owner_leave: OnOwnerLeave,
     /// The agent the form changes. `None`: it makes a new one.
     editing: Option<String>,
     /// The one just made or given a new key, with its token: the server gives it only once.
     made: Option<AgentKey>,
+    /// The people of the workspace, for the names of owners and grants.
+    people: Vec<Member>,
+    grant_menu: MenuState,
 }
 
 impl Default for Agents {
@@ -37,8 +47,11 @@ impl Default for Agents {
             name: TextEdit::default(),
             mode: LaunchMode::Headless,
             settings: TextEdit::default(),
+            on_owner_leave: OnOwnerLeave::Transfer,
             editing: None,
             made: None,
+            people: Vec::new(),
+            grant_menu: MenuState::default(),
         }
     }
 }
@@ -66,6 +79,18 @@ impl State {
         self.agents = Agents::default();
         let Some(path) = self.agents_path() else { return };
         self.get(&path, |s, list: Result<Vec<Agent>, Failure>, _| s.got_agents(list));
+        let Some(workspace) = self.workspace_path() else { return };
+        self.get(&format!("{workspace}/members"), |s, people: Result<Vec<Member>, Failure>, _| {
+            // Without them, owners and grants go by "Someone".
+            if let Ok(people) = people {
+                s.agents.people = people;
+            }
+        });
+    }
+
+    fn name_of(&self, member: &str) -> String {
+        let person = self.agents.people.iter().find(|m| m.id == member);
+        person.map_or_else(|| "Someone".to_owned(), |m| m.name.clone())
     }
 
     fn got_agents(&mut self, list: Result<Vec<Agent>, Failure>) {
@@ -89,12 +114,40 @@ impl State {
         self.agents.name = TextEdit::new(agent.name.clone());
         self.agents.mode = agent.mode;
         self.agents.settings = TextEdit::new(settings);
+        self.agents.on_owner_leave = agent.on_owner_leave;
         self.agents.editing = Some(agent.id.clone());
     }
 
     fn stop_editing(&mut self) {
-        let (list, made) = (self.agents.list.take(), self.agents.made.take());
-        self.agents = Agents { list, made, ..Agents::default() };
+        let (list, made, people) =
+            (self.agents.list.take(), self.agents.made.take(), std::mem::take(&mut self.agents.people));
+        self.agents = Agents { list, made, people, ..Agents::default() };
+    }
+
+    /// Grants the agent being changed to `to`, or takes it back.
+    fn grant(&mut self, to: AgentGrant, on: bool) {
+        let (Some(path), Some(id)) = (self.agents_path(), self.agents.editing.clone()) else { return };
+        let path = format!("{path}/{id}/grants");
+        let then = move |s: &mut State, saved: Result<Agent, Failure>, _: &mut Tx| match saved {
+            Ok(saved) => {
+                if let Some(list) = &mut s.agents.list {
+                    list.iter_mut().filter(|a| a.id == saved.id).for_each(|a| *a = saved.clone());
+                }
+                s.done(if on { "Granted." } else { "Grant taken back." });
+            }
+            Err(failure) => s.fail(failure.message),
+        };
+        let asked = if on {
+            request("POST", &path, Body::json(&to))
+        } else {
+            let query = match (&to.member, &to.team) {
+                (Some(member), _) => format!("?member={member}"),
+                (None, Some(team)) => format!("?team={team}"),
+                (None, None) => String::new(),
+            };
+            request("DELETE", &format!("{path}{query}"), Body::None)
+        };
+        self.change(asked, then);
     }
 
     fn save_agent(&mut self, _: &mut Tx) {
@@ -106,10 +159,8 @@ impl State {
         let Some(settings) = parse_settings(&self.agents.settings.text) else {
             return self.fail(rules::AGENT_SETTINGS_INVALID);
         };
-        let editing =
-            self.agents.editing.as_ref().and_then(|id| self.agents.list.iter().flatten().find(|a| &a.id == id));
-        let on_owner_leave = editing.map(|agent| agent.on_owner_leave).unwrap_or_default();
-        let details = AgentDetails { name, mode: self.agents.mode, settings, on_owner_leave };
+        let details =
+            AgentDetails { name, mode: self.agents.mode, settings, on_owner_leave: self.agents.on_owner_leave };
         if let Some(id) = self.agents.editing.clone() {
             let then = |s: &mut State, saved: Result<Agent, Failure>, _: &mut Tx| match saved {
                 Ok(saved) if s.route == Route::Agents => {
@@ -129,7 +180,8 @@ impl State {
                 let mut list = s.agents.list.take().unwrap_or_default();
                 list.push(made.agent.clone());
                 list.sort_by_key(|a| a.name.to_lowercase());
-                s.agents = Agents { list: Some(list), made: Some(made), ..Agents::default() };
+                let people = std::mem::take(&mut s.agents.people);
+                s.agents = Agents { list: Some(list), made: Some(made), people, ..Agents::default() };
                 s.notice = None;
                 tx.focus_when_shown("copy-agent-key", true);
             }
@@ -175,7 +227,8 @@ impl Page<'_> {
     pub fn agents(&mut self) -> El {
         let (s, t) = (self.s, self.t);
         let intro = "An agent is a member that is a program. Add it to a team to assign it that team's issues: a \
-                     runner works for it with its key, and what it writes shows under its name.";
+                     runner works for it with its key, and what it writes shows under its name. Only its owner, the \
+                     admins, and those it is granted to start it.";
         let mut page = col().child(label(intro, UI, t.text_secondary).wrap().mb(24.0));
         if let Some(made) = &s.agents.made {
             page = page.child(made_card(t, made));
@@ -184,10 +237,79 @@ impl Page<'_> {
         let Some(list) = &s.agents.list else {
             return page.child(label("Loading the agents…", UI, t.text_secondary).mt(24.0).role("status"));
         };
-        if list.is_empty() {
+        if let Some(agent) = s.agents.editing.as_ref().and_then(|id| list.iter().find(|a| &a.id == id)) {
+            page = page.child(self.grants(agent));
+        }
+        // Admins manage them all; the others, theirs.
+        let admin = self.account.current().is_some_and(bento_api::Workspace::is_admin);
+        let me = self.account.current().map(|w| w.member.as_str());
+        let shown: Vec<&Agent> = list.iter().filter(|a| admin || a.owner.as_deref() == me).collect();
+        if shown.is_empty() {
             return page;
         }
-        page.child(section(t, "Agents", false)).child(card(t, list.iter().map(|agent| self.agent_row(agent))))
+        let title = if admin { "Agents" } else { "My agents" };
+        page.child(section(t, title, false)).child(card(t, shown.into_iter().map(|agent| self.agent_row(agent))))
+    }
+
+    /// Who may start the agent being changed, and a menu to grant it to more.
+    fn grants(&mut self, agent: &Agent) -> El {
+        let (s, t, busy) = (self.s, self.t, self.s.busy);
+        let mut rows: Vec<El> = agent
+            .grants
+            .iter()
+            .enumerate()
+            .map(|(at, grant)| {
+                let name = grantee_name(s, grant);
+                let taken = grant.clone();
+                let remove = small_button(t, "Remove", Tone::Ghost)
+                    .key(format!("agent-ungrant-{at}"))
+                    .label(format!("Remove the grant to {name}"))
+                    .disabled(busy)
+                    .on_press(move |s: &mut State| s.grant(taken.clone(), false));
+                row()
+                    .key(format!("agent-grant-{at}"))
+                    .w_full()
+                    .min_h(48.0)
+                    .py(8.0)
+                    .px(16.0)
+                    .gap(8.0)
+                    .center_y()
+                    .child(label(name, UI, t.text).grow(1.0).truncate())
+                    .child(remove)
+            })
+            .collect();
+        if rows.is_empty() {
+            let none = "No one else: only its owner and the admins start it.";
+            rows.push(label(none, UI, t.text_secondary).wrap().py(12.0).px(16.0));
+        }
+        let mut menu = Menu::new("agent-grant-menu")
+            .label("Grant to")
+            .gutter(4.0)
+            .min_width(220.0)
+            .open_state(&s.agents.grant_menu, |s: &mut State| &mut s.agents.grant_menu);
+        let mut offered = vec![AgentGrant::default()];
+        offered
+            .extend(s.teams.list.iter().flatten().map(|team| AgentGrant { team: Some(team.id.clone()), member: None }));
+        offered.extend(s.agents.people.iter().map(|m| AgentGrant { member: Some(m.id.clone()), team: None }));
+        for grant in offered.into_iter().filter(|grant| !agent.grants.contains(grant)) {
+            let key = match (&grant.member, &grant.team) {
+                (Some(member), _) => format!("agent-grant-member-{member}"),
+                (None, Some(team)) => format!("agent-grant-team-{team}"),
+                (None, None) => "agent-grant-workspace".to_owned(),
+            };
+            let item = MenuItem::new(grantee_name(s, &grant)).key(key);
+            menu = menu.item(item.on_select(move |s: &mut State| s.grant(grant.clone(), true)));
+        }
+        let trigger = small_button(t, "Grant to…", Tone::Secondary).key("agent-grant-button").disabled(busy);
+        let add = row().w_full().py(10.0).px(16.0).child(menu.trigger(trigger).build(&t.kit, self.layer));
+        rows.push(add);
+        let help = "A grant lets them start its sessions, by hand or by assigning it an issue. What its key reads is \
+                    its teams.";
+        col()
+            .key("agent-grants")
+            .child(section(t, "Who may start it", false))
+            .child(label(help, UI, t.text_secondary).wrap().mb(8.0))
+            .child(card(t, rows))
     }
 
     fn agent_form(&mut self, first: bool) -> El {
@@ -225,6 +347,20 @@ impl Page<'_> {
             .on_submit(State::save_agent);
         let settings = setting(t, "Runner settings", help, settings, narrow);
 
+        let options = LEAVES.map(|(id, _, name)| SelectOption::new(id, name));
+        let current =
+            LEAVES.iter().find(|(_, of, _)| *of == s.agents.on_owner_leave).map_or("transfer", |(id, _, _)| id);
+        let leave = self
+            .select("agent-leave", "When its owner leaves", &options, current, false)
+            .on_choose(|s: &mut State, id, _: &mut Tx| {
+                s.agents.on_owner_leave =
+                    LEAVES.iter().find(|(of, _, _)| *of == id).map_or(OnOwnerLeave::Transfer, |(_, leave, _)| *leave);
+            })
+            .build(&t.kit, self.layer);
+        let help =
+            "Passed to the workspace, its admins manage it; deactivated, its key stops and its runs are canceled.";
+        let leave = setting(t, "When its owner leaves", help, select_look(t, leave), narrow);
+
         let editing = s.agents.editing.is_some();
         let mut buttons = actions();
         if editing {
@@ -233,8 +369,9 @@ impl Page<'_> {
             buttons = buttons.child(cancel);
         }
         col()
+            .key("agent-form")
             .child(section(t, if editing { "Change the agent" } else { "New agent" }, first))
-            .child(card(t, [name, mode, settings]))
+            .child(card(t, [name, mode, settings, leave]))
             .child(buttons.child(self.submit(if editing { "Save" } else { "Create agent" }, State::save_agent)))
     }
 
@@ -245,7 +382,8 @@ impl Page<'_> {
             .min_w(0.0)
             .gap(2.0)
             .child(label(agent.name.clone(), UI_MEDIUM, t.text).truncate())
-            .child(label(details(agent), MINI, t.text_secondary).wrap());
+            .child(label(details(agent), MINI, t.text_secondary).wrap())
+            .child(label(owner_line(self.s, agent), MINI, t.text_secondary).wrap());
         let busy = self.s.busy;
         let button = |name: &str, key: &str, what: &str| {
             small_button(t, name, Tone::Ghost)
@@ -254,10 +392,9 @@ impl Page<'_> {
                 .disabled(busy)
         };
         let shown = agent.clone();
-        let edit = button("Edit", "edit-agent", "Change").on_press(move |s: &mut State| s.edit_agent(&shown));
+        let edit = button("Edit", "edit-agent", "Edit").on_press(move |s: &mut State| s.edit_agent(&shown));
         let id = agent.id.clone();
-        let key =
-            button("New key", "agent-key", "A new key for").on_press(move |s: &mut State| s.replace_agent_key(&id));
+        let key = button("New key", "agent-key", "New key for").on_press(move |s: &mut State| s.replace_agent_key(&id));
         let id = agent.id.clone();
         let off = button("Deactivate", "deactivate-agent", "Deactivate")
             .on_press(move |s: &mut State| s.deactivate_agent(&id));
@@ -274,6 +411,34 @@ impl Page<'_> {
             .child(key)
             .child(off)
     }
+}
+
+/// A member, a team, or the whole workspace, by name.
+fn grantee_name(s: &State, grant: &AgentGrant) -> String {
+    match (&grant.member, &grant.team) {
+        (Some(member), _) => s.name_of(member),
+        (None, Some(team)) => s
+            .teams
+            .list
+            .iter()
+            .flatten()
+            .find(|t| &t.id == team)
+            .map_or_else(|| "A team".to_owned(), |team| format!("Team {}", team.name)),
+        (None, None) => "The whole workspace".to_owned(),
+    }
+}
+
+/// `Owned by Bob · Started by its owner, the admins and 2 more`.
+fn owner_line(s: &State, agent: &Agent) -> String {
+    let owner =
+        agent.owner.as_deref().map_or_else(|| "The workspace's".to_owned(), |o| format!("Owned by {}", s.name_of(o)));
+    let starts = match agent.grants.as_slice() {
+        [] => "no grant".to_owned(),
+        grants if grants.iter().any(|g| g.member.is_none() && g.team.is_none()) => "granted to everyone".to_owned(),
+        [one] => format!("granted to {}", grantee_name(s, one)),
+        grants => format!("granted to {} teams or people", grants.len()),
+    };
+    format!("{owner} · {starts}")
 }
 
 /// `Headless · Runs on linux, gpu · Created Dec 23, 2026`.
@@ -312,7 +477,11 @@ fn made_card(t: &Theme, made: &AgentKey) -> El {
         .child(label(words, UI, t.text_secondary).wrap())
         .child(locked_field(t, "new-agent-key", "Key", &made.token).w_full())
         .child(actions().mt(0.0).child(done).child(copy));
-    col().mb(24.0).child(section(t, &format!("The key of {}", made.agent.name), true)).child(card(t, [body]))
+    col()
+        .key("agent-made")
+        .mb(24.0)
+        .child(section(t, &format!("The key of {}", made.agent.name), true))
+        .child(card(t, [body]))
 }
 
 #[cfg(test)]

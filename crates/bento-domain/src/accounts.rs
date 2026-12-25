@@ -59,12 +59,19 @@ pub struct Workspace {
     /// Who the viewer is in it.
     pub member: MemberId,
     pub role: Role,
+    /// The viewer may make agents of their own, as admins always may.
+    pub create_agents: bool,
     pub members: i64,
     /// The number of its last change.
     pub last_change: i64,
 }
 
 impl Workspace {
+    /// Admins and owners, and the members they let.
+    pub fn makes_agents(&self) -> bool {
+        self.is_admin() || self.create_agents
+    }
+
     /// Admins and owners.
     pub fn is_admin(&self) -> bool {
         self.role >= Role::Admin

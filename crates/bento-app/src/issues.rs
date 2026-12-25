@@ -215,6 +215,8 @@ pub struct Issues {
     states_asked: HashSet<String>,
     /// The people of the workspace, by membership.
     people: HashMap<String, TeamPerson>,
+    /// The agents they may start (ADR-0016); `None` until the server answers, when pickers offer them all.
+    startable: Option<Vec<String>>,
     pub group: GroupBy,
     pub sort: SortBy,
     pub view: View,
@@ -394,6 +396,11 @@ impl Issues {
     }
 
     /// Everyone of the workspace, by name.
+    /// Whether pickers offer them as an assignee: a person, or an agent they may start.
+    pub fn assignable(&self, person: &TeamPerson) -> bool {
+        person.user.is_some() || self.startable.as_ref().is_none_or(|ids| ids.contains(&person.id))
+    }
+
     pub fn people(&self) -> Vec<&TeamPerson> {
         let mut all: Vec<_> = self.people.values().collect();
         all.sort_by_key(|person| person.name.to_lowercase());
@@ -1112,6 +1119,19 @@ impl State {
         self.load_images(people.iter().filter_map(|person| person.avatar.clone()).collect());
         self.issues.people = people.into_iter().map(|person| (person.id.clone(), person)).collect();
         self.issues.arrange();
+        self.load_startable();
+    }
+
+    /// Which agents they may start, for the pickers: grants change with the people.
+    fn load_startable(&mut self) {
+        let Some(workspace) = self.workspace_path() else { return };
+        let from = workspace.clone();
+        self.get(&format!("{workspace}/agents"), move |s, agents: Result<Vec<bento_api::Agent>, Failure>, _| {
+            // Without them, the server still refuses an agent they may not start.
+            if let (Ok(agents), true) = (agents, s.workspace_path() == Some(from)) {
+                s.issues.startable = Some(agents.into_iter().filter(|a| a.may_start).map(|a| a.id).collect());
+            }
+        });
     }
 }
 

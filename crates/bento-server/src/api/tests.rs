@@ -212,7 +212,8 @@ impl WorkspaceStore for Memory {
             .iter()
             .filter_map(|(w, members, icon)| {
                 let role = members.iter().find(|(id, _)| *id == user)?.1;
-                Some(Workspace { role, member: MemberId(user.0), has_icon: icon.is_some(), ..w.clone() })
+                let create_agents = data.agent_makers.contains(&MemberId(user.0));
+                Some(Workspace { role, member: MemberId(user.0), has_icon: icon.is_some(), create_agents, ..w.clone() })
             })
             .collect())
     }
@@ -247,6 +248,7 @@ impl WorkspaceStore for Memory {
             version: 1,
             member: MemberId(admin.0),
             role: Role::Owner,
+            create_agents: false,
             members: 1,
             last_change: 0,
         };
