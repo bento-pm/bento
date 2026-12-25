@@ -181,8 +181,11 @@ impl State {
                 Change::AgentSessions { issue } => {
                     sessions_changed |= self.detail.issue().is_some_and(|open| open.id == issue);
                 }
-                // The app does not show external links yet (#186).
-                Change::Links { .. } => {}
+                Change::Links { issue } => {
+                    if self.detail.issue().is_some_and(|open| open.id == issue) {
+                        self.load_code();
+                    }
+                }
                 Change::Suggestion { issue } => {
                     if self.detail.issue().is_some_and(|open| open.id == issue) {
                         self.load_suggestion();

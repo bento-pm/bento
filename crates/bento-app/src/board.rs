@@ -85,6 +85,8 @@ fn card(s: &State, t: &Theme, issue: &Issue, column: &str) -> El {
     for held in issue.labels.iter().filter_map(|id| s.labels.get(id)).take(2) {
         bottom = bottom.child(crate::labels::chip(t, held).max_w(120.0).a11y_hidden());
     }
+    let ci = crate::code::ci(t, issue.ci_status).map(|(words, _)| format!(", {words}")).unwrap_or_default();
+    bottom = bottom.children(crate::code::badge(t, issue.ci_status).map(|badge| badge.a11y_hidden()));
     let title = label(issue.title.clone(), UI_MEDIUM, t.text).wrap().max_lines(3);
     let (dragged, moved) = (id.clone(), id.clone());
     let card = col()
@@ -98,7 +100,7 @@ fn card(s: &State, t: &Theme, issue: &Issue, column: &str) -> El {
         .border(1.0, t.border)
         .hover_border(t.border_solid_hover)
         .focus_ring(1.0, 0.0, t.accent)
-        .label(format!("{} {}, in {column}", issue.identifier, issue.title))
+        .label(format!("{} {}, in {column}{ci}", issue.identifier, issue.title))
         .help("Alt and the left or right arrow move it to the next column")
         .child(top)
         .child(title)
@@ -188,6 +190,8 @@ pub fn change(issue: &Issue, to: &Trait, state: Option<String>) -> Option<IssueC
         Trait::Assignee(member) => {
             IssueChange { assignee: Some(member.clone()).filter(|m| *m != issue.assignee), ..Default::default() }
         }
+        // The forge says it: dropping does not change it.
+        Trait::Ci(_) => return None,
     };
     (change != IssueChange::default()).then_some(change)
 }

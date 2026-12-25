@@ -422,7 +422,18 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
     if !made.is_empty() {
         card = card.child(label(made.join(" · "), MINI, t.text_secondary));
     }
-    if let Some(url) = session.pull_request.clone() {
+    // What a forge integration tied to the run: its merge request and the CI of its last push.
+    let code: Vec<El> = s
+        .detail
+        .code
+        .code()
+        .filter(|link| link.session.as_deref() == Some(session.id.as_str()))
+        .enumerate()
+        .map(|(n, link)| crate::code::line(t, link, format!("agent-code-{}-{n}", session.id)))
+        .collect();
+    let has_code = !code.is_empty();
+    card = card.children(code);
+    if let Some(url) = session.pull_request.clone().filter(|_| !has_code) {
         let open = small_button(t, "Pull request", Tone::Secondary).key(format!("agent-pr-{}", session.id));
         card = card.child(row().child(open.on_press(move |s: &mut State, tx: &mut Tx| {
             if tx.open_url(&url).is_err() {

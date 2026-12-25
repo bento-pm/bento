@@ -1,4 +1,4 @@
-//! Where the events of a workspace are sent (ADR-0010). Only its admins, signed in, see and change them.
+//! Where the events of a workspace are sent (ADR-0020). Only its admins, signed in, see and change them.
 
 use actix_web::HttpRequest;
 use actix_web::http::StatusCode;
@@ -12,7 +12,7 @@ use super::issues::date;
 use super::members::admin;
 use super::teams::not_found;
 use super::{Answer, Refusal};
-use crate::webhooks::{SECRET_PREFIX, Seal, url_problem};
+use crate::webhooks::{Allowed, SECRET_PREFIX, Seal, webhook_url_problem};
 use crate::{Stores, auth};
 
 /// The last deliveries shown.
@@ -67,6 +67,7 @@ pub async fn create_webhook(
     req: HttpRequest,
     stores: Data<Stores>,
     seal: Data<Option<Seal>>,
+    allowed: Data<Allowed>,
     id: Path<WorkspaceId>,
     sent: Json<NewWebhook>,
 ) -> Answer<WebhookCreated> {
@@ -75,7 +76,7 @@ pub async fn create_webhook(
     if !rules::valid_webhook_url(&url) {
         return Err(Refusal::invalid(rules::WEBHOOK_URL_INVALID));
     }
-    if let Some(problem) = url_problem(&url) {
+    if let Some(problem) = webhook_url_problem(&url, &allowed) {
         return Err(Refusal::invalid(problem));
     }
     let mut events: Vec<String> = sent.events.iter().map(|name| name.trim().to_owned()).collect();

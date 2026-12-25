@@ -37,6 +37,8 @@ hex = "0.4.3"
 lettre = { version = "0.11.26", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "rustls-platform-verifier", "smtp-transport", "tokio1-rustls"] }
 # The one of bento-oidc, for webhooks.
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# Already in the tree through reqwest: the private ranges an instance lets its webhooks reach.
+ipnet = { version = "2.12", features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11.3"

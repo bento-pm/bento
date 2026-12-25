@@ -44,6 +44,10 @@ pub struct Server {
     pub web_dir: PathBuf,
     /// 32 bytes in base64, that seal the secrets of webhooks. Without it there are no webhooks.
     pub instance_key: Option<String>,
+    /// Private ranges webhooks may reach, such as `10.0.0.0/24` for services next to Bento (ADR-0020). Empty: none.
+    /// A TOML list, or one string of ranges split by commas, as an environment variable gives it.
+    #[serde(deserialize_with = "networks")]
+    pub webhook_private_networks: Vec<ipnet::IpNet>,
 }
 
 impl Default for Server {
@@ -54,6 +58,7 @@ impl Default for Server {
             assets_dir: "assets".into(),
             web_dir: "target/web".into(),
             instance_key: None,
+            webhook_private_networks: Vec::new(),
         }
     }
 }
@@ -118,6 +123,27 @@ impl Config {
     }
 }
 
+fn networks<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<ipnet::IpNet>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Given {
+        List(Vec<String>),
+        Text(String),
+    }
+    let given = match Given::deserialize(from)? {
+        Given::List(list) => list,
+        Given::Text(text) => text.split(',').map(str::to_owned).collect(),
+    };
+    given
+        .iter()
+        .map(|range| range.trim())
+        .filter(|range| !range.is_empty())
+        .map(|range| {
+            range.parse().map_err(|_| serde::de::Error::custom(format!("{range} is not a range such as 10.0.0.0/24")))
+        })
+        .collect()
+}
+
 fn is_ours(name: &str) -> bool {
     name.starts_with("BENTO__") || SHORT_NAMES.iter().any(|(short, _)| *short == name)
 }
@@ -149,6 +175,16 @@ mod tests {
         let c = load(toml, &env).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!((c.database.url.as_str(), c.server.port), ("file", 3));
         assert_eq!(c.server.public_url, "https://env");
+    }
+
+    #[test]
+    fn private_ranges_come_as_a_list_or_split_by_commas() {
+        let file = load("[database]\nurl = 'x'\n[server]\nwebhook_private_networks = ['10.0.0.0/24']", &[]).unwrap();
+        assert_eq!(file.server.webhook_private_networks, ["10.0.0.0/24".parse::<ipnet::IpNet>().unwrap()]);
+        let env = [("DATABASE_URL", "x"), ("BENTO__SERVER__WEBHOOK_PRIVATE_NETWORKS", "10.0.0.0/24, fd00::/64")];
+        assert_eq!(load("", &env).unwrap().server.webhook_private_networks.len(), 2);
+        let wrong = [("DATABASE_URL", "x"), ("BENTO__SERVER__WEBHOOK_PRIVATE_NETWORKS", "10.0.0.0/33")];
+        assert!(load("", &wrong).err().unwrap().contains("10.0.0.0/33"));
     }
 
     #[test]

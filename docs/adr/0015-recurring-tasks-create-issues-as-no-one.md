@@ -3,7 +3,7 @@
 - Date: 2026-12-24
 - Deciders: Max Batleforc
 - Replaces: ADR-0014 (deleted, see git history)
-- Related: ADR-0004, ADR-0010, ADR-0011, #150, #183, #192
+- Related: ADR-0004, ADR-0020, ADR-0011, #150, #183, #192
 
 ## Context
 
@@ -40,7 +40,7 @@ private. Otherwise the next save of those tasks would be refused.
 A project whose last occurrence is still **open is skipped**, and the `recurring_task.fired` event says so.
 
 Every server runs a job that, every 30 seconds, takes the due tasks with `FOR UPDATE SKIP LOCKED` and a 60-second
-lease, as webhook deliveries are (ADR-0010), and fires each in one transaction: its issues, its next run and the event
+lease, as webhook deliveries are (ADR-0020), and fires each in one transaction: its issues, its next run and the event
 (ADR-0004). The fire locks the task again and refuses one that is no longer due, so two servers never fire the same
 tick. A task that fails (two of its labels now in one group, say) stays due: it is taken again when its lease ends, a
 minute later, and the others go on.

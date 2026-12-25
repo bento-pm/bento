@@ -22,7 +22,7 @@ const PENDING: &str = "bento_pending_sessions";
 const PURGE_BATCH: i64 = 10_000;
 
 /// Writes an event in the transaction of the operation it tells about, and queues it for the webhooks of its workspace
-/// (ADR-0010), but for what changes in someone's inbox. No actor: the server did it. No workspace: it is about the instance.
+/// (ADR-0020), but for what changes in someone's inbox. No actor: the server did it. No workspace: it is about the instance.
 pub async fn event(
     tx: &mut PgConnection,
     workspace: impl Into<Option<WorkspaceId>>,

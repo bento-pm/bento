@@ -160,14 +160,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
     tokio::spawn(jobs::purge(postgres.clone(), postgres.clone(), postgres.clone(), config.retention));
     let seal = config.server.instance_key.as_deref().map(webhooks::Seal::new).transpose()?;
+    let allowed = webhooks::Allowed::new(&config.server.webhook_private_networks);
     match &seal {
         Some(seal) => {
-            tokio::spawn(webhooks::deliver(postgres, webhooks::Sender::new()?, seal.clone()));
+            tokio::spawn(webhooks::deliver(postgres, webhooks::Sender::new(allowed.clone())?, seal.clone()));
         }
         None => tracing::warn!("server.instance_key is not set: webhooks cannot be made, and none are sent"),
     }
     tokio::spawn(suggest::run(stores.clone(), seal.clone()));
     let seal = Data::new(seal);
+    let allowed = Data::new(allowed);
     tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
     tokio::spawn(jobs::roll_cycles(stores.clone()));
     tokio::spawn(jobs::alert_slas(stores.clone()));
@@ -201,6 +203,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(live.clone())
             .app_data(reference.clone())
             .app_data(seal.clone())
+            .app_data(allowed.clone())
             .configure(reference::routes)
             .configure(api::mcp::routes)
             .configure(api::oauth::routes)

@@ -57,8 +57,18 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 9] =
-    ["/links", "/attachments", "/agent-sessions", "/runners", "/flow", "/ai", "/suggestion", "/docs", "/initiatives"];
+const SIDE: [&str; 10] = [
+    "/links",
+    "/attachments",
+    "/agent-sessions",
+    "/runners",
+    "/flow",
+    "/ai",
+    "/suggestion",
+    "/docs",
+    "/initiatives",
+    "/external_links",
+];
 
 /// The app, the time of its last frame, and the agents it may not start: the others it may.
 struct App(Runtime<State>, f64, Vec<String>);
@@ -3584,4 +3594,60 @@ fn what_the_device_saved_says_so() {
     app.0.update(|s, tx| s.sign_out(tx));
     app.frame();
     assert!(!app.0.state.client.offline(), "signing out forgets it, with what was saved");
+}
+
+fn forge_link(url: &str, kind: bento_api::LinkKind, ci: bento_api::CiStatus) -> bento_api::ExternalLink {
+    bento_api::ExternalLink {
+        issue: "1".into(),
+        session: None,
+        kind,
+        provider: bento_api::LinkProvider::Forgejo,
+        url: url.into(),
+        title: Some(format!("Title of {url}")),
+        state: Some(bento_api::LinkState::Open),
+        ci_status: ci,
+        ci_url: None,
+        attachment: None,
+        attachment_at: None,
+        updated_at: "2026-12-25T10:00:00Z".into(),
+    }
+}
+
+#[test]
+fn the_code_of_an_issue_shows_only_when_a_forge_wrote_some() {
+    use bento_api::{CiStatus, LinkKind};
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    assert!(app.0.find("code").is_none(), "without an integration, no Code section");
+    let page = bento_api::ExternalLink {
+        state: None,
+        ..forge_link("https://pages.example/p", LinkKind::Page, CiStatus::None)
+    };
+    app.0.update(move |s, _| s.detail.code.list = vec![page]);
+    app.frame();
+    assert!(app.0.find("code").is_none(), "a page is not code");
+    app.changes(9, vec![Change::Links { issue: "1".into() }]);
+    app.answer(
+        &format!("GET {ISSUE}/external_links"),
+        Ok(&json(&vec![forge_link("https://git.example/o/r/pulls/3", LinkKind::MergeRequest, CiStatus::Failure)])),
+    );
+    assert!(app.0.find("code-0").is_some(), "a change of its links reads them again");
+}
+
+#[test]
+fn ci_shows_in_the_list_and_its_menus_only_once_an_issue_has_some() {
+    let plain = issue("1", "eng-todo", Priority::None);
+    let app = App::with_issues(vec![plain.clone()]);
+    assert!(app.0.find("ci-1").is_none());
+    assert!(!app.0.state.issues.has_ci(), "no forge: no CI filter nor grouping");
+    let failing = Issue { ci_status: bento_api::CiStatus::Failure, ..issue("2", "eng-todo", Priority::None) };
+    let mut app = App::with_issues(vec![plain, failing]);
+    assert!(app.0.find("ci-2").is_some() && app.0.find("ci-1").is_none(), "a dot on the issue whose MR has a CI");
+    assert!(app.0.state.issues.has_ci());
+    app.0.update(|s, _| s.issues.group_by(crate::issues::GroupBy::Ci));
+    app.frame();
+    let groups: Vec<String> =
+        app.0.state.issues.choices(crate::issues::GroupBy::Ci).iter().map(|of| of.key()).collect();
+    assert_eq!(groups, ["ci-0", "ci-5"], "failed first, those without last");
+    let filter = app.0.state.issues.filter();
+    assert_eq!(filter.group, bento_api::IssueGrouping::Ci);
 }

@@ -250,8 +250,13 @@ fn filter_menu(s: &State, t: &Theme) -> Menu {
         (GroupBy::State, "Status", &icons::STATE_STARTED),
         (GroupBy::Priority, "Priority", &icons::PRIORITY_HIGH),
         (GroupBy::Assignee, "Assignee", &icons::PROFILE),
+        (GroupBy::Ci, "CI", &icons::STATE_STARTED),
     ];
-    let kinds = kinds.into_iter().filter(|(by, ..)| !(mine && *by == GroupBy::Assignee));
+    let has_ci = list.has_ci();
+    let kinds = kinds
+        .into_iter()
+        .filter(|(by, ..)| !(mine && *by == GroupBy::Assignee))
+        .filter(|(by, ..)| *by != GroupBy::Ci || has_ci);
     let value = |of: Trait| {
         let key = format!("filter-{}", of.key());
         let item = MenuItem::new(list.name_of(&of))
@@ -369,7 +374,8 @@ fn filter_menu(s: &State, t: &Theme) -> Menu {
 /// How the list is grouped and ordered, and what its lines show.
 fn display_menu(s: &State, t: &Theme) -> Menu {
     let list = &s.issues;
-    let grouping = GroupBy::ALL.into_iter().map(|(by, name)| {
+    let has_ci = list.has_ci();
+    let grouping = GroupBy::ALL.into_iter().filter(|(by, _)| *by != GroupBy::Ci || has_ci).map(|(by, name)| {
         let item = MenuItem::new(name).key(format!("group-by-{}", name.to_lowercase().replace(' ', "-")));
         let item = item.checked(list.group == by).close_on_select(false);
         MenuEntry::item(item.on_select(move |s: &mut State| s.issues.group_by(by)))
@@ -574,6 +580,8 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
     name.extend(due.iter().map(|due| format!("due {due}")));
     let held: Vec<_> = issue.labels.iter().filter_map(|id| s.labels.get(id)).collect();
     name.extend(held.iter().map(|label| format!("label {}", label.name)));
+    let ci = crate::code::ci(t, issue.ci_status);
+    name.extend(ci.map(|(words, _)| words.to_owned()));
 
     let is_selected = list.selected_row() == Some(crate::issues::row_key(&issue.id));
     let is_checked = list.checked.contains(&issue.id);
@@ -615,6 +623,10 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
         if held.len() > 3 {
             line = line.child(label(format!("+{}", held.len().saturating_sub(3)), MINI, t.text_secondary));
         }
+    }
+    if let Some((_, color)) = ci {
+        // Said in the line's name; the dot repeats it.
+        line = line.child(el().key(format!("ci-{}", issue.id)).size(8.0, 8.0).radius(4.0).fill(color).a11y_hidden());
     }
     if let Some(due) = due.filter(|_| !narrow && shows(Column::DueDate)) {
         line = line.child(label(due, MINI, t.text_secondary));
@@ -744,6 +756,10 @@ pub fn mark(t: &Theme, list: &Issues, images: &Images, of: &Trait) -> El {
             small_photo(&list.person_name(Some(member)), photo)
         }
         Trait::Assignee(None) => icon(&icons::NOBODY, 18.0).color(t.text_secondary).a11y_hidden(),
+        Trait::Ci(status) => {
+            let color = crate::code::ci(t, *status).map_or(t.border_solid, |(_, color)| color);
+            row().size(16.0, 16.0).center().child(el().size(8.0, 8.0).radius(4.0).fill(color)).a11y_hidden()
+        }
     }
 }
 

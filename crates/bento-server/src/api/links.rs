@@ -39,7 +39,7 @@ fn to_domain<D>(value: impl Serialize, parse: fn(&str) -> Option<D>) -> Result<D
     })
 }
 
-fn to_api<A: DeserializeOwned>(name: &str) -> Result<A, Refusal> {
+pub(super) fn to_api<A: DeserializeOwned>(name: &str) -> Result<A, Refusal> {
     serde_json::from_value(serde_json::Value::String(name.to_owned()))
         .map_err(|_| Refusal::failed(&StoreError::backend(format!("the API has no link value {name}"))))
 }

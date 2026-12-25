@@ -1,4 +1,4 @@
-//! The webhooks of the current workspace, for its admins (ADR-0010): where its events are sent, and how that went.
+//! The webhooks of the current workspace, for its admins (ADR-0020): where its events are sent, and how that went.
 
 use bento_api::{DeliveryStatus, NewWebhook, Webhook, WebhookCreated, WebhookDelivery, rules};
 use rune::{Autofill, El, TextEdit, Tx, col, row};

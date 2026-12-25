@@ -53,6 +53,8 @@ pub struct Issue {
     pub triage: bool,
     /// When its team's deadline for its priority runs out, while it is open.
     pub sla_due_at: Option<DateTime<Utc>>,
+    /// The worst CI status of its open merge requests (#186). `None` without any, as when no forge is connected.
+    pub ci_status: crate::CiStatus,
 }
 
 impl Issue {

@@ -1,8 +1,8 @@
-# ADR-0010: A webhook delivery is queued in the transaction of its event
+# ADR-0020: A webhook delivery is queued in the transaction of its event, and reaches only the private ranges the instance allows
 
-- Date: 2026-12-23
+- Date: 2026-12-25
 - Deciders: Max Batleforc
-- Replaces: —
+- Replaces: ADR-0010
 - Related: ADR-0004, ADR-0007, ADR-0009
 
 ## Context
@@ -24,8 +24,12 @@ as long each time, 8 tries in about an hour. Redirects are not followed. Deliver
 Each body is signed: `Bento-Signature: t=<unix seconds>,v1=<hex of HMAC-SHA256(secret, "<t>.<body>")>`. The secret is
 needed in clear to sign, so it is sealed with AES-256-GCM under `server.instance_key`, not hashed. It is shown once.
 
-No delivery goes to a private network: the URL is checked when it is given, and again when it is sent, by a resolver
-that only keeps public addresses, without any proxy.
+No delivery goes to a private network, but the ranges listed in `server.webhook_private_networks` (empty by default):
+the URL is checked when it is given, and again when it is sent, by a resolver that only keeps public addresses and
+those ranges, without any proxy. Only whoever runs the server sets the list, never an admin of a workspace. It is the
+way to reach services next to Bento, such as `bento-git` (#184). With the list not empty, names in `.internal`, `.lan`,
+`.local` and `.home.arpa` are accepted when given, and the resolver decides where they lead. Every other URL Bento reads
+for someone (OAuth client metadata, ADR-0013; a model's endpoint) stays limited to public addresses.
 
 ## Alternatives considered
 
@@ -33,8 +37,9 @@ that only keeps public addresses, without any proxy.
   made later would get the past.
 - **Sending from the operation itself**: a slow receiver would slow every write, and a rollback would already be sent.
 - **A secret derived from the instance key and the webhook id**: nothing to store, but it could never be changed.
-- **Letting self-hosted instances send to their own network**: often wanted, but a member who becomes an admin of a
-  workspace could then read the cloud's metadata service or the database. Revisit with a setting of the instance.
+- **Public addresses only** (ADR-0010): safe, but no integration on the instance's own network could be reached.
+- **An on/off switch for private networks**: simpler than ranges, but any admin of a workspace could then reach the
+  database or the cloud's metadata service. A list lets the operator open one subnet, or one address (`/32`).
 
 ## Consequences
 
@@ -42,4 +47,5 @@ that only keeps public addresses, without any proxy.
 - Losing `server.instance_key` loses the secrets: webhooks must be made again. Changing it does the same.
 - A receiver may get a delivery twice, when a server stops between sending and recording it: `Bento-Delivery` lets it
   tell.
+- A range that is too wide gives every admin of a workspace a way into that network: list the narrowest one.
 - The first delivery of a webhook is its own `webhook.created`, which shows whether it is reached.
