@@ -28,6 +28,7 @@ pub trait Bento: Send + Sync {
 }
 
 /// The SDK, in the workspace of its key.
+#[derive(Clone)]
 pub struct Sdk {
     pub client: bento_sdk::Client,
     pub workspace: String,

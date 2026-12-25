@@ -10,6 +10,7 @@ description = "Ties the merge requests and CI of GitHub, GitLab and Forgejo repo
 workspace = true
 
 [dependencies]
+chrono.workspace = true
 bento-sdk = { path = "../bento-sdk" }
 actix-web = { version = "4.24.2", default-features = false, features = ["macros"] }
 async-trait.workspace = true

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # bento-git against a real Forgejo (#191): a pull request that names an issue is linked to it, its CI shows, and its
-# merge closes the issue. Starts Forgejo in a container (host network), a Bento server on a database of its own, and
+# merge closes the issue; issues and comments are synced with a project both ways (#190). Starts Forgejo in a container (host network), a Bento server on a database of its own, and
 # bento-git, then tears them down.
 # Needs podman or docker, curl, jq, and DATABASE_URL: a Postgres whose user may create databases.
 set -euo pipefail
+[ -n "${TRACE:-}" ] && set -x
 cd "$(dirname "$0")/.."
 
 FORGE_IMAGE=${FORGE_IMAGE:-codeberg.org/forgejo/forgejo:16}
@@ -35,16 +36,23 @@ echo "Forgejo…"
     -e FORGEJO__database__DB_TYPE=sqlite3 -e FORGEJO__webhook__ALLOWED_HOST_LIST=loopback \
     -e FORGEJO__webhook__DELIVER_TIMEOUT=10 "$FORGE_IMAGE" >/dev/null
 until_ok "curl -sf $FORGE/api/v1/version" "Forgejo did not start"
-"$ENGINE" exec -u git "$CONTAINER" forgejo admin user create --admin --username bento --password e2e-password-1 \
-    --email e2e@forge.test --must-change-password=false >/dev/null
+# Its API answers before its database is ready.
+until_ok "\"$ENGINE\" exec -u git $CONTAINER forgejo admin user create --admin --username bento \
+    --password e2e-password-1 --email e2e@forge.test --must-change-password=false" "Forgejo has no database"
 FORGE_TOKEN=$(curl -sf -u bento:e2e-password-1 -H 'content-type: application/json' \
-    -d '{"name":"e2e","scopes":["write:repository","write:user"]}' "$FORGE/api/v1/users/bento/tokens" | jq -r .sha1)
+    -d '{"name":"e2e","scopes":["write:repository","write:issue","write:user"]}' "$FORGE/api/v1/users/bento/tokens" | jq -r .sha1)
 forge() { local method=$1 path=$2; shift 2; curl -sf -X "$method" -H "Authorization: token $FORGE_TOKEN" -H 'content-type: application/json' "$FORGE/api/v1$path" "$@"; }
+# bento-git writes as a user of its own: what it writes is not read back.
+"$ENGINE" exec -u git "$CONTAINER" forgejo admin user create --username bot --password e2e-password-1 \
+    --email bot@forge.test --must-change-password=false >/dev/null
+BOT_TOKEN=$(curl -sf -u bot:e2e-password-1 -H 'content-type: application/json' \
+    -d '{"name":"e2e","scopes":["write:repository","write:issue","read:user"]}' "$FORGE/api/v1/users/bot/tokens" | jq -r .sha1)
 
 echo "Bento…"
 psql "$DATABASE_URL" -qc "DROP DATABASE IF EXISTS bento_forge_e2e" -c "CREATE DATABASE bento_forge_e2e" 2>/dev/null \
     || "$ENGINE" exec bento-dev-db psql -U bento -d bento -qc "DROP DATABASE IF EXISTS bento_forge_e2e" -c "CREATE DATABASE bento_forge_e2e"
 BENTO_CONFIG=/nonexistent BENTO__DATABASE__URL=$DB_URL BENTO__SERVER__PORT=8098 BENTO__SERVER__PUBLIC_URL=$BENTO \
+    BENTO__SERVER__WEBHOOK_PRIVATE_NETWORKS=127.0.0.0/8 BENTO__SERVER__INSTANCE_KEY=$(openssl rand -base64 32) \
     ADMIN_PASSWORD=e2e-password-1 ./target/debug/bento >"$WORK/bento.log" 2>&1 &
 BENTO_PID=$!
 until_ok "curl -sf $BENTO/api/v1/instance" "Bento did not start"
@@ -57,12 +65,16 @@ KEY=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d '{"title":"Tax table"}'
 AGENT=$(bento POST "/workspaces/$WS/agents" -d '{"name":"bento-git","mode":"headless"}')
 bento PUT "/workspaces/$WS/teams/$TEAM/members/$(echo "$AGENT" | jq -r .agent.id)" >/dev/null
 BRANCH="$(echo "$KEY" | tr '[:upper:]' '[:lower:]')-tax"
+PROJECT=$(bento POST "/workspaces/$WS/projects" -d "{\"name\":\"Billing\",\"teams\":[\"$TEAM\"]}" | jq -r .id)
+BENTO_SECRET=$(bento POST "/workspaces/$WS/webhooks" -d "{\"url\":\"$GIT/bento\"}" | jq -r .secret)
 
 echo "A repository, its webhook, and bento-git…"
 forge POST /user/repos -d '{"name":"billing","auto_init":true,"default_branch":"main"}' >/dev/null
 forge POST /repos/bento/billing/contents/tax.txt \
     -d "{\"content\":\"$(printf 'CH 8.1\n' | base64)\",\"message\":\"Tax table\",\"branch\":\"main\",\"new_branch\":\"$BRANCH\"}" >/dev/null
-forge POST /repos/bento/billing/hooks -d "{\"type\":\"forgejo\",\"active\":true,\"events\":[\"pull_request\",\"status\"],
+forge PUT /repos/bento/billing/collaborators/bot -d '{"permission":"write"}' >/dev/null
+forge POST /repos/bento/billing/hooks -d "{\"type\":\"forgejo\",\"active\":true,
+    \"events\":[\"pull_request\",\"status\",\"issues\",\"issue_comment\",\"issue_label\",\"issue_assign\"],
     \"config\":{\"url\":\"$GIT/webhooks\",\"content_type\":\"json\",\"secret\":\"hook-secret\"}}" >/dev/null
 cat >"$WORK/bento-git.toml" <<EOF
 listen = "127.0.0.1:8097"
@@ -70,14 +82,18 @@ reconcile_seconds = 5
 [bento]
 url = "$BENTO"
 api_key = "env:E2E_BENTO_KEY"
+webhook_secret = "$BENTO_SECRET"
 [[repository]]
 forge = "forgejo"
 url = "$FORGE"
 name = "bento/billing"
 token = "env:E2E_FORGE_TOKEN"
 webhook_secret = "hook-secret"
+[repository.issues]
+team = "${KEY%%-*}"
+project = "Billing"
 EOF
-E2E_BENTO_KEY=$(echo "$AGENT" | jq -r .token) E2E_FORGE_TOKEN=$FORGE_TOKEN BENTO_GIT_CONFIG=$WORK/bento-git.toml \
+E2E_BENTO_KEY=$(echo "$AGENT" | jq -r .token) E2E_FORGE_TOKEN=$BOT_TOKEN BENTO_GIT_CONFIG=$WORK/bento-git.toml \
     ./target/debug/bento-git >"$WORK/git.log" 2>&1 &
 GIT_PID=$!
 until_ok "curl -sf $GIT/health" "bento-git did not start"
@@ -105,4 +121,38 @@ done_state() {
 }
 until_ok done_state "$KEY was not completed by 'Closes $KEY'"
 echo "  merged, and $KEY is done"
+
+echo "An issue opened on the forge…"
+NUMBER=$(forge POST /repos/bento/billing/issues -d '{"title":"Invoice rounding","body":"Cents are lost."}' | jq -r .number)
+paired() { bento GET "/workspaces/$WS/external_refs?provider=forgejo&repository=bento/billing&number=$NUMBER" | jq -r "$1"; }
+until_ok "[ \"\$(paired .project)\" = $PROJECT ]" "the forge issue did not reach the project"
+[ "$(paired .description)" = "Cents are lost." ] || fail "the description did not follow"
+SYNCED=$(paired .identifier)
+echo "  is $SYNCED in the project"
+forge POST "/repos/bento/billing/issues/$NUMBER/comments" -d '{"body":"Seen on the March invoices."}' >/dev/null
+has_comment() { bento GET "/workspaces/$WS/issues/$SYNCED/comments" | jq -e '.[] | select(.body | contains("March invoices"))'; }
+until_ok has_comment "the forge comment did not reach Bento"
+forge PATCH "/repos/bento/billing/issues/$NUMBER" -d '{"state":"closed"}' >/dev/null
+over() {
+    local state; state=$(bento GET "/workspaces/$WS/issues/$SYNCED" | jq -r .state)
+    bento GET "/workspaces/$WS/teams/$TEAM/states" | jq -e ".[] | select(.id==\"$state\") | select(.category==\"completed\")"
+}
+until_ok over "closing on the forge did not complete $SYNCED"
+echo "  its comment and its closing followed"
+
+echo "An issue made in the project…"
+MADE=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d "{\"title\":\"Refund flow\",\"project\":\"$PROJECT\"}" | jq -r .identifier)
+exported() { bento GET "/workspaces/$WS/issues/$MADE/external_ref" | jq -r .number; }
+until_ok "exported" "$MADE did not reach the forge"
+THERE=$(exported)
+[ "$(forge GET "/repos/bento/billing/issues/$THERE" | jq -r .title)" = "Refund flow" ] || fail "not the same issue"
+bento POST "/workspaces/$WS/issues/$MADE/comments" -d '{"body":"Needs the bank API."}' >/dev/null
+mirrored() { forge GET "/repos/bento/billing/issues/$THERE/comments" | jq -e '.[] | select(.body | contains("bank API"))'; }
+until_ok mirrored "the Bento comment did not reach the forge"
+bento PATCH "/workspaces/$WS/issues/$MADE" -d '{"title":"Refund flow, v2"}' >/dev/null
+renamed() { [ "$(forge GET "/repos/bento/billing/issues/$THERE" | jq -r .title)" = "Refund flow, v2" ]; }
+until_ok renamed "the new title did not reach the forge"
+[ "$(bento GET "/workspaces/$WS/issues/$MADE/comments" | jq '[.[] | select(.body | contains("bank API"))] | length')" = 1 ] \
+    || fail "a comment came back"
+echo "  is #$THERE on the forge, with its comment and its new title"
 echo "OK"

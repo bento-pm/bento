@@ -26,8 +26,14 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
   or a CI that sends none, is caught at the next pass.
 - An issue key in a merge request's branch, title or description links it. "Closes KEY" in a merged one completes the
   issue. The run of an agent whose branch is the merge request's gets the link too.
-- To hear Bento's events (for two-way issue sync, #190), it lives on the network the instance allows its webhooks to
-  reach (ADR-0020).
+- Two-way issue sync (#190) keeps no store either. The external reference of a Bento issue says which forge issue it
+  is; a mirrored comment carries the forge comment's address, or a hidden mark of the Bento one. What `bento-git`
+  wrote itself, as its key or its forge account, is never read back, so nothing echoes.
+- A webhook carries only the fields its event names (Bento's `before`/`after`, the forge's action), so two people
+  changing two fields on two sides both keep theirs. The pass, for what a lost webhook dropped, compares whole issues
+  by their `updated_at`: the side written last wins every field that differs. A forge edit of a description replaces
+  it whole (ADR-0005).
+- To hear Bento's events, it lives on the network the instance allows its webhooks to reach (ADR-0020).
 
 ## Alternatives considered
 
@@ -39,6 +45,10 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
   for good.
 
 ## Consequences
+
+- Within one pass, a field changed on both sides while webhooks were lost keeps the later issue's value, not the
+  later field's.
+- Edits and deletions of comments are not carried across, only new ones.
 
 - One more thing to run, configure and upgrade for those who want it, and nothing for those who do not.
 - It writes as an agent: its links and the issues it completes show under its name in the activity.

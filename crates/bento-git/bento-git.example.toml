@@ -10,6 +10,9 @@ reconcile_seconds = 300
 url = "https://bento.example.com"
 # The key of an agent made for it (Settings → Agents), added to the teams whose issues it links.
 api_key = "env:BENTO_GIT_API_KEY"
+# For two-way issue sync: the secret of a Bento webhook (Settings → Webhooks) sent to http://<this host>:8090/bento.
+# Without it, changes made in Bento reach the forge at the next pass only.
+# webhook_secret = "env:BENTO_GIT_WEBHOOK_SECRET"
 
 [[repository]]
 forge = "forgejo"            # Forgejo or Gitea
@@ -17,5 +20,13 @@ url = "https://git.example.com"
 name = "acme/billing"
 # An access token with read access to the repository (scope read:repository).
 token = "env:FORGEJO_TOKEN"
-# The secret of the repository's webhook (events: pull requests, commit statuses).
+# The secret of the repository's webhook (events: pull requests, commit statuses; issues and their comments, labels
+# and assignees for two-way sync).
 webhook_secret = "env:FORGEJO_WEBHOOK_SECRET"
+
+# Optional: keep the repository's issues and a project's in sync, both ways. The token then needs write:issue.
+# [repository.issues]
+# team = "ENG"                 # where the forge's issues are made
+# project = "Billing"
+# import_closed = false        # bring closed issues across too
+# members = { ann = "ann@example.com" }   # forge logins and the members they are, for assignees

@@ -1,10 +1,12 @@
 //! `bento-git`: the service between forges and Bento (#188, ADR-0021). It listens to the webhooks of the repositories it
 //! is given, and every few minutes reads their open merge requests again; it writes to Bento through the public API,
-//! as one key, like any integration. Bento runs the same without it.
+//! as one key, like any integration. Bento runs the same without it. It can also keep a repository's issues and a
+//! project's in sync (#190): Bento then sends it its changes, at `/bento`.
 
 mod config;
 mod forge;
 mod forgejo;
+mod sync;
 mod track;
 
 use std::path::PathBuf;
@@ -14,18 +16,34 @@ use actix_web::web::{Bytes, Data};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, get, post};
 
 use crate::config::{Config, ForgeKind};
-use crate::forge::{Forge, Told};
+use crate::forge::{Forge, Issues, Told};
 use crate::track::{Bento, Sdk, track};
 
-/// A repository, and its forge.
+/// How people call a forge.
+pub fn name(provider: bento_sdk::types::LinkProvider) -> &'static str {
+    use bento_sdk::types::LinkProvider;
+    match provider {
+        LinkProvider::Github => "GitHub",
+        LinkProvider::Gitlab => "GitLab",
+        LinkProvider::Forgejo => "Forgejo",
+        _ => "the forge",
+    }
+}
+
+/// A repository, its forge, and the project its issues are synced with.
 pub struct Repo {
     pub name: String,
     pub forge: Box<dyn Forge>,
+    pub sync: Option<sync::Mirror>,
 }
 
 pub struct Service {
     pub bento: Box<dyn Bento>,
     pub repos: Vec<Repo>,
+    /// What Bento's webhook is signed with.
+    pub bento_secret: Option<String>,
+    /// The membership `bento-git` writes as: its own changes are not synced back.
+    pub me: String,
 }
 
 impl Service {
@@ -34,6 +52,14 @@ impl Service {
         let result = match told {
             Told::MergeRequest(mr) => track(self.bento.as_ref(), repo.forge.as_ref(), &mr).await.map(drop),
             Told::Ci { sha } => self.ci_moved(repo, &sha).await,
+            Told::Issue { number, by, fields } => match &repo.sync {
+                Some(sync) if by != sync.me_forge => sync.forge_changed(number, &fields).await,
+                _ => Ok(()),
+            },
+            Told::Comment { number, by } => match &repo.sync {
+                Some(sync) if by != sync.me_forge => sync.forge_changed(number, &[]).await,
+                _ => Ok(()),
+            },
             Told::Other => Ok(()),
         };
         if let Err(e) = result {
@@ -67,7 +93,67 @@ impl Service {
                 }
             }
         }
+        for sync in self.repos.iter().filter_map(|repo| repo.sync.as_ref()) {
+            sync.reconcile().await;
+        }
     }
+
+    /// Acts on a verified Bento event made by someone else.
+    async fn bento_told(&self, event: &BentoEvent) {
+        if event.subject.kind != "issue" || event.actor.as_deref() == Some(self.me.as_str()) {
+            return;
+        }
+        let fields = sync::bento_fields(&event.name, &event.payload);
+        if fields.is_empty() && event.name != "comment.created" {
+            return;
+        }
+        for sync in self.repos.iter().filter_map(|repo| repo.sync.as_ref()) {
+            if let Err(e) = sync.bento_changed(&event.subject.id, &fields).await {
+                tracing::warn!(repository = %sync.repository, error = %e, "a Bento event could not be followed; the next pass catches up");
+            }
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct BentoEvent {
+    name: String,
+    #[serde(default)]
+    actor: Option<String>,
+    subject: Subject,
+    #[serde(default)]
+    payload: serde_json::Value,
+}
+
+#[derive(serde::Deserialize)]
+struct Subject {
+    kind: String,
+    id: String,
+}
+
+/// `Bento-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, sent less than five minutes ago.
+fn bento_signed(secret: &str, signature: &str, body: &[u8], now: i64) -> bool {
+    let part = |name: &str| signature.split(',').find_map(|part| part.trim().strip_prefix(name));
+    let (Some(t), Some(v1)) = (part("t="), part("v1=")) else { return false };
+    let recent = t.parse::<i64>().is_ok_and(|t| now.abs_diff(t) < 300);
+    recent && forge::signed(secret, &[t.as_bytes(), b".", body].concat(), v1)
+}
+
+/// Where Bento sends what changes in it, for two-way sync.
+#[post("/bento")]
+async fn bento_webhook(service: Data<Service>, req: HttpRequest, body: Bytes) -> HttpResponse {
+    let Some(secret) = &service.bento_secret else {
+        return HttpResponse::NotFound().body("No Bento webhook secret is set.");
+    };
+    let signature = req.headers().get("Bento-Signature").and_then(|value| value.to_str().ok()).unwrap_or_default();
+    if !bento_signed(secret, signature, &body, chrono::Utc::now().timestamp()) {
+        return HttpResponse::Unauthorized().body("The signature does not match, or is too old.");
+    }
+    let Ok(event) = serde_json::from_slice::<BentoEvent>(&body) else {
+        return HttpResponse::BadRequest().body("This event cannot be read.");
+    };
+    service.bento_told(&event).await;
+    HttpResponse::Accepted().finish()
 }
 
 /// One URL for every forge: the headers say which sent it, the body which repository, its secret whether to trust it.
@@ -103,6 +189,10 @@ enum StartError {
     Bento(#[from] bento_sdk::Error),
     #[error("the API key has no workspace")]
     NoWorkspace,
+    #[error("forge: {0}")]
+    Forge(#[from] forge::ForgeError),
+    #[error("{0}")]
+    Sync(String),
     #[error(transparent)]
     Http(#[from] reqwest::Error),
     #[error(transparent)]
@@ -117,23 +207,38 @@ async fn main() -> Result<(), StartError> {
     let client = bento_sdk::Client::new(&config.bento.url, config.bento.api_key.expose())?;
     let workspace = client.read_account().await?.current_workspace.ok_or(StartError::NoWorkspace)?;
     let http = reqwest::Client::builder().user_agent(concat!("bento-git/", env!("CARGO_PKG_VERSION"))).build()?;
-    let repos = config
-        .repositories
-        .iter()
-        .map(|repo| Repo {
-            name: repo.name.clone(),
-            forge: match repo.forge {
-                ForgeKind::Forgejo => Box::new(forgejo::Forgejo::new(
-                    http.clone(),
-                    &repo.url,
-                    &repo.name,
-                    repo.token.expose(),
-                    repo.webhook_secret.expose(),
-                )),
-            },
-        })
-        .collect();
-    let service = Data::new(Service { bento: Box::new(Sdk { client, workspace }), repos });
+    let sdk = Sdk { client, workspace };
+    let me = me(&sdk).await?;
+    let mut repos = Vec::new();
+    let mut projects = Vec::new();
+    for repo in &config.repositories {
+        let forgejo = |http: &reqwest::Client| {
+            forgejo::Forgejo::new(
+                http.clone(),
+                &repo.url,
+                &repo.name,
+                repo.token.expose(),
+                repo.webhook_secret.expose(),
+            )
+        };
+        let sync = match &repo.issues {
+            Some(issues) => {
+                let synced = synced(&sdk, &me, issues, Box::new(forgejo(&http)), &repo.name).await?;
+                if projects.contains(&synced.project) {
+                    return Err(StartError::Sync(format!("two repositories sync with the project {}", issues.project)));
+                }
+                projects.push(synced.project.clone());
+                Some(synced)
+            }
+            None => None,
+        };
+        let forge: Box<dyn Forge> = match repo.forge {
+            ForgeKind::Forgejo => Box::new(forgejo(&http)),
+        };
+        repos.push(Repo { name: repo.name.clone(), forge, sync });
+    }
+    let bento_secret = config.bento.webhook_secret.as_ref().map(|secret| secret.expose().to_owned());
+    let service = Data::new(Service { bento: Box::new(sdk), repos, bento_secret, me });
     tokio::spawn({
         let (service, every) = (service.clone().into_inner(), config.reconcile_seconds.max(5));
         async move {
@@ -145,11 +250,55 @@ async fn main() -> Result<(), StartError> {
         }
     });
     tracing::info!(repositories = config.repositories.len(), "bento-git listening on {}", config.listen);
-    HttpServer::new(move || App::new().app_data(service.clone()).service(webhook).service(health))
-        .bind(&config.listen)?
-        .run()
-        .await?;
+    HttpServer::new(move || {
+        App::new().app_data(service.clone()).service(webhook).service(bento_webhook).service(health)
+    })
+    .bind(&config.listen)?
+    .run()
+    .await?;
     Ok(())
+}
+
+/// The membership of the key: an agent's account is its membership, a person's key acts as their membership.
+async fn me(sdk: &Sdk) -> Result<String, StartError> {
+    let account = sdk.client.read_account().await?;
+    let members = sdk.client.read_members(&sdk.workspace).await?;
+    let me = members.into_iter().find(|member| member.user == account.id || member.id == account.id);
+    Ok(me.map_or(account.id, |member| member.id))
+}
+
+/// Finds the team, the project and the members the configuration names.
+async fn synced(
+    sdk: &Sdk,
+    me: &str,
+    issues: &config::IssueSync,
+    forge: Box<dyn Issues>,
+    repository: &str,
+) -> Result<sync::Mirror, StartError> {
+    let unknown = |what: &str| StartError::Sync(format!("{repository}: no {what} in Bento"));
+    let teams = sdk.client.read_teams(&sdk.workspace).await?;
+    let team = teams.iter().find(|t| t.key.eq_ignore_ascii_case(&issues.team) || t.id == issues.team);
+    let team = team.ok_or_else(|| unknown(&format!("team {}", issues.team)))?.id.clone();
+    let projects = sdk.client.read_projects(&sdk.workspace).await?;
+    let project = projects.iter().find(|p| p.name.eq_ignore_ascii_case(&issues.project) || p.id == issues.project);
+    let project = project.ok_or_else(|| unknown(&format!("project {}", issues.project)))?.id.clone();
+    let people = sdk.client.read_members(&sdk.workspace).await?;
+    let mut members = Vec::new();
+    for (login, email) in &issues.members {
+        let member = people.iter().find(|m| m.email.eq_ignore_ascii_case(email) || &m.id == email);
+        members.push((login.clone(), member.ok_or_else(|| unknown(&format!("member {email}")))?.id.clone()));
+    }
+    let me_forge = forge.me().await?;
+    Ok(sync::Mirror::new(
+        forge,
+        Box::new(sdk.clone()),
+        bento_sdk::types::LinkProvider::Forgejo,
+        repository,
+        (&team, &project),
+        issues.import_closed,
+        members,
+        (me_forge, me.to_owned()),
+    ))
 }
 
 #[cfg(test)]
@@ -165,7 +314,9 @@ mod tests {
         let forge = forgejo::Forgejo::new(reqwest::Client::new(), "http://127.0.0.1:9", "acme/billing", "t", "secret");
         let service = Data::new(Service {
             bento: Box::new(FakeBento::default()),
-            repos: vec![Repo { name: "acme/billing".into(), forge: Box::new(forge) }],
+            repos: vec![Repo { name: "acme/billing".into(), forge: Box::new(forge), sync: None }],
+            bento_secret: None,
+            me: "agent".into(),
         });
         let app = init_service(App::new().app_data(service).service(webhook)).await;
         let body = r#"{"action":"opened","repository":{"full_name":"acme/other"},"pull_request":null}"#;
@@ -216,7 +367,9 @@ mod tests {
         let bento = FakeBento::default();
         let service = Service {
             bento: Box::new(bento.clone()),
-            repos: vec![Repo { name: "acme/r".into(), forge: Box::new(Open) }],
+            repos: vec![Repo { name: "acme/r".into(), forge: Box::new(Open), sync: None }],
+            bento_secret: None,
+            me: "agent".into(),
         };
         service.reconcile().await;
         assert_eq!(bento.links.lock().unwrap().len(), 1);
@@ -224,5 +377,20 @@ mod tests {
         assert_eq!(bento.links.lock().unwrap().len(), 1, "no open merge request is at that commit");
         service.told(&service.repos[0], Told::Ci { sha: "abc".into() }).await;
         assert_eq!(bento.links.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn bento_events_are_signed_with_the_time() {
+        let sign = |t: i64, body: &str| {
+            let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, b"whsec");
+            let tag = aws_lc_rs::hmac::sign(&key, format!("{t}.{body}").as_bytes());
+            format!("t={t},v1={}", hex::encode(tag.as_ref()))
+        };
+        let now = 1_800_000_000;
+        assert!(bento_signed("whsec", &sign(now, "{}"), b"{}", now + 10));
+        assert!(!bento_signed("whsec", &sign(now, "{}"), b"{ }", now), "another body");
+        assert!(!bento_signed("whsec", &sign(now - 600, "{}"), b"{}", now), "sent again later");
+        assert!(!bento_signed("other", &sign(now, "{}"), b"{}", now));
+        assert!(!bento_signed("whsec", "v1=00", b"{}", now));
     }
 }

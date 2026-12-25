@@ -6,10 +6,14 @@ use async_trait::async_trait;
 use bento_sdk::types::{CiStatus, LinkProvider, LinkState};
 use serde::Deserialize;
 
-use crate::forge::{Ci, Forge, ForgeError, MergeRequest, Told, signed};
+use crate::forge::{
+    Ci, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest, Told, signed,
+};
 
 pub struct Forgejo {
     http: reqwest::Client,
+    /// `https://git.example.org/api/v1`.
+    base: String,
     /// `https://git.example.org/api/v1/repos/owner/name`.
     api: String,
     token: String,
@@ -18,23 +22,128 @@ pub struct Forgejo {
 
 impl Forgejo {
     pub fn new(http: reqwest::Client, url: &str, repository: &str, token: &str, secret: &str) -> Self {
-        let api = format!("{}/api/v1/repos/{repository}", url.trim_end_matches('/'));
-        Self { http, api, token: token.to_owned(), secret: secret.to_owned() }
+        let base = format!("{}/api/v1", url.trim_end_matches('/'));
+        let api = format!("{base}/repos/{repository}");
+        Self { http, base, api, token: token.to_owned(), secret: secret.to_owned() }
     }
 
-    async fn get<T: serde::de::DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T, ForgeError> {
-        let answer = self
-            .http
-            .get(format!("{}{path}", self.api))
+    /// A request to the repository's API, at `path` under it.
+    fn to(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        self.http
+            .request(method, format!("{}{path}", self.api))
             .header("Authorization", format!("token {}", self.token))
-            .query(query)
-            .send()
-            .await?;
+    }
+
+    async fn sent(request: reqwest::RequestBuilder) -> Result<reqwest::Response, ForgeError> {
+        let answer = request.send().await?;
         if !answer.status().is_success() {
             return Err(ForgeError::Status(answer.status().as_u16()));
         }
-        Ok(answer.json().await?)
+        Ok(answer)
     }
+
+    async fn get<T: serde::de::DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T, ForgeError> {
+        Ok(Self::sent(self.to(reqwest::Method::GET, path).query(query)).await?.json().await?)
+    }
+
+    /// Every page of a list, up to 1000 items.
+    async fn all<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<Vec<T>, ForgeError> {
+        let mut all = Vec::new();
+        for page in 1..=20 {
+            let page = page.to_string();
+            let query = [query, &[("limit", "50"), ("page", &page)]].concat();
+            let items: Vec<T> = self.get(path, &query).await?;
+            let last = items.len() < 50;
+            all.extend(items);
+            if last {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    /// The ids of these labels of the repository, made when missing.
+    async fn label_ids(&self, names: &[String]) -> Result<Vec<i64>, ForgeError> {
+        let mut known: Vec<RepoLabel> = self.all("/labels", &[]).await?;
+        let mut ids = Vec::new();
+        for name in names {
+            let id = match known.iter().find(|label| label.name.eq_ignore_ascii_case(name)) {
+                Some(label) => label.id,
+                None => {
+                    let made = serde_json::json!({ "name": name, "color": "#6b7280" });
+                    let label: RepoLabel =
+                        Self::sent(self.to(reqwest::Method::POST, "/labels").json(&made)).await?.json().await?;
+                    known.push(RepoLabel { id: label.id, name: label.name });
+                    label.id
+                }
+            };
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+}
+
+#[derive(Deserialize)]
+struct RepoLabel {
+    id: i64,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Login {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct RepoIssue {
+    number: i64,
+    html_url: String,
+    title: String,
+    #[serde(default)]
+    body: Option<String>,
+    state: String,
+    #[serde(default)]
+    labels: Option<Vec<Named>>,
+    #[serde(default)]
+    assignees: Option<Vec<Login>>,
+    user: Login,
+    updated_at: String,
+    /// Set on the issue a pull request is.
+    #[serde(default)]
+    pull_request: Option<serde_json::Value>,
+}
+
+impl From<RepoIssue> for ForgeIssue {
+    fn from(issue: RepoIssue) -> Self {
+        Self {
+            number: issue.number,
+            url: issue.html_url,
+            title: issue.title,
+            body: issue.body.unwrap_or_default(),
+            open: issue.state != "closed",
+            labels: issue.labels.unwrap_or_default().into_iter().map(|label| label.name).collect(),
+            assignees: issue.assignees.unwrap_or_default().into_iter().map(|user| user.login).collect(),
+            author: issue.user.login,
+            updated_at: issue.updated_at,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RepoComment {
+    html_url: String,
+    user: Login,
+    #[serde(default)]
+    body: String,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +224,12 @@ fn ci_of(combined: Combined) -> Ci {
 
 #[derive(Deserialize)]
 struct Hook {
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    issue: Option<RepoIssue>,
+    #[serde(default)]
+    sender: Option<Login>,
     repository: HookRepository,
     #[serde(default)]
     pull_request: Option<Pull>,
@@ -149,9 +264,23 @@ impl Forge for Forgejo {
     fn read(&self, headers: &HeaderMap, body: &[u8]) -> Option<(String, Told)> {
         let event = header(headers, &["X-Forgejo-Event", "X-Gitea-Event"])?;
         let hook: Hook = serde_json::from_slice(body).ok()?;
-        let told = match (event, hook.pull_request, hook.sha) {
-            ("pull_request", Some(pull), _) => Told::MergeRequest(pull.into()),
-            ("status", _, Some(sha)) => Told::Ci { sha },
+        let by = hook.sender.map(|sender| sender.login).unwrap_or_default();
+        let issue = hook.issue.filter(|issue| issue.pull_request.is_none()).map(|issue| issue.number);
+        let told = match (event, hook.pull_request, hook.sha, issue) {
+            ("pull_request", Some(pull), ..) => Told::MergeRequest(pull.into()),
+            ("status", _, Some(sha), _) => Told::Ci { sha },
+            ("issue_comment", .., Some(number)) if hook.action == "created" => Told::Comment { number, by },
+            ("issues" | "issue_assign" | "issue_label", .., Some(number)) => {
+                let fields = match hook.action.as_str() {
+                    "opened" => Field::ALL.to_vec(),
+                    "edited" => vec![Field::Title, Field::Body],
+                    "closed" | "reopened" => vec![Field::State],
+                    "label_updated" | "label_cleared" => vec![Field::Labels],
+                    "assigned" | "unassigned" => vec![Field::Assignee],
+                    _ => Vec::new(),
+                };
+                if fields.is_empty() { Told::Other } else { Told::Issue { number, by, fields } }
+            }
             _ => Told::Other,
         };
         Some((hook.repository.full_name, told))
@@ -162,21 +291,68 @@ impl Forge for Forgejo {
     }
 
     async fn open_merge_requests(&self) -> Result<Vec<MergeRequest>, ForgeError> {
-        let mut all = Vec::new();
-        for page in 1..=20 {
-            let page = page.to_string();
-            let pulls: Vec<Pull> = self.get("/pulls", &[("state", "open"), ("limit", "50"), ("page", &page)]).await?;
-            let last = pulls.len() < 50;
-            all.extend(pulls.into_iter().map(MergeRequest::from));
-            if last {
-                break;
-            }
-        }
-        Ok(all)
+        let pulls: Vec<Pull> = self.all("/pulls", &[("state", "open")]).await?;
+        Ok(pulls.into_iter().map(MergeRequest::from).collect())
     }
 
     async fn ci(&self, sha: &str) -> Result<Ci, ForgeError> {
         Ok(ci_of(self.get(&format!("/commits/{sha}/status"), &[]).await?))
+    }
+}
+
+#[async_trait]
+impl Issues for Forgejo {
+    async fn me(&self) -> Result<String, ForgeError> {
+        let request =
+            self.http.get(format!("{}/user", self.base)).header("Authorization", format!("token {}", self.token));
+        Ok(Self::sent(request).await?.json::<Login>().await?.login)
+    }
+
+    async fn issues(&self, since: Option<&str>, closed: bool) -> Result<Vec<ForgeIssue>, ForgeError> {
+        let mut query = vec![("type", "issues"), ("state", if closed { "all" } else { "open" })];
+        query.extend(since.map(|since| ("since", since)));
+        let issues: Vec<RepoIssue> = self.all("/issues", &query).await?;
+        Ok(issues.into_iter().filter(|issue| issue.pull_request.is_none()).map(ForgeIssue::from).collect())
+    }
+
+    async fn issue(&self, number: i64) -> Result<ForgeIssue, ForgeError> {
+        Ok(self.get::<RepoIssue>(&format!("/issues/{number}"), &[]).await?.into())
+    }
+
+    async fn create_issue(&self, title: &str, body: &str) -> Result<ForgeIssue, ForgeError> {
+        let request =
+            self.to(reqwest::Method::POST, "/issues").json(&serde_json::json!({ "title": title, "body": body }));
+        Ok(Self::sent(request).await?.json::<RepoIssue>().await?.into())
+    }
+
+    async fn edit_issue(&self, number: i64, edit: &IssueEdit) -> Result<(), ForgeError> {
+        let mut fields = serde_json::Map::new();
+        fields.extend(edit.title.as_ref().map(|title| ("title".into(), title.as_str().into())));
+        fields.extend(edit.body.as_ref().map(|body| ("body".into(), body.as_str().into())));
+        fields.extend(edit.open.map(|open| ("state".into(), if open { "open" } else { "closed" }.into())));
+        if let Some(assignee) = &edit.assignee {
+            fields.insert("assignees".into(), assignee.iter().cloned().collect::<Vec<_>>().into());
+        }
+        if !fields.is_empty() {
+            Self::sent(self.to(reqwest::Method::PATCH, &format!("/issues/{number}")).json(&fields)).await?;
+        }
+        if let Some(labels) = &edit.labels {
+            let labels = serde_json::json!({ "labels": self.label_ids(labels).await? });
+            Self::sent(self.to(reqwest::Method::PUT, &format!("/issues/{number}/labels")).json(&labels)).await?;
+        }
+        Ok(())
+    }
+
+    async fn comments(&self, number: i64) -> Result<Vec<ForgeComment>, ForgeError> {
+        let comments: Vec<RepoComment> = self.get(&format!("/issues/{number}/comments"), &[]).await?;
+        Ok(comments.into_iter().map(|c| ForgeComment { url: c.html_url, author: c.user.login, body: c.body }).collect())
+    }
+
+    async fn comment(&self, number: i64, body: &str) -> Result<(), ForgeError> {
+        let request = self
+            .to(reqwest::Method::POST, &format!("/issues/{number}/comments"))
+            .json(&serde_json::json!({ "body": body }));
+        Self::sent(request).await.map(drop)
     }
 }
 
@@ -237,5 +413,23 @@ mod tests {
         assert_eq!(forge.read(&headers, status.as_bytes()).unwrap().1, Told::Ci { sha: "abc".into() });
         headers.insert(HeaderName::from_static("x-forgejo-event"), HeaderValue::from_static("push"));
         assert_eq!(forge.read(&headers, status.as_bytes()).unwrap().1, Told::Other);
+        let mut issue = |event: &'static str, action: &str, pull: &str| {
+            headers.insert(HeaderName::from_static("x-forgejo-event"), HeaderValue::from_static(event));
+            let body = format!(
+                r#"{{"action":"{action}","sender":{{"login":"ann"}},"repository":{{"full_name":"acme/billing"}},
+                "issue":{{"number":7,"html_url":"u","title":"t","state":"open","user":{{"login":"bob"}},
+                "updated_at":"2026-12-25T10:00:00+01:00","pull_request":{pull}}}}}"#
+            );
+            forge.read(&headers, body.as_bytes()).unwrap().1
+        };
+        let closed = Told::Issue { number: 7, by: "ann".into(), fields: vec![Field::State] };
+        assert_eq!(issue("issues", "closed", "null"), closed);
+        assert_eq!(
+            issue("issue_label", "label_updated", "null"),
+            Told::Issue { number: 7, by: "ann".into(), fields: vec![Field::Labels] }
+        );
+        assert_eq!(issue("issue_comment", "created", "null"), Told::Comment { number: 7, by: "ann".into() });
+        assert_eq!(issue("issue_comment", "created", "{}"), Told::Other, "a comment on a pull request");
+        assert_eq!(issue("issues", "milestoned", "null"), Told::Other);
     }
 }

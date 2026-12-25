@@ -1,4 +1,4 @@
-//! What `bento-git` asks of a forge, whichever it is: its merge requests, their CI, and its webhooks.
+//! What `bento-git` asks of a forge, whichever it is: its merge requests, their CI, its issues, and its webhooks.
 
 use actix_web::http::header::HeaderMap;
 use async_trait::async_trait;
@@ -40,8 +40,82 @@ pub enum Told {
     MergeRequest(MergeRequest),
     /// The CI of this commit moved.
     Ci { sha: String },
+    /// Someone (`by`, their login) opened or changed an issue: these fields of it.
+    Issue { number: i64, by: String, fields: Vec<Field> },
+    /// Someone commented on an issue.
+    Comment { number: i64, by: String },
     /// Nothing `bento-git` follows.
     Other,
+}
+
+/// What two-way sync carries of an issue (#190).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Title,
+    Body,
+    State,
+    Labels,
+    Assignee,
+}
+
+impl Field {
+    pub const ALL: [Self; 5] = [Self::Title, Self::Body, Self::State, Self::Labels, Self::Assignee];
+}
+
+/// An issue of the repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForgeIssue {
+    pub number: i64,
+    pub url: String,
+    pub title: String,
+    pub body: String,
+    pub open: bool,
+    /// Names.
+    pub labels: Vec<String>,
+    /// Logins.
+    pub assignees: Vec<String>,
+    pub author: String,
+    /// RFC 3339.
+    pub updated_at: String,
+}
+
+/// What changes on an issue: each field given is written, the others are left as they are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IssueEdit {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub open: Option<bool>,
+    pub labels: Option<Vec<String>>,
+    /// `Some(None)`: nobody.
+    pub assignee: Option<Option<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForgeComment {
+    pub url: String,
+    pub author: String,
+    pub body: String,
+}
+
+/// The issues of a repository, for two-way sync (#190).
+#[async_trait]
+pub trait Issues: Send + Sync {
+    /// The login the token writes as: what it wrote is not read back.
+    async fn me(&self) -> Result<String, ForgeError>;
+
+    /// Issues (not merge requests) changed since then, or all of them; closed ones too when asked.
+    async fn issues(&self, since: Option<&str>, closed: bool) -> Result<Vec<ForgeIssue>, ForgeError>;
+
+    async fn issue(&self, number: i64) -> Result<ForgeIssue, ForgeError>;
+
+    async fn create_issue(&self, title: &str, body: &str) -> Result<ForgeIssue, ForgeError>;
+
+    /// Labels missing from the repository are made.
+    async fn edit_issue(&self, number: i64, edit: &IssueEdit) -> Result<(), ForgeError>;
+
+    async fn comments(&self, number: i64) -> Result<Vec<ForgeComment>, ForgeError>;
+
+    async fn comment(&self, number: i64, body: &str) -> Result<(), ForgeError>;
 }
 
 #[async_trait]
