@@ -109,6 +109,8 @@ pub struct Mirror {
     pub me_forge: String,
     pub me_bento: String,
     since: Mutex<Since>,
+    /// A webhook and the pass may compare the same comments at once: both would make the missing mirror.
+    commenting: tokio::sync::Mutex<()>,
 }
 
 impl Mirror {
@@ -135,6 +137,7 @@ impl Mirror {
             me_forge,
             me_bento,
             since: Mutex::default(),
+            commenting: tokio::sync::Mutex::default(),
         }
     }
 
@@ -323,6 +326,7 @@ impl Mirror {
     /// Mirrors what people commented on either side: a new comment is made on the other, an edited one rewrites its
     /// mirror, and a deleted one deletes it.
     async fn comments(&self, number: i64, issue: &str) -> Result<(), TrackError> {
+        let _one_at_a_time = self.commenting.lock().await;
         let (forge, bento) = (self.forge.comments(number).await?, self.bento.comments(issue).await?);
         let bento_mirrors = || bento.iter().filter(|b| b.author == self.me_bento && b.deleted_at.is_none());
         for comment in forge.iter().filter(|c| c.author != self.me_forge) {
