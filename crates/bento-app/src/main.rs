@@ -5,6 +5,7 @@
 
 mod agents;
 mod api_keys;
+mod assist;
 mod attachments;
 mod blocks;
 mod board;
@@ -51,6 +52,7 @@ mod ui;
 mod update;
 mod views;
 mod webhooks;
+mod workflow;
 
 use std::rc::Rc;
 

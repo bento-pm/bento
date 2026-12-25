@@ -111,8 +111,13 @@ pub fn view(
 
 /// A pill of the header.
 fn tab(t: &Theme, name: &'static str, active: bool) -> El {
+    tab_named(t, name, name, active)
+}
+
+/// A pill that shows more than its name, such as a count.
+fn tab_named(t: &Theme, name: &str, words: &str, active: bool) -> El {
     let ink = if active { t.title } else { t.text_secondary };
-    let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name).child(label(name, MINI_MEDIUM, ink));
+    let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name).child(label(words, MINI_MEDIUM, ink));
     if active {
         t.button_rim(tab.fill(t.tertiary_selected))
     } else {
@@ -135,12 +140,21 @@ fn tabs(s: &State, t: &Theme) -> El {
         .child(tab(t, "Subscribed", false).role("link").aria_disabled(true))
 }
 
-/// All the issues of a team, those under way, or those not planned yet.
+/// All the issues of a team, those under way, those not planned yet, and what waits in its triage.
 fn views(s: &State, t: &Theme) -> El {
-    View::ALL.into_iter().fold(row().gap(4.0).role("group").label("Views"), |bar, (view, name)| {
+    let waiting = s.issues.in_triage();
+    let triage = s.listed_team().is_some_and(|team| team.triage) || waiting > 0;
+    let shown = View::ALL.into_iter().filter(|(view, _)| *view != View::Triage || triage);
+    shown.fold(row().gap(4.0).role("group").label("Views"), |bar, (view, name)| {
         let on = s.issues.view == view;
         let key = format!("view-{}", name.to_lowercase().replace(' ', "-"));
-        let tab = tab(t, name, on).key(key).role("button").checked(on);
+        let tab = if view == View::Triage && waiting > 0 {
+            let words = format!("{name} {waiting}");
+            tab_named(t, name, &words, on).label(format!("{name}, {waiting} waiting"))
+        } else {
+            tab(t, name, on)
+        };
+        let tab = tab.key(key).role("button").checked(on);
         bar.child(tab.on_press(move |s: &mut State| s.issues.show_view(view)))
     })
 }

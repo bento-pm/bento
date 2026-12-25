@@ -585,6 +585,7 @@ mod tests {
             started_by: Some("m1".into()),
             owner: Some("m1".into()),
             invited: vec![],
+            suggest: false,
             status: SessionStatus::Running,
             runs_on: vec![],
             runner: None,

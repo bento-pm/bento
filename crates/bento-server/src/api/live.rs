@@ -707,6 +707,13 @@ pub(super) async fn next(
                 }
             }
             ("links", _) => {}
+            ("suggestion", _) if seen(named("team")).is_some() => {
+                let change = Change::Suggestion { issue: change.entity_id.to_string() };
+                if !changes.contains(&change) {
+                    changes.push(change);
+                }
+            }
+            ("suggestion", _) => {}
             // Nobody gets what this does not know how to hide.
             (entity, _) => tracing::warn!("changes of {entity} are not sent"),
         }

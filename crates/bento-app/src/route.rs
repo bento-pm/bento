@@ -73,6 +73,8 @@ pub enum Route {
     Consent(String),
     /// Where the events of the current workspace are sent.
     Webhooks,
+    /// How the workspace runs AI, for its admins.
+    Ai,
     /// The members of the current workspace that are programs.
     Agents,
     Storage,
@@ -135,6 +137,7 @@ impl Route {
             ["settings", "connected-apps"] => Self::ConnectedApps,
             ["oauth", "consent"] => Self::Consent(query_value(url, "request").unwrap_or_default()),
             ["settings", "webhooks"] => Self::Webhooks,
+            ["settings", "ai"] => Self::Ai,
             ["settings", "agents"] => Self::Agents,
             ["settings", "storage"] => Self::Storage,
             ["settings", "email"] => Self::Email,
@@ -250,6 +253,7 @@ impl Route {
             Self::ConnectedApps => "/settings/connected-apps",
             Self::Consent(token) => return format!("/oauth/consent?request={}", encode(token)),
             Self::Webhooks => "/settings/webhooks",
+            Self::Ai => "/settings/ai",
             Self::Agents => "/settings/agents",
             Self::Storage => "/settings/storage",
             Self::Email => "/settings/email",
@@ -290,6 +294,7 @@ impl Route {
             Self::ConnectedApps => "Connected apps",
             Self::Consent(_) => "Allow an application",
             Self::Webhooks => "Webhooks",
+            Self::Ai => "AI",
             Self::Agents => "Agents",
             Self::Storage => "Storage",
             Self::Email => "Email",
@@ -392,6 +397,7 @@ mod tests {
             Route::ApiKeys,
             Route::ConnectedApps,
             Route::Webhooks,
+            Route::Ai,
             Route::Agents,
             Route::Storage,
             Route::Email,

@@ -529,6 +529,9 @@ pub struct AgentSession {
     pub owner: Option<String>,
     /// Ids of the memberships its owner or an admin let answer it too.
     pub invited: Vec<String>,
+    /// It suggests about the issue instead of working on it: the runner answers with `PUT …/suggestion`.
+    #[serde(default)]
+    pub suggest: bool,
     pub status: SessionStatus,
     /// The labels, or the name of the runner, that may take it. Empty: any runner of the agent.
     pub runs_on: Vec<String>,
@@ -864,6 +867,9 @@ pub struct Team {
     /// Whether it works in cycles.
     #[serde(default)]
     pub cycles: bool,
+    /// Whether what people outside it create waits in its triage queue. They may create issues in it then.
+    #[serde(default)]
+    pub triage: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -974,6 +980,12 @@ pub struct Issue {
     /// Id of the recurring task that created it.
     #[serde(default)]
     pub recurring_task: Option<String>,
+    /// It waits in its team's triage queue: someone outside the team made it, and no member took it in yet.
+    #[serde(default)]
+    pub triage: bool,
+    /// When its team's deadline for its priority runs out, while it is open.
+    #[serde(default)]
+    pub sla_due_at: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1072,6 +1084,9 @@ pub struct IssueChange {
     /// The one read with the text that was changed. Required with a description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description_version: Option<i64>,
+    /// `false` takes it in from triage, `true` puts it back there. Only members of its team.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub triage: Option<bool>,
 }
 
 /// An issue that comes back on a schedule: one per project of its team each time, unless the last one there is
@@ -1281,6 +1296,8 @@ pub enum IssueField {
     Cycle,
     /// Values are file names: an attachment added, or deleted.
     Attachments,
+    /// `true` in triage, `false` taken in.
+    Triage,
 }
 
 /// How an issue stands to another, said from the first one.
@@ -1507,6 +1524,8 @@ pub enum IssueTab {
     /// Started or not yet.
     Active,
     Backlog,
+    /// What waits to be taken in.
+    Triage,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1827,6 +1846,8 @@ pub enum Change {
     Views,
     /// The links of this issue changed: read them again.
     Links { issue: String },
+    /// The AI suggestion about this issue changed: read it again.
+    Suggestion { issue: String },
 }
 
 /// Why someone is told.
@@ -1845,6 +1866,10 @@ pub enum NotificationKind {
     AutoClosed,
     /// An agent's session on the issue waits for an answer they may give: they own it, or were invited to.
     AnswerWanted,
+    /// The deadline of an issue they are assigned to, or of their team's when it has none, is near: `due_at`.
+    SlaNear,
+    /// That deadline was missed: `due_at`.
+    SlaMissed,
 }
 
 /// Something someone is told about, in their inbox.
@@ -2126,6 +2151,124 @@ impl Cycle {
     pub fn title(&self) -> String {
         self.name.clone().unwrap_or_else(|| format!("Cycle {}", self.number))
     }
+}
+
+/// How AI suggestions are made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AiMode {
+    #[default]
+    Off,
+    /// A session of an agent, which one of its runners takes.
+    Agent,
+    /// The server calls the model the workspace set.
+    Llm,
+}
+
+/// Minutes to finish an issue of each priority. Left out: no deadline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct Slas {
+    pub urgent: Option<u32>,
+    pub high: Option<u32>,
+    pub medium: Option<u32>,
+    pub low: Option<u32>,
+}
+
+/// How a team handles its flow of issues: triage, deadlines, AI.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct TeamFlow {
+    /// What people outside the team create waits in its triage queue.
+    pub triage: bool,
+    /// 1 minute to a year each. A new deadline counts for the issues changed from then.
+    pub slas: Slas,
+    /// `None`: as the workspace says.
+    pub ai: Option<AiMode>,
+    /// Id of the agent that suggests when it runs as `agent`. `None`: the workspace's.
+    pub ai_agent: Option<String>,
+}
+
+/// How a workspace makes AI suggestions, unless a team chose otherwise.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct WorkspaceAi {
+    pub mode: AiMode,
+    /// Id of the agent that suggests when it runs as `agent`.
+    pub agent: Option<String>,
+    /// An OpenAI-compatible chat completions URL, such as `https://api.openai.com/v1/chat/completions`.
+    pub llm_url: Option<String>,
+    pub llm_model: Option<String>,
+    /// Whether a key is kept. It is never shown again.
+    pub llm_key_set: bool,
+}
+
+/// What to change. A key left out keeps the one kept.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct WorkspaceAiChange {
+    pub mode: AiMode,
+    pub agent: Option<String>,
+    /// http:// or https://, of a public address.
+    pub llm_url: Option<String>,
+    pub llm_model: Option<String>,
+    /// Sent once: stored sealed with the instance key. Empty takes it away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub llm_key: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestionStatus {
+    Pending,
+    Ready,
+    /// It could not be made: `error` says why, or the agent's session ended without it.
+    Failed,
+}
+
+/// What an agent or a model suggests about an issue. Nothing changes the issue until a person applies it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct SuggestionAnswer {
+    /// A few sentences, at most 2000 characters.
+    pub summary: Option<String>,
+    /// Ids of issues it may duplicate, the likeliest first, 5 at most.
+    pub duplicates: Vec<String>,
+    pub priority: Option<Priority>,
+    /// Ids of labels shared by the workspace or of the team.
+    pub labels: Vec<String>,
+    /// Id of a member of the team.
+    pub assignee: Option<String>,
+    /// It could not suggest: why. The rest is then left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The last suggestion asked about an issue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Suggestion {
+    pub issue: String,
+    pub status: SuggestionStatus,
+    /// `agent` or `llm`.
+    pub via: AiMode,
+    /// The agent's session, when `via` is `agent`.
+    pub session: Option<String>,
+    /// Who asked. None: the server, when the issue came in triage.
+    pub asked_by: Option<String>,
+    pub asked_at: String,
+    pub summary: Option<String>,
+    pub duplicates: Vec<String>,
+    pub priority: Option<Priority>,
+    pub labels: Vec<String>,
+    pub assignee: Option<String>,
+    pub error: Option<String>,
 }
 
 /// The cycles of a team, first first, and how it schedules them: `None` when it has none.

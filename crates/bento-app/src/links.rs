@@ -108,7 +108,7 @@ impl State {
     }
 
     /// Adds `new`, or takes `off` off: `(kind, id of the other issue)`.
-    fn relate(&mut self, new: Option<NewRelation>, off: Option<(RelationKind, String)>) {
+    pub(crate) fn relate(&mut self, new: Option<NewRelation>, off: Option<(RelationKind, String)>) {
         let (Some(workspace), Some(issue)) = (self.workspace_path(), self.detail.issue()) else { return };
         let path = format!("{workspace}/issues/{}/relations", issue.id);
         let id = issue.id.clone();

@@ -32,6 +32,7 @@ const RELATED_INVALID: &str = "The other issue is not one out of the trash, or i
 const PROJECT_INVALID: &str = "This project is not one you see.";
 const MILESTONE_INVALID: &str = "This milestone is not one of the issue's project.";
 const CYCLE_INVALID: &str = "This cycle is not one of the issue's team, or it is over.";
+const OUTSIDE_FIELDS: &str = "Only the members of this team set the state, assignee or cycle of its issues.";
 /// Characters a search may hold.
 const SEARCH_MAX: usize = 200;
 const SEARCH_INVALID: &str = "Type between 1 and 200 characters to search.";
@@ -123,6 +124,8 @@ pub(super) fn body(issue: bento_domain::Issue) -> Issue {
         milestone: issue.milestone.map(|milestone| milestone.to_string()),
         cycle: issue.cycle.map(|cycle| cycle.to_string()),
         recurring_task: issue.recurring_task.map(|task| task.to_string()),
+        triage: issue.triage,
+        sla_due_at: issue.sla_due_at.map(date),
     }
 }
 
@@ -142,7 +145,7 @@ pub(super) fn logged(id: Uuid, payload: &Value) -> Option<Issue> {
     issue.insert("id".into(), id.to_string().into());
     let priority = value(IssueField::Priority, issue.get("priority")?);
     issue.insert("priority".into(), priority.into());
-    for name in ["created_at", "updated_at", "started_at", "completed_at", "canceled_at", "trashed_at"] {
+    for name in ["created_at", "updated_at", "started_at", "completed_at", "canceled_at", "trashed_at", "sla_due_at"] {
         if let Some(Value::String(text)) = issue.get_mut(name) {
             *text = date(text.parse().ok()?);
         }
@@ -233,6 +236,7 @@ pub struct ListQuery {
     before: Option<IssueId>,
     label: Option<LabelId>,
     recurring_task: Option<Occurrences>,
+    triage: Option<bool>,
 }
 
 /// The `recurring_task` of a list: `any`, or the id of one.
@@ -266,6 +270,7 @@ pub(super) fn occurrences(filter: IssueFilter, of: Option<Occurrences>) -> Issue
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
     ("label" = Option<String>, Query, description = "Only those with this label"),
     ("recurring_task" = Option<String>, Query, description = "Only those this recurring task created, or `any`: those of any recurring task"),
+    ("triage" = Option<bool>, Query, description = "`true`: only those waiting in triage. `false`: only those taken in"),
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "No such team", body = Problem),
@@ -280,8 +285,13 @@ pub async fn read_issues(
     let (id, team) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
     seen(&stores, &workspace, team).await?;
-    let filter =
-        IssueFilter { teams: vec![team], trashed: query.trashed, label: query.label, ..IssueFilter::default() };
+    let filter = IssueFilter {
+        teams: vec![team],
+        trashed: query.trashed,
+        label: query.label,
+        triage: query.triage,
+        ..IssueFilter::default()
+    };
     let filter = occurrences(filter, query.recurring_task);
     page(&stores, &workspace, &filter, query.before).await
 }
@@ -432,12 +442,15 @@ pub(super) fn searched(text: &str) -> Result<String, Refusal> {
 }
 
 /// Create an issue
+///
+/// Someone outside a team with triage creates one too, without a state, an assignee or a cycle: it waits in the
+/// team's triage queue until a member takes it in.
 #[utoipa::path(tag = "issues", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("team" = String, Path, description = "Id of the team"),
 ), responses(
     (status = 200, description = "Created", body = Issue),
-    (status = 403, description = "Not a member of this team", body = Problem),
+    (status = 403, description = "Not a member of this team, nor one with triage; or a field only its members set", body = Problem),
     (status = 404, description = "No such team", body = Problem),
     (status = 422, description = "A field is not valid", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
@@ -453,7 +466,15 @@ pub async fn create_issue(
 }
 
 pub(super) async fn create(stores: &Stores, workspace: &Workspace, team: TeamId, body: NewIssue) -> Answer<Issue> {
-    members_only(&seen(stores, workspace, team).await?)?;
+    let team_seen = seen(stores, workspace, team).await?;
+    // Outside a team with triage, an issue is a request: its members decide the rest when they take it in.
+    if !team_seen.joined && team_seen.triage {
+        if body.state.is_some() || body.assignee.is_some() || body.cycle.is_some() {
+            return Err(Refusal::new(StatusCode::FORBIDDEN, OUTSIDE_FIELDS));
+        }
+    } else {
+        members_only(&team_seen)?;
+    }
     let new = bento_domain::NewIssue {
         title: title(&body.title)?,
         description: description(body.description)?,
@@ -553,6 +574,7 @@ pub(super) async fn change(stores: &Stores, workspace: &Workspace, name: &str, b
         },
         milestone: body.milestone.as_ref().map(|new| new.as_deref().map(milestone).transpose()).transpose()?,
         cycle: body.cycle.as_ref().map(|new| new.as_deref().map(cycle).transpose()).transpose()?,
+        triage: body.triage,
     };
     stores.issues.change(workspace.id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
     answer(stores, workspace, issue.id).await

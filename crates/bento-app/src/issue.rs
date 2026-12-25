@@ -71,6 +71,7 @@ pub struct Detail {
     pub sessions: crate::sessions::Sessions,
     /// What its recurring task made before it; `None` until the server answers.
     pub occurrences: Option<Vec<Issue>>,
+    pub assist: crate::assist::Assist,
 }
 
 impl Detail {
@@ -129,6 +130,7 @@ impl State {
                     s.load_sessions();
                     s.load_runners();
                     s.load_occurrences();
+                    s.load_assist();
                 }
                 Err(failure) if failure.status == 401 => s.sign_out(tx),
                 Err(failure) if failure.status == 404 => s.show(Route::NotFound, tx),
@@ -401,7 +403,10 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     if issue.trashed_at.is_some() {
         content = content.child(label("This issue is in the trash.", UI, t.text_secondary).key("trashed"));
     }
-    content = content.children(crate::links::parent(s, t, editable)).child(title(s, t, issue, editable));
+    content = content
+        .children(crate::links::parent(s, t, editable))
+        .child(title(s, t, issue, editable))
+        .children(crate::assist::view(s, t, editable));
     if !wide {
         // No room beside the text: the properties go above it.
         let lines =
@@ -1091,6 +1096,16 @@ fn sentence(list: &Issues, projects: &Projects, cycles: &Cycles, change: &FieldC
             };
         }
         IssueField::Labels => return None,
+        IssueField::Triage => {
+            return Some(
+                if change.after.as_deref() == Some("true") {
+                    "put the issue back in triage"
+                } else {
+                    "took the issue in from triage"
+                }
+                .to_owned(),
+            );
+        }
         IssueField::Parent => "parent",
         IssueField::Blocks
         | IssueField::BlockedBy

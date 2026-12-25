@@ -115,6 +115,16 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read how the workspace makes AI suggestions
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/ai`
+    pub async fn read_ai(&self, id: &str) -> Result<bento_api::WorkspaceAi> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/ai", id = segment(id)));
+        Self::json(request).await
+    }
+
     /// Delete an attachment
     ///
     /// - `id`: Id of the workspace
@@ -566,6 +576,54 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Dismiss the suggestion about an issue
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/issues/{issue}/suggestion`
+    pub async fn dismiss_suggestion(&self, id: &str, issue: &str) -> Result<()> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/issues/{issue}/suggestion", id = segment(id), issue = segment(issue)));
+        Self::bytes(request).await.map(drop)
+    }
+
+    /// Read the AI suggestion about an issue
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/suggestion`
+    pub async fn read_suggestion(&self, id: &str, issue: &str) -> Result<bento_api::Suggestion> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/suggestion", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Ask AI for a suggestion about an issue
+    ///
+    /// In place of the last one. It is pending until the agent or the model answers: listen for its change.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/suggestion`
+    pub async fn ask_suggestion(&self, id: &str, issue: &str) -> Result<bento_api::Suggestion> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/suggestion", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Answer the pending suggestion about an issue
+    ///
+    /// What the agent of its session sends, or a member of the team. Once, with what it suggests or with an `error`.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `PUT /api/v1/workspaces/{id}/issues/{issue}/suggestion`
+    pub async fn answer_suggestion(&self, id: &str, issue: &str, body: &bento_api::SuggestionAnswer) -> Result<bento_api::Suggestion> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/issues/{issue}/suggestion", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
     /// Create a group of labels
     ///
     /// An issue holds one label of a group at most.
@@ -934,6 +992,32 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read how a team handles its flow of issues
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/flow`
+    pub async fn read_flow(&self, id: &str, team: &str) -> Result<bento_api::TeamFlow> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/flow", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+
+    /// Change how a team handles its flow of issues
+    ///
+    /// With triage on, someone outside the team may create issues in it: they wait in its triage queue until a member
+    /// takes them in. Turned off, those waiting stay there. A deadline counts from when an issue is created or taken in;
+    /// a new one counts for the issues changed from then.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `PUT /api/v1/workspaces/{id}/teams/{team}/flow`
+    pub async fn set_flow(&self, id: &str, team: &str, body: &bento_api::TeamFlow) -> Result<bento_api::TeamFlow> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/flow", id = segment(id), team = segment(team))).json(body);
+        Self::json(request).await
+    }
+
     /// List the issues of a team, or its trash
     ///
     /// - `id`: Id of the workspace
@@ -942,14 +1026,19 @@ impl Client {
     /// - `before`: The `next` of the page before
     /// - `label`: Only those with this label
     /// - `recurring_task`: Only those this recurring task created, or `any`: those of any recurring task
+    /// - `triage`: `true`: only those waiting in triage. `false`: only those taken in
     ///
     /// `GET /api/v1/workspaces/{id}/teams/{team}/issues`
-    pub async fn read_issues(&self, id: &str, team: &str, trashed: Option<bool>, before: Option<&str>, label: Option<&str>, recurring_task: Option<&str>) -> Result<bento_api::IssuePage> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/issues", id = segment(id), team = segment(team))).query(&[trashed.map(|v| ("trashed", v.to_string())), before.map(|v| ("before", v.to_string())), label.map(|v| ("label", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+    #[expect(clippy::too_many_arguments, reason = "one per query parameter")]
+    pub async fn read_issues(&self, id: &str, team: &str, trashed: Option<bool>, before: Option<&str>, label: Option<&str>, recurring_task: Option<&str>, triage: Option<bool>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/issues", id = segment(id), team = segment(team))).query(&[trashed.map(|v| ("trashed", v.to_string())), before.map(|v| ("before", v.to_string())), label.map(|v| ("label", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string())), triage.map(|v| ("triage", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
     /// Create an issue
+    ///
+    /// Someone outside a team with triage creates one too, without a state, an assignee or a cycle: it waits in the
+    /// team's triage queue until a member takes it in.
     ///
     /// - `id`: Id of the workspace
     /// - `team`: Id of the team
