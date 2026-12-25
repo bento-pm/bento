@@ -6,7 +6,7 @@ use rune::{
     Align, Color, El, Icon, LiveRegion, SecretInput, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row,
     secret_input, text, text_input,
 };
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::cell::Cell;
 
 use crate::icons;
 use crate::route::Route;
@@ -371,26 +371,30 @@ fn phone_frame(s: &State, t: &Theme, window: (f32, f32), sidebar: El, main: El, 
     col().w_full().h_full().child(bar).child(el().w_full().h(HAIRLINE).fill(t.border).a11y_hidden()).child(main)
 }
 
-/// What the root view found of the screen, for the frame it draws: where the safe area starts (the bits of two
-/// `f32`), and whether it is a phone's.
-static LEFT: AtomicU32 = AtomicU32::new(0);
-static TOP: AtomicU32 = AtomicU32::new(0);
-static COMPACT: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// Where the safe area starts on the screen, as the root view found it for the frame it draws. Per thread, as
+    /// tests draw several apps at once.
+    #[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "it is const: \
+        clippy misreads Android's thread locals"))]
+    static ORIGIN: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
+    /// Whether the screen is a phone's.
+    #[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "as above"))]
+    static COMPACT: Cell<bool> = const { Cell::new(false) };
+}
 
 pub fn set_screen(left: f32, top: f32, width: f32) {
-    LEFT.store(left.to_bits(), Ordering::Relaxed);
-    TOP.store(top.to_bits(), Ordering::Relaxed);
-    COMPACT.store(width <= crate::theme::COMPACT, Ordering::Relaxed);
+    ORIGIN.set((left, top));
+    COMPACT.set(width <= crate::theme::COMPACT);
 }
 
 /// Where what covers the window starts: below the status bar of a phone, beside its notch.
 pub fn origin() -> (f32, f32) {
-    (f32::from_bits(LEFT.load(Ordering::Relaxed)), f32::from_bits(TOP.load(Ordering::Relaxed)))
+    ORIGIN.get()
 }
 
 /// A phone's screen: the page alone, with fewer columns.
 pub fn compact() -> bool {
-    COMPACT.load(Ordering::Relaxed)
+    COMPACT.get()
 }
 
 /// How wide the page is beside the sidebar, or without it on a phone.
