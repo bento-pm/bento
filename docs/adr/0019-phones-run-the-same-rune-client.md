@@ -22,7 +22,7 @@ it does on the desktop. Its own examples are packaged by scripts, with neither G
   covering layers included.
 - **Packaging like Rune's.** `scripts/android-apk` links the manifest, compiles Rune's Kotlin from the version
   `Cargo.lock` pins, and signs with a key made for the build. `scripts/ios-app` calls Rune's own script. CI builds
-  both on every pull request (the Mobile workflow).
+  Android on every pull request, and iOS on version tags and by hand: pull requests get no macOS runner.
 - **No updates from GitHub on phones.** The desktop's updater needs a package to install, and a phone installs
   nothing by itself.
 
@@ -37,6 +37,7 @@ it does on the desktop. Its own examples are packaged by scripts, with neither G
 ## Consequences
 
 - A store release needs signing and a stable key: neither is set up. An APK of one run does not install over another's.
-- The CI checks that both build and lint. The layout is checked by an app test at a phone's size, and by hand on the
+- The CI checks that Android builds and lints on each pull request; an iOS break shows only at the next tag or manual
+  run. The layout is checked by an app test at a phone's size, and by hand on the
   Android emulator: nothing runs the app on a phone in CI.
 - An iOS build cannot be made on Linux.

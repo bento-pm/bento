@@ -286,8 +286,9 @@ Windows SmartScreen warns before the installer runs.
 ## Phone apps
 
 The same client runs on Android and iOS. Under 600 points wide, the page takes the whole screen and the sidebar opens
-over it from the button at the top. The [Mobile workflow](.github/workflows/mobile.yaml) builds both on each pull
-request and tag, as the run's artifacts:
+over it from the button at the top. The [Mobile workflow](.github/workflows/mobile.yaml) builds them as the run's
+artifacts: Android on each pull request, iOS on each version tag or when run by hand (*Actions → Mobile → Run
+workflow*):
 
 - **Android**: `android-arm64-v8a` holds an APK for phones from Android 8. It is signed with a key made for the build,
   so it installs from a file (allow it in the phone's settings), but not over an APK of another run: uninstall that
