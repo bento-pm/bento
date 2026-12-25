@@ -28,9 +28,9 @@ use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
-    DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, LinkStore,
-    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, SavedViewStore, SuggestionStore,
-    TeamStore, WebhookStore, WorkspaceStore,
+    DocStore, DocumentStore, EventStore, IdentityStore, InboxStore, InitiativeStore, InstanceStore, IssueStore,
+    LabelStore, LinkStore, MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, SavedViewStore,
+    SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -53,6 +53,8 @@ pub struct Stores {
     pub labels: Arc<dyn LabelStore>,
     pub views: Arc<dyn SavedViewStore>,
     pub projects: Arc<dyn ProjectStore>,
+    pub initiatives: Arc<dyn InitiativeStore>,
+    pub docs: Arc<dyn DocStore>,
     pub cycles: Arc<dyn CycleStore>,
     pub recurring: Arc<dyn RecurringTaskStore>,
     pub events: Arc<dyn EventStore>,
@@ -134,6 +136,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         labels: postgres.clone(),
         views: postgres.clone(),
         projects: postgres.clone(),
+        initiatives: postgres.clone(),
+        docs: postgres.clone(),
         cycles: postgres.clone(),
         recurring: postgres.clone(),
         events: postgres.clone(),
@@ -219,6 +223,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/{workspace}/view/{id}", get().to(client_page))
             .route("/inbox", get().to(client_page))
             .route("/projects", get().to(client_page))
+            .route("/initiatives", get().to(client_page))
+            .route("/docs", get().to(client_page))
+            .route("/{workspace}/initiative/{id}", get().to(client_page))
+            .route("/{workspace}/doc/{id}", get().to(client_page))
             .route("/{workspace}/team/{key}/cycles", get().to(client_page))
             .route("/{workspace}/team/{key}/cycle/{number}", get().to(client_page))
             .route("/{workspace}/project/{id}", get().to(client_page))

@@ -12,9 +12,10 @@ use futures_core::Stream;
 
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
-    AuthRequest, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description,
-    DocumentId, DueDelivery, DueSuggestion, Event, EventId, ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge,
-    Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId,
+    AuthRequest, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description, Doc,
+    DocChange, DocId, DocParent, DocumentId, DueDelivery, DueSuggestion, Event, EventId, ExternalIdentity,
+    ExternalLink, ExternalRef, Fired, Forge, Grantee, Held, IdentityProvider, IdentityProviderDetails,
+    IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId,
     InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
     LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey,
     NewInvitation, NewIssue, NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant,
@@ -657,7 +658,7 @@ pub trait ProjectStore: Send + Sync {
         id: ProjectId,
         change: &ProjectChange,
     ) -> Result<()>;
-    /// Its issues stay, out of any project; its milestones go.
+    /// Its issues stay, out of any project; its milestones and its docs go.
     async fn delete_project(&self, workspace: WorkspaceId, by: MemberId, id: ProjectId) -> Result<()>;
     /// Last in the project.
     async fn create_milestone(
@@ -691,6 +692,62 @@ pub trait ProjectStore: Send + Sync {
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: ProjectId, update: &[u8]) -> Result<()>;
     /// As `IssueStore::settle`.
     async fn settle(&self, workspace: WorkspaceId, id: ProjectId) -> Result<()>;
+}
+
+/// The initiatives of a workspace: every member sees them all. Who may change one is the caller's business.
+#[async_trait]
+pub trait InitiativeStore: Send + Sync {
+    /// Not deleted, by name.
+    async fn initiatives(&self, workspace: WorkspaceId) -> Result<Vec<Initiative>>;
+    /// With its description. `NotFound` too once deleted.
+    async fn initiative(&self, workspace: WorkspaceId, id: InitiativeId) -> Result<(Initiative, Description)>;
+    /// `Invalid("owner")`: not an active member of the workspace.
+    async fn create_initiative(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        details: &InitiativeDetails,
+        description: &str,
+    ) -> Result<InitiativeId>;
+    async fn change_initiative(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: InitiativeId,
+        change: &InitiativeChange,
+    ) -> Result<()>;
+    /// Its projects and docs stay, in no initiative.
+    async fn delete_initiative(&self, workspace: WorkspaceId, by: MemberId, id: InitiativeId) -> Result<()>;
+    async fn document(&self, workspace: WorkspaceId, id: InitiativeId) -> Result<DocumentId>;
+    /// As `IssueStore::edit`, for the description of an initiative.
+    async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: InitiativeId, update: &[u8]) -> Result<()>;
+    /// As `IssueStore::settle`.
+    async fn settle(&self, workspace: WorkspaceId, id: InitiativeId) -> Result<()>;
+}
+
+/// The docs of a workspace. Who sees one, by what it belongs to, is the caller's business.
+#[async_trait]
+pub trait DocStore: Send + Sync {
+    /// Not deleted, the last changed first.
+    async fn docs(&self, workspace: WorkspaceId) -> Result<Vec<Doc>>;
+    /// With its text. `NotFound` too once deleted.
+    async fn doc(&self, workspace: WorkspaceId, id: DocId) -> Result<(Doc, Description)>;
+    /// `Invalid("parent")`: a project or initiative not of the workspace, or deleted.
+    async fn create_doc(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        title: &str,
+        parent: DocParent,
+        content: &str,
+    ) -> Result<DocId>;
+    async fn change_doc(&self, workspace: WorkspaceId, by: MemberId, id: DocId, change: &DocChange) -> Result<()>;
+    async fn delete_doc(&self, workspace: WorkspaceId, by: MemberId, id: DocId) -> Result<()>;
+    async fn document(&self, workspace: WorkspaceId, id: DocId) -> Result<DocumentId>;
+    /// As `IssueStore::edit`, for the text of a doc.
+    async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: DocId, update: &[u8]) -> Result<()>;
+    /// As `IssueStore::settle`.
+    async fn settle(&self, workspace: WorkspaceId, id: DocId) -> Result<()>;
 }
 
 /// The cycles of teams. Who sees a team, and who may change it, is the caller's business.

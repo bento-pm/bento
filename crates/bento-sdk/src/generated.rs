@@ -186,6 +186,61 @@ impl Client {
         Self::json(request).await
     }
 
+    /// List the docs
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/docs`
+    pub async fn read_docs(&self, id: &str) -> Result<Vec<bento_api::Doc>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/docs", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// Create a doc
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `POST /api/v1/workspaces/{id}/docs`
+    pub async fn create_doc(&self, id: &str, body: &bento_api::NewDoc) -> Result<bento_api::Doc> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/docs", id = segment(id))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete a doc
+    ///
+    /// - `id`: Id of the workspace
+    /// - `doc`: Id of the doc
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/docs/{doc}`
+    pub async fn delete_doc(&self, id: &str, doc: &str) -> Result<()> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/docs/{doc}", id = segment(id), doc = segment(doc)));
+        Self::bytes(request).await.map(drop)
+    }
+
+    /// Read a doc
+    ///
+    /// - `id`: Id of the workspace
+    /// - `doc`: Id of the doc
+    ///
+    /// `GET /api/v1/workspaces/{id}/docs/{doc}`
+    pub async fn read_doc(&self, id: &str, doc: &str) -> Result<bento_api::Doc> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/docs/{doc}", id = segment(id), doc = segment(doc)));
+        Self::json(request).await
+    }
+
+    /// Change a doc
+    ///
+    /// A new text is merged with what others wrote since `content_version`: the answer has the result.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `doc`: Id of the doc
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/docs/{doc}`
+    pub async fn change_doc(&self, id: &str, doc: &str, body: &bento_api::DocChange) -> Result<bento_api::Doc> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/docs/{doc}", id = segment(id), doc = segment(doc))).json(body);
+        Self::json(request).await
+    }
+
     /// Find the issue at a place on a forge
     ///
     /// - `id`: Id of the workspace
@@ -206,6 +261,63 @@ impl Client {
     /// `GET /api/v1/workspaces/{id}/forges`
     pub async fn read_forges(&self, id: &str) -> Result<Vec<bento_api::Forge>> {
         let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/forges", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// List the initiatives
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/initiatives`
+    pub async fn read_initiatives(&self, id: &str) -> Result<Vec<bento_api::Initiative>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/initiatives", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// Create an initiative
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `POST /api/v1/workspaces/{id}/initiatives`
+    pub async fn create_initiative(&self, id: &str, body: &bento_api::NewInitiative) -> Result<bento_api::Initiative> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/initiatives", id = segment(id))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete an initiative
+    ///
+    /// Its projects and docs stay, in no initiative.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `initiative`: Id of the initiative
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/initiatives/{initiative}`
+    pub async fn delete_initiative(&self, id: &str, initiative: &str) -> Result<()> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/initiatives/{initiative}", id = segment(id), initiative = segment(initiative)));
+        Self::bytes(request).await.map(drop)
+    }
+
+    /// Read an initiative
+    ///
+    /// - `id`: Id of the workspace
+    /// - `initiative`: Id of the initiative
+    ///
+    /// `GET /api/v1/workspaces/{id}/initiatives/{initiative}`
+    pub async fn read_initiative(&self, id: &str, initiative: &str) -> Result<bento_api::Initiative> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/initiatives/{initiative}", id = segment(id), initiative = segment(initiative)));
+        Self::json(request).await
+    }
+
+    /// Change an initiative
+    ///
+    /// A new description is merged with what others wrote since `description_version`: the answer has the result.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `initiative`: Id of the initiative
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/initiatives/{initiative}`
+    pub async fn change_initiative(&self, id: &str, initiative: &str, body: &bento_api::InitiativeChange) -> Result<bento_api::Initiative> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/initiatives/{initiative}", id = segment(id), initiative = segment(initiative))).json(body);
         Self::json(request).await
     }
 

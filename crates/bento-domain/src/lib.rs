@@ -11,6 +11,7 @@ mod flow;
 mod identity;
 mod ids;
 mod inbox;
+mod initiatives;
 mod issues;
 mod labels;
 mod links;
@@ -40,11 +41,13 @@ pub use flow::{
 };
 pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, SignInAttempt};
 pub use ids::{
-    AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocumentId, EventId, IdentityProviderId, InvitationId,
-    IssueId, LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, RecurringTaskId,
-    SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
+    AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocId, DocumentId, EventId, IdentityProviderId,
+    InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, OAuthGrantId,
+    ProjectId, RecurringTaskId, SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId,
+    WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
+pub use initiatives::{Doc, DocChange, DocParent, Initiative, InitiativeChange, InitiativeDetails, InitiativeStatus};
 pub use issues::{
     Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues, Relation, RelationKind,
 };

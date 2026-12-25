@@ -78,6 +78,7 @@ pub struct State {
     pub consent: crate::consent::Consent,
     pub hooks: crate::webhooks::Hooks,
     pub flow: crate::workflow::FlowForm,
+    pub initiatives: crate::initiatives::Initiatives,
     pub ai: crate::workflow::AiForm,
     pub agents: crate::agents::Agents,
     pub recurring: crate::recurring::Recurring,
@@ -127,6 +128,7 @@ impl Default for State {
             consent: crate::consent::Consent::default(),
             hooks: crate::webhooks::Hooks::default(),
             flow: crate::workflow::FlowForm::default(),
+            initiatives: crate::initiatives::Initiatives::default(),
             ai: crate::workflow::AiForm::default(),
             agents: crate::agents::Agents::default(),
             recurring: crate::recurring::Recurring::default(),
@@ -274,6 +276,13 @@ impl State {
         if !same_project {
             self.leave_project(tx);
         }
+        if !matches!((&self.route, &route), (Route::Initiative { id, .. }, Route::Initiative { id: next, .. }) if id == next)
+        {
+            self.leave_initiative();
+        }
+        if !matches!((&self.route, &route), (Route::Doc { id, .. }, Route::Doc { id: next, .. }) if id == next) {
+            self.leave_doc();
+        }
         // An issue opened from a milestone's list goes through that list with its arrows.
         let keeps_filter = same_project || matches!(route, Route::Issue { .. });
         if !keeps_filter {
@@ -352,6 +361,15 @@ impl State {
                     self.load_people();
                 }
                 tx.focus_when_shown("projects-list", false);
+            }
+            Route::Initiatives | Route::Docs => self.open_workspace_pages(),
+            Route::Initiative { id, .. } => {
+                let id = id.clone();
+                self.open_initiative(&id);
+            }
+            Route::Doc { id, .. } => {
+                let id = id.clone();
+                self.open_doc(&id);
             }
             Route::Project { id, issues, .. } => {
                 let (id, issues) = (id.clone(), *issues);

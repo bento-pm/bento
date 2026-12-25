@@ -1848,6 +1848,10 @@ pub enum Change {
     Links { issue: String },
     /// The AI suggestion about this issue changed: read it again.
     Suggestion { issue: String },
+    /// The initiatives changed: read them again.
+    Initiatives,
+    /// Docs they see changed: read them again.
+    Docs,
 }
 
 /// Why someone is told.
@@ -2313,6 +2317,9 @@ pub struct Project {
     pub description_version: Option<i64>,
     /// In order. Only with one project.
     pub milestones: Option<Vec<Milestone>>,
+    /// Id of the initiative it serves.
+    #[serde(default)]
+    pub initiative: Option<String>,
     /// RFC 3339, in UTC.
     pub created_at: String,
     pub updated_at: String,
@@ -2356,6 +2363,9 @@ pub struct NewProject {
     pub target_date: Option<String>,
     /// Ids of teams they are in; one at least.
     pub teams: Vec<String>,
+    /// Id of the initiative it serves.
+    #[serde(default)]
+    pub initiative: Option<String>,
     /// Markdown.
     #[serde(default)]
     pub description: String,
@@ -2386,6 +2396,10 @@ pub struct ProjectChange {
     /// All its teams. A team that still has issues in the project stays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub teams: Option<Vec<String>>,
+    /// Id of an initiative, or `null` for none.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub initiative: Option<Option<String>>,
     /// Markdown, the whole text, merged with what others changed since `description_version`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -2416,4 +2430,149 @@ pub struct MilestoneChange {
     /// Where it goes, from 0. The others make room.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<u32>,
+}
+
+/// Where an initiative is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum InitiativeStatus {
+    #[default]
+    Planned,
+    Active,
+    Completed,
+    Canceled,
+}
+
+impl InitiativeStatus {
+    pub const ALL: [Self; 4] = [Self::Planned, Self::Active, Self::Completed, Self::Canceled];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Planned => "Planned",
+            Self::Active => "Active",
+            Self::Completed => "Completed",
+            Self::Canceled => "Canceled",
+        }
+    }
+}
+
+/// A goal above projects. Every member of the workspace sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Initiative {
+    pub id: String,
+    pub name: String,
+    pub status: InitiativeStatus,
+    /// Id of a membership in the workspace.
+    pub owner: Option<String>,
+    /// Such as `2026-12-31`.
+    pub target_date: Option<String>,
+    pub creator: Option<String>,
+    /// Ids of its projects that the reader sees, by name.
+    pub projects: Vec<String>,
+    /// Of the issues of those projects.
+    pub progress: Progress,
+    /// Markdown. Only with one initiative.
+    pub description: Option<String>,
+    pub description_version: Option<i64>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewInitiative {
+    /// 1 to 255 characters, on one line.
+    pub name: String,
+    #[serde(default)]
+    pub status: InitiativeStatus,
+    /// Id of a membership in the workspace.
+    #[serde(default)]
+    pub owner: Option<String>,
+    #[serde(default)]
+    pub target_date: Option<String>,
+    /// Markdown.
+    #[serde(default)]
+    pub description: String,
+}
+
+/// Fields left out keep their value. `null` empties an owner or a date.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct InitiativeChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<InitiativeStatus>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Option<String>>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub target_date: Option<Option<String>>,
+    /// Markdown, the whole text, merged with what others changed since `description_version`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description_version: Option<i64>,
+}
+
+/// A page of the workspace. One of a project is seen by whoever sees the project; the others by every member.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Doc {
+    pub id: String,
+    pub title: String,
+    /// Id of the project it belongs to, if any.
+    pub project: Option<String>,
+    /// Id of the initiative it belongs to, if any.
+    pub initiative: Option<String>,
+    pub creator: Option<String>,
+    /// Markdown. Only with one doc.
+    pub content: Option<String>,
+    pub content_version: Option<i64>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewDoc {
+    /// 1 to 255 characters, on one line.
+    pub title: String,
+    /// Id of a project, or none. Not with `initiative`.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Id of an initiative, or none.
+    #[serde(default)]
+    pub initiative: Option<String>,
+    /// Markdown.
+    #[serde(default)]
+    pub content: String,
+}
+
+/// Fields left out keep their value. `null` takes it out of a project or an initiative.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct DocChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub project: Option<Option<String>>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub initiative: Option<Option<String>>,
+    /// Markdown, the whole text, merged with what others changed since `content_version`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_version: Option<i64>,
 }

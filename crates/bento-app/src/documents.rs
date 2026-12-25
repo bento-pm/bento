@@ -65,6 +65,16 @@ impl State {
         if let Some(issue) = self.detail.issue() {
             return Some((issue.id.clone(), issue.description.as_deref().unwrap_or_default()));
         }
+        if let Some(initiative) = self.initiatives.open.as_ref().filter(|_| self.route.is_initiative()) {
+            let name = format!("{}{}", crate::initiatives::INITIATIVE, initiative.id);
+            return Some((name, initiative.description.as_deref().unwrap_or_default()));
+        }
+        if let Some(doc) = self.initiatives.doc.as_ref().filter(|_| self.route.is_doc()) {
+            return Some((
+                format!("{}{}", crate::initiatives::DOC, doc.id),
+                doc.content.as_deref().unwrap_or_default(),
+            ));
+        }
         let project = self.projects.open.as_ref()?;
         Some((format!("{PROJECT}{}", project.id), project.description.as_deref().unwrap_or_default()))
     }
@@ -72,6 +82,16 @@ impl State {
     fn described_mut(&mut self, name: &str) -> Option<&mut Option<String>> {
         if let Some(issue) = self.detail.issue.as_mut() {
             return (issue.id == name).then_some(&mut issue.description);
+        }
+        if let Some(initiative) = self.initiatives.open.as_mut()
+            && format!("{}{}", crate::initiatives::INITIATIVE, initiative.id) == name
+        {
+            return Some(&mut initiative.description);
+        }
+        if let Some(doc) = self.initiatives.doc.as_mut()
+            && format!("{}{}", crate::initiatives::DOC, doc.id) == name
+        {
+            return Some(&mut doc.content);
         }
         let project = self.projects.open.as_mut()?;
         (format!("{PROJECT}{}", project.id) == name).then_some(&mut project.description)

@@ -9,7 +9,8 @@ use bento_api::{
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    Description, IssueFilter, IssueId, MemberId, MilestoneId, ProjectDetails, ProjectId, TeamId, Workspace, WorkspaceId,
+    Description, InitiativeId, IssueFilter, IssueId, MemberId, MilestoneId, ProjectDetails, ProjectId, TeamId,
+    Workspace, WorkspaceId,
 };
 use chrono::NaiveDate;
 use serde::Deserialize;
@@ -26,6 +27,7 @@ const LEAD_INVALID: &str = "The lead must be an active member of the workspace."
 const MOVE_INVALID: &str = "The issues can only move to another milestone of this project.";
 const DATES_INVALID: &str = "The target date cannot be before the start date.";
 const SUMMARY_INVALID: &str = "A summary is one line of 255 characters at most.";
+const INITIATIVE_INVALID: &str = "No such initiative in this workspace.";
 const VERSION_OLD: &str = "The description changed too much since this version: read the project again.";
 
 fn refusal(e: &StoreError) -> Refusal {
@@ -37,6 +39,7 @@ fn refusal(e: &StoreError) -> Refusal {
         StoreError::Invalid(what) if what == "move_to" => Refusal::invalid(MOVE_INVALID),
         StoreError::Invalid(what) if what == "projects_check" => Refusal::invalid(DATES_INVALID),
         StoreError::Invalid(what) if what == "version" => Refusal::new(StatusCode::CONFLICT, VERSION_OLD),
+        StoreError::Invalid(what) if what == "initiative" => Refusal::invalid(INITIATIVE_INVALID),
         e => Refusal::failed(e),
     }
 }
@@ -84,6 +87,7 @@ pub(super) fn body(project: bento_domain::Project) -> Project {
         description: None,
         description_version: None,
         milestones: None,
+        initiative: details.initiative.map(|i| i.to_string()),
         created_at: date(project.created_at),
         updated_at: date(project.updated_at),
         started_at: project.started_at.map(date),
@@ -128,6 +132,10 @@ fn day(text: &str) -> Result<NaiveDate, Refusal> {
 
 fn member(id: &str) -> Result<MemberId, Refusal> {
     Uuid::try_parse(id).map(MemberId).map_err(|_| Refusal::invalid(LEAD_INVALID))
+}
+
+fn initiative(id: &str) -> Result<InitiativeId, Refusal> {
+    Uuid::try_parse(id).map(InitiativeId).map_err(|_| Refusal::invalid(INITIATIVE_INVALID))
 }
 
 fn description(text: String) -> Result<String, Refusal> {
@@ -250,6 +258,7 @@ pub async fn create_project(
         start_date: new.start_date.as_deref().map(day).transpose()?,
         target_date: new.target_date.as_deref().map(day).transpose()?,
         teams: teams(&stores, &workspace, &new.teams).await?,
+        initiative: new.initiative.as_deref().map(initiative).transpose()?,
     };
     let text = description(new.description)?;
     let project = stores
@@ -333,6 +342,7 @@ pub(super) async fn change(
         start_date: body.start_date.as_ref().map(|new| new.as_deref().map(day).transpose()).transpose()?,
         target_date: body.target_date.as_ref().map(|new| new.as_deref().map(day).transpose()).transpose()?,
         teams: new_teams,
+        initiative: body.initiative.as_ref().map(|new| new.as_deref().map(initiative).transpose()).transpose()?,
         description: text,
     };
     stores.projects.change_project(workspace.id, workspace.member, project, &change).await.map_err(|e| refusal(&e))?;

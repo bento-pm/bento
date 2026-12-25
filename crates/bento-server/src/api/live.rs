@@ -13,7 +13,8 @@ use bento_api::{Bytes, Change, LiveMessage, LiveRequest, Problem, Selection, Vie
 use bento_collab::Document;
 use bento_domain::ports::{ChangeLog, Result, StoreError};
 use bento_domain::{
-    ChangeOp, Changes, DocumentId, IssueId, MemberId, Notice, Presence, ProjectId, Sign, TeamId, Workspace, WorkspaceId,
+    ChangeOp, Changes, DocId, DocumentId, InitiativeId, IssueId, MemberId, Notice, Presence, ProjectId, Sign, TeamId,
+    Workspace, WorkspaceId,
 };
 use serde::Deserialize;
 use tokio::sync::broadcast::{Receiver, Sender, channel, error::RecvError};
@@ -21,7 +22,7 @@ use tokio::time::{Instant, interval, sleep, timeout};
 use uuid::Uuid;
 
 use super::teams::{self, own_workspace};
-use super::{Refusal, caller, comments, issues, projects};
+use super::{Refusal, caller, comments, initiatives, issues, projects};
 use crate::Stores;
 use crate::auth::Caller;
 use crate::config::PUBLIC_URL;
@@ -155,6 +156,8 @@ struct Connection {
 enum Subject {
     Issue(IssueId),
     Project(ProjectId),
+    Initiative(InitiativeId),
+    Doc(DocId),
 }
 
 impl std::fmt::Display for Subject {
@@ -162,11 +165,15 @@ impl std::fmt::Display for Subject {
         match self {
             Self::Issue(id) => write!(f, "{id}"),
             Self::Project(id) => write!(f, "{PROJECT}{id}"),
+            Self::Initiative(id) => write!(f, "{INITIATIVE}{id}"),
+            Self::Doc(id) => write!(f, "{DOC}{id}"),
         }
     }
 }
 
 pub(super) const PROJECT: &str = "project:";
+const INITIATIVE: &str = "initiative:";
+const DOC: &str = "doc:";
 
 struct Room {
     issue: Subject,
@@ -416,16 +423,27 @@ impl Connection {
     /// Whether they may write in the description of an issue or a project. `None`: they may not even read it.
     async fn access(&self, name: &str) -> Go<Option<(Subject, bool)>> {
         let workspace = self.workspace().await?;
-        let found = match name.strip_prefix(PROJECT) {
-            Some(id) => {
-                let Ok(id) = Uuid::try_parse(id).map(ProjectId) else { return Ok(None) };
-                projects::visible(&self.stores, &workspace, id)
-                    .await
-                    .map(|_| (Subject::Project(id), !workspace.is_guest()))
-            }
-            None => issues::find(&self.stores, &workspace, name)
+        let writes = !workspace.is_guest();
+        let found = if let Some(id) = name.strip_prefix(PROJECT) {
+            let Ok(id) = Uuid::try_parse(id).map(ProjectId) else { return Ok(None) };
+            projects::visible(&self.stores, &workspace, id).await.map(|_| (Subject::Project(id), writes))
+        } else if let Some(id) = name.strip_prefix(INITIATIVE) {
+            let Ok(id) = Uuid::try_parse(id).map(InitiativeId) else { return Ok(None) };
+            self.stores
+                .initiatives
+                .initiative(workspace.id, id)
                 .await
-                .map(|(issue, _, team)| (Subject::Issue(issue.id), team.joined && issue.trashed_at.is_none())),
+                .map(|_| (Subject::Initiative(id), writes))
+                .map_err(|e| {
+                    if matches!(e, StoreError::NotFound) { super::teams::not_found() } else { Refusal::failed(&e) }
+                })
+        } else if let Some(id) = name.strip_prefix(DOC) {
+            let Ok(id) = Uuid::try_parse(id).map(DocId) else { return Ok(None) };
+            initiatives::visible_doc(&self.stores, &workspace, id).await.map(|_| (Subject::Doc(id), writes))
+        } else {
+            issues::find(&self.stores, &workspace, name)
+                .await
+                .map(|(issue, _, team)| (Subject::Issue(issue.id), team.joined && issue.trashed_at.is_none()))
         };
         match found {
             Ok(found) => Ok(Some(found)),
@@ -438,6 +456,8 @@ impl Connection {
         match subject {
             Subject::Issue(id) => self.stores.issues.document(self.id, id).await,
             Subject::Project(id) => self.stores.projects.document(self.id, id).await,
+            Subject::Initiative(id) => self.stores.initiatives.document(self.id, id).await,
+            Subject::Doc(id) => self.stores.docs.document(self.id, id).await,
         }
     }
 
@@ -445,6 +465,8 @@ impl Connection {
         let settled = match subject {
             Subject::Issue(id) => self.stores.issues.settle(self.id, id).await,
             Subject::Project(id) => self.stores.projects.settle(self.id, id).await,
+            Subject::Initiative(id) => self.stores.initiatives.settle(self.id, id).await,
+            Subject::Doc(id) => self.stores.docs.settle(self.id, id).await,
         };
         settled.map_err(|e| failed(&e))
     }
@@ -488,6 +510,8 @@ impl Connection {
         let edited = match id {
             Subject::Issue(id) => self.stores.issues.edit(self.id, by, id, update).await,
             Subject::Project(id) => self.stores.projects.edit(self.id, by, id, update).await,
+            Subject::Initiative(id) => self.stores.initiatives.edit(self.id, by, id, update).await,
+            Subject::Doc(id) => self.stores.docs.edit(self.id, by, id, update).await,
         };
         match edited {
             Ok(()) => Ok(()),
@@ -556,7 +580,9 @@ impl Connection {
             LiveMessage::Changes { changes, .. } => changes.iter().any(|change| match (change, subject) {
                 (Change::Issue(changed), Subject::Issue(issue)) => changed.id == issue.to_string(),
                 (Change::IssueGone { id }, Subject::Issue(issue)) => *id == issue.to_string(),
-                (Change::Projects, Subject::Project(_)) => true,
+                (Change::Projects, Subject::Project(_) | Subject::Doc(_)) => true,
+                (Change::Initiatives, Subject::Initiative(_)) => true,
+                (Change::Docs, Subject::Doc(_)) => true,
                 _ => false,
             }),
             _ => true,
@@ -662,6 +688,28 @@ pub(super) async fn next(
                     teams_in("teams").into_iter().chain(teams_in("before")).any(|team| seen(Some(team)).is_some());
                 if concerned && !changes.contains(&Change::Projects) {
                     changes.push(Change::Projects);
+                }
+            }
+            // Every member sees initiatives.
+            ("initiative", _) => {
+                if !changes.contains(&Change::Initiatives) {
+                    changes.push(Change::Initiatives);
+                }
+            }
+            // A doc of no project is everyone's; one of a project, of those who see one of its teams, before or after.
+            ("doc", _) => {
+                let teams_in = |name: &str| -> Option<Vec<TeamId>> {
+                    payload.get(name).and_then(|list| serde_json::from_value(list.clone()).ok())
+                };
+                let concerned = match teams_in("teams") {
+                    None => true,
+                    Some(teams) => teams
+                        .into_iter()
+                        .chain(teams_in("before").unwrap_or_default())
+                        .any(|team| seen(Some(team)).is_some()),
+                };
+                if concerned && !changes.contains(&Change::Docs) {
+                    changes.push(Change::Docs);
                 }
             }
             ("team", _) => {

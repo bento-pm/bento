@@ -107,6 +107,8 @@ struct Rows {
     flows: HashMap<TeamId, bento_domain::TeamFlow>,
     ai: HashMap<WorkspaceId, bento_domain::WorkspaceAi>,
     suggestions: Vec<(WorkspaceId, bento_domain::Suggestion)>,
+    initiatives: Vec<(bento_domain::Initiative, String)>,
+    docs: Vec<(bento_domain::Doc, String)>,
 }
 
 impl Rows {
@@ -726,6 +728,122 @@ impl ProjectStore for Memory {
     }
 }
 
+#[async_trait]
+impl bento_domain::ports::InitiativeStore for Memory {
+    async fn initiatives(&self, _: WorkspaceId) -> Result<Vec<bento_domain::Initiative>> {
+        Ok(self.data().initiatives.iter().map(|(i, _)| i.clone()).collect())
+    }
+    async fn initiative(
+        &self,
+        _: WorkspaceId,
+        id: bento_domain::InitiativeId,
+    ) -> Result<(bento_domain::Initiative, Description)> {
+        let data = self.data();
+        let (found, text) = data.initiatives.iter().find(|(i, _)| i.id == id).ok_or(StoreError::NotFound)?;
+        Ok((found.clone(), Description { text: text.clone(), version: 0 }))
+    }
+    async fn create_initiative(
+        &self,
+        _: WorkspaceId,
+        by: MemberId,
+        details: &bento_domain::InitiativeDetails,
+        text: &str,
+    ) -> Result<bento_domain::InitiativeId> {
+        let id = bento_domain::InitiativeId::new();
+        let (created_at, updated_at) = (Utc::now(), Utc::now());
+        let made = bento_domain::Initiative { id, details: details.clone(), creator: Some(by), created_at, updated_at };
+        self.data().initiatives.push((made, text.into()));
+        Ok(id)
+    }
+    async fn change_initiative(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        id: bento_domain::InitiativeId,
+        change: &bento_domain::InitiativeChange,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let (found, text) = data.initiatives.iter_mut().find(|(i, _)| i.id == id).ok_or(StoreError::NotFound)?;
+        found.details = found.details.changed(change);
+        if let Some(description) = &change.description {
+            text.clone_from(&description.text);
+        }
+        Ok(())
+    }
+    async fn delete_initiative(&self, _: WorkspaceId, _: MemberId, id: bento_domain::InitiativeId) -> Result<()> {
+        let mut data = self.data();
+        data.initiatives.retain(|(i, _)| i.id != id);
+        for (project, _) in data.projects.iter_mut().filter(|(p, _)| p.details.initiative == Some(id)) {
+            project.details.initiative = None;
+        }
+        Ok(())
+    }
+    async fn document(&self, _: WorkspaceId, id: bento_domain::InitiativeId) -> Result<DocumentId> {
+        Ok(DocumentId(id.0))
+    }
+    async fn edit(&self, _: WorkspaceId, _: MemberId, _: bento_domain::InitiativeId, _: &[u8]) -> Result<()> {
+        Ok(())
+    }
+    async fn settle(&self, _: WorkspaceId, _: bento_domain::InitiativeId) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl bento_domain::ports::DocStore for Memory {
+    async fn docs(&self, _: WorkspaceId) -> Result<Vec<bento_domain::Doc>> {
+        Ok(self.data().docs.iter().rev().map(|(d, _)| d.clone()).collect())
+    }
+    async fn doc(&self, _: WorkspaceId, id: bento_domain::DocId) -> Result<(bento_domain::Doc, Description)> {
+        let data = self.data();
+        let (found, text) = data.docs.iter().find(|(d, _)| d.id == id).ok_or(StoreError::NotFound)?;
+        Ok((found.clone(), Description { text: text.clone(), version: 0 }))
+    }
+    async fn create_doc(
+        &self,
+        _: WorkspaceId,
+        by: MemberId,
+        title: &str,
+        parent: bento_domain::DocParent,
+        text: &str,
+    ) -> Result<bento_domain::DocId> {
+        let id = bento_domain::DocId::new();
+        let (created_at, updated_at) = (Utc::now(), Utc::now());
+        let doc = bento_domain::Doc { id, title: title.into(), parent, creator: Some(by), created_at, updated_at };
+        self.data().docs.push((doc, text.into()));
+        Ok(id)
+    }
+    async fn change_doc(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        id: bento_domain::DocId,
+        change: &bento_domain::DocChange,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let (doc, text) = data.docs.iter_mut().find(|(d, _)| d.id == id).ok_or(StoreError::NotFound)?;
+        doc.title = change.title.clone().unwrap_or(doc.title.clone());
+        doc.parent = change.parent.unwrap_or(doc.parent);
+        if let Some(content) = &change.content {
+            text.clone_from(&content.text);
+        }
+        Ok(())
+    }
+    async fn delete_doc(&self, _: WorkspaceId, _: MemberId, id: bento_domain::DocId) -> Result<()> {
+        self.data().docs.retain(|(d, _)| d.id != id);
+        Ok(())
+    }
+    async fn document(&self, _: WorkspaceId, id: bento_domain::DocId) -> Result<DocumentId> {
+        Ok(DocumentId(id.0))
+    }
+    async fn edit(&self, _: WorkspaceId, _: MemberId, _: bento_domain::DocId, _: &[u8]) -> Result<()> {
+        Ok(())
+    }
+    async fn settle(&self, _: WorkspaceId, _: bento_domain::DocId) -> Result<()> {
+        Ok(())
+    }
+}
+
 /// The rules of the database are tested with the database.
 #[async_trait]
 impl IssueStore for Memory {
@@ -1251,6 +1369,8 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         labels: memory.clone(),
         views: memory.clone(),
         projects: memory.clone(),
+        initiatives: memory.clone(),
+        docs: memory.clone(),
         cycles: memory.clone(),
         recurring: memory.clone(),
         events: memory.clone(),
@@ -4926,4 +5046,77 @@ async fn issue_lists_keep_those_of_one_recurring_task_or_of_any() {
     assert_eq!(titles("?recurring_task=any").await, ["Audit", "Deps"]);
     let (status, _) = ann.json(Method::GET, &format!("{issues}?recurring_task=some"), Value::Null).await;
     assert_eq!(status, 400);
+}
+
+#[actix_web::test]
+async fn initiatives_group_projects_and_docs_of_a_project_stay_with_whoever_sees_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let hidden = json!({ "key": "HID", "name": "Hidden", "private": true });
+    let (_, teams) = ann.json(Method::POST, &format!("{ws}/teams"), hidden).await;
+    let team = |n: usize| teams[n]["id"].as_str().unwrap().to_owned();
+
+    let initiatives = format!("{ws}/initiatives");
+    assert_eq!(ann.json(Method::POST, &initiatives, json!({ "name": "" })).await.0, 422);
+    assert_eq!(ann.json(Method::POST, &initiatives, json!({ "name": "V1", "owner": "nope" })).await.0, 422);
+    let new = json!({ "name": "Launch v1", "status": "active", "description": "Ship it", "target_date": "2027-06-30" });
+    let (status, goal) = ann.json(Method::POST, &initiatives, new).await;
+    assert_eq!((status, &goal["status"], &goal["description"]), (200, &json!("active"), &json!("Ship it")));
+    let goal_id = goal["id"].as_str().unwrap().to_owned();
+
+    let projects = format!("{ws}/projects");
+    let (status, open) = ann
+        .json(Method::POST, &projects, json!({ "name": "Billing", "teams": [team(0)], "initiative": goal_id }))
+        .await;
+    assert_eq!((status, &open["initiative"]), (200, &json!(goal_id)));
+    let (_, secret) =
+        ann.json(Method::POST, &projects, json!({ "name": "Secret", "teams": [team(1)], "initiative": goal_id })).await;
+    let lost = json!({ "name": "Lost", "teams": [team(0)], "initiative": "nope" });
+    assert_eq!(ann.json(Method::POST, &projects, lost).await.0, 422, "not an id");
+    let (_, read) = ann.send(TestRequest::with_uri(&format!("{initiatives}/{goal_id}"))).await;
+    assert_eq!(read["projects"].as_array().unwrap().len(), 2);
+
+    let docs = format!("{ws}/docs");
+    let both = json!({ "title": "Both", "project": open["id"], "initiative": goal_id });
+    assert_eq!(ann.json(Method::POST, &docs, both).await.0, 422, "one parent at most");
+    let (status, spec) =
+        ann.json(Method::POST, &docs, json!({ "title": "Spec", "project": secret["id"], "content": "# Spec" })).await;
+    assert_eq!((status, &spec["content"], &spec["project"]), (200, &json!("# Spec"), &secret["id"]));
+    let (_, plan) = ann.json(Method::POST, &docs, json!({ "title": "Plan", "initiative": goal_id })).await;
+    let (_, handbook) = ann.json(Method::POST, &docs, json!({ "title": "Handbook" })).await;
+    let plan_path = format!("{docs}/{}", plan["id"].as_str().unwrap());
+    let (status, moved) = ann.json(Method::PATCH, &plan_path, json!({ "project": open["id"] })).await;
+    assert_eq!((status, &moved["project"], &moved["initiative"]), (200, &open["id"], &Value::Null), "moved over");
+
+    // Bob, a member out of the hidden team, sees the initiative, but only the projects and docs he sees.
+    let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
+    memory.data().workspaces[0].1.push((bob_id, Role::Member));
+    let (_, read) = bob.send(TestRequest::with_uri(&format!("{initiatives}/{goal_id}"))).await;
+    assert_eq!(read["projects"], json!([open["id"]]));
+    let (_, seen) = bob.send(TestRequest::with_uri(&docs)).await;
+    let titles: Vec<&Value> = seen.as_array().unwrap().iter().map(|d| &d["title"]).collect();
+    assert_eq!(titles, [&json!("Handbook"), &json!("Plan")]);
+    let spec_path = format!("{docs}/{}", spec["id"].as_str().unwrap());
+    assert_eq!(bob.send(TestRequest::with_uri(&spec_path)).await.0, 404);
+    let take = json!({ "project": secret["id"] });
+    let handbook_path = format!("{docs}/{}", handbook["id"].as_str().unwrap());
+    assert_eq!(bob.json(Method::PATCH, &handbook_path, take).await.0, 422, "not into a project he does not see");
+    let (status, renamed) = bob.json(Method::PATCH, &handbook_path, json!({ "title": "Guide" })).await;
+    assert_eq!((status, &renamed["title"]), (200, &json!("Guide")));
+
+    memory.data().workspaces[0].1.retain(|(user, _)| *user != bob_id);
+    memory.data().workspaces[0].1.push((bob_id, Role::Guest));
+    assert_eq!(bob.json(Method::PATCH, &handbook_path, json!({ "title": "Mine" })).await.0, 403);
+    assert_eq!(bob.json(Method::POST, &initiatives, json!({ "name": "Mine" })).await.0, 403);
+
+    let (status, _) = ann.send(TestRequest::delete().uri(&format!("{initiatives}/{goal_id}"))).await;
+    assert_eq!(status, 204);
+    let (_, read) = ann.send(TestRequest::with_uri(&format!("{projects}/{}", open["id"].as_str().unwrap()))).await;
+    assert_eq!(read["initiative"], Value::Null, "the project stays, in no initiative");
+    assert_eq!(ann.send(TestRequest::delete().uri(&handbook_path)).await.0, 204);
 }
