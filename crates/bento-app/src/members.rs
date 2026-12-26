@@ -9,7 +9,7 @@ use rune_kit::SelectOption;
 
 use crate::client::{Body, Failure, Reply};
 use crate::icons;
-use crate::login::pill_field;
+use crate::login::{labelled, pill_field};
 use crate::route::Route;
 use crate::settings::{Page, actions};
 use crate::state::{State, request};
@@ -618,11 +618,11 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
         return center(t, card.child(submit(&format!("Join {}", preview.workspace_name), State::accept_invitation)));
     }
     let email = locked_field(t, "invite-email", "Email", &preview.email).w_full().h(44.0).px(18.0).radius(radius::PILL);
-    card = card.child(email);
+    card = card.child(labelled(t, "Email", email));
     if !preview.has_account {
         let name = rune::text_input(&page.name, UI).on_edit(|s: &mut State| &mut s.members.page.name);
         let name = pill_field(t, name, "invite-name", "Full name", "Full name").autofill(Autofill::Name);
-        card = card.child(name.on_submit(State::join_signed_out));
+        card = card.child(labelled(t, "Full name", name.on_submit(State::join_signed_out)));
     }
     let password = rune::secret_input(&page.password, UI).on_secret_edit(|s: &mut State| &mut s.members.page.password);
     let (placeholder, fill, go) = if preview.has_account {
@@ -631,7 +631,8 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
         ("Choose a password, 8 characters or more", Autofill::NewPassword, "Create account and join")
     };
     let password = pill_field(t, password, "invite-password", "Password", placeholder).autofill(fill);
-    center(t, card.child(password.on_submit(State::join_signed_out)).child(submit(go, State::join_signed_out)))
+    let password = labelled(t, "Password", password.on_submit(State::join_signed_out));
+    center(t, card.child(password).child(submit(go, State::join_signed_out)))
 }
 
 fn center(t: &Theme, card: El) -> El {

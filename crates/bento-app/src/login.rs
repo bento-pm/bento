@@ -21,8 +21,11 @@ pub fn view(s: &State, t: &Theme) -> El {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let server = text_input(&s.login.server, UI).on_edit(|s: &mut State| &mut s.login.server);
-        form = form.child(
-            pill_field(t, server, "server", "Server", "Server address")
+        let server = pill_field(t, server, "server", "Server", "Server address");
+        form = form.child(labelled(
+            t,
+            "Server",
+            checked(s, "server", server)
                 .on_submit(State::submit_login)
                 // The buttons of its providers follow the address.
                 .on_focus_change(|s: &mut State, on, _: &mut Tx| {
@@ -32,7 +35,7 @@ pub fn view(s: &State, t: &Theme) -> El {
                 })
                 .input_mode(InputMode::Url)
                 .autofill(Autofill::Url),
-        );
+        ));
     }
     let email = text_input(&s.login.email, UI).on_edit(|s: &mut State| &mut s.login.email);
     let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
@@ -44,18 +47,15 @@ pub fn view(s: &State, t: &Theme) -> El {
         .label("Continue with email")
         .child(label("Continue with email", UI_MEDIUM, t.accent_text));
     let submit = if s.busy { submit } else { submit.on_press(State::submit_login) };
+    let email = checked(s, "email", pill_field(t, email, "email", "Email", "Enter your email address…"));
+    let password = checked(s, "password", pill_field(t, password, "password", "Password", "Password"));
     form = form
-        .child(
-            pill_field(t, email, "email", "Email", "Enter your email address…")
-                .on_submit(State::submit_login)
-                .input_mode(InputMode::Email)
-                .autofill(Autofill::Email),
-        )
-        .child(
-            pill_field(t, password, "password", "Password", "Password")
-                .autofill(Autofill::CurrentPassword)
-                .on_submit(State::submit_login),
-        )
+        .child(labelled(
+            t,
+            "Email",
+            email.on_submit(State::submit_login).input_mode(InputMode::Email).autofill(Autofill::Email),
+        ))
+        .child(labelled(t, "Password", password.autofill(Autofill::CurrentPassword).on_submit(State::submit_login)))
         .child(submit);
     if can_reset(s) {
         form = form.child(text_link(t, "forgot", "Forgot password?", Route::ForgotPassword));
@@ -178,7 +178,7 @@ pub fn forgot_view(s: &State, t: &Theme) -> El {
         );
     }
     let email = text_input(&s.login.email, UI).on_edit(|s: &mut State| &mut s.login.email);
-    let email = pill_field(t, email, "email", "Email", "Enter your email address…")
+    let email = checked(s, "email", pill_field(t, email, "email", "Email", "Enter your email address…"))
         .on_submit(State::submit_forgot)
         .input_mode(InputMode::Email)
         .autofill(Autofill::Email)
@@ -189,7 +189,7 @@ pub fn forgot_view(s: &State, t: &Theme) -> El {
         .role("form")
         .label("Reset your password")
         .children(alert(t, s.login.error.as_ref()))
-        .child(email)
+        .child(labelled(t, "Email", email))
         .child(primary(s, t, "send-link", "Send reset link", State::submit_forgot));
     let help = words(t, "Enter the email of your account, and we will send you a link to choose a new password.");
     screen(s, t, "Reset your password", [help, form, back])
@@ -208,17 +208,16 @@ pub fn reset_view(s: &State, t: &Theme) -> El {
     // The email too, for password managers to save the new password with it.
     let account = locked_field(t, "reset-email", "Email", email).w_full().h(44.0).px(18.0).radius(radius::PILL);
     let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
-    let password = pill_field(t, password, "new-password", "New password", "New password, 8 characters or more")
-        .autofill(Autofill::NewPassword)
-        .on_submit(State::submit_reset);
+    let password = pill_field(t, password, "new-password", "New password", "8 characters or more");
+    let password = checked(s, "new-password", password).autofill(Autofill::NewPassword).on_submit(State::submit_reset);
     let form = col()
         .w_full()
         .gap(16.0)
         .role("form")
         .label("Choose a new password")
         .children(alert(t, s.login.error.as_ref()))
-        .child(account)
-        .child(password)
+        .child(labelled(t, "Email", account))
+        .child(labelled(t, "New password", password))
         .child(primary(s, t, "set-password", "Set password and log in", State::submit_reset));
     let help = words(t, "You are signed out everywhere else once it is set.");
     screen(s, t, "Choose a new password", [help, form])
@@ -249,6 +248,19 @@ fn providers(s: &State, t: &Theme) -> Vec<El> {
     list.map(button).collect()
 }
 
+/// The name of a field, seen above it. The field has it as its own name, so it is not read twice.
+pub fn labelled(t: &Theme, name: &str, field: El) -> El {
+    col().w_full().gap(6.0).child(label(name, UI_MEDIUM, t.text).a11y_hidden()).child(field)
+}
+
+/// The field the error of the login screens is about says it, as `aria-invalid` and its description.
+fn checked(s: &State, key: &str, field: El) -> El {
+    match s.login.error.as_ref().filter(|_| s.login.invalid == Some(key)) {
+        Some(error) => field.invalid(true).description(error.clone()),
+        None => field,
+    }
+}
+
 pub fn pill_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str) -> El {
     field
         .single_line()
@@ -263,8 +275,8 @@ pub fn pill_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str
         .fill(t.base)
         .color(t.text)
         .caret_color(t.text)
-        .border(HAIRLINE, t.border_solid)
-        .hover_border(t.border_solid_hover)
+        .border(HAIRLINE, t.field_border)
+        .hover_border(t.field_border_hover)
         .focus_within_ring(1.0, -1.0, t.accent)
         .placeholder(placeholder, t.text_tertiary)
         .enter_key_hint(EnterKeyHint::Go)

@@ -82,7 +82,7 @@ fn weeks(n: u8) -> String {
 /// The round mark of a cycle: full when over, half when it runs, empty when to come.
 pub fn mark(t: &Theme, state: CycleState) -> El {
     let ink = match state {
-        CycleState::Current => Color::srgb(hue::STARTED),
+        CycleState::Current => t.started,
         CycleState::Upcoming => t.text_secondary,
         CycleState::Past => Color::srgb(hue::DONE),
     };
@@ -100,7 +100,7 @@ fn bar(t: &Theme, cycle: &Cycle, width: f32) -> El {
         .fill(t.translucent_strong)
         .clip_rounded(2.0)
         .child(el().w(part(p.completed)).h(4.0).fill(Color::srgb(hue::DONE)))
-        .child(el().w(part(p.started)).h(4.0).fill(Color::srgb(hue::STARTED).alpha(0.35)))
+        .child(el().w(part(p.started)).h(4.0).fill(t.started))
         .a11y_hidden()
 }
 
@@ -731,7 +731,7 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
     };
     let save = button(t, save_words, Tone::Primary, !form.sending).key("cycles-settings-save");
     let save = if form.sending { save } else { save.on_press(|s: &mut State| s.save_cycle_settings(true)) };
-    let mut footer = row().h(52.0).px(16.0).gap(12.0).center_y();
+    let mut footer = row().min_h(52.0).py(8.0).px(16.0).gap(12.0).center_y();
     if form.on {
         let off = small_button(t, "Turn off cycles", Tone::Ghost)
             .key("cycles-settings-off")
@@ -740,7 +740,7 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
     }
     if let Some(error) = &form.error {
         footer = footer.child(
-            label(error.clone(), MINI, t.danger_text).truncate().shrink().key("cycles-settings-error").role("alert"),
+            label(error.clone(), MINI, t.danger_text).wrap().shrink().key("cycles-settings-error").role("alert"),
         );
     }
     let cancel = small_button(t, "Cancel", Tone::Ghost).key("cycles-settings-cancel").on_press(close);

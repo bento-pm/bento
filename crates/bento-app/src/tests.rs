@@ -180,6 +180,10 @@ impl App {
 
     fn frame(&mut self) {
         self.1 += 1.0;
+        // The app's `poll` says these; the tests run no `poll`.
+        if !self.0.state.said.is_empty() {
+            self.0.update(crate::state::speak);
+        }
         self.0.frame(self.1);
         self.skip_startable();
         // What is on screen has a name, takes the focus and is large enough to press, whatever a test does.
@@ -510,6 +514,13 @@ impl App {
         self.0.key(KeyEvent { key, mods: Mods::default() });
         self.frame();
         self.frame();
+    }
+
+    /// Whether the field keyed so is marked invalid for a screen reader, and what describes it.
+    fn field_state(&self, key: &str) -> (bool, Option<String>) {
+        let tree = self.0.accessibility_tree();
+        let node = tree.nodes.iter().map(|(_, node)| node).find(|node| node.author_id() == Some(key));
+        node.map_or((false, None), |node| (node.invalid().is_some(), node.description().map(str::to_owned)))
     }
 
     /// Where the focus is in the tree: the keys down to it.
@@ -881,11 +892,23 @@ fn fields_are_saved_when_left_and_only_what_changed_is_sent() {
     assert_eq!(app.0.state.notice, Some(Notice::Error("Not saved: refused with 422".into())));
     assert!(app.0.state.client.sent.is_empty());
 
-    // An empty title is refused here.
+    // An empty title is refused here, beside the field and read aloud.
     let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
     app.type_in("issue-title", " ");
+    app.0.take_announcements();
     app.press(Key::Enter);
-    assert!(app.0.state.client.sent.is_empty() && app.0.find("notice").is_some());
+    assert!(app.0.state.client.sent.is_empty() && app.0.find("issue-title-error").is_some());
+    let refused = Some(bento_api::rules::TITLE_INVALID.to_owned());
+    assert_eq!(app.field_state("issue-title"), (true, refused.clone()));
+    let said = app.0.take_announcements();
+    assert!(said.iter().any(|(words, how)| Some(words) == refused.as_ref() && *how == rune::LiveRegion::Assertive));
+    app.type_in("issue-title", "Better");
+    app.press(Key::Enter);
+    assert!(app.0.find("issue-title-error").is_none() && !app.field_state("issue-title").0);
+    // A bad estimate, beside its own field.
+    app.type_in("issue-estimate", "x");
+    app.press(Key::Enter);
+    assert!(app.field_state("issue-estimate").0 && app.0.find("issue-estimate-error").is_some());
 }
 
 #[test]
@@ -2353,6 +2376,8 @@ fn a_forgotten_password_is_asked_by_email_when_the_server_sends_it() {
     app.click("send-link");
     assert!(app.0.state.client.sent.is_empty(), "refused before it is sent");
     assert_eq!(app.0.state.login.error.as_deref(), Some(bento_api::rules::EMAIL_INVALID));
+    assert_eq!(app.field_state("email"), (true, Some(bento_api::rules::EMAIL_INVALID.to_owned())));
+    assert!(app.focused().ends_with("email"), "{}", app.focused());
 
     app.0.update(|s, _| s.login.email = rune::TextEdit::new(" Ada@bento.local "));
     app.frame();
@@ -3733,4 +3758,79 @@ fn ci_shows_in_the_list_and_its_menus_only_once_an_issue_has_some() {
     assert_eq!(groups, ["ci-0", "ci-5"], "failed first, those without last");
     let filter = app.0.state.issues.filter();
     assert_eq!(filter.group, bento_api::IssueGrouping::Ci);
+}
+
+#[test]
+fn closing_a_dialog_gives_the_focus_back_to_where_it_was() {
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    app.click("compose");
+    app.0.state.client.sent.clear();
+    app.press(Key::Escape);
+    assert!(app.focused().ends_with("/compose"), "the button that opened it: {}", app.focused());
+    let back_to_the_list = |app: &mut App, open: &dyn Fn(&mut App)| {
+        app.click("issue-list");
+        open(app);
+        assert!(!app.focused().ends_with("issue-list"), "the dialog takes the focus");
+        app.press(Key::Escape);
+        assert!(app.focused().ends_with("issue-list"), "{}", app.focused());
+    };
+    back_to_the_list(&mut app, &|app| app.shortcut("c", false));
+    back_to_the_list(&mut app, &|app| app.shortcut("?", true));
+    back_to_the_list(&mut app, &|app| app.shortcut("/", false));
+    // From the palette, past it.
+    back_to_the_list(&mut app, &|app| {
+        app.shortcut("/", false);
+        app.click("palette-compose");
+        app.0.state.client.sent.clear();
+    });
+}
+
+#[test]
+fn a_login_error_is_told_on_its_field_which_takes_the_focus() {
+    let mut app = login_at(false);
+    app.0.update(|s, _| s.login.email = rune::TextEdit::new("ada@bento.local"));
+    app.frame();
+    app.click("submit");
+    assert!(app.0.state.client.sent.iter().all(|(r, _)| r.path != "/api/v1/session"), "refused before it is sent");
+    let words = Some("Enter your email address and your password.".to_owned());
+    assert_eq!(app.field_state("password"), (true, words));
+    assert!(!app.field_state("email").0, "the email is there");
+    assert!(app.focused().ends_with("password"), "{}", app.focused());
+}
+
+#[test]
+fn single_key_shortcuts_can_be_turned_off_but_not_the_palette() {
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    app.0.update(|s, tx| s.go(Route::Preferences, tx));
+    app.frame();
+    app.click("single-keys");
+    assert!(!app.0.state.single_keys);
+    app.0.update(|s, tx| s.go(Route::Issues, tx));
+    app.frame();
+    app.0.state.client.sent.clear();
+    app.shortcut("c", false);
+    assert!(!app.0.state.compose.open, "C is a letter again");
+    app.shortcut("?", true);
+    assert!(app.0.find("shortcuts").is_none());
+    let cmd_k = KeyEvent { key: Key::Command('k'), mods: Mods { cmd: true, ..Mods::default() } };
+    app.0.update(|s, tx| {
+        crate::shell::on_key(s, &cmd_k, tx);
+    });
+    app.frame();
+    assert!(app.0.find("palette").is_some());
+}
+
+#[test]
+fn what_was_saved_or_refused_is_read_aloud_each_time() {
+    let mut app = App::open(Route::Issues);
+    app.frame();
+    app.0.take_announcements();
+    for _ in 0..2 {
+        app.0.update(|s, _| s.fail("Not saved"));
+        app.frame();
+        assert_eq!(app.0.take_announcements(), vec![("Not saved".to_owned(), rune::LiveRegion::Assertive)]);
+    }
+    app.0.update(|s, _| s.done("Saved"));
+    app.frame();
+    assert_eq!(app.0.take_announcements(), vec![("Saved".to_owned(), rune::LiveRegion::Polite)]);
 }

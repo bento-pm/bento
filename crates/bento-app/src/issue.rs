@@ -4,7 +4,7 @@ use bento_api::{
     Action, Activity, ActivityPage, Cycle, FieldChange, Issue, IssueChange, IssueField, Priority, RelationKind,
     TeamPerson, rules,
 };
-use rune::{Autofill, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text_input};
+use rune::{Autofill, El, LiveRegion, ScrollSpec, TextEdit, Tx, col, el, icon, row, text_input};
 use rune_kit::{Menu, MenuItem, MenuState};
 
 use crate::blocks::{self, Editing};
@@ -49,6 +49,8 @@ pub struct Detail {
     activity_error: Option<String>,
     /// The change on its way: Return then leaving the field sends it once.
     sent: Option<IssueChange>,
+    /// What was typed in a field and cannot be saved, said beside it until it is typed again.
+    field_error: Option<(IssueField, String)>,
     /// The block of the description that is open.
     pub editing: Option<Editing>,
     team_menu: MenuState,
@@ -288,6 +290,9 @@ impl State {
 
     /// Saves what was typed in a field, if it is new.
     fn save_field(&mut self, field: IssueField) {
+        if self.detail.field_error.as_ref().is_some_and(|(about, _)| *about == field) {
+            self.detail.field_error = None;
+        }
         let Some(issue) = self.detail.issue().filter(|issue| self.may_edit(issue)) else { return };
         let saved = text_of(issue, field);
         let draft = match field {
@@ -306,13 +311,19 @@ impl State {
         match field {
             IssueField::Estimate => match estimate(&text) {
                 Ok(estimate) => change.estimate = Some(estimate),
-                Err(message) => return self.fail(message),
+                Err(message) => return self.refuse_field(field, message),
             },
             IssueField::DueDate => change.due_date = Some(Some(text).filter(|day| !day.is_empty())),
             _ if rules::valid_title(&text) => change.title = Some(text),
-            _ => return self.fail(rules::TITLE_INVALID),
+            _ => return self.refuse_field(field, rules::TITLE_INVALID),
         }
         self.save(&change);
+    }
+
+    /// Keeps the error beside its field, and has it read at once: it may come as the focus leaves the field.
+    fn refuse_field(&mut self, field: IssueField, message: &str) {
+        self.detail.field_error = Some((field, message.to_owned()));
+        self.say(message.to_owned(), LiveRegion::Assertive);
     }
 
     /// Closes the page. What was typed is not lost.
@@ -544,13 +555,26 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
     header.child(more.trigger(button(&icons::MORE, "Issue actions", "issue-more-button")).build(&t.kit, layer))
 }
 
+/// The error of a field of the page, if it has one.
+fn field_error(s: &State, field: IssueField) -> Option<&str> {
+    s.detail.field_error.as_ref().filter(|(about, _)| *about == field).map(|(_, message)| message.as_str())
+}
+
+/// A field that says what is wrong with it, to a reader and beside it.
+fn checked(t: &Theme, field: El, key: &str, error: Option<&str>) -> (El, Option<El>) {
+    let Some(error) = error else { return (field, None) };
+    let words = label(error.to_owned(), MINI, t.danger_text).wrap().key(format!("{key}-error")).a11y_hidden();
+    (field.invalid(true).description(error.to_owned()), Some(words))
+}
+
 fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
     if !editable {
         return label(issue.title.clone(), TITLE, t.title).wrap().key("issue-title").role("heading").level(2);
     }
-    text_input(&s.detail.title, TITLE)
+    let input = text_input(&s.detail.title, TITLE)
         .key("issue-title")
         .label("Title")
+        .required(true)
         .w_full()
         .py(4.0)
         .color(t.title)
@@ -564,7 +588,12 @@ fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
             if !on {
                 s.save_field(IssueField::Title);
             }
-        })
+        });
+    let (input, error) = checked(t, input, "issue-title", field_error(s, IssueField::Title));
+    match error {
+        Some(error) => col().w_full().gap(4.0).child(input).child(error),
+        None => input,
+    }
 }
 
 /// A property: its icon and its value, a ghost button as in Linear. `set` is false for an empty one.
@@ -691,12 +720,13 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
             .single_line()
             .key(key.to_owned())
             .label(name)
-            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
             .py(4.0)
             .autofill(Autofill::Off)
             .color(t.text)
             .caret_color(t.text)
-            .placeholder(name, t.text_secondary)
+            .placeholder("None", t.text_secondary)
             .on_submit(move |s: &mut State, _: &mut Tx| s.save_field(field))
             .on_focus_change(move |s: &mut State, on, _: &mut Tx| {
                 if !on {
@@ -713,17 +743,21 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
                 .center_y()
                 .radius(radius::CONTROL)
                 .hover_fill(t.tertiary_hover)
-                .child(glyph(t, glyph_of)),
+                .child(glyph(t, glyph_of))
+                .child(label(name, UI, t.text_secondary).a11y_hidden()),
         )
     };
-    let (due, due_row) = typed(&icons::CALENDAR, "issue-due-date", "Set due date", &page.due_date, IssueField::DueDate);
+    let (due, due_row) = typed(&icons::CALENDAR, "issue-due-date", "Due date", &page.due_date, IssueField::DueDate);
     let due = due
         .max_len(10)
         .description("Year, month and day, such as 2026-12-31.")
         .on_edit(|s: &mut State| &mut s.detail.due_date);
+    let (due, due_error) = checked(t, due, "issue-due-date", field_error(s, IssueField::DueDate));
     let (estimate, estimate_row) =
-        typed(&icons::ESTIMATE, "issue-estimate", "Set estimate", &page.estimate, IssueField::Estimate);
+        typed(&icons::ESTIMATE, "issue-estimate", "Estimate", &page.estimate, IssueField::Estimate);
     let estimate = estimate.max_len(3).on_edit(|s: &mut State| &mut s.detail.estimate);
+    let (estimate, estimate_error) = checked(t, estimate, "issue-estimate", field_error(s, IssueField::Estimate));
+    let error_line = |error: Option<El>| error.map(|error| error.px(8.0));
     let label_key = |id: &str| format!("issue-labels-{id}");
     let first =
         s.labels.for_team(&issue.team).next().map_or_else(|| "issue-labels-none".to_owned(), |l| label_key(&l.id));
@@ -753,10 +787,12 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         people.trigger(choice(t, "Assignee", assignee_mark, assignee, issue.assignee.is_some())).build(&t.kit, layer),
         teams.trigger(choice(t, "Team", team_mark(), team_name, true)).build(&t.kit, layer),
         due_row.focus_within_ring(1.0, -1.0, t.accent).child(due),
-        estimate_row.focus_within_ring(1.0, -1.0, t.accent).child(estimate),
-        labels.key("issue-labels"),
     ]
     .into_iter()
+    .chain(error_line(due_error))
+    .chain([estimate_row.focus_within_ring(1.0, -1.0, t.accent).child(estimate)])
+    .chain(error_line(estimate_error))
+    .chain([labels.key("issue-labels")])
     .chain(cycle_menu(s, t, issue, layer))
     .chain(project_menus(s, t, issue, layer))
     .chain(crate::occurrences::property(s, t, issue))

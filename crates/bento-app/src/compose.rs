@@ -260,7 +260,6 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .w_full()
         .max_len(255)
         .required(true)
-        .invalid(form.error.as_deref() == Some(rules::TITLE_INVALID))
         .autofill(Autofill::Off)
         .autofocus()
         .color(t.title)
@@ -268,6 +267,11 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .placeholder("Issue title", t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.compose.title)
         .on_submit(State::create_issue);
+    let title = match form.error.as_deref().filter(|error| *error == rules::TITLE_INVALID) {
+        Some(error) => title.invalid(true).description(error),
+        None => title,
+    };
+    let title = col().w_full().gap(2.0).child(label("Title", MINI_MEDIUM, t.text_secondary).a11y_hidden()).child(title);
     let description = text_input(&form.description, BODY)
         .return_inserts_newline(true)
         .indent_with_tab(false)
@@ -322,10 +326,10 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     let create = button(t, if form.sending { "Creating…" } else { "Create issue" }, Tone::Primary, !form.sending)
         .key("compose-create");
     let create = if form.sending { create } else { create.on_press(State::create_issue) };
-    let mut footer = row().key("compose-actions").h(52.0).px(16.0).gap(12.0).center_y();
+    let mut footer = row().key("compose-actions").min_h(52.0).py(8.0).px(16.0).gap(12.0).center_y();
     if let Some(error) = &form.error {
-        footer = footer
-            .child(label(error.clone(), MINI, t.danger_text).truncate().shrink().key("compose-error").role("alert"));
+        footer =
+            footer.child(label(error.clone(), MINI, t.danger_text).wrap().shrink().key("compose-error").role("alert"));
     } else if !form.is_blank() && !form.sending {
         // Closing keeps the draft; this throws it away.
         let discard = small_button(t, "Discard", Tone::Ghost).key("compose-cancel");

@@ -17,6 +17,8 @@ pub struct LoginForm {
     pub email: TextEdit,
     pub password: SecretInput,
     pub error: Option<String>,
+    /// The key of the field `error` is about, for it to say so.
+    pub invalid: Option<&'static str>,
     /// Desktop only: held while the browser is away with a sign-in. Letting it go gives up.
     pub away: Option<std::sync::Arc<()>>,
     /// The email a link to choose a new password was asked for.
@@ -244,22 +246,22 @@ pub enum Picture {
 }
 
 impl State {
-    pub fn submit_login(&mut self, _: &mut Tx) {
+    pub fn submit_login(&mut self, tx: &mut Tx) {
         if self.busy {
             return;
         }
         self.login.away = None;
         #[cfg(not(target_arch = "wasm32"))]
         if !self.take_typed_server() {
-            self.login.error = Some("Enter the address of your Bento server.".to_owned());
-            return;
+            return self.refuse_login("server", "Enter the address of your Bento server.", tx);
         }
         let credentials = Credentials {
             email: self.login.email.text.trim().to_owned(),
             password: self.login.password.expose_secret(str::to_owned),
         };
         if credentials.email.is_empty() || credentials.password.is_empty() {
-            self.login.error = Some("Enter your email address and your password.".to_owned());
+            let field = if credentials.email.is_empty() { "email" } else { "password" };
+            self.refuse_login(field, "Enter your email address and your password.", tx);
             // Or one of the buttons, for who came here from the address.
             #[cfg(not(target_arch = "wasm32"))]
             self.find_server();
@@ -269,17 +271,17 @@ impl State {
     }
 
     /// Sends a link to choose a new password, if the email has an account: the answer does not say.
-    pub fn submit_forgot(&mut self, _: &mut Tx) {
+    pub fn submit_forgot(&mut self, tx: &mut Tx) {
         if self.busy {
             return;
         }
         let email = self.login.email.text.trim().to_lowercase();
         if !rules::valid_email(&email) {
-            self.login.error = Some(rules::EMAIL_INVALID.to_owned());
-            return;
+            return self.refuse_login("email", rules::EMAIL_INVALID, tx);
         }
         self.busy = true;
         self.login.error = None;
+        self.login.invalid = None;
         let body = Body::json(&PasswordResetRequest { email: email.clone() });
         self.client.send(request("POST", "/api/v1/password-resets", body), move |s, sent: Reply, _| {
             s.busy = false;
@@ -300,6 +302,7 @@ impl State {
     pub fn load_reset(&mut self) {
         self.login.reset = None;
         self.login.error = None;
+        self.login.invalid = None;
         self.login.password.clear();
         let Some(token) = self.reset_token() else { return };
         self.get(&format!("/api/v1/password-resets/{token}"), move |s, found: Result<PasswordReset, Failure>, tx| {
@@ -311,15 +314,15 @@ impl State {
     }
 
     /// Sets the new password, which signs in.
-    pub fn submit_reset(&mut self, _: &mut Tx) {
+    pub fn submit_reset(&mut self, tx: &mut Tx) {
         let Some(token) = self.reset_token().filter(|_| !self.busy) else { return };
         let password = self.login.password.expose_secret(str::to_owned);
         if !rules::valid_password(&password) {
-            self.login.error = Some(rules::PASSWORD_INVALID.to_owned());
-            return;
+            return self.refuse_login("new-password", rules::PASSWORD_INVALID, tx);
         }
         self.busy = true;
         self.login.error = None;
+        self.login.invalid = None;
         let body = Body::json(&NewPassword { password });
         let path = format!("/api/v1/password-resets/{token}");
         self.client.sign_in(request("PUT", &path, body), |s, reply: Reply, tx| {
@@ -358,9 +361,17 @@ impl State {
         });
     }
 
+    /// What is wrong with a field of the login screens: said beside it, and the focus goes back to it.
+    fn refuse_login(&mut self, field: &'static str, words: &str, tx: &mut Tx) {
+        self.login.error = Some(words.to_owned());
+        self.login.invalid = Some(field);
+        tx.focus(field, true);
+    }
+
     fn open_session(&mut self, path: &'static str, proof: &impl serde::Serialize) {
         self.busy = true;
         self.login.error = None;
+        self.login.invalid = None;
         self.client.sign_in(request("POST", path, Body::json(proof)), |s, reply: Reply, tx| {
             s.busy = false;
             let account = reply.and_then(|body| {
@@ -461,6 +472,7 @@ impl State {
     fn refuse_sign_in(&mut self, problem: &str) {
         let words = rules::sign_in_problem(problem).or_else(|| rules::sign_in_problem("failed"));
         self.login.error = words.map(str::to_owned);
+        self.login.invalid = None;
     }
 
     pub fn save_profile(&mut self, _: &mut Tx) {

@@ -119,7 +119,8 @@ fn tab_named(t: &Theme, name: &str, words: &str, active: bool) -> El {
     let ink = if active { t.title } else { t.text_secondary };
     let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name).child(label(words, MINI_MEDIUM, ink));
     if active {
-        t.button_rim(tab.fill(t.tertiary_selected))
+        // The rim, and not the fill alone, tells the selected one: 3:1 with the page.
+        tab.fill(t.tertiary_selected).border(1.0, t.text_secondary)
     } else {
         tab.border(HAIRLINE, t.border).hover_fill(t.tertiary_hover)
     }

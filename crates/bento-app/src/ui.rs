@@ -3,8 +3,8 @@
 use bento_api::rules::initials;
 use bento_api::{Account, Workspace};
 use rune::{
-    Align, Color, El, Icon, LiveRegion, SecretInput, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row,
-    secret_input, text, text_input,
+    Align, Color, El, Icon, SecretInput, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, secret_input, text,
+    text_input,
 };
 use std::cell::Cell;
 
@@ -108,8 +108,8 @@ fn field_look(t: &Theme, field: El) -> El {
         .fill(t.base)
         .color(t.text)
         .caret_color(t.text)
-        .border(HAIRLINE, t.border_solid)
-        .hover_border(t.border_solid_hover)
+        .border(HAIRLINE, t.field_border)
+        .hover_border(t.field_border_hover)
         .focus_within_ring(1.0, -1.0, t.accent)
 }
 
@@ -120,9 +120,9 @@ pub fn select_look(t: &Theme, select: El) -> El {
         .pl(12.0)
         .radius(radius::FLOATING)
         .fill(t.control)
-        .border(HAIRLINE, t.border_solid)
+        .border(HAIRLINE, t.field_border)
         .hover_fill(t.control)
-        .hover_border(t.border_solid_hover)
+        .hover_border(t.field_border_hover)
         .focus_ring(1.0, -1.0, t.accent)
 }
 
@@ -279,11 +279,12 @@ pub fn setting_with(words: El, control: El, narrow: bool) -> El {
     line.w_full().min_h(60.0).py(12.0).px(16.0).gap(12.0).child(words).child(control)
 }
 
-/// What was saved, or what went wrong, above the form; read aloud when it appears.
+/// What was saved, or what went wrong, above the form. `State::done` and `State::fail` have it read aloud: a live
+/// region mounted with its text is not read by every reader, nor the same words twice.
 pub fn notice(t: &Theme, notice: &Notice) -> El {
-    let (fill, message, role, live) = match notice {
-        Notice::Done(message) => (t.success_tint, message, "status", LiveRegion::Polite),
-        Notice::Error(message) => (t.danger_tint, message, "alert", LiveRegion::Assertive),
+    let (fill, message) = match notice {
+        Notice::Done(message) => (t.success_tint, message),
+        Notice::Error(message) => (t.danger_tint, message),
     };
     row()
         .key("notice")
@@ -293,8 +294,6 @@ pub fn notice(t: &Theme, notice: &Notice) -> El {
         .px(12.0)
         .radius(radius::CONTROL)
         .fill(fill)
-        .role(role)
-        .live_region(live)
         .child(label(message.clone(), UI, t.text).wrap().grow(1.0))
 }
 

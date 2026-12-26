@@ -77,6 +77,9 @@ pub struct Theme {
     pub border: Color,
     pub border_solid: Color,
     pub border_solid_hover: Color,
+    /// The frame of a form field: 3:1 with the surfaces fields sit on, where cards keep the soft border.
+    pub field_border: Color,
+    pub field_border_hover: Color,
     pub title: Color,
     pub text: Color,
     pub text_secondary: Color,
@@ -90,6 +93,9 @@ pub struct Theme {
     pub danger_tint: Color,
     pub success_tint: Color,
     pub success: Color,
+    /// `hue::STARTED` and `hue::PAUSED` as marks and bars: darker in light, to keep 3:1 with the page.
+    pub started: Color,
+    pub paused: Color,
     button_ring: Color,
     shadow_high: &'static [(f32, f32, u32)],
     shadow_low: &'static [Shadow2],
@@ -122,10 +128,12 @@ impl Theme {
                 border: rgb(0x232325),
                 border_solid: rgb(0x2c2d2f),
                 border_solid_hover: rgb(0x303133),
+                field_border: rgb(0x6e6f71),
+                field_border_hover: rgb(0x7c7d80),
                 title: rgb(0xffffff),
                 text: rgb(0xe2e3e5),
                 text_secondary: rgb(0x949597),
-                text_tertiary: rgb(0x8b8c8e),
+                text_tertiary: rgb(0x909193),
                 accent: rgb(0x5e69d1),
                 accent_hover: rgb(0x525dc4),
                 accent_text: rgb(0xfefeff),
@@ -135,6 +143,8 @@ impl Theme {
                 danger_tint: rgb(0x321617),
                 success_tint: rgb(0x122315),
                 success: rgb(0x27a644),
+                started: rgb(hue::STARTED),
+                paused: rgb(hue::PAUSED),
                 button_ring: rgba(0xffffff22),
                 shadow_high: &[
                     (4.0, 40.0, 0x00000019),
@@ -165,19 +175,23 @@ impl Theme {
                 border: rgb(0xdedede),
                 border_solid: rgb(0xe1e1e1),
                 border_solid_hover: rgb(0xd6d6d6),
+                field_border: rgb(0x808080),
+                field_border_hover: rgb(0x707070),
                 title: rgb(0x1b1b1b),
                 text: rgb(0x2f2f31),
                 text_secondary: rgb(0x5b5c5e),
-                text_tertiary: rgb(0x646568),
+                text_tertiary: rgb(0x5d5e61),
                 accent: rgb(0x5e69d1),
                 accent_hover: rgb(0x525dc4),
                 accent_text: rgb(0xfefeff),
                 danger: rgb(0xd9343f),
                 danger_hover: rgb(0xc62f39),
-                danger_text: rgb(0xbf2c36),
+                danger_text: rgb(0xb52832),
                 danger_tint: rgb(0xfbe9e9),
                 success_tint: rgb(0xe6f4e9),
                 success: rgb(0x27a644),
+                started: rgb(0xa07800),
+                paused: rgb(0xc2620f),
                 button_ring: rgba(0x00000016),
                 shadow_high: &[(9.0, 48.0, 0x00000014), (6.0, 24.0, 0x00000019), (1.0, 1.0, 0x0000000a)],
                 shadow_low: &[(3.0, 6.0, -2.0, 0x00000005), (1.0, 1.0, 0.0, 0x0000000a)],
@@ -294,10 +308,36 @@ mod tests {
                 }
                 pairs.push((name, text, t.shade_hover, t.base));
                 pairs.push((name, text, t.translucent_strong, t.base));
+                pairs.push((name, text, t.raised_hover, t.raised));
+                pairs.push((name, text, t.tertiary_selected, t.base));
+                pairs.push((name, text, t.translucent_strong, t.chrome));
             }
             for (name, text, fill, under) in pairs {
                 let ratio = contrast(text, fill, under);
                 assert!(ratio >= 4.5, "{name}, dark {}: {ratio:.2}:1 on {fill:?} over {under:?}", t.dark);
+            }
+        }
+    }
+
+    /// WCAG 1.4.11: the frame of a field and the marks of a state keep 3:1 with what they are drawn on.
+    #[test]
+    fn every_field_and_mark_shows_on_its_surface() {
+        for t in [Theme::new(true), Theme::new(false)] {
+            let none = Color::srgba(0);
+            let mut pairs = Vec::new();
+            for (name, ink) in [("field", t.field_border), ("field under the pointer", t.field_border_hover)] {
+                for surface in [t.base, t.raised, t.control] {
+                    pairs.push((name, ink, none, surface));
+                }
+            }
+            for (name, ink) in [("started", t.started), ("paused", t.paused), ("done", Color::srgb(hue::DONE))] {
+                pairs.push((name, ink, none, t.base));
+                // The track of a progress bar.
+                pairs.push((name, ink, t.translucent_strong, t.base));
+            }
+            for (name, ink, fill, under) in pairs {
+                let ratio = contrast(ink, fill, under);
+                assert!(ratio >= 3.0, "{name}, dark {}: {ratio:.2}:1 on {fill:?} over {under:?}", t.dark);
             }
         }
     }

@@ -71,6 +71,9 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let Key::Text(text) = &event.key else { return false };
+    if !s.single_keys {
+        return false;
+    }
     // Shift is how some keyboards type ?.
     if (Mods { shift: false, ..event.mods }) != Mods::default() || s.palette.open || s.compose.open || s.shortcuts {
         return false;

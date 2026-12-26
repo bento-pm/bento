@@ -148,16 +148,16 @@ pub fn status_name(status: ProjectStatus) -> &'static str {
 }
 
 /// As Linear draws them: the shape says how far, the color what kind.
-pub fn status_icon(status: ProjectStatus) -> El {
-    let (glyph, color): (&'static rune::Icon, u32) = match status {
-        ProjectStatus::Backlog => (&icons::STATE_BACKLOG, hue::IDLE),
-        ProjectStatus::Planned => (&icons::STATE_UNSTARTED, hue::IDLE),
-        ProjectStatus::Started => (&icons::STATE_STARTED, hue::STARTED),
-        ProjectStatus::Paused => (&icons::PAUSED, hue::PAUSED),
-        ProjectStatus::Completed => (&icons::STATE_COMPLETED, hue::DONE),
-        ProjectStatus::Canceled => (&icons::STATE_CANCELED, hue::IDLE),
+pub fn status_icon(t: &Theme, status: ProjectStatus) -> El {
+    let (glyph, color): (&'static rune::Icon, Color) = match status {
+        ProjectStatus::Backlog => (&icons::STATE_BACKLOG, Color::srgb(hue::IDLE)),
+        ProjectStatus::Planned => (&icons::STATE_UNSTARTED, Color::srgb(hue::IDLE)),
+        ProjectStatus::Started => (&icons::STATE_STARTED, t.started),
+        ProjectStatus::Paused => (&icons::PAUSED, t.paused),
+        ProjectStatus::Completed => (&icons::STATE_COMPLETED, Color::srgb(hue::DONE)),
+        ProjectStatus::Canceled => (&icons::STATE_CANCELED, Color::srgb(hue::IDLE)),
     };
-    icon(glyph, 16.0).color(Color::srgb(color)).a11y_hidden()
+    icon(glyph, 16.0).color(color).a11y_hidden()
 }
 
 /// The tile of a project, in its color.
@@ -181,7 +181,7 @@ pub fn bar(t: &Theme, progress: Progress, width: f32) -> El {
         .fill(t.translucent_strong)
         .clip_rounded(2.0)
         .child(el().w(part(progress.completed)).h(4.0).fill(Color::srgb(hue::DONE)))
-        .child(el().w(part(progress.started)).h(4.0).fill(Color::srgb(hue::STARTED).alpha(0.35)))
+        .child(el().w(part(progress.started)).h(4.0).fill(t.started))
         .a11y_hidden()
 }
 
@@ -600,7 +600,8 @@ fn tab(t: &Theme, name: &str, active: bool) -> El {
     let ink = if active { t.title } else { t.text_secondary };
     let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name).child(label(name, MINI_MEDIUM, ink));
     if active {
-        t.button_rim(tab.fill(t.tertiary_selected))
+        // The rim, and not the fill alone, tells the selected one: 3:1 with the page.
+        tab.fill(t.tertiary_selected).border(1.0, t.text_secondary)
     } else {
         tab.border(HAIRLINE, t.border).hover_fill(t.tertiary_hover)
     }
@@ -741,7 +742,7 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
         .center_y()
         .radius(radius::CONTROL)
         .hover_fill(t.translucent)
-        .child(status_icon(project.status).help(status_name(project.status)))
+        .child(status_icon(t, project.status).help(status_name(project.status)))
         .child(name);
     let mut told: Vec<String> =
         Some(project.summary.clone()).filter(|summary| !summary.is_empty()).into_iter().collect();
@@ -826,7 +827,7 @@ struct Choices<'a> {
     color: &'a str,
 }
 
-fn status_menu(c: &Choices, set: impl Fn(&mut State, ProjectStatus) + Clone + 'static) -> Menu {
+fn status_menu(t: &Theme, c: &Choices, set: impl Fn(&mut State, ProjectStatus) + Clone + 'static) -> Menu {
     let key =
         |status: ProjectStatus| format!("{}-status-{}", c.prefix, status_name(status).to_lowercase().replace(' ', "-"));
     ProjectStatus::ALL.into_iter().fold(
@@ -835,7 +836,7 @@ fn status_menu(c: &Choices, set: impl Fn(&mut State, ProjectStatus) + Clone + 's
             let set = set.clone();
             let item = MenuItem::new(status_name(status))
                 .key(key(status))
-                .lead(status_icon(status))
+                .lead(status_icon(t, status))
                 .checked(status == c.status);
             menu.item(item.on_select(move |s: &mut State| set(s, status)))
         },
@@ -982,9 +983,9 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         teams: &form.teams,
         color: &form.color,
     };
-    let status = status_menu(&c, |s, status| s.projects.form.status = status)
+    let status = status_menu(t, &c, |s, status| s.projects.form.status = status)
         .open_state(&form.status_menu, |s: &mut State| &mut s.projects.form.status_menu)
-        .trigger(chip(t, status_icon(form.status), status_name(form.status), true).key("project-new-status-button"))
+        .trigger(chip(t, status_icon(t, form.status), status_name(form.status), true).key("project-new-status-button"))
         .build(&t.kit, &mut menus);
     let lead_name = person_name(s, form.lead.as_deref());
     let lead = lead_menu(s, t, &c, |s, lead| s.projects.form.lead = lead)
@@ -1046,11 +1047,10 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
     let create = button(t, if form.sending { "Creating…" } else { "Create project" }, Tone::Primary, !form.sending)
         .key("project-new-create");
     let create = if form.sending { create } else { create.on_press(State::create_project) };
-    let mut footer = row().h(52.0).px(16.0).gap(12.0).center_y();
+    let mut footer = row().min_h(52.0).py(8.0).px(16.0).gap(12.0).center_y();
     if let Some(error) = &form.error {
-        footer = footer.child(
-            label(error.clone(), MINI, t.danger_text).truncate().shrink().key("project-new-error").role("alert"),
-        );
+        footer = footer
+            .child(label(error.clone(), MINI, t.danger_text).wrap().shrink().key("project-new-error").role("alert"));
     }
     let cancel = small_button(t, "Cancel", Tone::Ghost)
         .key("project-new-cancel")
@@ -1290,7 +1290,7 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
         lead_name.clone().unwrap_or("Lead".into()),
         lead_name.is_some(),
     );
-    let status_chip = chip(t, status_icon(project.status), status_name(project.status), true);
+    let status_chip = chip(t, status_icon(t, project.status), status_name(project.status), true);
     let teams_chip = chip(t, team_mark().size(14.0, 14.0).radius(radius::SMALL), team_names(s, &project.teams), true);
     let row_ = row().key("project-properties").role("group").label("Properties").gap(6.0).flex_wrap();
     if !editable {
@@ -1315,7 +1315,7 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
         teams: &project.teams,
         color: &project.color,
     };
-    let status = status_menu(&c, |s, status| {
+    let status = status_menu(t, &c, |s, status| {
         s.save_project(&ProjectChange { status: Some(status), ..ProjectChange::default() })
     })
     .open_state(&s.projects.status_menu, |s: &mut State| &mut s.projects.status_menu)
@@ -1396,7 +1396,7 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
     let top = row()
         .gap(8.0)
         .center_y()
-        .child(status_icon(project.status))
+        .child(status_icon(t, project.status))
         .child(label(status_name(project.status), UI_MEDIUM, t.text))
         .child(spacer())
         .child(label(dates.join(" · "), MINI, t.text_secondary))
