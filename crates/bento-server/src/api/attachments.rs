@@ -8,7 +8,7 @@ use actix_web::web::{Bytes, Data, Json, Path, Payload, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post};
 use bento_api::{Attachment, Problem, rules};
 use bento_domain::ports::{ByteStream, StoreError};
-use bento_domain::{AttachmentId, Workspace, WorkspaceId, attachment_key};
+use bento_domain::{AttachmentId, Workspace, WorkspaceId, attachment_key, preview_key};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -18,8 +18,8 @@ use super::comments::own;
 use super::issues::{date, find, members_only};
 use super::teams::{not_found, own_workspace};
 use super::{Answer, Refusal};
-use crate::Stores;
 use crate::storage::Storage;
+use crate::{Stores, images};
 
 const TRASHED: &str = "This issue is in the trash.";
 const STORE_FAILED: &str = "The file could not be stored, check Settings → Storage.";
@@ -257,9 +257,30 @@ pub async fn download_attachment(
         .streaming(data))
 }
 
+/// Makes and keeps the preview of an attachment, the first time it is shown. An image that does not decode
+/// is shown as it is, as attachments stored before previews were.
+async fn small_copy(files: &Storage, key: &str) -> Result<Bytes, Refusal> {
+    let data = files.get(key).await.ok_or_else(|| Refusal::new(StatusCode::BAD_GATEWAY, READ_FAILED))?;
+    let small = match images::shrink(data.clone(), images::PREVIEW_SIDE).await {
+        Ok(Some((small, _))) => small,
+        // Kept too, small as it is: not decoded again at each view.
+        Ok(None) => data,
+        Err(e) => {
+            tracing::debug!("attachment {key}: no preview: {e}");
+            return Ok(data);
+        }
+    };
+    if let Err(e) = files.store().put(&preview_key(key), small.clone()).await {
+        tracing::warn!("attachment {key}: preview not kept: {e}");
+    }
+    Ok(small)
+}
+
 /// Show an image attachment
 ///
-/// Only a PNG, JPEG, GIF or WebP image of 4 MB at most (`rules::has_preview`), whose bytes are one.
+/// Only a PNG, JPEG, GIF or WebP image of 4 MB at most (`rules::has_preview`), whose bytes are one. A
+/// bigger one than 320 px is shown shrunk to fit in 320 px, as a PNG or a JPEG: download it for the
+/// original.
 #[utoipa::path(tag = "attachments", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("attachment" = String, Path, description = "Id of the attachment"),
@@ -281,10 +302,16 @@ pub async fn preview_attachment(
     if !rules::has_preview(&attachment.content_type, u64::try_from(attachment.size).unwrap_or(u64::MAX)) {
         return Err(not_found());
     }
-    let data = files
-        .get(&attachment_key(id, attachment.id))
-        .await
-        .ok_or_else(|| Refusal::new(StatusCode::BAD_GATEWAY, READ_FAILED))?;
+    let key = attachment_key(id, attachment.id);
+    let data = match files.store().get(&preview_key(&key)).await {
+        Ok(small) => small,
+        Err(e) => {
+            if !matches!(e, StoreError::NotFound) {
+                tracing::warn!("attachment {key}: preview: {e}");
+            }
+            small_copy(&files, &key).await?
+        }
+    };
     // Named `.png` is not enough: the bytes must be an image of a kind a browser draws and never runs.
     let kind = rules::sniff_image(&data).ok_or_else(not_found)?;
     Ok(HttpResponse::Ok()

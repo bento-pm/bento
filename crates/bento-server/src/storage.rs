@@ -228,10 +228,12 @@ impl Storage {
         self.store().get(key).await.inspect_err(|e| tracing::warn!("storage get {key}: {}", explain(e))).ok()
     }
 
-    /// Best effort: a leftover file is not worth failing the user's action.
+    /// Best effort: a leftover file is not worth failing the user's action. Its preview goes with it.
     pub async fn delete(&self, key: &str) {
-        if let Err(e) = self.store().delete(key).await {
-            tracing::warn!("storage delete {key}: {}", explain(&e));
+        for key in [key.to_owned(), bento_domain::preview_key(key)] {
+            if let Err(e) = self.store().delete(&key).await {
+                tracing::warn!("storage delete {key}: {}", explain(&e));
+            }
         }
     }
 }

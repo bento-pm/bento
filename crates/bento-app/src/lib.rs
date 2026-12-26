@@ -126,6 +126,7 @@ pub fn run() {
     let app = App::new(spec).on_url_change(state::on_url_change);
     // Code is never in the first frame: the mono font comes after it.
     #[cfg(target_arch = "wasm32")]
-    let app = app.font_url("/assets/fonts/InterVariable.woff2").font_url_later("/assets/fonts/IBMPlexMono-Regular.ttf");
+    let app =
+        app.font_url("/assets/fonts/InterVariable.woff2").font_url_later("/assets/fonts/IBMPlexMono-Regular.woff2");
     app.color_scheme(preference::theme().scheme()).run();
 }

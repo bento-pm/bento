@@ -33,7 +33,7 @@ pub use agent_sessions::{
 };
 pub use agents::{Agent, AgentDetails, Grantee, LaunchMode, NewAgent, OnOwnerLeave};
 pub use api_keys::{ApiKey, KeyBearer, NewApiKey};
-pub use attachments::{Attachment, attachment_key};
+pub use attachments::{Attachment, attachment_key, preview_key};
 pub use comments::Comment;
 pub use cycles::{Cycle, CycleSettings};
 pub use flow::{

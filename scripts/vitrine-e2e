@@ -85,8 +85,10 @@ link() {
         '{issue:$issue,url:$url,title:"Revenue dashboard",provider:"vitrine",attachment:$attachment,session:$session,claim:$claim}')"
 }
 links() { bento GET "/workspaces/$WS/issues/$KEY/external_links"; }
-# The capture as the app reads it: an image, through the preview route.
-preview() { curl -sf -b "$WORK/jar" -o "$WORK/read.png" -w '%{content_type}' "$BENTO/api/v1/workspaces/$WS/attachments/$1/preview"; }
+# The capture as the app reads it: an image, through the preview route, shrunk to the size it is drawn at.
+preview() { curl -sf -b "$WORK/jar" -o /dev/null -w '%{content_type}' "$BENTO/api/v1/workspaces/$WS/attachments/$1/preview"; }
+# The capture as it was uploaded.
+download() { curl -sfL -b "$WORK/jar" -o "$WORK/read.png" "$BENTO/api/v1/workspaces/$WS/attachments/$1"; }
 
 echo "A page published on Vitrine…"
 # Public only so that the browser of this test opens it signed out: an agent shares its pages with its team.
@@ -100,8 +102,8 @@ LINKED=$(link "$URL" "$FIRST")
 echo "  captured and linked to $KEY, in its session"
 [ "$(links | jq -r --arg url "$URL" '.[] | select(.url == $url) | .attachment')" = "$FIRST" ] \
     || fail "the issue does not show the page with its capture"
-[ "$(preview "$FIRST")" = image/png ] || fail "the capture does not read as an image"
-cmp -s "$WORK/v1.png" "$WORK/read.png" || fail "the capture read back is not the one uploaded"
+case "$(preview "$FIRST")" in image/png | image/jpeg) ;; *) fail "the capture does not read as an image" ;; esac
+download "$FIRST" && cmp -s "$WORK/v1.png" "$WORK/read.png" || fail "the capture read back is not the one uploaded"
 SEEN=$(curl -sf -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -H 'accept: application/json' \
     "$BENTO/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_issue\",\"arguments\":{\"issue\":\"$KEY\"}}}")
 echo "$SEEN" | jq -r '.result.content[0].text' | grep -qF "vitrine page Revenue dashboard: $URL" \
@@ -118,7 +120,7 @@ SECOND=$(upload "$WORK/v2.png")
 link "$URL" "$SECOND" >/dev/null
 [ "$(links | jq 'length')" = 1 ] || fail "a second link for the same page"
 [ "$(links | jq -r '.[0].attachment')" = "$SECOND" ] || fail "the new capture did not replace the old"
-[ "$(preview "$SECOND")" = image/png ] || fail "the new capture does not read as an image"
+case "$(preview "$SECOND")" in image/png | image/jpeg) ;; *) fail "the new capture does not read as an image" ;; esac
 curl -s -o /dev/null -w '%{http_code}' -b "$WORK/jar" "$BENTO/api/v1/workspaces/$WS/attachments/$FIRST/preview" \
     | grep -q 404 || fail "the old capture is still there"
 echo "  its new capture replaced the old one"

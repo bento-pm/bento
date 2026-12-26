@@ -264,14 +264,19 @@ pub async fn change_profile(req: HttpRequest, stores: Data<Stores>, body: Json<P
     account_of(&req, &stores).await
 }
 
-fn uploaded(body: Result<Bytes, actix_web::Error>) -> Result<ImageChange, Refusal> {
+/// The image, made to fit the size it is drawn at.
+async fn uploaded(body: Result<Bytes, actix_web::Error>) -> Result<ImageChange, Refusal> {
     let too_big = || Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, rules::IMAGE_TOO_BIG);
     let data = body.map_err(|e| match e.as_response_error().status_code() {
         StatusCode::PAYLOAD_TOO_LARGE => too_big(),
         status => Refusal::new(status, "The image could not be read."),
     })?;
     let kind = rules::check_image(&data).map_err(Refusal::invalid)?;
-    Ok(ImageChange::Set(data, kind))
+    match crate::images::shrink(data.clone(), crate::images::PHOTO_SIDE).await {
+        Ok(Some((small, kind))) => Ok(ImageChange::Set(small, kind)),
+        Ok(None) => Ok(ImageChange::Set(data, kind)),
+        Err(_) => Err(Refusal::invalid(rules::IMAGE_UNKNOWN)),
+    }
 }
 
 async fn set_avatar(req: &HttpRequest, stores: &Stores, files: &Storage, change: ImageChange) -> Answer<Account> {
@@ -288,7 +293,7 @@ async fn set_avatar(req: &HttpRequest, stores: &Stores, files: &Storage, change:
 }
 
 /// Set the profile photo
-#[utoipa::path(tag = "account", request_body(content = Vec<u8>, description = "PNG, JPEG, WebP or GIF, 512 KB at most", content_type = "application/octet-stream"), responses(
+#[utoipa::path(tag = "account", request_body(content = Vec<u8>, description = "PNG, JPEG, WebP or GIF, 512 KB at most; kept shrunk to fit in 128 px", content_type = "application/octet-stream"), responses(
     (status = 200, description = "Saved", body = Account),
     (status = 413, description = "Over 512 KB", body = Problem),
     (status = 422, description = "Not an image", body = Problem),
@@ -302,7 +307,7 @@ pub async fn put_avatar(
     body: Result<Bytes, actix_web::Error>,
 ) -> Answer<Account> {
     signed_in(&req, &stores).await?;
-    set_avatar(&req, &stores, &files, uploaded(body)?).await
+    set_avatar(&req, &stores, &files, uploaded(body).await?).await
 }
 
 /// Remove the profile photo
@@ -419,7 +424,7 @@ async fn set_icon(
 }
 
 /// Set a workspace's logo
-#[utoipa::path(tag = "workspaces", params(("id" = String, Path, description = "Id of the workspace")), request_body(content = Vec<u8>, description = "PNG, JPEG, WebP or GIF, 512 KB at most", content_type = "application/octet-stream"), responses(
+#[utoipa::path(tag = "workspaces", params(("id" = String, Path, description = "Id of the workspace")), request_body(content = Vec<u8>, description = "PNG, JPEG, WebP or GIF, 512 KB at most; kept shrunk to fit in 128 px", content_type = "application/octet-stream"), responses(
     (status = 200, description = "Saved", body = Account),
     (status = 403, description = "Not an admin of this workspace", body = Problem),
     (status = 413, description = "Over 512 KB", body = Problem),
@@ -435,7 +440,7 @@ pub async fn put_icon(
     body: Result<Bytes, actix_web::Error>,
 ) -> Answer<Account> {
     workspace_admin(&req, &stores, *id).await?;
-    set_icon(&req, &stores, &files, *id, uploaded(body)?).await
+    set_icon(&req, &stores, &files, *id, uploaded(body).await?).await
 }
 
 /// Remove a workspace's logo
