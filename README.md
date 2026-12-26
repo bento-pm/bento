@@ -372,6 +372,12 @@ An admin downloads the whole workspace from **Settings → Workspace → Export*
 of thing, the docs as Markdown and the attached files. The server makes it in the background, one at a time per
 workspace, into the file storage; it is deleted 7 days later. The format is in [docs/export.md](docs/export.md).
 
+## Slack: bento-slack
+
+`bento-slack` posts to a Slack channel when an issue is created, moves to another state or gets a comment, and files
+an issue from `/bento ENG Fix the login page`. Like `bento-git`, it is a service of its own, on the public API, and
+checks the signatures of both Slack and Bento. To set it up: [docs/slack.md](docs/slack.md).
+
 ## Desktop app
 
 Each version tag publishes the app on the [releases page](https://github.com/bento-pm/bento/releases): a `.dmg` for

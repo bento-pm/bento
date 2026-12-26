@@ -585,6 +585,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bento-slack"
+version = "0.1.0-beta.1"
+dependencies = [
+ "actix-web",
+ "async-trait",
+ "aws-lc-rs",
+ "bento-sdk",
+ "chrono",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "thiserror 2.0.21",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
