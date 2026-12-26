@@ -401,5 +401,5 @@ pub async fn sign_up(stores: Data<Stores>, token: Path<String>, body: Json<SignU
         .await
         .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let Json(account) = account_body(&user, &stores).await?;
-    Ok(HttpResponse::Ok().cookie(cookie).json(account))
+    Ok(HttpResponse::Ok().cookie_0_18(cookie).json(account))
 }

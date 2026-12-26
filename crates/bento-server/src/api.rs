@@ -3,7 +3,7 @@
 //! Nothing here accepts what a plain HTML form can send: a write is a PUT, PATCH or DELETE, or a POST
 //! whose content type must be JSON. Another site therefore needs a CORS preflight, which is never granted.
 
-use actix_web::cookie::Cookie;
+use actix_web::cookie_0_18::Cookie;
 use actix_web::http::StatusCode;
 use actix_web::web::{Bytes, Data, Json, Path};
 use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, patch, post, put};
@@ -200,7 +200,7 @@ pub async fn sign_in(
         limiter.forgive(key);
     }
     let Json(account) = account_body(&user, &stores).await?;
-    Ok(HttpResponse::Ok().cookie(cookie).json(account))
+    Ok(HttpResponse::Ok().cookie_0_18(cookie).json(account))
 }
 
 /// Sign out
@@ -208,7 +208,7 @@ pub async fn sign_in(
 #[delete("/api/v1/session")]
 pub async fn sign_out(req: HttpRequest, stores: Data<Stores>) -> HttpResponse {
     let cookie: Cookie = auth::sign_out(&req, &stores).await;
-    HttpResponse::NoContent().cookie(cookie).finish()
+    HttpResponse::NoContent().cookie_0_18(cookie).finish()
 }
 
 /// Read the signed-in account and its workspaces

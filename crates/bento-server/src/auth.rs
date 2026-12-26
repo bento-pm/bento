@@ -1,4 +1,4 @@
-use actix_web::cookie::{Cookie, SameSite, time::Duration};
+use actix_web::cookie_0_18::{Cookie, SameSite, time::Duration};
 use actix_web::http::header::AUTHORIZATION;
 use actix_web::{HttpRequest, HttpResponse, get, web};
 use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
@@ -74,7 +74,7 @@ pub async fn caller(req: &HttpRequest, stores: &Stores) -> Option<Caller> {
     let found = match key_token(req) {
         Some(token) if token.starts_with(ACCESS_PREFIX) => stores.oauth.token_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
         Some(token) => stores.keys.key_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
-        None => stores.accounts.session_user(&sha256(req.cookie(COOKIE)?.value())).await.map(|user| user.map(Caller::Person)),
+        None => stores.accounts.session_user(&sha256(req.cookie_0_18(COOKIE)?.value())).await.map(|user| user.map(Caller::Person)),
     };
     found.inspect_err(|e| tracing::error!(error = ?e, "cannot read who is asking")).ok()?
 }
@@ -89,13 +89,13 @@ pub async fn current_user(req: &HttpRequest, stores: &Stores) -> Option<User> {
 
 fn session_cookie(value: String, max_age: Duration) -> Cookie<'static> {
     let secure = crate::config::PUBLIC_URL.get().is_some_and(|u| u.starts_with("https://"));
-    Cookie::build(COOKIE, value)
+    Cookie::build((COOKIE, value))
         .path("/")
         .http_only(true)
         .secure(secure)
         .same_site(SameSite::Lax)
         .max_age(max_age)
-        .finish()
+        .build()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -145,7 +145,7 @@ pub async fn start_session(stores: &Stores, user: UserId) -> Result<(User, Cooki
 
 /// Closes the session, and returns the cookie that clears it.
 pub async fn sign_out(req: &HttpRequest, stores: &Stores) -> Cookie<'static> {
-    if let Some(c) = req.cookie(COOKIE)
+    if let Some(c) = req.cookie_0_18(COOKIE)
         && let Err(e) = stores.accounts.close_session(&sha256(c.value())).await
     {
         tracing::error!(error = ?e, "cannot close the session");

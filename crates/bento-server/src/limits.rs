@@ -32,7 +32,8 @@ pub const OAUTH_REGISTER: Limit = Limit { max: 20, window: HOUR };
 const KEPT: usize = 10_000;
 
 /// The tries of each key: the start of its window, and how many so far.
-// ponytail: in the memory of this server, so each replica counts its own (#58): one table in Postgres or Redis then.
+// shortcut: in the memory of this server, so each replica counts its own (#58), one table in Postgres or Redis
+// when there are replicas.
 #[derive(Default)]
 pub struct Limiter(Mutex<HashMap<String, (Instant, u32)>>);
 
@@ -78,7 +79,8 @@ pub fn wait(left: Duration) -> String {
 
 /// Where a request comes from: the address that connects, or, when that is a proxy on this machine or network, the
 /// address it says it took the request from.
-// ponytail: trusts the last proxy only; behind a chain of them, everyone counts as the first. A trusted_proxies setting then.
+// shortcut: trusts the last proxy only, so behind a chain of them everyone counts as the first, a trusted_proxies
+// setting when Bento runs behind more than one.
 pub fn address(req: &HttpRequest) -> String {
     let peer = req.peer_addr().map(|at| at.ip());
     let near = peer.is_some_and(|ip| match ip {

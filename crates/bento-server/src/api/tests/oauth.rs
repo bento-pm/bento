@@ -69,7 +69,8 @@ where
     B: MessageBody,
 {
     let (status, to) =
-        status_and_location(ann.app, authorize(client, "http://127.0.0.1:51234/cb").cookie(ann.cookie.clone())).await;
+        status_and_location(ann.app, authorize(client, "http://127.0.0.1:51234/cb").cookie_0_18(ann.cookie.clone()))
+            .await;
     assert_eq!(status, 303);
     to.strip_prefix("/oauth/consent?request=").unwrap().to_owned()
 }
@@ -211,11 +212,11 @@ async fn a_wrong_verifier_or_redirect_uri_gets_nothing() {
     assert_eq!(tokens(&app, &client, &code, wrong).await.1["error"], "invalid_grant");
     assert_eq!(tokens(&app, &client, &code, VERIFIER).await.0, 400, "the code is gone");
 
-    let elsewhere = authorize(&client, "http://evil.example/cb").cookie(ann.cookie.clone());
+    let elsewhere = authorize(&client, "http://evil.example/cb").cookie_0_18(ann.cookie.clone());
     let (status, to) = status_and_location(&app, elsewhere).await;
     assert_eq!((status, to.as_str()), (400, ""), "never sent to a URI the client did not register");
     let (status, _) =
-        status_and_location(&app, authorize(&client, "http://127.0.0.1/other").cookie(ann.cookie.clone())).await;
+        status_and_location(&app, authorize(&client, "http://127.0.0.1/other").cookie_0_18(ann.cookie.clone())).await;
     assert_eq!(status, 400);
     let (status, _) = status_and_location(&app, authorize("unknown", REDIRECT)).await;
     assert_eq!(status, 400);
