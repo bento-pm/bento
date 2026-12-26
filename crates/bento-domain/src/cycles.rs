@@ -6,7 +6,7 @@ use chrono::{DateTime, Datelike, TimeDelta, Utc, Weekday};
 use crate::{CycleId, Progress, TeamId};
 
 /// How a team schedules its cycles. Cycles start at midnight UTC.
-// ponytail: UTC midnight for everyone; a time zone per team when teams span continents.
+// shortcut: UTC midnight for everyone, a time zone per team when teams span continents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CycleSettings {
     /// How long one lasts, 1 to 8.

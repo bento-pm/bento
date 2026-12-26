@@ -1,6 +1,6 @@
 //! Sign-in with OpenID Connect: the providers an instance admin sets up, and the way there and back.
 
-use actix_web::cookie::{Cookie, SameSite, time::Duration};
+use actix_web::cookie_0_18::{Cookie, SameSite, time::Duration};
 use actix_web::http::StatusCode;
 use actix_web::http::header::{CACHE_CONTROL, LOCATION};
 use actix_web::web::{Data, Json, Path, Query};
@@ -191,21 +191,21 @@ async fn provider(
 }
 
 fn attempt_cookie(value: String, max_age: Duration) -> Cookie<'static> {
-    Cookie::build(ATTEMPT, value)
+    Cookie::build((ATTEMPT, value))
         .path("/auth")
         .http_only(true)
         .secure(workspace::public_url().starts_with("https://"))
         // Not Strict: it must come along when the provider sends the browser back.
         .same_site(SameSite::Lax)
         .max_age(max_age)
-        .finish()
+        .build()
 }
 
 fn redirect(to: &str, cookies: impl IntoIterator<Item = Cookie<'static>>) -> HttpResponse {
     let mut answer = HttpResponse::SeeOther();
     answer.insert_header((LOCATION, to)).insert_header((CACHE_CONTROL, "no-store"));
     cookies.into_iter().for_each(|cookie| {
-        answer.cookie(cookie);
+        answer.cookie_0_18(cookie);
     });
     answer.finish()
 }
@@ -318,7 +318,7 @@ struct Started {
 
 /// The provider the attempt went to, what it must match, and the app or the page it is for.
 fn attempt(req: &HttpRequest) -> Option<Started> {
-    let cookie = req.cookie(ATTEMPT)?;
+    let cookie = req.cookie_0_18(ATTEMPT)?;
     let mut parts = cookie.value().split('.').map(str::to_owned);
     let id = parts.next()?.parse().ok().map(IdentityProviderId)?;
     let (state, nonce, verifier) = (parts.next()?, parts.next()?, parts.next()?);
@@ -437,5 +437,5 @@ pub async fn sign_in_with_code(stores: Data<Stores>, body: Json<SignInCode>) -> 
         .await
         .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let Json(account) = account_body(&user, &stores).await?;
-    Ok(HttpResponse::Ok().cookie(cookie).json(account))
+    Ok(HttpResponse::Ok().cookie_0_18(cookie).json(account))
 }

@@ -15,7 +15,9 @@ path = "src/main.rs"
 
 [dependencies]
 actix-files = "0.7.10"
-actix-web = "4.24.2"
+# No `http2`: its h2 0.3 has RUSTSEC-2026-0258 and no fix, and Bento serves plain HTTP/1.1. No `cookies`: its
+# cookie 0.16 has RUSTSEC-2026-0594; `cookies-0_18` is the fixed line. deny.toml bans both coming back.
+actix-web = { version = "4.24.2", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "cookies-0_18", "unicode", "compat"] }
 actix-ws = "0.5"
 argon2 = "0.6.0"
 async-trait.workspace = true

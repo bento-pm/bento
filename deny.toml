@@ -1,0 +1,139 @@
+# cargo-deny configuration — supply-chain gate for the Rust workspace.
+#
+# Complements `cargo audit` (RUSTSEC advisories only) with:
+#   • advisories — vulnerabilities + unmaintained + yanked crates
+#   • bans       — assert deliberately-removed crates never re-enter the tree
+#   • licenses   — flag a future copyleft transitive dependency
+#   • sources    — only crates.io (+ in-repo path patches) are trusted
+#
+# Run locally with `task deny`. CI gates on it in back-dep-audit.yaml.
+
+[graph]
+# all-features keeps optional adapters in the graph. No `targets` filter: if a
+# binary is released for Windows/macOS, restricting to Linux would also stop
+# advisories being reported for the artefact those users download.
+all-features = true
+
+# ── Advisories ────────────────────────────────────────────────────────────────
+[advisories]
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# Yanked crates are treated as a failure — a yank usually means "do not use".
+yanked = "deny"
+# Only an advisory with no version to move to, and code shown unreachable: each entry has the id, why it does not
+# apply, who checked and when, and what retires it. The expiry is in one place, `audit:expiry` in
+# .tasks/security.yaml, which fails `task audit` once it is past. .cargo/audit.toml repeats the vulnerability ids.
+ignore = [
+    # Checked 2026-12-26: rsa 0.9 is held by openidconnect 4.1.0, the latest, and the
+    # fix is rsa 0.10, which openidconnect does not support yet. The Marvin attack needs a private-key operation
+    # (decrypt or sign) whose timing an attacker observes. bento-oidc only verifies the ID token's signature with
+    # the provider's public key, and never loads an RSA private key (`grep -rn RsaPrivate crates/` is empty).
+    # Retired by an openidconnect release on rsa 0.10: `cargo tree -i rsa@0.9` empty.
+    { id = "RUSTSEC-2023-0071", reason = "rsa: public-key verification only, no private-key operation" },
+    # Checked 2026-12-26: unmaintained, not vulnerable, and no maintained drop-in with the same API. chrono and
+    # chrono-tz are in every crate's types and in sqlx's; moving to jiff is its own change.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no advisory against it; move to jiff is planned work" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained, follows chrono" },
+]
+
+# ── Bans ──────────────────────────────────────────────────────────────────────
+[bans]
+# Every duplicate is checked and accounted for in `skip`; one this list does not
+# know fails the build.
+#
+# ── Security outranks tidiness, and the config enforces it ────────────────────
+#
+#   1. An advisory is never resolved by keeping an old line for tidiness, and a
+#      duplicate is never resolved by downgrading. If upgrading a crate to close
+#      a RUSTSEC advisory creates a duplicate, **the upgrade stands and the skip
+#      is added in the same commit.**
+#   2. `skip` is for de-duplication only. It has no power over `deny` below —
+#      cargo-deny refuses to load this file if a crate appears in both, so the
+#      vulnerable lines named there cannot be silenced by adding them here.
+#   3. Only then: before adding a `skip`, name who holds the old version and
+#      check whether it can simply be upgraded away.
+multiple-versions = "deny"
+
+# One entry per duplicate, each with the crate that holds the older line.
+# Versions are semver requirements (`0.22` is `^0.22`), so a patch release of a
+# holder needs no edit here — only a genuinely new line does.
+skip = [
+    { name = "base64", version = "0.22" },           # Bento's own base64 (workspace dependency), actix-http is on 0.23
+    { name = "block-buffer", version = "0.10" },     # digest 0.10
+    { name = "const-oid", version = "0.9" },         # rsa (openidconnect)
+    { name = "cpufeatures", version = "0.2" },       # sha2 0.10 (oauth2, openidconnect)
+    { name = "crypto-common", version = "0.1" },     # digest 0.10
+    { name = "der", version = "0.7" },               # pkcs1, pkcs8 0.10, spki 0.7 (rsa)
+    { name = "digest", version = "0.10" },           # rsa, hmac 0.12, sha2 0.10, crc-fast
+    { name = "getrandom", version = "0.2" },         # oauth2, rand_core 0.6
+    { name = "hashbrown", version = "0.14" },        # dashmap
+    { name = "hashbrown", version = "0.16" },        # hashlink, sqlx-core
+    { name = "hmac", version = "0.12" },             # openidconnect
+    { name = "http", version = "0.2" },              # actix-http, actix-router
+    { name = "itertools", version = "0.14" },        # openidconnect
+    { name = "lock_api", version = "0.4" },          # parking_lot 0.12, dashmap, futures-intrusive
+    { name = "parking_lot", version = "0.12" },      # tokio, futures-intrusive
+    { name = "parking_lot_core", version = "0.9" },  # parking_lot 0.12, dashmap
+    { name = "pem-rfc7468", version = "0.7" },       # der 0.7
+    { name = "pkcs8", version = "0.10" },            # rsa, pkcs1
+    { name = "rand", version = "0.8" },              # openidconnect, oauth2, num-bigint-dig
+    { name = "rand_core", version = "0.6" },         # rand 0.8, rsa, signature 2
+    { name = "redox_syscall", version = "0.5" },     # parking_lot_core 0.9
+    { name = "sha2", version = "0.10" },             # openidconnect, oauth2
+    { name = "signature", version = "2" },           # rsa
+    { name = "spin", version = "0.9" },              # lazy_static, wasmi
+    { name = "spki", version = "0.7" },              # rsa, pkcs1, pkcs8 0.10
+    { name = "syn", version = "2" },                 # sqlx-macros, derive_more-impl, curve25519-dalek-derive
+    { name = "thiserror", version = "1" },           # openidconnect, oauth2
+    { name = "thiserror-impl", version = "1" },      # thiserror 1
+    { name = "untrusted", version = "0.7" },         # aws-lc-rs
+    { name = "windows-link", version = "0.2" },      # chrono, hostname, parking_lot_core 0.9
+    { name = "windows-link", version = "0.100" },    # jni
+    { name = "windows-sys", version = "0.61" },      # mio, errno, etcetera, nu-ansi-term
+]
+# Workspace crates depend on each other via versionless `{ path = … }`, which
+# cargo-deny counts as wildcards. The security value is `deny`, not this.
+wildcards = "allow"
+deny = [
+    # Crates removed from the tree for a security reason: a bump that drags one back in fails CI.
+    #
+    # RUSTSEC-2026-0258: fixed in h2 0.4.16, no 0.3 backport. Removed by turning off actix-web's `http2` feature
+    # in bento-server (Bento serves plain HTTP/1.1).
+    { name = "h2", version = "<0.4" },
+    # RUSTSEC-2026-0594: fixed in cookie 0.18.3. Removed by turning actix-web's `cookies` into `cookies-0_18`.
+    { name = "cookie", version = "<0.18.3" },
+]
+
+# ── Licenses ──────────────────────────────────────────────────────────────────
+# Permissive allowlist. Anything NOT listed (notably GPL/AGPL/LGPL copyleft)
+# fails the check, so a future copyleft transitive dependency is surfaced.
+# Add an entry with a comment naming the crate that needs it.
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "MPL-2.0",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0", # webpki-roots trust store
+    "0BSD",                # quoted_printable, through lettre
+    "OFL-1.1",             # the fonts of rune-text-fonts
+    "BSL-1.0",
+    "Unlicense",
+    "MIT-0",
+]
+confidence-threshold = 0.8
+# Bento's own crates are AGPL-3.0-only and unpublished.
+private = { ignore = true }
+
+# ── Sources ───────────────────────────────────────────────────────────────────
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Rune, pinned by rev in Cargo.toml.
+allow-git = ["https://github.com/anomalyco/rune"]

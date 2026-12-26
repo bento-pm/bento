@@ -37,6 +37,32 @@ export interface BentoDocument {
 
 class Closed extends Error {}
 
+type Heard = Extract<LiveMessage, { type: "document" | "edits" | "document_closed" }>;
+
+/** The messages read here, with the fields read checked: the server is on the other side of a socket. Anything else
+ * is dropped. */
+export function heardOf(data: string): Heard | undefined {
+  let m: unknown;
+  try {
+    m = JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+  if (typeof m !== "object" || m === null || !("type" in m) || !("issue" in m) || typeof m.issue !== "string") {
+    return undefined;
+  }
+  const issue = m.issue;
+  const isText = (v: unknown): v is string => typeof v === "string";
+  if (m.type === "document" && "update" in m && isText(m.update) && "has" in m && isText(m.has)) {
+    return { type: "document", issue, update: m.update, has: m.has };
+  }
+  if (m.type === "edits" && "updates" in m && Array.isArray(m.updates) && m.updates.every(isText)) {
+    return { type: "edits", issue, updates: m.updates };
+  }
+  if (m.type === "document_closed") return { type: "document_closed", issue };
+  return undefined;
+}
+
 const bytes = (text: string) => new Uint8Array(Buffer.from(text, "base64"));
 const base64 = (data: Uint8Array) => Buffer.from(data).toString("base64");
 
@@ -60,15 +86,16 @@ export function openDocument(options: DocumentOptions): BentoDocument {
   const socket = new WebSocket(url, { headers: { Authorization: `Bearer ${options.token}` } });
   const send = (request: LiveRequest) => socket.send(JSON.stringify(request));
 
-  let started!: { resolve: () => void; reject: (e: Error) => void };
-  const ready = new Promise<void>((resolve, reject) => (started = { resolve, reject }));
+  const started = Promise.withResolvers<void>();
+  const ready = started.promise;
   // Whoever does not wait for it still hears of a failure through `saved`.
   ready.catch(() => {});
 
   const unsaved = () => Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server)).length > NOTHING;
   const settle = () => {
-    if (closed) {
-      waiting.splice(0).forEach((w) => w.reject(closed!));
+    const why = closed;
+    if (why) {
+      waiting.splice(0).forEach((w) => w.reject(why));
     } else if (open && !unsaved()) {
       waiting.splice(0).forEach((w) => w.resolve());
     }
@@ -92,8 +119,8 @@ export function openDocument(options: DocumentOptions): BentoDocument {
   // Without `has`: the server sends all it holds, which is how `server` knows it.
   socket.on("open", () => send({ type: "open", issue: options.issue }));
   socket.on("message", (data) => {
-    const message = JSON.parse(String(data)) as LiveMessage;
-    switch (message.type) {
+    const message = heardOf(String(data));
+    switch (message?.type) {
       case "document": {
         name = message.issue;
         heard(bytes(message.update));

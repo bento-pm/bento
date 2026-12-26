@@ -364,7 +364,7 @@ task db            # Postgres
 task app:web       # the client for the browser, served by the server
 task dev           # the server, http://localhost:8080
 task app           # the native client
-task test lint     # what CI runs; `task --list` has the rest
+task test lint audit # what CI runs; `task --list` has the rest
 ```
 
 | Crate | Holds |

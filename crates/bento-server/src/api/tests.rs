@@ -1442,7 +1442,7 @@ where
     B: MessageBody,
 {
     async fn send(&self, request: TestRequest) -> (u16, Value) {
-        let response = self.app.call(request.cookie(self.cookie.clone()).to_request()).await.unwrap();
+        let response = self.app.call(request.cookie_0_18(self.cookie.clone()).to_request()).await.unwrap();
         let status = response.status().as_u16();
         let body = read_body(response).await;
         (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
@@ -1465,7 +1465,7 @@ where
     let body = json!({ "email": email, "password": "right" });
     let response = app.call(TestRequest::post().uri("/api/v1/session").set_json(body).to_request()).await.unwrap();
     assert_eq!(response.status(), 200);
-    let cookie = response.response().cookies().next().unwrap().into_owned();
+    let cookie = response.response().cookies_0_18().next().unwrap().into_owned();
     Client { app, cookie }
 }
 
@@ -1485,7 +1485,7 @@ async fn signing_in_and_out() {
 
     let ann = sign_in_as(&app, " ANN@b.c ").await;
     assert_eq!(ann.cookie.http_only(), Some(true));
-    assert_eq!(ann.cookie.same_site(), Some(actix_web::cookie::SameSite::Lax));
+    assert_eq!(ann.cookie.same_site(), Some(actix_web::cookie_0_18::SameSite::Lax));
     let (status, me) = ann.send(TestRequest::with_uri("/api/v1/me")).await;
     assert_eq!((status, &me["email"], &me["current_workspace"]), (200, &json!("ann@b.c"), &Value::Null));
     assert!(!me.to_string().contains(ann.cookie.value()), "the token stays in the cookie");
@@ -1559,7 +1559,7 @@ async fn a_forgotten_password_is_reset_by_email() {
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    let cookie = response.response().cookies().next().unwrap().into_owned();
+    let cookie = response.response().cookies_0_18().next().unwrap().into_owned();
     let ann = Client { app: &app, cookie };
     assert_eq!(ann.send(TestRequest::with_uri("/api/v1/me")).await.0, 200, "signed in here");
     assert_eq!(phone.send(TestRequest::with_uri("/api/v1/me")).await.0, 401, "and nowhere else");
@@ -2112,7 +2112,7 @@ async fn attachments_are_added_by_the_team_and_downloaded_as_files() {
     let (status, list) = bob.send(TestRequest::with_uri(&of)).await;
     assert_eq!((status, list.as_array().map(Vec::len)), (200, Some(1)));
     let file = format!("{ws}/attachments/{}", added["id"].as_str().unwrap());
-    let request = TestRequest::with_uri(&file).cookie(bob.cookie.clone()).to_request();
+    let request = TestRequest::with_uri(&file).cookie_0_18(bob.cookie.clone()).to_request();
     let response = app.call(request).await.unwrap();
     let header = |name: &str| response.headers().get(name).map(|v| v.to_str().unwrap().to_owned());
     assert_eq!(header("content-type").as_deref(), Some("application/octet-stream"));
@@ -2136,7 +2136,7 @@ async fn attachments_are_added_by_the_team_and_downloaded_as_files() {
     let (_, fake) = ann.bytes(Method::POST, &format!("{of}?name=fake.png"), b"<html>").await;
     let preview = |of: &Value| format!("{ws}/attachments/{}/preview", of["id"].as_str().unwrap());
     let response =
-        app.call(TestRequest::with_uri(&preview(&shot)).cookie(bob.cookie.clone()).to_request()).await.unwrap();
+        app.call(TestRequest::with_uri(&preview(&shot)).cookie_0_18(bob.cookie.clone()).to_request()).await.unwrap();
     assert_eq!(response.headers().get("content-type").unwrap(), "image/png");
     assert_eq!(read_body(response).await.as_ref(), &png[..]);
     for not_shown in [&fake, &added] {
@@ -2489,7 +2489,7 @@ where
     if let Some(origin) = origin {
         request = request.insert_header(("origin", origin));
     }
-    let mut request = request.cookie(who.cookie.clone()).set_payload(frame.to_vec()).to_request();
+    let mut request = request.cookie_0_18(who.cookie.clone()).set_payload(frame.to_vec()).to_request();
     request.head_mut().set_connection_type(actix_http::ConnectionType::Upgrade);
     let response = who.app.call(request).await.unwrap();
     (response.status().as_u16(), read_body(response).await.to_vec())
@@ -2832,7 +2832,7 @@ async fn admins_invite_and_owners_stay() {
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    let gus = Client { app: &app, cookie: response.response().cookies().next().unwrap().into_owned() };
+    let gus = Client { app: &app, cookie: response.response().cookies_0_18().next().unwrap().into_owned() };
     let teams = gus.send(TestRequest::with_uri(&format!("/api/v1/workspaces/{id}/teams"))).await.1;
     assert_eq!(teams.as_array().unwrap().len(), 1);
     assert_eq!(teams[0]["id"], json!(team));
@@ -3785,12 +3785,12 @@ async fn a_provider_signs_in_who_started_in_this_browser() {
     let open = async |uri: &str, cookie: Option<&Cookie<'static>>| {
         let mut request = TestRequest::with_uri(uri);
         if let Some(cookie) = cookie {
-            request = request.cookie(cookie.clone());
+            request = request.cookie_0_18(cookie.clone());
         }
         let response = app.call(request.to_request()).await.unwrap();
         assert_eq!(response.status().as_u16(), 303, "{uri}");
         let to = response.headers().get("location").unwrap().to_str().unwrap().to_owned();
-        let cookies: Vec<Cookie<'static>> = response.response().cookies().map(|c| c.into_owned()).collect();
+        let cookies: Vec<Cookie<'static>> = response.response().cookies_0_18().map(|c| c.into_owned()).collect();
         (to, cookies)
     };
     let (to, cookies) = open(&format!("/auth/start/{id}"), None).await;
@@ -3853,11 +3853,11 @@ async fn a_provider_signs_in_back_to_the_page_of_this_site_it_started_from() {
     let open = async |uri: &str, cookie: Option<&Cookie<'static>>| {
         let mut request = TestRequest::with_uri(uri);
         if let Some(cookie) = cookie {
-            request = request.cookie(cookie.clone());
+            request = request.cookie_0_18(cookie.clone());
         }
         let response = app.call(request.to_request()).await.unwrap();
         let to = response.headers().get("location").unwrap().to_str().unwrap().to_owned();
-        let cookies: Vec<Cookie<'static>> = response.response().cookies().map(|c| c.into_owned()).collect();
+        let cookies: Vec<Cookie<'static>> = response.response().cookies_0_18().map(|c| c.into_owned()).collect();
         (to, cookies)
     };
     let back = async |next: &str| {
@@ -3898,11 +3898,11 @@ async fn a_provider_signs_in_the_desktop_app_through_the_browser() {
     let open = async |uri: &str, cookie: Option<&Cookie<'static>>| {
         let mut request = TestRequest::with_uri(uri);
         if let Some(cookie) = cookie {
-            request = request.cookie(cookie.clone());
+            request = request.cookie_0_18(cookie.clone());
         }
         let response = app.call(request.to_request()).await.unwrap();
         let to = response.headers().get("location").unwrap().to_str().unwrap().to_owned();
-        let cookies: Vec<Cookie<'static>> = response.response().cookies().map(|c| c.into_owned()).collect();
+        let cookies: Vec<Cookie<'static>> = response.response().cookies_0_18().map(|c| c.into_owned()).collect();
         (to, cookies)
     };
     let challenge = crate::auth::sha256("mine");
@@ -3941,7 +3941,7 @@ async fn a_provider_signs_in_the_desktop_app_through_the_browser() {
     let code = come_back().await;
     let opened = trade(&code, "mine").await;
     assert_eq!(opened.status(), 200);
-    let session = opened.response().cookies().find(|c| c.name() == "bento_session").unwrap().into_owned();
+    let session = opened.response().cookies_0_18().find(|c| c.name() == "bento_session").unwrap().into_owned();
     let bob = Client { app: &app, cookie: session };
     assert_eq!(bob.send(TestRequest::with_uri("/api/v1/me")).await.1["email"], "bob@b.c");
     assert_eq!(trade(&code, "mine").await.status(), 401, "used");
@@ -4013,7 +4013,7 @@ async fn a_key_acts_as_its_member_in_its_workspace_only() {
     // A wrong key is refused, even next to a good cookie. The header of a proxy is not a key.
     let next_to_cookie = |header: &str| {
         TestRequest::with_uri("/api/v1/me")
-            .cookie(ann.cookie.clone())
+            .cookie_0_18(ann.cookie.clone())
             .insert_header(("Authorization", header.to_owned()))
     };
     for (header, status) in [("Bearer bento_wrong", 401), ("Basic YTpi", 200), ("Bearer of-a-proxy", 200)] {

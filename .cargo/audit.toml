@@ -1,0 +1,4 @@
+# No suppressions, but for an advisory with no version to move to and code shown unreachable.
+# Its reason is next to the same id in deny.toml, its expiry in `audit:expiry` (.tasks/security.yaml).
+[advisories]
+ignore = ["RUSTSEC-2023-0071"]
