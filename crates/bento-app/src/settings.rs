@@ -1,6 +1,6 @@
 //! The settings screens.
 
-use bento_api::{Account, Workspace, rules};
+use bento_api::{Account, EmailNotifications, Workspace, rules};
 use rune::{Autofill, El, HasPopup, ScrollSpec, Tx, col, el, icon, row, spacer, text_input};
 use rune_kit::{ControlSize, Select, SelectAppearance, SelectOption, Switch};
 
@@ -206,7 +206,28 @@ impl Page<'_> {
             .min_h(24.0)
             .description(help);
         let keys = setting(self.t, "Keyboard shortcuts", help, keys, self.narrow());
-        col().child(section(self.t, "Interface", true)).child(card(self.t, [row, keys]))
+        let email = self.email_notifications();
+        col()
+            .child(section(self.t, "Interface", true))
+            .child(card(self.t, [row, keys]))
+            .child(section(self.t, "Notifications", false))
+            .child(card(self.t, [email]))
+    }
+
+    fn email_notifications(&mut self) -> El {
+        let name = "Email notifications";
+        let options = EmailNotifications::ALL.map(|choice| SelectOption::new(choice_id(choice), choice_label(choice)));
+        let current = choice_id(self.account.email_notifications);
+        let select = self
+            .select("email-notifications", name, &options, current, false)
+            .on_choose(|s: &mut State, id, _| {
+                if let Some(choice) = EmailNotifications::ALL.into_iter().find(|c| choice_id(*c) == id) {
+                    s.set_email_notifications(choice);
+                }
+            })
+            .build(&self.t.kit, self.layer);
+        let help = "What lands in your inbox and stays unread, when this server sends email. Each email can stop them.";
+        setting(self.t, name, help, select_look(self.t, select), self.narrow())
     }
 
     pub fn select(&self, key: &str, name: &str, options: &[SelectOption], current: &str, locked: bool) -> Select {
@@ -723,4 +744,22 @@ fn swatches(t: &Theme, current: &str) -> El {
             .on_press(move |s: &mut State| name.clone_into(&mut s.workspace.color));
         group.child(choice.child(if chosen { dot.outline(1.5, 2.0, color) } else { dot }))
     })
+}
+
+fn choice_id(choice: EmailNotifications) -> &'static str {
+    match choice {
+        EmailNotifications::All => "all",
+        EmailNotifications::Hourly => "hourly",
+        EmailNotifications::Daily => "daily",
+        EmailNotifications::None => "none",
+    }
+}
+
+fn choice_label(choice: EmailNotifications) -> &'static str {
+    match choice {
+        EmailNotifications::All => "Each notification",
+        EmailNotifications::Hourly => "Hourly digest",
+        EmailNotifications::Daily => "Daily digest",
+        EmailNotifications::None => "None",
+    }
 }

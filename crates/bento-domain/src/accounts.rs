@@ -10,6 +10,37 @@ pub struct User {
     /// Manages instance-wide settings such as file storage.
     pub is_admin: bool,
     pub avatar_key: Option<String>,
+    pub email_notifications: EmailNotifications,
+}
+
+/// How often someone is sent by email what lands in their inbox (#244).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmailNotifications {
+    /// One email for each.
+    All,
+    /// One email an hour at most, of what came since.
+    #[default]
+    Hourly,
+    /// One email a day at most.
+    Daily,
+    None,
+}
+
+impl EmailNotifications {
+    pub const ALL: [Self; 4] = [Self::All, Self::Hourly, Self::Daily, Self::None];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Hourly => "hourly",
+            Self::Daily => "daily",
+            Self::None => "none",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.as_str() == text)
+    }
 }
 
 pub struct Credentials {

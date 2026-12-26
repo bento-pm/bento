@@ -23,3 +23,4 @@
 | [0021](0021-forges-are-an-integration-outside-the-server.md) | Forges are an integration outside the server, written on the public API | 2026-12-25 |
 | [0022](0022-an-import-finds-its-issues-by-their-external-reference.md) | An import finds its issues again by their external reference, and only fills in what its source says | 2026-12-26 |
 | [0023](0023-metrics-written-by-hand-behind-a-token.md) | Metrics are written by hand, off by default and behind a token | 2026-12-26 |
+| [0027](0027-notification-emails-follow-the-inbox.md) | Notification emails follow the inbox rows, taken once by a job | 2026-12-26 |

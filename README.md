@@ -34,7 +34,7 @@ Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL`
 | `S3_REGION` | `us-east-1` | `s3` only. |
 | `S3_BUCKET` | | `s3` only. The bucket must exist. |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | | `s3` only. |
-| `SMTP_HOST` | | Email, for password resets. Off while empty. |
+| `SMTP_HOST` | | Email, for password resets and notifications. Off while empty. |
 | `SMTP_PORT` | `587` | |
 | `SMTP_SECURITY` | `starttls` | `starttls`, `tls` (port 465), or `none` on a network you trust. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | | When the server asks for an account. |
@@ -47,7 +47,9 @@ Storage can also be set by an instance admin in **Settings → Storage**; a vari
 Email can also be set in **Settings → Email**, the same way: saving signs in to the server first. With email, the
 login screen offers **Forgot password?**, which sends a link that works once, for 30 minutes; the answer never says
 whether an email has an account. Wrong passwords are limited to 10 per account and 50 per address in 15 minutes, and
-reset links to 3 per account in an hour. Without email, an instance admin prints such a link on the server and
+reset links to 3 per account in an hour. What lands in someone's inbox and stays unread is also mailed to them, as they
+choose in **Settings → Preferences**: each notification, an hourly digest (the default), a daily one, or none; each
+email has a one-click unsubscribe. Without email, an instance admin prints such a link on the server and
 hands it over:
 
 ```bash

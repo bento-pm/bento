@@ -144,6 +144,7 @@ impl Memory {
             current_workspace_id: None,
             is_admin,
             avatar_key: None,
+            email_notifications: bento_domain::EmailNotifications::default(),
         };
         self.data().users.push((user, auth::hash_password("right").unwrap()));
         id
@@ -204,6 +205,17 @@ impl AccountStore for Memory {
     }
     async fn rename(&self, user: UserId, name: &str) -> Result<()> {
         self.data().users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.name = name.into());
+        Ok(())
+    }
+    async fn set_email_notifications(&self, user: UserId, choice: bento_domain::EmailNotifications) -> Result<()> {
+        self.data().users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.email_notifications = choice);
+        Ok(())
+    }
+    /// The token is the id of the account.
+    async fn unsubscribe(&self, token: &str) -> Result<()> {
+        let mut data = self.data();
+        let (user, _) = data.users.iter_mut().find(|(u, _)| u.id.to_string() == token).ok_or(StoreError::NotFound)?;
+        user.email_notifications = bento_domain::EmailNotifications::None;
         Ok(())
     }
     async fn set_avatar(&self, user: UserId, image: Option<&StoredImage>) -> Result<Option<String>> {
@@ -520,7 +532,15 @@ impl MemberStore for Memory {
             return Err(StoreError::Conflict("email".into()));
         }
         let id = UserId::new();
-        let user = User { id, email, name: name.into(), current_workspace_id: None, is_admin: false, avatar_key: None };
+        let user = User {
+            id,
+            email,
+            name: name.into(),
+            current_workspace_id: None,
+            is_admin: false,
+            avatar_key: None,
+            email_notifications: bento_domain::EmailNotifications::default(),
+        };
         self.data().users.push((user, password_hash.into()));
         self.accept(token_hash, id).await?;
         Ok(id)
@@ -578,6 +598,12 @@ impl InboxStore for Memory {
 
     async fn purge_archived(&self, _: DateTime<Utc>) -> Result<u64> {
         Ok(0)
+    }
+    async fn take_mailings(&self, _: DateTime<Utc>, _: u16) -> Result<Vec<bento_domain::Mailing>> {
+        Ok(Vec::new())
+    }
+    async fn untake_mailing(&self, _: &[bento_domain::NotificationId]) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -1428,7 +1454,7 @@ impl Mailer for Outbox {
     async fn check(&self) -> Result<()> {
         Ok(())
     }
-    async fn send(&self, to: &str, _: &str, text: &str) -> Result<()> {
+    async fn send(&self, to: &str, _: &str, text: &str, _: Option<&str>) -> Result<()> {
         self.0.lock().unwrap().push((to.into(), text.into()));
         Ok(())
     }
@@ -1713,6 +1739,38 @@ async fn a_form_of_another_site_changes_nothing() {
     }
     let data = memory.data();
     assert_eq!((data.workspaces.len(), data.teams.len(), data.issues.len(), data.sessions.len()), (1, 1, 0, 1));
+}
+
+#[actix_web::test]
+async fn email_notifications_are_chosen_and_stopped_in_a_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let me = ann.send(TestRequest::with_uri("/api/v1/me")).await.1;
+    assert_eq!(me["email_notifications"], "hourly", "a digest by default");
+
+    let (status, me) = ann.json(Method::PATCH, "/api/v1/me/preferences", json!({ "email_notifications": "all" })).await;
+    assert_eq!((status, &me["email_notifications"]), (200, &json!("all")));
+    let (status, me) = ann.json(Method::PATCH, "/api/v1/me/preferences", json!({})).await;
+    assert_eq!((status, &me["email_notifications"]), (200, &json!("all")), "left out, kept");
+    let (status, _) =
+        ann.json(Method::PATCH, "/api/v1/me/preferences", json!({ "email_notifications": "weekly" })).await;
+    assert_eq!(status, 400);
+
+    // The mail client posts the form of RFC 8058, signed in or not.
+    let token = memory.data().users.iter().find(|(u, _)| u.email == "ann@b.c").unwrap().0.id.to_string();
+    let click = |token: &str| {
+        TestRequest::post()
+            .uri(&format!("/api/v1/unsubscribe/{token}"))
+            .insert_header(("content-type", "application/x-www-form-urlencoded"))
+            .set_payload("List-Unsubscribe=One-Click")
+            .to_request()
+    };
+    assert_eq!(app.call(click(&token)).await.unwrap().status(), 204);
+    assert_eq!(app.call(click("nope")).await.unwrap().status(), 404);
+    let me = ann.send(TestRequest::with_uri("/api/v1/me")).await.1;
+    assert_eq!(me["email_notifications"], "none");
 }
 
 #[actix_web::test]

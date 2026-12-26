@@ -8,8 +8,9 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Bytes, Data, Json, Path};
 use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, patch, post, put};
 use bento_api::{
-    Account, Credentials, CurrentWorkspace, DeleteWorkspace, Instance, Problem, Profile, Readiness, SignInProvider,
-    Storage as StorageBody, StorageChange, StorageSaved, StorageSetting, Workspace, WorkspaceDetails, rules,
+    Account, Credentials, CurrentWorkspace, DeleteWorkspace, EmailNotifications, Instance, Preferences, Problem,
+    Profile, Readiness, SignInProvider, Storage as StorageBody, StorageChange, StorageSaved, StorageSetting, Workspace,
+    WorkspaceDetails, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{User, WorkspaceId};
@@ -133,7 +134,18 @@ async fn account_body(user: &User, stores: &Stores) -> Answer<Account> {
         avatar: user.avatar_key.as_deref().map(|key| auth::avatar_path(user.id, key)),
         current_workspace: workspace::current(&list, user).map(|w| w.id.to_string()),
         workspaces: list.into_iter().map(workspace_body).collect(),
+        email_notifications: email_notifications(user.email_notifications),
     }))
+}
+
+fn email_notifications(choice: bento_domain::EmailNotifications) -> EmailNotifications {
+    use bento_domain::EmailNotifications as Domain;
+    match choice {
+        Domain::All => EmailNotifications::All,
+        Domain::Hourly => EmailNotifications::Hourly,
+        Domain::Daily => EmailNotifications::Daily,
+        Domain::None => EmailNotifications::None,
+    }
 }
 
 fn workspace_body(w: bento_domain::Workspace) -> Workspace {
@@ -276,6 +288,7 @@ pub async fn read_account(req: HttpRequest, stores: Data<Stores>) -> Answer<Acco
             avatar: None,
             current_workspace: Some(workspace.id.to_string()),
             workspaces: vec![workspace_body(workspace)],
+            email_notifications: EmailNotifications::None,
         }));
     };
     let Json(mut account) = account_body(&user, &stores).await?;
@@ -300,6 +313,24 @@ pub async fn change_profile(req: HttpRequest, stores: Data<Stores>, body: Json<P
         return Err(Refusal::invalid(rules::NAME_INVALID));
     }
     stores.accounts.rename(user.id, name).await.map_err(|e| Refusal::failed(&e))?;
+    account_of(&req, &stores).await
+}
+
+/// Change what the signed-in person chose for themselves
+#[utoipa::path(tag = "account", responses((status = 200, description = "Saved", body = Account)), security(("session" = [])))]
+#[patch("/api/v1/me/preferences")]
+pub async fn change_preferences(req: HttpRequest, stores: Data<Stores>, body: Json<Preferences>) -> Answer<Account> {
+    use bento_domain::EmailNotifications as Domain;
+    let user = signed_in(&req, &stores).await?;
+    if let Some(choice) = body.email_notifications {
+        let choice = match choice {
+            EmailNotifications::All => Domain::All,
+            EmailNotifications::Hourly => Domain::Hourly,
+            EmailNotifications::Daily => Domain::Daily,
+            EmailNotifications::None => Domain::None,
+        };
+        stores.accounts.set_email_notifications(user.id, choice).await.map_err(|e| Refusal::failed(&e))?;
+    }
     account_of(&req, &stores).await
 }
 

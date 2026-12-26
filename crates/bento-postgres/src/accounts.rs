@@ -1,12 +1,14 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AccountStore, Result, StoreError};
-use bento_domain::{Credentials, MemberId, StoredImage, TeamDetails, TeamKey, User, UserId, WorkspaceId};
+use bento_domain::{
+    Credentials, EmailNotifications, MemberId, StoredImage, TeamDetails, TeamKey, User, UserId, WorkspaceId,
+};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::{Postgres, error, teams};
 
-type UserRow = (Uuid, String, String, Option<Uuid>, bool, Option<String>);
+type UserRow = (Uuid, String, String, Option<Uuid>, bool, Option<String>, String);
 
 /// The accounts `u` of an email that may sign in with a password: not when a provider of theirs turned passwords off.
 const WITH_PASSWORD: &str = "SELECT u.id, u.name, u.password_hash FROM users u
@@ -60,7 +62,7 @@ impl AccountStore for Postgres {
 
     async fn session_user(&self, token_hash: &str) -> Result<Option<User>> {
         let row: Option<UserRow> = sqlx::query_as(
-            "SELECT u.id, u.email, u.name, u.current_workspace_id, u.is_admin, u.avatar_key
+            "SELECT u.id, u.email, u.name, u.current_workspace_id, u.is_admin, u.avatar_key, u.email_notifications
              FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = $1 AND s.expires_at > now()",
         )
@@ -68,13 +70,14 @@ impl AccountStore for Postgres {
         .fetch_optional(&self.0)
         .await
         .map_err(error)?;
-        Ok(row.map(|(id, email, name, workspace, is_admin, avatar_key)| User {
+        Ok(row.map(|(id, email, name, workspace, is_admin, avatar_key, choice)| User {
             id: UserId(id),
             email,
             name,
             current_workspace_id: workspace.map(WorkspaceId),
             is_admin,
             avatar_key,
+            email_notifications: EmailNotifications::parse(&choice).unwrap_or_default(),
         }))
     }
 
@@ -153,6 +156,28 @@ impl AccountStore for Postgres {
             .execute(&self.0)
             .await
             .map_err(error)?;
+        Ok(())
+    }
+
+    async fn set_email_notifications(&self, user: UserId, choice: EmailNotifications) -> Result<()> {
+        sqlx::query("UPDATE users SET email_notifications = $1 WHERE id = $2")
+            .bind(choice.as_str())
+            .bind(user.0)
+            .execute(&self.0)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+
+    async fn unsubscribe(&self, token: &str) -> Result<()> {
+        let done = sqlx::query("UPDATE users SET email_notifications = 'none' WHERE unsubscribe_token = $1")
+            .bind(token)
+            .execute(&self.0)
+            .await
+            .map_err(error)?;
+        if done.rows_affected() == 0 {
+            return Err(StoreError::NotFound);
+        }
         Ok(())
     }
 
