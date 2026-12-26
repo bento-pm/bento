@@ -142,15 +142,21 @@ async fn fire_one(tasks: &dyn RecurringTaskStore, task: &RecurringTask) {
     // From now, not from the missed tick: after a downtime it fires once.
     let Ok(next) = task.details.schedule.next_after(Utc::now()) else { return pause(tasks, task).await };
     match tasks.fire(task.workspace, None, task.id, Trigger::Schedule(next)).await {
-        Ok(fired) => tracing::info!(
-            task = %task.id.0, created = fired.created.len(), skipped = fired.skipped.len(), "fired a recurring task"
-        ),
+        Ok(fired) => {
+            crate::metrics::recurring_run(true);
+            tracing::info!(
+                task = %task.id.0, created = fired.created.len(), skipped = fired.skipped.len(), "fired a recurring task"
+            );
+        }
         Err(StoreError::Conflict(why)) if why == "not_due" => {
             tracing::debug!(task = %task.id.0, "a recurring task was fired by another server");
         }
-        Err(e) => tracing::error!(
-            task = %task.id.0, error = ?e, "cannot fire a recurring task, next try when its lease ends in a minute"
-        ),
+        Err(e) => {
+            crate::metrics::recurring_run(false);
+            tracing::error!(
+                task = %task.id.0, error = ?e, "cannot fire a recurring task, next try when its lease ends in a minute"
+            );
+        }
     }
 }
 

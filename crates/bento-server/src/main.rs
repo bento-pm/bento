@@ -8,6 +8,7 @@ mod jobs;
 mod limits;
 #[rustfmt::skip]
 mod mail;
+mod metrics;
 mod openapi;
 mod reference;
 #[rustfmt::skip]
@@ -192,6 +193,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let reference = Data::new(reference::Reference::new(&openapi::document()));
+    let metrics_token = Data::new(metrics::Token(config.server.metrics_token.filter(|t| !t.is_empty())));
     let (assets_dir, web_dir) = (config.server.assets_dir, config.server.web_dir);
     tracing::info!("bento listening on 0.0.0.0:{}", config.server.port);
     HttpServer::new(move || {
@@ -213,11 +215,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(seal.clone())
             .app_data(allowed.clone())
             .configure(reference::routes)
+            .app_data(metrics_token.clone())
+            .service(metrics::scrape)
             .configure(api::mcp::routes)
             .configure(api::oauth::routes)
             .app_data(Data::new(WebDir(web_dir.clone())))
             .wrap(headers)
             .wrap(Compress::default())
+            .wrap_fn(metrics::track)
             .service(static_files("/assets", assets_dir.clone(), A_WEEK))
             .service(static_files("/app", web_dir.join("app"), FOREVER))
             .service(auth::avatar_file)

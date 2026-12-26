@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use bento_domain::ports::{InstanceStore, Result, StoreError};
+use bento_domain::ports::{DatabaseGauges, InstanceStore, Result, StoreError};
 
 use crate::{Postgres, error};
 
@@ -50,6 +50,26 @@ impl InstanceStore for Postgres {
             )));
         }
         Ok(())
+    }
+
+    async fn gauges(&self) -> Result<DatabaseGauges> {
+        let rows: Vec<(String, String, i64)> = sqlx::query_as(
+            "SELECT 'webhook', status, count(*) FROM webhook_deliveries GROUP BY status
+             UNION ALL SELECT 'session', status, count(*) FROM agent_sessions GROUP BY status",
+        )
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?;
+        let mut gauges = DatabaseGauges {
+            connections: self.0.size(),
+            idle_connections: u32::try_from(self.0.num_idle()).unwrap_or(u32::MAX),
+            ..DatabaseGauges::default()
+        };
+        for (table, status, count) in rows {
+            let into = if table == "webhook" { &mut gauges.webhook_deliveries } else { &mut gauges.agent_sessions };
+            into.push((status, count));
+        }
+        Ok(gauges)
     }
 }
 
