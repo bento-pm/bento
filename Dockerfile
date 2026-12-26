@@ -5,8 +5,8 @@ ENV RUSTUP_TOOLCHAIN=1.100.1
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/bento/target \
-    cargo build --release --locked -p bento-server -p bento-git \
-    && cp target/release/bento target/release/bento-git /usr/local/bin/
+    cargo build --release --locked -p bento-server -p bento-git -p bento-slack \
+    && cp target/release/bento target/release/bento-git target/release/bento-slack /usr/local/bin/
 
 FROM rust:1.100.1-trixie AS web
 WORKDIR /bento
@@ -28,6 +28,15 @@ USER 10001
 ENV BENTO_GIT_CONFIG=/etc/bento-git/bento-git.toml
 EXPOSE 8090
 CMD ["bento-git"]
+
+# bento-slack, Bento in a Slack channel (#65): `--target bento-slack`.
+FROM debian:trixie-slim AS bento-slack
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/bin/bento-slack /usr/local/bin/bento-slack
+USER 10001
+ENV BENTO_SLACK_CONFIG=/etc/bento-slack/bento-slack.toml
+EXPOSE 8091
+CMD ["bento-slack"]
 
 # The server, the default target.
 FROM debian:trixie-slim

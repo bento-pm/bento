@@ -1,0 +1,26 @@
+[package]
+name = "bento-slack"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+description = "Posts Bento events to a Slack channel, and files Bento issues from a /bento slash command"
+
+[lints]
+workspace = true
+
+[dependencies]
+bento-sdk = { path = "../bento-sdk" }
+actix-web = { version = "4.24.2", default-features = false, features = ["macros"] }
+async-trait.workspace = true
+aws-lc-rs = "1.20"
+chrono.workspace = true
+hex = "0.4.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded = "0.7"
+thiserror.workspace = true
+toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
+tracing.workspace = true
+tracing-subscriber = "0.3.24"

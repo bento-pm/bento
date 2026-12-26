@@ -297,6 +297,12 @@ comments and edits would not reach Bento.
 `task test:forge` runs it all against a real Forgejo in a container; GitHub and GitLab are tested on recorded
 answers of their APIs.
 
+## Slack: bento-slack
+
+`bento-slack` posts to a Slack channel when an issue is created, moves to another state or gets a comment, and files
+an issue from `/bento ENG Fix the login page`. Like `bento-git`, it is a service of its own, on the public API, and
+checks the signatures of both Slack and Bento. To set it up: [docs/slack.md](docs/slack.md).
+
 ## Desktop app
 
 Each version tag publishes the app on the [releases page](https://github.com/bento-pm/bento/releases): a `.dmg` for

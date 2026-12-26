@@ -1,7 +1,7 @@
 name: Image
 
 # The images on ghcr.io, built from main and from each version tag, scanned, then signed: the server's, and bento-git's
-# (the forge service, #188) as `<repository>-git`.
+# (the forge service, #188) as `<repository>-git`, and bento-slack's (#65) as `<repository>-slack`.
 on:
   push:
     branches: [main]
@@ -22,6 +22,7 @@ jobs:
         include:
           - { target: "", suffix: "" }
           - { target: bento-git, suffix: "-git" }
+          - { target: bento-slack, suffix: "-slack" }
     env:
       IMAGE: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
     runs-on: ubuntu-24.04
