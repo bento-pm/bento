@@ -10,7 +10,8 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, exports, flow, identity, inbox,
-    initiatives, issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, teams, views, webhooks,
+    initiatives, insights, issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, teams, views,
+    webhooks,
 };
 
 #[derive(OpenApi)]
@@ -225,6 +226,10 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(cycles::set_cycles)
         .service(cycles::change_cycle)
         .service(cycles::read_cycle_issues)
+        .service(insights::read_burnup)
+        .service(insights::read_velocity)
+        .service(insights::read_cycle_time)
+        .service(insights::read_created_closed)
         .service(recurring_tasks::read_recurring_tasks)
         .service(recurring_tasks::read_next_runs)
         .service(recurring_tasks::create_recurring_task)

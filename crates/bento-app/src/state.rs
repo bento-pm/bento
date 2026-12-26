@@ -76,6 +76,7 @@ pub struct State {
     pub inbox: crate::inbox::Inbox,
     pub projects: crate::projects::Projects,
     pub cycles: crate::cycles::Cycles,
+    pub insights: crate::insights::Insights,
     pub storage: StorageForm,
     pub email: EmailForm,
     pub providers: crate::providers::Providers,
@@ -130,6 +131,7 @@ impl Default for State {
             inbox: crate::inbox::Inbox::default(),
             projects: crate::projects::Projects::default(),
             cycles: crate::cycles::Cycles::default(),
+            insights: crate::insights::Insights::default(),
             storage: StorageForm::default(),
             email: EmailForm::default(),
             providers: crate::providers::Providers::default(),
@@ -360,7 +362,8 @@ impl State {
             | Route::Person { .. }
             | Route::Issue { .. }
             | Route::Cycles { .. }
-            | Route::Cycle { .. } => {
+            | Route::Cycle { .. }
+            | Route::Insights { .. } => {
                 self.cycles.settings = None;
                 self.open_issues(tx);
                 // Back to the line of the issue they were reading.

@@ -2346,6 +2346,88 @@ pub struct CycleChange {
     pub name: Option<String>,
 }
 
+/// What some issues held at a moment, by count and by estimate. Canceled ones are not counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Tally {
+    pub issues: u32,
+    /// The sum of their estimates.
+    pub points: u32,
+    pub done: u32,
+    pub done_points: u32,
+}
+
+/// One day of a cycle, counted at its end, or now for today.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BurnupDay {
+    /// Such as `2026-12-21`.
+    pub day: String,
+    pub tally: Tally,
+}
+
+/// The scope of a cycle and what was done, day by day, up to today.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Burnup {
+    pub days: Vec<BurnupDay>,
+}
+
+/// A cycle as it was at its end, or now for the one that runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CycleVelocity {
+    pub cycle: String,
+    pub number: u32,
+    pub tally: Tally,
+}
+
+/// The last cycles of a team, oldest first, the one that runs last.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Velocity {
+    pub cycles: Vec<CycleVelocity>,
+}
+
+/// How long the issues a team closed in a week took, from Monday.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CycleTimeWeek {
+    /// Its Monday, such as `2026-12-21`.
+    pub week: String,
+    /// Moved to a completed state, each time one was.
+    pub closed: u32,
+    /// Their median, in days, from when they were started. `None`: none of them had been.
+    pub cycle_days: Option<f32>,
+    /// Their median, in days, from when they were created.
+    pub lead_days: Option<f32>,
+}
+
+/// The last weeks of a team, oldest first, this one last.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CycleTime {
+    pub weeks: Vec<CycleTimeWeek>,
+}
+
+/// The issues a team created and closed in a week, from Monday.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FlowWeek {
+    /// Its Monday, such as `2026-12-21`.
+    pub week: String,
+    pub created: u32,
+    /// Moved to a completed state, each time one was.
+    pub closed: u32,
+}
+
+/// The last weeks of a team, oldest first, this one last.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CreatedClosed {
+    pub weeks: Vec<FlowWeek>,
+}
+
 /// Work across teams. Seen by whoever sees one of its teams.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

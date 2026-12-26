@@ -24,3 +24,4 @@
 | [0022](0022-an-import-finds-its-issues-by-their-external-reference.md) | An import finds its issues again by their external reference, and only fills in what its source says | 2026-12-26 |
 | [0023](0023-metrics-written-by-hand-behind-a-token.md) | Metrics are written by hand, off by default and behind a token | 2026-12-26 |
 | [0024](0024-a-workspace-export-is-a-job-that-streams-into-the-file-storage.md) | A workspace export is a job that streams its archive into the file storage, in a format of its own | 2026-12-26 |
+| [0025](0025-insights-replayed-from-the-events.md) | Insights are replayed from the events when they are asked for | 2026-12-26 |

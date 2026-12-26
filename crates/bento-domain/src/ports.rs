@@ -23,7 +23,8 @@ use crate::{
     PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, Relation, Role, Runner, RunnerSign, SavedView,
     SavedViewDetails, SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage,
     Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId,
-    Webhook, WebhookDeliveryId, WebhookId, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
+    WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -576,6 +577,13 @@ pub trait EventStore: Send + Sync {
         subject: uuid::Uuid,
         before: Option<EventId>,
         limit: u16,
+    ) -> Result<Vec<Event>>;
+    /// Every event of the issues ever `within`, that have one at or after `since`; oldest first.
+    async fn issue_history(
+        &self,
+        workspace: WorkspaceId,
+        within: Within,
+        since: Option<DateTime<Utc>>,
     ) -> Result<Vec<Event>>;
     /// Returns how many events were deleted.
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64>;

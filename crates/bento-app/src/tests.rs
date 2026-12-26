@@ -1998,10 +1998,18 @@ fn cycles_are_enabled_listed_and_each_opens_its_issues() {
     app.click("cycle-c2");
     assert_eq!(app.route(), &Route::Cycle { workspace: "team-a".into(), key: "ENG".into(), number: 2 });
     let of = |id: &str| Issue { cycle: Some("c2".into()), ..issue(id, "eng-todo", Priority::None) };
+    let day = |day: &str, done| bento_api::BurnupDay {
+        day: day.into(),
+        tally: bento_api::Tally { issues: 2, points: 0, done, done_points: 0 },
+    };
+    let burnup = bento_api::Burnup { days: vec![day("2026-12-14", 0), day("2026-12-15", 1)] };
+    app.answer("GET /api/v1/workspaces/a/cycles/c2/burnup", Ok(&json(&burnup)));
     app.answer("GET /api/v1/workspaces/a/cycles/c2/issues", Ok(&self::page(vec![of("1"), of("2")], None)));
     app.answer(PEOPLE, Ok(&people()));
     app.answer(STATES, Ok(&json(&states("eng"))));
     assert_eq!(app.0.state.issues.order().count(), 2);
+    assert!(app.0.find("burnup-issues-chart").is_some(), "its burn-up, by count");
+    assert!(app.0.find("burnup-points").is_none(), "nothing estimated");
     assert!(app.0.find("cycle-name").is_some() && app.0.find("cycles-crumb").is_some());
     app.type_in("cycle-name", "Polish");
     app.press(Key::Enter);
@@ -2027,6 +2035,45 @@ fn cycles_are_enabled_listed_and_each_opens_its_issues() {
     let off = TeamCycles { settings: None, cycles: vec![planned[0].clone()] };
     assert_eq!(app.answer("PUT /api/v1/workspaces/a/teams/eng/cycles", Ok(&json(&off))), "null");
     assert!(app.0.find("cycles-off").is_some() && app.0.find("cycle-c1").is_some());
+}
+
+#[test]
+fn a_team_shows_its_charts_and_says_what_they_hold() {
+    use bento_api::{CreatedClosed, CycleTime, CycleTimeWeek, CycleVelocity, FlowWeek, Tally, Velocity};
+    const CHARTS: &str = "GET /api/v1/workspaces/a/teams/eng/insights";
+    let route = Route::Insights { workspace: "team-a".into(), key: "ENG".into() };
+    let mut app = App::signed_in(route, account(false));
+    let flow = CreatedClosed {
+        weeks: vec![
+            FlowWeek { week: "2026-12-14".into(), created: 3, closed: 1 },
+            FlowWeek { week: "2026-12-21".into(), created: 1, closed: 2 },
+        ],
+    };
+    app.answer(&format!("{CHARTS}/created-closed"), Ok(&json(&flow)));
+    let week =
+        |week: &str, days| CycleTimeWeek { week: week.into(), closed: 1, cycle_days: days, lead_days: Some(4.0) };
+    let times = CycleTime { weeks: vec![week("2026-12-14", None), week("2026-12-21", Some(1.5))] };
+    app.answer(&format!("{CHARTS}/cycle-time"), Ok(&json(&times)));
+    assert!(app.0.find("insights-charts").is_none(), "until all are read");
+    let tally = Tally { issues: 5, points: 8, done: 4, done_points: 6 };
+    let velocity = Velocity { cycles: vec![CycleVelocity { cycle: "c1".into(), number: 1, tally }] };
+    app.answer(&format!("{CHARTS}/velocity"), Ok(&json(&velocity)));
+    for key in ["insights-velocity", "insights-cycle-time", "insights-created-closed"] {
+        assert!(app.0.find(key).is_some(), "{key}");
+    }
+    let said = app.0.elements().into_iter().find(|e| e.path.to_string().ends_with("insights-cycle-time-chart"));
+    let said = said.and_then(|e| e.label).unwrap_or_default();
+    assert!(said.contains("Cycle time: Dec 14 none, Dec 21 1.5"), "{said}");
+
+    // Refused: said, and tried again.
+    let team = Route::TeamIssues { workspace: "team-a".into(), key: "ENG".into() };
+    app.0.update(move |s, tx| s.go(team, tx));
+    app.frame();
+    assert!(app.0.find("team-insights").is_some(), "the team's header opens them");
+    app.0.state.client.sent.clear();
+    app.click("team-insights");
+    app.answer(&format!("{CHARTS}/created-closed"), Err(500));
+    assert!(app.0.find("insights-retry").is_some());
 }
 
 #[test]
