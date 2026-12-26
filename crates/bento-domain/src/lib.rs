@@ -7,6 +7,7 @@ mod api_keys;
 mod attachments;
 mod comments;
 mod cycles;
+mod exports;
 mod flow;
 mod identity;
 mod ids;
@@ -37,15 +38,16 @@ pub use api_keys::{ApiKey, KeyBearer, NewApiKey};
 pub use attachments::{Attachment, attachment_key, preview_key};
 pub use comments::Comment;
 pub use cycles::{Cycle, CycleSettings};
+pub use exports::{EXPORT_DAYS, EXPORT_FILES, Export, ExportStatus, export_key};
 pub use flow::{
     AiMode, DueSuggestion, SLA_MINUTES_MAX, Suggestion, SuggestionAnswer, SuggestionStatus, TeamFlow, WorkspaceAi,
 };
 pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, SignInAttempt};
 pub use ids::{
-    AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocId, DocumentId, EventId, IdentityProviderId,
-    InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MilestoneId, NotificationId, OAuthGrantId,
-    ProjectId, RecurringTaskId, SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId,
-    WorkspaceId,
+    AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocId, DocumentId, EventId, ExportId,
+    IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MilestoneId,
+    NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, SavedViewId, TeamId, UserId, WebhookDeliveryId,
+    WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
 pub use initiatives::{Doc, DocChange, DocParent, Initiative, InitiativeChange, InitiativeDetails, InitiativeStatus};

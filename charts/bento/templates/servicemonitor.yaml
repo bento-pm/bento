@@ -1,0 +1,22 @@
+{{- if .Values.metrics.serviceMonitor.enabled }}
+{{- if not (include "bento.metricsOn" .) }}
+{{- fail "metrics.serviceMonitor needs metrics.token or metrics.existingSecret" }}
+{{- end }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "bento.name" . }}
+  labels:
+    {{- include "bento.labels" . | nindent 4 }}
+    {{- with .Values.metrics.serviceMonitor.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector:
+    matchLabels: {{- include "bento.selector" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+      authorization:
+        type: Bearer
+        credentials: { name: {{ include "bento.metricsSecret" . }}, key: {{ .Values.metrics.existingSecretKey }} }
+{{- end }}

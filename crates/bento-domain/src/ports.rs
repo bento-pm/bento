@@ -13,17 +13,18 @@ use futures_core::Stream;
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
     AuthRequest, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description, Doc,
-    DocChange, DocId, DocParent, DocumentId, DueDelivery, DueSuggestion, Event, EventId, ExternalIdentity,
-    ExternalLink, ExternalRef, Fired, Forge, Grantee, Held, IdentityProvider, IdentityProviderDetails,
-    IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId,
-    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
-    LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey,
-    NewInvitation, NewIssue, NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant,
-    OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, RecurringTask,
-    RecurringTaskDetails, RecurringTaskId, Relation, Role, Runner, RunnerSign, SavedView, SavedViewDetails,
-    SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Suggestion,
-    SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook,
-    WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    DocChange, DocId, DocParent, DocumentId, DueDelivery, DueSuggestion, Event, EventId, Export, ExportId,
+    ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge, Grantee, Held, IdentityProvider,
+    IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId,
+    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId,
+    NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook, Notice, Notification, NotificationId,
+    OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails, ProjectId,
+    PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, Relation, Role, Runner, RunnerSign, SavedView,
+    SavedViewDetails, SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage,
+    Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId,
+    Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
+    WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -304,6 +305,30 @@ pub trait AgentSessionStore: Send + Sync {
     async fn release_expired(&self, tries: i32) -> Result<u64>;
 }
 
+/// Archives of whole workspaces (#245): asked for by an admin, made by a background job, kept a few days.
+#[async_trait]
+pub trait ExportStore: Send + Sync {
+    /// Queues one, and writes `export.requested` in `events`. `Conflict`: another is queued or being made.
+    async fn request_export(&self, workspace: WorkspaceId, by: MemberId) -> Result<Export>;
+    /// Those not expired, the last first.
+    async fn exports(&self, workspace: WorkspaceId) -> Result<Vec<Export>>;
+    async fn export(&self, workspace: WorkspaceId, id: ExportId) -> Result<Export>;
+    /// The oldest queued, or one still running `lease` seconds after it was taken (its server stopped): it is
+    /// marked running.
+    async fn take_export(&self, lease: u32) -> Result<Option<Export>>;
+    /// Done with an archive of `size` bytes, or failed with `error`; kept until `expires_at`.
+    async fn finish_export(
+        &self,
+        id: ExportId,
+        outcome: std::result::Result<i64, String>,
+        expires_at: DateTime<Utc>,
+    ) -> Result<()>;
+    /// Deletes those expired before `now`: the keys of their archives.
+    async fn purge_exports(&self, now: DateTime<Utc>) -> Result<Vec<String>>;
+    /// One of [`crate::EXPORT_FILES`] of the workspace, as JSON: a list, or an object for `workspace`.
+    async fn dump(&self, workspace: WorkspaceId, file: &str) -> Result<serde_json::Value>;
+}
+
 /// Where the events of a workspace go out (ADR-0020). Each change writes `events` (ADR-0004); the caller checks first that
 /// `by` may do it. Deliveries are queued by the transaction that writes the event.
 #[async_trait]
@@ -372,6 +397,22 @@ pub trait InstanceStore: Send + Sync {
     /// The key of every file the database knows of. A table that stores one must be added here, or
     /// its files stay behind when the storage changes.
     async fn files(&self) -> Result<Vec<String>>;
+    /// The database answers, and its schema is the one this version expects.
+    async fn ready(&self) -> Result<()>;
+    /// What `/metrics` tells of the database, for every workspace at once.
+    async fn gauges(&self) -> Result<DatabaseGauges>;
+}
+
+/// Counts of rows by their status, and the connections to the database.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DatabaseGauges {
+    /// `pending`, `delivered` or `failed`, and how many.
+    pub webhook_deliveries: Vec<(String, i64)>,
+    /// `pending`, `running`, `waiting`, `succeeded`, `failed` or `canceled`, and how many.
+    pub agent_sessions: Vec<(String, i64)>,
+    /// Open connections of the pool, and how many of them are idle.
+    pub connections: u32,
+    pub idle_connections: u32,
 }
 
 /// Sends email. Plain text: what Bento says needs no more.

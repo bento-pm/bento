@@ -1,0 +1,34 @@
+# Workspace export, format 1
+
+An admin of a workspace exports it from **Settings → Workspace → Export** (or `POST /api/v1/workspaces/{id}/exports`).
+The server makes the archive in the background, and it can be downloaded for 7 days. It is a `.tar.gz` with one folder,
+`bento-export-<date>/`, which holds:
+
+| File | What it is |
+|---|---|
+| `manifest.json` | `{"format": "bento-export", "version": 1, "exported_at", "workspace": {id, name, url_key, color, created_at}}`. Read `format` and `version` first. |
+| `members.json` | `[{id, kind, name, email, role, joined_at, deactivated_at}]`. `kind` is `person` or `agent`; an agent has no email. |
+| `teams.json` | `[{id, key, name, private, triage, created_at, states: [{id, name, category, color}], members: [member id]}]`. States are in their order. |
+| `labels.json` | `[{id, name, color, team, group}]`. `team` is null for a label of the workspace; `group` is the name of its group. |
+| `projects.json` | `[{id, name, summary, description, status, color, lead, start_date, target_date, initiative, creator, created_at, updated_at, started_at, completed_at, canceled_at, deleted_at, teams: [team id], milestones: [{id, name, target_date}]}]` |
+| `cycles.json` | `[{id, team, number, name, starts_at, ends_at, closed_at}]` |
+| `initiatives.json` | `[{id, name, description, status, owner, target_date, creator, created_at, updated_at, deleted_at}]` |
+| `docs.json`, `docs/<id>.md` | `[{id, title, file, project, initiative, creator, created_at, updated_at, deleted_at}]`; `file` is the doc's Markdown. |
+| `issues.json` | `[{id, identifier, team, number, title, description, state, priority, estimate, due_date, creator, assignee, parent, project, milestone, cycle, recurring_task, triage, labels: [label id], external_ref, created_at, updated_at, started_at, completed_at, canceled_at, trashed_at}]` |
+| `comments.json` | `[{id, issue, parent, author, body, created_at, edited_at}]`. Deleted comments are left out. |
+| `relations.json` | `[{issue, related, kind, created_at}]` |
+| `links.json` | `[{id, issue, session, kind, provider, url, title, state, ci_status, ci_url, attachment, updated_at}]`: external links. |
+| `attachments.json`, `attachments/<id>/<name>` | `[{id, issue, comment, file_name, content_type, size, uploaded_by, created_at, file}]`. `file` is the path of its bytes, or null when the storage had lost them. |
+| `views.json` | `[{id, team, owner, name, shared, filter, created_at, updated_at}]`. `filter` is as the API gives it. |
+| `recurring_tasks.json` | `[{id, team, name, title, description, priority, assignee, cron, time_zone, paused, created_by, created_at, projects: [project id], labels: [label id]}]` |
+
+Fields that name something else hold its id, as a string, or null. Descriptions are Markdown. Dates are RFC 3339;
+days (`due_date`, `start_date`…) are `YYYY-MM-DD`. A priority is `none`, `urgent`, `high`, `medium` or `low`; a state's
+category is `backlog`, `unstarted`, `started`, `completed` or `canceled`.
+
+Everything in the workspace is in it, private teams and everyone's views included. Nothing that signs in is: no
+passwords, API keys, webhook secrets or OAuth tokens. Neither are the activity, notifications or agent sessions.
+
+A new field may be added within a version; a field removed or changed bumps `version`.
+
+`bento-import bento <archive> --team KEY [--from-team KEY]` reads it back, one team at a time (README, "Import").

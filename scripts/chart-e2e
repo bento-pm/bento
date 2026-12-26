@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# The Helm chart on a real cluster (#248): installs it on kind next to a Postgres, waits for its probes, then asks
+# /health, /ready and /metrics through the Service. Tears the cluster down.
+# Needs kind, kubectl, helm, curl, podman or docker, and IMAGE: a built image of the server (default
+# localhost/bento:chart-test, from `podman build -t localhost/bento:chart-test .`).
+set -euo pipefail
+[ -n "${TRACE:-}" ] && set -x
+cd "$(dirname "$0")/.."
+
+IMAGE=${IMAGE:-localhost/bento:chart-test}
+CLUSTER=bento-chart-e2e
+ENGINE=$(command -v docker || command -v podman)
+WORK=$(mktemp -d)
+PORT=18090
+
+cleanup() {
+    [ -n "${FORWARD_PID:-}" ] && kill "$FORWARD_PID" 2>/dev/null
+    if [ "${KEEP_CLUSTER:-}" != 1 ]; then kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true; fi
+    rm -rf "${WORK:?}"
+}
+trap cleanup EXIT
+fail() {
+    echo "FAIL: $*" >&2
+    kubectl get pods -o wide >&2 || true
+    kubectl logs deploy/bento --tail 40 >&2 || true
+    exit 1
+}
+until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
+
+kind create cluster --name "$CLUSTER" --wait 120s
+"$ENGINE" save -o "$WORK/image.tar" "$IMAGE"
+kind load image-archive "$WORK/image.tar" --name "$CLUSTER"
+
+kubectl apply -f - <<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: db }
+spec:
+  selector: { matchLabels: { app: db } }
+  template:
+    metadata: { labels: { app: db } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - { name: POSTGRES_USER, value: bento }
+            - { name: POSTGRES_PASSWORD, value: bento }
+          readinessProbe: { exec: { command: [pg_isready, -U, bento] } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: db }
+spec:
+  selector: { app: db }
+  ports: [{ port: 5432 }]
+YAML
+kubectl rollout status deploy/db --timeout 180s
+
+helm install bento charts/bento --wait --timeout 5m \
+    --set image.repository="${IMAGE%:*}" --set image.tag="${IMAGE##*:}" --set image.pullPolicy=Never \
+    --set database.url=postgres://bento:bento@db:5432/bento --set metrics.token=e2e-token \
+    --set storage.persistence.size=1Gi || fail "the release did not become ready"
+
+kubectl port-forward svc/bento "$PORT:80" >/dev/null 2>&1 &
+FORWARD_PID=$!
+until_ok "curl -sf http://127.0.0.1:$PORT/health" "no /health through the Service"
+ready=$(curl -sf "http://127.0.0.1:$PORT/ready") || fail "/ready is not 200"
+[ "$ready" = '{"database":"ok","storage":"ok"}' ] || fail "/ready said $ready"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/metrics")" = 401 ] || fail "/metrics without the token"
+curl -sf -H 'Authorization: Bearer e2e-token' "http://127.0.0.1:$PORT/metrics" | grep -q '^bento_database_up 1$' \
+    || fail "/metrics with the token"
+echo "OK: the chart installs, its probes pass, and /metrics answers with the token"

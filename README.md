@@ -39,6 +39,7 @@ Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL`
 | `SMTP_SECURITY` | `starttls` | `starttls`, `tls` (port 465), or `none` on a network you trust. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | | When the server asks for an account. |
 | `SMTP_FROM` | | Who the email is from, such as `Bento <bento@example.com>`. |
+| `METRICS_TOKEN` | | Turns on `/metrics`, for Prometheus, behind this bearer token. |
 | `S3_DIRECT_DOWNLOADS` | `off` | `s3` only. `on`: attachments are downloaded straight from the bucket, by a link signed for 5 minutes, so their bytes skip Bento. The endpoint must be reachable from people's browsers, not only from the server. |
 
 Storage can also be set by an instance admin in **Settings → Storage**; a variable set in the environment wins and is locked there. Saving tests the storage first and copies the files already uploaded, so switching never loses a logo or photo. For a local S3 to try it: `docker compose --profile s3 up -d silo silo-bucket` (endpoint `http://localhost:9000`, bucket `bento`, keys `bento` / `bento-secret`).
@@ -58,8 +59,45 @@ An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…)
 [bento.example.toml](bento.example.toml) lists the other settings: use it as `bento.toml`, or set
 `BENTO__<SECTION>__<NAME>` variables.
 
+To back it up and restore it, see [docs/backup.md](docs/backup.md): the database, then the files.
+
 Put it behind a TLS reverse proxy for anything outside localhost. The proxy must let WebSockets through
 (`/api/v1/workspaces/*/live`), and either keep the `Host` header or have `PUBLIC_URL` set to the address people type.
+
+`GET /health` answers 204 while the process runs: no database, no sign-in. The image's `HEALTHCHECK` asks it with
+`./bento health`. `GET /ready` answers 200 once Postgres has every migration of this version and the file storage
+takes a file and gives it back, 503 otherwise, with `{"database": "ok", "storage": "failed"}` saying which part
+failed; the server's log says why. Point liveness probes at `/health` and readiness probes or load balancers at
+`/ready` (it can take up to 8 seconds when the storage hangs).
+
+`GET /metrics` gives Prometheus the requests by route template and status with their seconds, the live connections,
+the recurring task runs, the webhook deliveries and agent sessions by status, and the database pool. It is off until
+`server.metrics_token` is set (`METRICS_TOKEN` in compose), then answers only to `Authorization: Bearer <token>`:
+
+```yaml
+scrape_configs:
+  - job_name: bento
+    authorization: { credentials_file: /etc/prometheus/bento-token }
+    static_configs: [{ targets: ["bento:8080"] }]
+```
+
+### On Kubernetes
+
+The Helm chart in [charts/bento](charts/bento) is published with each version, next to the image and signed the same
+way. Postgres runs outside it:
+
+```bash
+helm install bento oci://ghcr.io/bento-pm/charts/bento --version 0.1.0-beta.1 \
+  --set publicUrl=https://bento.example.com --set database.existingSecret=bento-db \
+  --set ingress.enabled=true --set ingress.host=bento.example.com --set ingress.tlsSecret=bento-tls
+cosign verify ghcr.io/bento-pm/charts/bento:0.1.0-beta.1 \
+  --certificate-identity-regexp '^https://github.com/bento-pm/bento/\.github/workflows/image\.yaml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+[values.yaml](charts/bento/values.yaml) lists the rest: uploads on a volume (`storage.backend: fs`, one replica) or in
+a bucket (`s3`, as many as you like), any setting as `env` or `envFrom`, an Ingress or a Gateway API `httpRoute`, and
+a `ServiceMonitor` once `metrics.token` is set. Probes use `/health` and `/ready`.
 
 ## API
 
@@ -297,6 +335,43 @@ comments and edits would not reach Bento.
 `task test:forge` runs it all against a real Forgejo in a container; GitHub and GitLab are tested on recorded
 answers of their APIs.
 
+## Import: bento-import
+
+`bento-import` brings a backlog into a Bento team, from Linear, Jira, a GitHub repository, any CSV file or a Bento
+export. Like
+`bento-git`, it is outside the server and writes through the API with a key. It only prints what it would do until
+given `--apply`, and a second run updates the issues the first one made instead of making them again.
+
+```sh
+export BENTO_URL=https://bento.example.com BENTO_API_KEY=bento_…   # a key of a member or an agent of the team
+cargo run -p bento-import -- jira export.csv --team ENG --url 'https://acme.atlassian.net/browse/{id}'
+cargo run -p bento-import -- jira export.csv --team ENG --url 'https://acme.atlassian.net/browse/{id}' --apply
+```
+
+| Source | `<from>` | What it reads |
+|---|---|---|
+| `linear` | the CSV of Settings → Import / Export | ID, title, description, status, priority, labels, estimate, due date, assignee |
+| `jira` | the CSV of a search, all fields | Issue key, summary, description, status and its category, priority, labels, story points, due date, assignee, comments |
+| `github` | `owner/name` | every issue, open or closed, with its labels, assignee and comments (pull requests are left out). `GITHUB_TOKEN` for a private repository or a higher rate limit |
+| `csv` | any CSV | the columns you name: `--column id=Number --column title=Name …`, with `id` and `title` needed |
+
+A state goes to the team's state of the same name, or else to its first state of the same kind (done, started…). A
+label is found by its name, or made in the team. An assignee is the member with that email, or the only one with that
+name. Comments are copied with who wrote them where. The issue keeps where it comes from as its external reference,
+and its address (from GitHub, a `url` column, or `--url`) as a link. A second run changes only what the source says
+differently: a field the source leaves empty keeps its Bento value, and labels are only added.
+
+Jira writes descriptions in its own markup, not Markdown: they come over as they are.
+
+`bento-import bento export.tar.gz --team NEW --from-team ENG` reads a Bento export (below) back: the issues of one of
+its teams, with their states, labels, assignees and comments. Attached files are not read back.
+
+## Export
+
+An admin downloads the whole workspace from **Settings → Workspace → Export**: one `.tar.gz` with a JSON file per kind
+of thing, the docs as Markdown and the attached files. The server makes it in the background, one at a time per
+workspace, into the file storage; it is deleted 7 days later. The format is in [docs/export.md](docs/export.md).
+
 ## Desktop app
 
 Each version tag publishes the app on the [releases page](https://github.com/bento-pm/bento/releases): a `.dmg` for
@@ -385,7 +460,8 @@ Why it is built this way: [docs/adr](docs/adr/README.md). Schema:
 
 Versions follow [SemVer](https://semver.org), from the conventional commits; the first is `0.1.0-beta.1`.
 
-1. In a pull request, set `version` in [Cargo.toml](Cargo.toml) (`cargo check` follows in `Cargo.lock`), then run
+1. In a pull request, set `version` in [Cargo.toml](Cargo.toml) (`cargo check` follows in `Cargo.lock`) and
+   `version` and `appVersion` in [Chart.yaml](charts/bento/Chart.yaml) (`task chart:lint` checks them), then run
    `task changelog`: it writes [CHANGELOG.md](CHANGELOG.md) with what is not tagged yet under that version.
 2. Once it is merged, tag that commit of `main` and push the tag:
 
@@ -397,7 +473,8 @@ Versions follow [SemVer](https://semver.org), from the conventional commits; the
 
 The [Image](.github/workflows/image.yaml) workflow then checks that the tag is the version in `Cargo.toml`, and
 publishes `ghcr.io/bento-pm/bento:0.1.0-beta.1`, scanned and signed: check it with the `cosign verify` above. A
-pre-release gets only its full version; `X.Y.Z` also moves `X.Y`.
+pre-release gets only its full version; `X.Y.Z` also moves `X.Y`. It also pushes the chart to
+`oci://ghcr.io/bento-pm/charts/bento`, at the same version, signed.
 
 ## License
 
