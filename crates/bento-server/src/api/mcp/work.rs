@@ -180,7 +180,7 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
-const ISSUE: &str = "Identifier, such as ENG-42, or id of the issue.";
+pub(super) const ISSUE: &str = "Identifier, such as ENG-42, or id of the issue.";
 
 fn object(properties: Value) -> Value {
     json!({ "type": "object", "properties": properties })
