@@ -1,0 +1,82 @@
+image:
+  repository: ghcr.io/bento-pm/bento
+  # Empty: the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# More than one needs `storage.backend: s3`, or a ReadWriteMany volume.
+replicaCount: 1
+
+# The address people type: Secure cookies with https, and the redirect URI of OpenID Connect providers.
+publicUrl: http://bento.localhost
+
+# Postgres runs outside the chart: give its URL, or a Secret that holds it.
+database:
+  url: ""
+  existingSecret: ""
+  existingSecretKey: database-url
+
+storage:
+  # fs: a volume, see `persistence`. s3: a bucket, see `s3`.
+  backend: fs
+  persistence:
+    size: 10Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    # Use this claim instead of creating one.
+    existingClaim: ""
+  s3:
+    endpoint: ""
+    region: us-east-1
+    bucket: ""
+    directDownloads: false
+    # A Secret with the keys S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY.
+    existingSecret: ""
+
+# Any other setting, as environment variables: BENTO__SECTION__NAME (see bento.example.toml), ADMIN_EMAIL, SMTP_*…
+env: {}
+# Settings from Secrets or ConfigMaps, such as one with BENTO__SERVER__INSTANCE_KEY and SMTP_PASSWORD.
+envFrom: []
+
+metrics:
+  # Turns on /metrics, behind this bearer token. Or a Secret that holds it.
+  token: ""
+  existingSecret: ""
+  existingSecretKey: metrics-token
+  # A ServiceMonitor of the Prometheus operator, which sends the token. Needs a token.
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+
+service:
+  type: ClusterIP
+  port: 80
+
+# Nothing to do for WebSockets with ingress-nginx; the timeouts below keep them open longer than its 60 seconds.
+ingress:
+  enabled: false
+  className: ""
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  host: bento.localhost
+  # The name of a Secret with the certificate of `host`. Empty: no TLS here.
+  tlsSecret: ""
+
+# A Gateway API HTTPRoute, instead of an Ingress. Gateways pass WebSockets through.
+httpRoute:
+  enabled: false
+  parentRefs: []
+  #  - name: gateway
+  #    namespace: gateway-system
+  hostnames: [bento.localhost]
+
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 512Mi }
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

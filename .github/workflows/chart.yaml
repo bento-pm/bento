@@ -1,0 +1,38 @@
+name: Chart
+
+# The Helm chart (#248): linted, then installed on kind with an image built from this commit. Only when what it is
+# made of changes: building the image takes a while.
+on:
+  push:
+    branches: [main]
+    paths: &paths [charts/**, Dockerfile, scripts/chart-e2e, .tasks/chart.yaml, .github/workflows/chart.yaml]
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chart-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  chart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with: { install_args: "task helm kind kubectl" }
+      - run: task chart:lint
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Reads the cache image.yaml writes on main; writes none.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: bento:chart-test
+          cache-from: type=gha,scope=server
+      - run: task test:chart
+        env: { IMAGE: "bento:chart-test" }

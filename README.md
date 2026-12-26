@@ -79,6 +79,24 @@ scrape_configs:
     static_configs: [{ targets: ["bento:8080"] }]
 ```
 
+### On Kubernetes
+
+The Helm chart in [charts/bento](charts/bento) is published with each version, next to the image and signed the same
+way. Postgres runs outside it:
+
+```bash
+helm install bento oci://ghcr.io/bento-pm/charts/bento --version 0.1.0-beta.1 \
+  --set publicUrl=https://bento.example.com --set database.existingSecret=bento-db \
+  --set ingress.enabled=true --set ingress.host=bento.example.com --set ingress.tlsSecret=bento-tls
+cosign verify ghcr.io/bento-pm/charts/bento:0.1.0-beta.1 \
+  --certificate-identity-regexp '^https://github.com/bento-pm/bento/\.github/workflows/image\.yaml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+[values.yaml](charts/bento/values.yaml) lists the rest: uploads on a volume (`storage.backend: fs`, one replica) or in
+a bucket (`s3`, as many as you like), any setting as `env` or `envFrom`, an Ingress or a Gateway API `httpRoute`, and
+a `ServiceMonitor` once `metrics.token` is set. Probes use `/health` and `/ready`.
+
 ## API
 
 Bento's client uses the same REST API as everyone. Each server documents it at `/api`, and `openapi.json` describes it.
@@ -403,7 +421,8 @@ Why it is built this way: [docs/adr](docs/adr/README.md). Schema:
 
 Versions follow [SemVer](https://semver.org), from the conventional commits; the first is `0.1.0-beta.1`.
 
-1. In a pull request, set `version` in [Cargo.toml](Cargo.toml) (`cargo check` follows in `Cargo.lock`), then run
+1. In a pull request, set `version` in [Cargo.toml](Cargo.toml) (`cargo check` follows in `Cargo.lock`) and
+   `version` and `appVersion` in [Chart.yaml](charts/bento/Chart.yaml) (`task chart:lint` checks them), then run
    `task changelog`: it writes [CHANGELOG.md](CHANGELOG.md) with what is not tagged yet under that version.
 2. Once it is merged, tag that commit of `main` and push the tag:
 
@@ -415,7 +434,8 @@ Versions follow [SemVer](https://semver.org), from the conventional commits; the
 
 The [Image](.github/workflows/image.yaml) workflow then checks that the tag is the version in `Cargo.toml`, and
 publishes `ghcr.io/bento-pm/bento:0.1.0-beta.1`, scanned and signed: check it with the `cosign verify` above. A
-pre-release gets only its full version; `X.Y.Z` also moves `X.Y`.
+pre-release gets only its full version; `X.Y.Z` also moves `X.Y`. It also pushes the chart to
+`oci://ghcr.io/bento-pm/charts/bento`, at the same version, signed.
 
 ## License
 
