@@ -59,6 +59,8 @@ An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…)
 [bento.example.toml](bento.example.toml) lists the other settings: use it as `bento.toml`, or set
 `BENTO__<SECTION>__<NAME>` variables.
 
+To back it up and restore it, see [docs/backup.md](docs/backup.md): the database, then the files.
+
 Put it behind a TLS reverse proxy for anything outside localhost. The proxy must let WebSockets through
 (`/api/v1/workspaces/*/live`), and either keep the `Host` header or have `PUBLIC_URL` set to the address people type.
 
