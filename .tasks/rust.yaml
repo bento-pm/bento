@@ -24,6 +24,11 @@ tasks:
     cmds:
       - scripts/forge-e2e
 
+  test:vitrine:
+    desc: Run an agent's page from a real Vitrine in a container to a Bento issue (needs podman or docker, jq, npx, and `task db`)
+    cmds:
+      - scripts/vitrine-e2e
+
   test:s3:
     desc: Test the S3 storage against a local S3 server (needs podman or docker)
     env:

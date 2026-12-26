@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Vitrine and Bento end to end (#211): an agent publishes a page over Vitrine's MCP, captures it in a browser, uploads
+# the capture to its issue and links the page over Bento's MCP, in its session. The page then reads back on the issue
+# and the session with its preview; a second version replaces the capture. Starts Vitrine in a container (host
+# network) and a Bento server on a database of its own, then tears them down.
+# Needs podman or docker, curl, jq, npx, and DATABASE_URL: a Postgres whose user may create databases.
+set -euo pipefail
+[ -n "${TRACE:-}" ] && set -x
+cd "$(dirname "$0")/.."
+
+VITRINE_IMAGE=${VITRINE_IMAGE:-ghcr.io/qjoly/vitrine:0.2.4}
+PLAYWRIGHT=playwright@1.64.0
+VITRINE=http://127.0.0.1:8096
+BENTO=http://127.0.0.1:8095
+ENGINE=$(command -v podman || command -v docker)
+WORK=$(mktemp -d)
+CONTAINER=bento-vitrine-e2e-$$
+DB_URL="${DATABASE_URL%/*}/bento_vitrine_e2e"
+
+cleanup() {
+    [ -n "${BENTO_PID:-}" ] && kill "$BENTO_PID" 2>/dev/null
+    "$ENGINE" rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
+}
+trap cleanup EXIT
+fail() { echo "FAIL: $*" >&2; echo "--- bento" >&2; tail -30 "$WORK/bento.log" >&2 || true; exit 1; }
+# Waits up to 60 s for a command to succeed.
+until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
+# A tool call over MCP: the server's URL, its token, the tool, its arguments. Prints the tool's structured answer.
+tool() {
+    local said
+    said=$(curl -sf -H "Authorization: Bearer $2" -H 'content-type: application/json' \
+        -H 'accept: application/json, text/event-stream' "$1/mcp" \
+        -d "$(jq -n --arg name "$3" --argjson args "$4" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:$name,arguments:$args}}')")
+    [ "$(echo "$said" | jq -r '.result.isError // false')" = false ] || fail "$3: $(echo "$said" | jq -r '.result.content[0].text')"
+    echo "$said" | jq -c .result.structuredContent
+}
+# What the agent does: a picture of the page, 1200 px wide, as a person sees it.
+capture() { npx -y "$PLAYWRIGHT" screenshot --viewport-size=1200,750 --wait-for-timeout=4000 "$1" "$2" >/dev/null; }
+
+cargo build -q --locked -p bento-server
+# Its browser, once: the system libraries it needs too on CI, where there is sudo.
+if [ -n "${CI:-}" ]; then npx -y "$PLAYWRIGHT" install --with-deps chromium-headless-shell >/dev/null 2>&1; else
+    npx -y "$PLAYWRIGHT" install chromium-headless-shell >/dev/null 2>&1; fi
+
+echo "Vitrine…"
+"$ENGINE" run -d --name "$CONTAINER" --network host -e VITRINE_LISTEN=:8096 -e VITRINE_PUBLIC_URL=$VITRINE \
+    -e VITRINE_SECRET="$(openssl rand -hex 32)" -e VITRINE_ADMIN_EMAIL=agent@vitrine.test \
+    -e VITRINE_ADMIN_PASSWORD=e2e-password-1 "$VITRINE_IMAGE" >/dev/null
+until_ok "curl -sf $VITRINE/healthz" "Vitrine did not start"
+until_ok "\"$ENGINE\" exec $CONTAINER /vitrine token create --email agent@vitrine.test --name e2e > $WORK/vitrine-token" \
+    "no Vitrine token"
+VT=$(tail -1 "$WORK/vitrine-token")
+
+echo "Bento…"
+psql "$DATABASE_URL" -qc "DROP DATABASE IF EXISTS bento_vitrine_e2e" -c "CREATE DATABASE bento_vitrine_e2e" 2>/dev/null \
+    || "$ENGINE" exec bento-dev-db psql -U bento -d bento -qc "DROP DATABASE IF EXISTS bento_vitrine_e2e" \
+        -c "CREATE DATABASE bento_vitrine_e2e"
+BENTO_CONFIG=/nonexistent BENTO__DATABASE__URL=$DB_URL BENTO__SERVER__PORT=8095 BENTO__SERVER__PUBLIC_URL=$BENTO \
+    BENTO__SERVER__INSTANCE_KEY=$(openssl rand -base64 32) STORAGE_BACKEND=fs STORAGE_FS_PATH="$WORK/files" \
+    ADMIN_PASSWORD=e2e-password-1 ./target/debug/bento >"$WORK/bento.log" 2>&1 &
+BENTO_PID=$!
+until_ok "curl -sf $BENTO/api/v1/instance" "Bento did not start"
+curl -sf -c "$WORK/jar" -H 'content-type: application/json' \
+    -d '{"email":"admin@bento.local","password":"e2e-password-1"}' "$BENTO/api/v1/session" >/dev/null
+bento() { local method=$1 path=$2; shift 2; curl -sf -b "$WORK/jar" -X "$method" -H 'content-type: application/json' "$BENTO/api/v1$path" "$@"; }
+WS=$(bento GET /me | jq -r .current_workspace)
+TEAM=$(bento GET "/workspaces/$WS/teams" | jq -r '.[0].id')
+KEY=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d '{"title":"Revenue dashboard"}' | jq -r .identifier)
+AGENT=$(bento POST "/workspaces/$WS/agents" -d '{"name":"Publisher","mode":"headless"}')
+TOKEN=$(echo "$AGENT" | jq -r .token)
+bento PUT "/workspaces/$WS/teams/$TEAM/members/$(echo "$AGENT" | jq -r .agent.id)" >/dev/null
+bento POST "/workspaces/$WS/issues/$KEY/agent-sessions" -d "{\"agent\":\"$(echo "$AGENT" | jq -r .agent.id)\"}" >/dev/null
+TAKEN=$(curl -sf -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+    -d '{"name":"e2e"}' "$BENTO/api/v1/workspaces/$WS/agent-sessions/claim")
+SESSION=$(echo "$TAKEN" | jq -r .session.id)
+CLAIM=$(echo "$TAKEN" | jq -r .claim)
+upload() {
+    curl -sf -H "Authorization: Bearer $TOKEN" -H 'content-type: image/png' --data-binary "@$1" \
+        "$BENTO/api/v1/workspaces/$WS/issues/$KEY/attachments?name=capture.png" | jq -r .id
+}
+link() {
+    tool "$BENTO" "$TOKEN" link_issue "$(jq -n --arg issue "$KEY" --arg url "$1" --arg attachment "$2" \
+        --arg session "$SESSION" --arg claim "$CLAIM" \
+        '{issue:$issue,url:$url,title:"Revenue dashboard",provider:"vitrine",attachment:$attachment,session:$session,claim:$claim}')"
+}
+links() { bento GET "/workspaces/$WS/issues/$KEY/external_links"; }
+# The capture as the app reads it: an image, through the preview route.
+preview() { curl -sf -b "$WORK/jar" -o "$WORK/read.png" -w '%{content_type}' "$BENTO/api/v1/workspaces/$WS/attachments/$1/preview"; }
+
+echo "A page published on Vitrine…"
+# Public only so that the browser of this test opens it signed out: an agent shares its pages with its team.
+PAGE=$(tool "$VITRINE" "$VT" publish_artifact \
+    '{"title":"Revenue dashboard","visibility":"public","content":"<!doctype html><body style=\"background:#6366f1\"><h1>Revenue, v1</h1></body>"}')
+URL=$(echo "$PAGE" | jq -r .url)
+capture "$URL" "$WORK/v1.png"
+FIRST=$(upload "$WORK/v1.png")
+LINKED=$(link "$URL" "$FIRST")
+[ "$(echo "$LINKED" | jq -r .session)" = "$SESSION" ] || fail "the link is not the session's"
+echo "  captured and linked to $KEY, in its session"
+[ "$(links | jq -r --arg url "$URL" '.[] | select(.url == $url) | .attachment')" = "$FIRST" ] \
+    || fail "the issue does not show the page with its capture"
+[ "$(preview "$FIRST")" = image/png ] || fail "the capture does not read as an image"
+cmp -s "$WORK/v1.png" "$WORK/read.png" || fail "the capture read back is not the one uploaded"
+SEEN=$(curl -sf -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -H 'accept: application/json' \
+    "$BENTO/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_issue\",\"arguments\":{\"issue\":\"$KEY\"}}}")
+echo "$SEEN" | jq -r '.result.content[0].text' | grep -qF "vitrine page Revenue dashboard: $URL" \
+    || fail "the next agent does not find the page on the issue"
+echo "  read back on the issue, with its preview"
+
+echo "A second version…"
+tool "$VITRINE" "$VT" publish_artifact "$(jq -n --arg id "$(echo "$PAGE" | jq -r .id)" \
+    --arg base "$(echo "$PAGE" | jq -r .version.id)" \
+    '{id:$id,base_version:$base,content:"<!doctype html><body style=\"background:#10b981\"><h1>Revenue, v2</h1></body>"}')" >/dev/null
+capture "$URL" "$WORK/v2.png"
+cmp -s "$WORK/v1.png" "$WORK/v2.png" && fail "the second capture is the first one"
+SECOND=$(upload "$WORK/v2.png")
+link "$URL" "$SECOND" >/dev/null
+[ "$(links | jq 'length')" = 1 ] || fail "a second link for the same page"
+[ "$(links | jq -r '.[0].attachment')" = "$SECOND" ] || fail "the new capture did not replace the old"
+[ "$(preview "$SECOND")" = image/png ] || fail "the new capture does not read as an image"
+curl -s -o /dev/null -w '%{http_code}' -b "$WORK/jar" "$BENTO/api/v1/workspaces/$WS/attachments/$FIRST/preview" \
+    | grep -q 404 || fail "the old capture is still there"
+echo "  its new capture replaced the old one"
+echo "OK"
