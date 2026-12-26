@@ -63,7 +63,7 @@ spec:
             {{- end }}
             {{- with .Values.envFrom }}{{ toYaml . | nindent 12 }}{{ end }}
           {{- end }}
-          # /ready checks Postgres and the storage, and the storage check waits up to 8 seconds.
+          # /ready checks Postgres and the storage, each check waits up to 5 seconds.
           readinessProbe:
             httpGet: { path: /ready, port: http }
             periodSeconds: 10

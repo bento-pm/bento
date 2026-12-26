@@ -31,7 +31,7 @@ pub struct Instance {
 pub struct Readiness {
     /// Postgres answers and has every migration of this version.
     pub database: String,
-    /// The file storage takes a file and gives it back.
+    /// The file storage answers a read.
     pub storage: String,
 }
 

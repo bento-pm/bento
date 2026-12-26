@@ -140,6 +140,16 @@ pub async fn probe(store: &dyn BlobStore) -> Result<(), String> {
     }
 }
 
+/// Whether the storage answers, without writing: for `/ready`, which anyone may call every few seconds. A key that
+/// is not there is an answer.
+pub async fn reachable(store: &dyn BlobStore) -> Result<(), String> {
+    match tokio::time::timeout(Duration::from_secs(5), store.get(".bento-ready")).await {
+        Ok(Ok(_) | Err(StoreError::NotFound)) => Ok(()),
+        Ok(Err(e)) => Err(explain(&e)),
+        Err(_) => Err("No answer within 5 seconds.".into()),
+    }
+}
+
 /// What went wrong, for an admin: the cause, not our "storage failed".
 pub fn explain(e: &StoreError) -> String {
     match e {
