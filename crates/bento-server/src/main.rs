@@ -8,6 +8,7 @@ mod jobs;
 mod limits;
 #[rustfmt::skip]
 mod mail;
+mod metrics;
 mod openapi;
 mod reference;
 #[rustfmt::skip]
@@ -124,6 +125,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let file = std::env::var_os("BENTO_CONFIG").map_or_else(|| PathBuf::from("bento.toml"), PathBuf::from);
     let config = Config::load(&file, std::env::vars().collect())?;
+    if std::env::args().nth(1).as_deref() == Some("health") {
+        return health(config.server.port).await;
+    }
     PUBLIC_URL.get_or_init(|| config.server.public_url);
 
     let postgres = Arc::new(Postgres::connect(&config.database.url).await?);
@@ -189,6 +193,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let reference = Data::new(reference::Reference::new(&openapi::document()));
+    let metrics_token = Data::new(metrics::Token(config.server.metrics_token.filter(|t| !t.is_empty())));
     let (assets_dir, web_dir) = (config.server.assets_dir, config.server.web_dir);
     tracing::info!("bento listening on 0.0.0.0:{}", config.server.port);
     HttpServer::new(move || {
@@ -210,11 +215,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(seal.clone())
             .app_data(allowed.clone())
             .configure(reference::routes)
+            .app_data(metrics_token.clone())
+            .service(metrics::scrape)
             .configure(api::mcp::routes)
             .configure(api::oauth::routes)
             .app_data(Data::new(WebDir(web_dir.clone())))
             .wrap(headers)
             .wrap(Compress::default())
+            .wrap_fn(metrics::track)
             .service(static_files("/assets", assets_dir.clone(), A_WEEK))
             .service(static_files("/app", web_dir.join("app"), FOREVER))
             .service(auth::avatar_file)
@@ -249,6 +257,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .bind(("0.0.0.0", config.server.port))?
     .run()
     .await?;
+    Ok(())
+}
+
+/// `bento health`: asks this server's `/health`, for the image's HEALTHCHECK, which has no curl to do it.
+async fn health(port: u16) -> Result<(), Box<dyn Error>> {
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(3)).build()?;
+    client.get(format!("http://127.0.0.1:{port}/health")).send().await?.error_for_status()?;
     Ok(())
 }
 

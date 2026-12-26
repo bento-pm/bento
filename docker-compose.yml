@@ -35,8 +35,14 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      BENTO__SERVER__METRICS_TOKEN: ${METRICS_TOKEN:-}
     volumes: [bento-uploads:/data/uploads]
     ports: ["${BENTO_PORT:-8080}:8080"]
+    # The image's own check, said here for `docker compose ps` and for services that wait on this one.
+    healthcheck:
+      test: ["CMD", "./bento", "health"]
+      interval: 10s
+      start_period: 30s
     restart: unless-stopped
 
   # Optional S3-compatible storage, for `docker compose --profile s3 up`.

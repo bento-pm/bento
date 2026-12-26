@@ -12120,6 +12120,59 @@
           {}
         ]
       }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Whether the process answers",
+        "description": "No database and no sign-in: for liveness probes and the image's health check.",
+        "operationId": "health",
+        "responses": {
+          "204": {
+            "description": "The process answers"
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/ready": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Whether this replica can serve",
+        "description": "Postgres answers with every migration applied, and the file storage takes a file and gives it back.",
+        "operationId": "readiness",
+        "responses": {
+          "200": {
+            "description": "Ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not ready: the failed part says `failed`, the server's log says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
     }
   },
   "components": {
@@ -15997,6 +16050,24 @@
         "properties": {
           "read": {
             "type": "boolean"
+          }
+        }
+      },
+      "Readiness": {
+        "type": "object",
+        "description": "Whether a replica can serve: each part is `ok` or `failed`. The cause is in the server's log, not here.",
+        "required": [
+          "database",
+          "storage"
+        ],
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "Postgres answers and has every migration of this version."
+          },
+          "storage": {
+            "type": "string",
+            "description": "The file storage takes a file and gives it back."
           }
         }
       },

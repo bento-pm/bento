@@ -372,6 +372,22 @@ pub trait InstanceStore: Send + Sync {
     /// The key of every file the database knows of. A table that stores one must be added here, or
     /// its files stay behind when the storage changes.
     async fn files(&self) -> Result<Vec<String>>;
+    /// The database answers, and its schema is the one this version expects.
+    async fn ready(&self) -> Result<()>;
+    /// What `/metrics` tells of the database, for every workspace at once.
+    async fn gauges(&self) -> Result<DatabaseGauges>;
+}
+
+/// Counts of rows by their status, and the connections to the database.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DatabaseGauges {
+    /// `pending`, `delivered` or `failed`, and how many.
+    pub webhook_deliveries: Vec<(String, i64)>,
+    /// `pending`, `running`, `waiting`, `succeeded`, `failed` or `canceled`, and how many.
+    pub agent_sessions: Vec<(String, i64)>,
+    /// Open connections of the pool, and how many of them are idle.
+    pub connections: u32,
+    pub idle_connections: u32,
 }
 
 /// Sends email. Plain text: what Bento says needs no more.
