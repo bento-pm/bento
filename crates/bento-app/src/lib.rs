@@ -19,6 +19,7 @@ mod forms;
 mod icons;
 mod inbox;
 mod initiatives;
+mod insights;
 mod issue;
 mod issues;
 mod labels;

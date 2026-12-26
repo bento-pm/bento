@@ -47,7 +47,7 @@ pub fn view(
         (Route::TeamIssues { .. }, Some(team)) => {
             let settings = icon_button(t, &icons::SETTINGS, "Team settings").hover_fill(t.tertiary_hover);
             let settings = link(settings.help("Team settings"), Route::Team(team.id.clone()));
-            let header = header.child(settings);
+            let header = header.child(settings).children(crate::insights::button(s, t, team));
             let cycles = s.cycles_route(team).filter(|_| team.cycles || s.may_plan_cycles(team));
             let header = match cycles {
                 Some(to) => {
@@ -103,6 +103,10 @@ pub fn view(
     let page = match &s.notice {
         Some(message) => page.child(col().key("issues-notice").px(16.0).pt(16.0).child(notice(t, message))),
         None => page,
+    };
+    let page = match (&s.route, crate::insights::burnup(s, t)) {
+        (Route::Cycle { .. }, Some(burnup)) => page.child(burnup),
+        _ => page,
     };
     let page = if list.is_empty() { page } else { page.child(toolbar(s, t, layer)).child(line("toolbar-line")) };
     let page = page.key(format!("issues-{}", workspace.id)).child(body.key(LIST));

@@ -3159,6 +3159,65 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/cycles/{cycle}/burnup": {
+      "get": {
+        "tags": [
+          "cycles"
+        ],
+        "summary": "Read the burn-up of a cycle",
+        "operationId": "read_burnup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cycle",
+            "in": "path",
+            "description": "Id of the cycle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its scope and what was done, each day up to today; none before it starts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Burnup"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such cycle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/cycles/{cycle}/issues": {
       "get": {
         "tags": [
@@ -10031,6 +10090,183 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/teams/{team}/insights/created-closed": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Read the issues a team created and closed",
+        "operationId": "read_created_closed",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its last 12 weeks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedClosed"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}/insights/cycle-time": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Read the cycle time and lead time of a team",
+        "operationId": "read_cycle_time",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its last 12 weeks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CycleTime"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}/insights/velocity": {
+      "get": {
+        "tags": [
+          "cycles"
+        ],
+        "summary": "Read the velocity of a team",
+        "operationId": "read_velocity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its last cycles that started, as they were at their end",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Velocity"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams/{team}/issues": {
       "get": {
         "tags": [
@@ -12630,6 +12866,38 @@
           }
         }
       },
+      "Burnup": {
+        "type": "object",
+        "description": "The scope of a cycle and what was done, day by day, up to today.",
+        "required": [
+          "days"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BurnupDay"
+            }
+          }
+        }
+      },
+      "BurnupDay": {
+        "type": "object",
+        "description": "One day of a cycle, counted at its end, or now for today.",
+        "required": [
+          "day",
+          "tally"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "description": "Such as `2026-12-21`."
+          },
+          "tally": {
+            "$ref": "#/components/schemas/Tally"
+          }
+        }
+      },
       "Bytes": {
         "type": "string",
         "format": "byte",
@@ -12966,6 +13234,21 @@
           }
         }
       },
+      "CreatedClosed": {
+        "type": "object",
+        "description": "The last weeks of a team, oldest first, this one last.",
+        "required": [
+          "weeks"
+        ],
+        "properties": {
+          "weeks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FlowWeek"
+            }
+          }
+        }
+      },
       "Credentials": {
         "type": "object",
         "required": [
@@ -13127,6 +13410,79 @@
           "current",
           "upcoming"
         ]
+      },
+      "CycleTime": {
+        "type": "object",
+        "description": "The last weeks of a team, oldest first, this one last.",
+        "required": [
+          "weeks"
+        ],
+        "properties": {
+          "weeks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CycleTimeWeek"
+            }
+          }
+        }
+      },
+      "CycleTimeWeek": {
+        "type": "object",
+        "description": "How long the issues a team closed in a week took, from Monday.",
+        "required": [
+          "week",
+          "closed"
+        ],
+        "properties": {
+          "closed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Moved to a completed state, each time one was.",
+            "minimum": 0
+          },
+          "cycle_days": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "Their median, in days, from when they were started. `None`: none of them had been."
+          },
+          "lead_days": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "Their median, in days, from when they were created."
+          },
+          "week": {
+            "type": "string",
+            "description": "Its Monday, such as `2026-12-21`."
+          }
+        }
+      },
+      "CycleVelocity": {
+        "type": "object",
+        "description": "A cycle as it was at its end, or now for the one that runs.",
+        "required": [
+          "cycle",
+          "number",
+          "tally"
+        ],
+        "properties": {
+          "cycle": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tally": {
+            "$ref": "#/components/schemas/Tally"
+          }
+        }
       },
       "DeleteWorkspace": {
         "type": "object",
@@ -13452,6 +13808,32 @@
           },
           "field": {
             "$ref": "#/components/schemas/IssueField"
+          }
+        }
+      },
+      "FlowWeek": {
+        "type": "object",
+        "description": "The issues a team created and closed in a week, from Monday.",
+        "required": [
+          "week",
+          "created",
+          "closed"
+        ],
+        "properties": {
+          "closed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Moved to a completed state, each time one was.",
+            "minimum": 0
+          },
+          "created": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "week": {
+            "type": "string",
+            "description": "Its Monday, such as `2026-12-21`."
           }
         }
       },
@@ -17192,6 +17574,39 @@
           "failed"
         ]
       },
+      "Tally": {
+        "type": "object",
+        "description": "What some issues held at a moment, by count and by estimate. Canceled ones are not counted.",
+        "required": [
+          "issues",
+          "points",
+          "done",
+          "done_points"
+        ],
+        "properties": {
+          "done": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "done_points": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "issues": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The sum of their estimates.",
+            "minimum": 0
+          }
+        }
+      },
       "Team": {
         "type": "object",
         "description": "A team as one member of its workspace sees it.",
@@ -17356,6 +17771,21 @@
               "null"
             ],
             "description": "Id of their account. None for an agent or an integration."
+          }
+        }
+      },
+      "Velocity": {
+        "type": "object",
+        "description": "The last cycles of a team, oldest first, the one that runs last.",
+        "required": [
+          "cycles"
+        ],
+        "properties": {
+          "cycles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CycleVelocity"
+            }
           }
         }
       },

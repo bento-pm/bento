@@ -12,6 +12,7 @@ mod identity;
 mod ids;
 mod inbox;
 mod initiatives;
+mod insights;
 mod issues;
 mod labels;
 mod links;
@@ -48,6 +49,7 @@ pub use ids::{
 };
 pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
 pub use initiatives::{Doc, DocChange, DocParent, Initiative, InitiativeChange, InitiativeDetails, InitiativeStatus};
+pub use insights::{History, Tally, Week, Within, cycle_days, last_weeks};
 pub use issues::{
     Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues, Relation, RelationKind,
 };
