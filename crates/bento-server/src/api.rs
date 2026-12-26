@@ -194,7 +194,7 @@ pub async fn health() -> HttpResponse {
 
 /// Whether this replica can serve
 ///
-/// Postgres answers with every migration applied, and the file storage takes a file and gives it back.
+/// Postgres answers with every migration applied, and the file storage answers a read. Nothing is written.
 #[utoipa::path(tag = "instance", responses(
     (status = 200, description = "Ready", body = Readiness),
     (status = 503, description = "Not ready: the failed part says `failed`, the server's log says why", body = Readiness),
@@ -208,7 +208,7 @@ pub async fn readiness(stores: Data<Stores>, files: Data<Storage>) -> HttpRespon
         }
     };
     let store = files.store();
-    let (database, storage) = tokio::join!(database, storage::probe(store.as_ref()));
+    let (database, storage) = tokio::join!(database, storage::reachable(store.as_ref()));
     let part = |name: &str, answer: Result<(), String>| match answer {
         Ok(()) => "ok".to_owned(),
         Err(e) => {

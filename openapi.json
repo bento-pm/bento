@@ -12871,7 +12871,7 @@
           "instance"
         ],
         "summary": "Whether this replica can serve",
-        "description": "Postgres answers with every migration applied, and the file storage takes a file and gives it back.",
+        "description": "Postgres answers with every migration applied, and the file storage answers a read. Nothing is written.",
         "operationId": "readiness",
         "responses": {
           "200": {
@@ -17030,7 +17030,7 @@
           },
           "storage": {
             "type": "string",
-            "description": "The file storage takes a file and gives it back."
+            "description": "The file storage answers a read."
           }
         }
       },

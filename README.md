@@ -79,9 +79,9 @@ Put it behind a TLS reverse proxy for anything outside localhost. The proxy must
 
 `GET /health` answers 204 while the process runs: no database, no sign-in. The image's `HEALTHCHECK` asks it with
 `./bento health`. `GET /ready` answers 200 once Postgres has every migration of this version and the file storage
-takes a file and gives it back, 503 otherwise, with `{"database": "ok", "storage": "failed"}` saying which part
+answers a read (nothing is written), 503 otherwise, with `{"database": "ok", "storage": "failed"}` saying which part
 failed; the server's log says why. Point liveness probes at `/health` and readiness probes or load balancers at
-`/ready` (it can take up to 8 seconds when the storage hangs).
+`/ready` (it can take up to 5 seconds when the database or the storage hangs).
 
 `GET /metrics` gives Prometheus the requests by route template and status with their seconds, the live connections,
 the recurring task runs, the webhook deliveries and agent sessions by status, and the database pool. It is off until
