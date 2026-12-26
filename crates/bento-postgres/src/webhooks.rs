@@ -256,6 +256,9 @@ mod tests {
         pg.record(due[0].id, &Outcome { response_status: Some(204), error: None, retry_at: None }).await.unwrap();
         let statuses: Vec<_> = pg.deliveries(workspace, hook, 50).await.unwrap().iter().map(|d| d.status).collect();
         assert_eq!(statuses, [DeliveryStatus::Delivered, DeliveryStatus::Failed]);
+        let mut counted = bento_domain::ports::InstanceStore::gauges(&pg).await.unwrap().webhook_deliveries;
+        counted.sort();
+        assert_eq!(counted, [("delivered".to_owned(), 1), ("failed".to_owned(), 1)]);
 
         assert_eq!(
             pg.purge_deliveries_before(Utc::now().checked_add_signed(TimeDelta::seconds(1)).unwrap()).await.unwrap(),

@@ -1,0 +1,9 @@
+apiVersion: v2
+name: bento
+description: Self-hosted issue tracker, Linear-style.
+type: application
+# Both follow `version` in Cargo.toml: CI fails when they do not.
+version: 0.1.0-beta.1
+appVersion: 0.1.0-beta.1
+home: https://github.com/bento-pm/bento
+sources: [https://github.com/bento-pm/bento]

@@ -48,6 +48,8 @@ pub struct Server {
     /// A TOML list, or one string of ranges split by commas, as an environment variable gives it.
     #[serde(deserialize_with = "networks")]
     pub webhook_private_networks: Vec<ipnet::IpNet>,
+    /// What a scraper sends as `Authorization: Bearer …` to read `/metrics`. Without it there is no `/metrics`.
+    pub metrics_token: Option<String>,
 }
 
 impl Default for Server {
@@ -59,6 +61,7 @@ impl Default for Server {
             web_dir: "target/web".into(),
             instance_key: None,
             webhook_private_networks: Vec::new(),
+            metrics_token: None,
         }
     }
 }

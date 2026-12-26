@@ -900,9 +900,10 @@ impl State {
     pub fn listed_team(&self) -> Option<&Team> {
         let mut teams = self.teams.list.as_ref()?.iter();
         match &self.route {
-            Route::TeamIssues { key, .. } | Route::Cycles { key, .. } | Route::Cycle { key, .. } => {
-                teams.find(|team| team.key == *key)
-            }
+            Route::TeamIssues { key, .. }
+            | Route::Cycles { key, .. }
+            | Route::Cycle { key, .. }
+            | Route::Insights { key, .. } => teams.find(|team| team.key == *key),
             Route::Issue { .. } => teams.find(|team| self.detail.issue().is_some_and(|issue| issue.team == team.id)),
             Route::View { .. } => teams.find(|team| self.open_view().is_some_and(|view| view.team == team.id)),
             _ => None,
@@ -954,10 +955,18 @@ impl State {
                     return self.load_cycles(&team);
                 }
                 self.fill_cycle_name();
-                match self.open_cycle() {
-                    Some(cycle) => Scope::Cycle(cycle.id.clone()),
-                    None => return self.show(Route::NotFound, tx),
+                let Some(cycle) = self.open_cycle().map(|cycle| cycle.id.clone()) else {
+                    return self.show(Route::NotFound, tx);
+                };
+                self.load_burnup(&cycle);
+                Scope::Cycle(cycle)
+            }
+            Route::Insights { .. } => {
+                match self.listed_team().cloned() {
+                    Some(team) => self.load_insights(&team),
+                    None => self.show(Route::NotFound, tx),
                 }
+                return;
             }
             _ => return,
         };

@@ -206,6 +206,7 @@ fn failed(e: &StoreError) -> Option<CloseCode> {
 
 impl Connection {
     async fn run(mut self, mut messages: AggregatedMessageStream, mut changed: Receiver<Notice>) {
+        let _counted = crate::metrics::LiveConnection::open();
         let code = self.serve(&mut messages, &mut changed).await;
         // If it fails, it is logged, and the text itself is saved.
         let code = self.settle().await.err().unwrap_or(code);

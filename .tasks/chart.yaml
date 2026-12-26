@@ -1,0 +1,20 @@
+version: "3"
+
+tasks:
+  chart:lint:
+    desc: "Lint the Helm chart with every part turned on, and check that its versions are the one in Cargo.toml"
+    cmds:
+      - |
+        version=$(sed -nE 's/^version = "(.*)"$/\1/p' Cargo.toml | head -1)
+        grep -qx "version: $version" charts/bento/Chart.yaml && grep -qx "appVersion: $version" charts/bento/Chart.yaml \
+          || { echo "charts/bento/Chart.yaml: version and appVersion must be $version, as in Cargo.toml" >&2; exit 1; }
+      - >-
+        helm lint charts/bento --strict --set database.url=postgres://lint --set metrics.token=lint
+        --set metrics.serviceMonitor.enabled=true --set ingress.enabled=true --set ingress.tlsSecret=tls
+        --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=gateway'
+      - helm lint charts/bento --strict --set database.existingSecret=db --set storage.backend=s3 --set storage.s3.bucket=b
+
+  test:chart:
+    desc: "Install the chart on kind and check its probes and /metrics (needs kind, kubectl, and an image: IMAGE=…)"
+    cmds:
+      - scripts/chart-e2e

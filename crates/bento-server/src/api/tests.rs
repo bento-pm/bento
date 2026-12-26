@@ -107,6 +107,7 @@ struct Rows {
     claims: HashMap<bento_domain::AgentSessionId, uuid::Uuid>,
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
+    exports: Vec<bento_domain::Export>,
     recurring: Vec<bento_domain::RecurringTask>,
     /// The followers of a task who follow its every issue.
     every_occurrence: Vec<(bento_domain::RecurringTaskId, MemberId)>,
@@ -1053,6 +1054,34 @@ impl EventStore for Memory {
             data.events.iter().filter(|e| e.subject.id == id && before.is_none_or(|b| e.id.0 < b.0)).cloned().collect();
         Ok(events[events.len().saturating_sub(n.into())..].to_vec())
     }
+    async fn issue_history(
+        &self,
+        _: WorkspaceId,
+        within: bento_domain::Within,
+        since: Option<DateTime<Utc>>,
+    ) -> Result<Vec<Event>> {
+        let data = self.data();
+        let (field, id) = within.field();
+        let id = json!(id);
+        let names =
+            |e: &Event| [&e.payload[field], &e.payload["after"][field], &e.payload["before"][field]].contains(&&id);
+        let issues = |e: &&Event| e.subject.kind == "issue";
+        let within: Vec<_> = data.events.iter().filter(issues).filter(|e| names(e)).map(|e| e.subject.id).collect();
+        let lately: Vec<_> = data
+            .events
+            .iter()
+            .filter(|e| since.is_none_or(|since| e.occurred_at >= since))
+            .map(|e| e.subject.id)
+            .collect();
+        let theirs = data
+            .events
+            .iter()
+            .filter(issues)
+            .filter(|e| within.contains(&e.subject.id) && lately.contains(&e.subject.id));
+        let mut theirs: Vec<Event> = theirs.cloned().collect();
+        theirs.sort_by_key(|e| e.occurred_at);
+        Ok(theirs)
+    }
     async fn purge_before(&self, _: DateTime<Utc>) -> Result<u64> {
         Ok(0)
     }
@@ -1256,6 +1285,12 @@ impl InstanceStore for Memory {
         let attachments = data.attachments.iter().map(|(w, a)| attachment_key(*w, a.id));
         Ok(data.photos.values().map(|i| i.key.clone()).chain(attachments).collect())
     }
+    async fn ready(&self) -> Result<()> {
+        Ok(())
+    }
+    async fn gauges(&self) -> Result<bento_domain::ports::DatabaseGauges> {
+        Ok(bento_domain::ports::DatabaseGauges::default())
+    }
 }
 
 #[async_trait]
@@ -1404,6 +1439,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         keys: memory.clone(),
         oauth: memory.clone(),
         webhooks: memory.clone(),
+        exports: memory.clone(),
         agents: memory.clone(),
         sessions: memory.clone(),
         suggestions: memory.clone(),
@@ -1447,7 +1483,8 @@ macro_rules! app {
                 .app_data(Data::new(crate::limits::Limiter::default()))
                 .app_data(Data::new(live::Live::new()))
                 .app_data(Data::new(Some(crate::webhooks::Seal::new(TEST_KEY).unwrap())))
-                .app_data(Data::new(crate::webhooks::Allowed::default())),
+                .app_data(Data::new(crate::webhooks::Allowed::default()))
+                .app_data(Data::new(crate::export::ExportQueue::default())),
         )
         .await
     };
@@ -1514,6 +1551,67 @@ async fn signing_in_and_out() {
 
     assert_eq!(ann.send(TestRequest::delete().uri("/api/v1/session")).await.0, 204);
     assert_eq!(ann.send(TestRequest::with_uri("/api/v1/me")).await.0, 401);
+}
+
+#[actix_web::test]
+async fn health_and_readiness_need_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let nobody = Client { app: &app, cookie: Cookie::new("none", "") };
+
+    assert_eq!(nobody.send(TestRequest::with_uri("/health")).await.0, 204);
+    let ready = nobody.send(TestRequest::with_uri("/ready")).await;
+    assert_eq!(ready, (200, json!({ "database": "ok", "storage": "ok" })));
+
+    // The upload folder becomes a file: nothing can be written there any more.
+    let uploads = dir.path().join("one");
+    std::fs::remove_dir_all(&uploads).unwrap();
+    std::fs::write(&uploads, "").unwrap();
+    let ready = nobody.send(TestRequest::with_uri("/ready")).await;
+    assert_eq!(ready, (503, json!({ "database": "ok", "storage": "failed" })));
+    assert_eq!(nobody.send(TestRequest::with_uri("/health")).await.0, 204);
+}
+
+#[actix_web::test]
+async fn metrics_are_off_until_a_token_is_set_then_behind_it() {
+    use crate::metrics::{Token, scrape, track};
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, _) = fixture(dir.path()).await;
+    let off = init_service(App::new().app_data(stores.clone()).app_data(Data::new(Token(None))).service(scrape)).await;
+    let nobody = Client { app: &off, cookie: Cookie::new("none", "") };
+    assert_eq!(nobody.send(TestRequest::with_uri("/metrics")).await.0, 404);
+
+    let on = init_service(
+        App::new()
+            .wrap_fn(track)
+            .app_data(stores.clone())
+            .app_data(Data::new(Token(Some("s3cret".into()))))
+            .service(scrape)
+            .route("/things/{id}", actix_web::web::get().to(actix_web::HttpResponse::NoContent)),
+    )
+    .await;
+    let scraper = Client { app: &on, cookie: Cookie::new("none", "") };
+    assert_eq!(scraper.send(TestRequest::with_uri("/things/ann-s-thing")).await.0, 204);
+    for auth in [None, Some("Bearer wrong"), Some("s3cret")] {
+        let ask =
+            auth.into_iter().fold(TestRequest::with_uri("/metrics"), |r, a| r.insert_header(("Authorization", a)));
+        assert_eq!(scraper.send(ask).await.0, 401, "{auth:?}");
+    }
+    let ask = TestRequest::with_uri("/metrics").insert_header(("Authorization", "Bearer s3cret")).to_request();
+    let answer = on.call(ask).await.unwrap();
+    assert_eq!(answer.status(), 200);
+    let text = String::from_utf8(read_body(answer).await.to_vec()).unwrap();
+    assert!(
+        text.contains(r#"bento_http_request_duration_seconds_count{method="GET",route="/things/{id}",status="204"} 1"#),
+        "{text}"
+    );
+    assert!(!text.contains("ann-s-thing"), "templates, not paths");
+    for line in
+        ["bento_database_up 1", "# TYPE bento_live_connections gauge", "bento_database_connections{state=\"idle\"} 0"]
+    {
+        assert!(text.contains(line), "{line} in {text}");
+    }
 }
 
 #[actix_web::test]
@@ -3127,6 +3225,55 @@ async fn cycles_are_scheduled_by_the_team_and_named_by_anyone_but_guests() {
     assert!(memory.data().cycle_settings.is_empty(), "turned off");
 }
 
+#[actix_web::test]
+async fn the_charts_of_a_team_are_replayed_from_its_events_for_whoever_sees_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "Core", "url_key": "core", "color": "red" });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let (_, teams) = ann.json(Method::GET, &format!("{ws}/teams"), Value::Null).await;
+    let team = teams[0]["id"].as_str().unwrap().to_owned();
+    let settings = json!({ "weeks": 2, "cooldown": 0, "start_day": 0, "upcoming": 2 });
+    let (_, on) = ann.json(Method::PUT, &format!("{ws}/teams/{team}/cycles"), settings).await;
+    let cycle = on["cycles"][0]["id"].as_str().unwrap().to_owned();
+    // The one state of the team is its id, and started.
+    let fields = json!({ "team": team, "cycle": cycle, "state": team, "estimate": 2 });
+    memory.data().events.push(Event {
+        id: EventId::new(),
+        occurred_at: Utc::now().checked_sub_signed(chrono::TimeDelta::seconds(1)).unwrap(),
+        name: "issue.created".into(),
+        actor: None,
+        subject: EventSubject { kind: "issue".into(), id: uuid::Uuid::now_v7() },
+        payload: fields,
+    });
+
+    let (status, burnup) = ann.json(Method::GET, &format!("{ws}/cycles/{cycle}/burnup"), Value::Null).await;
+    assert_eq!(status, 200);
+    let today = burnup["days"].as_array().unwrap().last().unwrap();
+    assert_eq!(today["tally"], json!({ "issues": 1, "points": 2, "done": 0, "done_points": 0 }));
+    let insights = format!("{ws}/teams/{team}/insights");
+    let (status, velocity) = ann.json(Method::GET, &format!("{insights}/velocity"), Value::Null).await;
+    assert_eq!(
+        (status, &velocity["cycles"][0]["number"], &velocity["cycles"][0]["tally"]["issues"]),
+        (200, &json!(1), &json!(1))
+    );
+    assert_eq!(velocity["cycles"].as_array().unwrap().len(), 1, "those to come are not counted");
+    let (status, flow) = ann.json(Method::GET, &format!("{insights}/created-closed"), Value::Null).await;
+    let weeks = flow["weeks"].as_array().unwrap();
+    assert_eq!((status, weeks.len(), &weeks[11]["created"]), (200, 12, &json!(1)));
+    let (status, times) = ann.json(Method::GET, &format!("{insights}/cycle-time"), Value::Null).await;
+    assert_eq!((status, &times["weeks"][11]["cycle_days"]), (200, &Value::Null), "none closed");
+
+    // Bob is not in the workspace.
+    assert_eq!(bob.json(Method::GET, &format!("{insights}/velocity"), Value::Null).await.0, 404);
+    assert_eq!(bob.json(Method::GET, &format!("{ws}/cycles/{cycle}/burnup"), Value::Null).await.0, 404);
+    let nowhere = format!("{ws}/cycles/{}/burnup", CycleId::new());
+    assert_eq!(ann.json(Method::GET, &nowhere, Value::Null).await.0, 404);
+}
+
 #[async_trait]
 impl ApiKeyStore for Memory {
     async fn keys(&self, workspace: WorkspaceId, of: Option<MemberId>) -> Result<Vec<bento_domain::ApiKey>> {
@@ -4696,6 +4843,7 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     assert_eq!(memory.data().runners.len(), 2);
 }
 
+mod exports;
 mod links;
 mod mcp;
 mod mcp_documents;
