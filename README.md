@@ -277,7 +277,7 @@ without asking the forge. Past 1 MiB or 300 files, only the list of its files is
 With `[repository.issues]`, it also keeps the repository's issues and a project's in sync, both ways: title,
 description, open or closed, labels, assignees (for the logins you map) and comments. An issue opened on either side
 appears on the other; a comment edited or deleted on one side is edited or deleted on the other (GitLab sends no event
-for a deleted note: its copy goes at the next change to the issue). Changes made in Bento reach it through a Bento webhook to `http://<bento-git>:8090/bento`, with
+for a deleted note: its copy goes at the next change to the issue). A copy names where its original is: edit that one, as a change made to a copy is undone. Changes made in Bento reach it through a Bento webhook to `http://<bento-git>:8090/bento`, with
 its secret in `[bento] webhook_secret`; for Bento to send there, list its network in `server.webhook_private_networks`.
 Removing the section stops the sync and keeps every issue. Give `bento-git` a forge account of its own (a bot user,
 or a GitHub App's token): what that account writes is never read back, so with a person's token, their own
