@@ -42,6 +42,8 @@ pub fn view(
         crate::initiatives::doc(s, t, window, layer)
     } else if matches!(s.route, Route::Cycles { .. }) {
         crate::cycles::list(s, t, narrow, layer)
+    } else if matches!(s.route, Route::Insights { .. }) {
+        crate::insights::page(s, t)
     } else if matches!(s.route, Route::Project { issues: false, .. }) {
         crate::projects::page(s, t, window, narrow, layer)
     } else if s.route.is_issue() {
