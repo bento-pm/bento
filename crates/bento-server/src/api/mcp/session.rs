@@ -40,7 +40,7 @@ fn input(mut fields: Value, required: &[&str]) -> Value {
 }
 
 /// A session tool is the agent's: its key, and the session and claim its runner took.
-fn claimed(ctx: &Ctx, args: &Value) -> Result<(AgentSessionId, uuid::Uuid), Refusal> {
+pub(super) fn claimed(ctx: &Ctx, args: &Value) -> Result<(AgentSessionId, uuid::Uuid), Refusal> {
     if ctx.key.user.is_some() {
         return Err(Refusal::new(StatusCode::FORBIDDEN, AGENTS_ONLY));
     }

@@ -5,7 +5,7 @@ use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, put};
 use bento_api::{ExternalLink, ExternalRef, Forge, Issue, LinkUpsert, Problem, rules};
 use bento_domain::ports::StoreError;
-use bento_domain::{AgentSessionId, AttachmentId, LinkProvider, WorkspaceId, attachment_key};
+use bento_domain::{AgentSessionId, AttachmentId, LinkProvider, Workspace, WorkspaceId, attachment_key};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -112,11 +112,22 @@ pub async fn upsert_external_link(
 ) -> Answer<ExternalLink> {
     let (id, name) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = own(&stores, &workspace, &name).await?;
+    upsert(&stores, &files, &workspace, &name, sent.into_inner()).await
+}
+
+/// Adds a link to an issue they may change, or changes the one at its URL: the route and the `link_issue` tool.
+pub(super) async fn upsert(
+    stores: &Stores,
+    files: &Storage,
+    workspace: &Workspace,
+    name: &str,
+    sent: LinkUpsert,
+) -> Answer<ExternalLink> {
+    let id = workspace.id;
+    let issue = own(stores, workspace, name).await?;
     if issue.trashed_at.is_some() {
         return Err(Refusal::new(StatusCode::FORBIDDEN, TRASHED));
     }
-    let sent = sent.into_inner();
     let url = url(&sent.url)?;
     let title = sent.title.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
     let kind = to_domain(sent.kind, bento_domain::LinkKind::parse)?;
