@@ -39,6 +39,7 @@ Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL`
 | `SMTP_SECURITY` | `starttls` | `starttls`, `tls` (port 465), or `none` on a network you trust. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | | When the server asks for an account. |
 | `SMTP_FROM` | | Who the email is from, such as `Bento <bento@example.com>`. |
+| `METRICS_TOKEN` | | Turns on `/metrics`, for Prometheus, behind this bearer token. |
 | `S3_DIRECT_DOWNLOADS` | `off` | `s3` only. `on`: attachments are downloaded straight from the bucket, by a link signed for 5 minutes, so their bytes skip Bento. The endpoint must be reachable from people's browsers, not only from the server. |
 
 Storage can also be set by an instance admin in **Settings → Storage**; a variable set in the environment wins and is locked there. Saving tests the storage first and copies the files already uploaded, so switching never loses a logo or photo. For a local S3 to try it: `docker compose --profile s3 up -d silo silo-bucket` (endpoint `http://localhost:9000`, bucket `bento`, keys `bento` / `bento-secret`).
@@ -66,6 +67,17 @@ Put it behind a TLS reverse proxy for anything outside localhost. The proxy must
 takes a file and gives it back, 503 otherwise, with `{"database": "ok", "storage": "failed"}` saying which part
 failed; the server's log says why. Point liveness probes at `/health` and readiness probes or load balancers at
 `/ready` (it can take up to 8 seconds when the storage hangs).
+
+`GET /metrics` gives Prometheus the requests by route template and status with their seconds, the live connections,
+the recurring task runs, the webhook deliveries and agent sessions by status, and the database pool. It is off until
+`server.metrics_token` is set (`METRICS_TOKEN` in compose), then answers only to `Authorization: Bearer <token>`:
+
+```yaml
+scrape_configs:
+  - job_name: bento
+    authorization: { credentials_file: /etc/prometheus/bento-token }
+    static_configs: [{ targets: ["bento:8080"] }]
+```
 
 ## API
 
