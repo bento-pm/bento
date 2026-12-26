@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use actix_web::web::{Bytes, Data};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, get, post};
 use async_trait::async_trait;
-use bento_sdk::types::{Issue, Member, Priority, Team, WorkflowState};
+use bento_sdk::types::{Issue, Member, NewIssue, Priority, Team, WorkflowState};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -33,6 +33,9 @@ pub trait Bento: Send + Sync {
     async fn members(&self) -> Result<Vec<Member>, bento_sdk::Error>;
     async fn comment(&self, issue: &str, id: &str) -> Result<Option<String>, bento_sdk::Error>;
     async fn teams(&self) -> Result<Vec<Team>, bento_sdk::Error>;
+    async fn create(&self, team: &str, issue: &NewIssue) -> Result<Issue, bento_sdk::Error>;
+    /// The first matches, the last created first.
+    async fn search(&self, text: &str) -> Result<Vec<Issue>, bento_sdk::Error>;
 }
 
 /// The SDK, in the workspace of its key.
@@ -63,6 +66,14 @@ impl Bento for Sdk {
     async fn teams(&self) -> Result<Vec<Team>, bento_sdk::Error> {
         self.client.read_teams(&self.workspace).await
     }
+
+    async fn create(&self, team: &str, issue: &NewIssue) -> Result<Issue, bento_sdk::Error> {
+        self.client.create_issue(&self.workspace, team, issue).await
+    }
+
+    async fn search(&self, text: &str) -> Result<Vec<Issue>, bento_sdk::Error> {
+        Ok(self.client.search_issues(&self.workspace, text, None).await?.issues)
+    }
 }
 
 pub struct Service {
@@ -78,6 +89,8 @@ pub struct Service {
     public_key: Vec<u8>,
     /// Such as `https://bento.example.com/acme`: an issue is at `<pages>/issue/ENG-12`.
     pages: String,
+    /// Bento slower than this, and Discord is told the answer comes later: it waits three seconds at most.
+    defer: Duration,
 }
 
 /// An issue that changes again within this edits its message.
@@ -106,14 +119,62 @@ struct Interaction {
     #[serde(default)]
     channel_id: String,
     #[serde(default)]
+    guild_id: String,
+    #[serde(default)]
     member: Value,
+    #[serde(default)]
+    application_id: String,
+    /// What a later answer is sent with.
+    #[serde(default)]
+    token: String,
+}
+
+impl Interaction {
+    fn subcommand(&self) -> Option<&Value> {
+        self.data.pointer("/options/0")
+    }
+
+    /// The value of an option of the subcommand.
+    fn option(&self, name: &str) -> Option<&str> {
+        let options = self.subcommand()?.get("options")?.as_array()?;
+        options
+            .iter()
+            .find(|option| option.get("name").and_then(Value::as_str) == Some(name))?
+            .get("value")?
+            .as_str()
+            .map(str::trim)
+    }
+
+    /// What a modal was sent with: its text inputs, by their id.
+    fn input(&self, id: &str) -> &str {
+        let rows = self.data.get("components").and_then(Value::as_array).into_iter().flatten();
+        let mut inputs = rows.filter_map(|row| row.get("components").and_then(Value::as_array)).flatten();
+        let input = inputs.find(|input| input.get("custom_id").and_then(Value::as_str) == Some(id));
+        input.and_then(|input| input.get("value")).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    fn who(&self) -> &str {
+        let user = self.member.get("user");
+        let name = |field| user.and_then(|user| user.get(field)).and_then(Value::as_str);
+        name("global_name").or_else(|| name("username")).unwrap_or("someone")
+    }
 }
 
 /// `kind` of an interaction.
 const PING: u8 = 1;
+const COMMAND: u8 = 2;
+const AUTOCOMPLETE: u8 = 4;
+const MODAL_SUBMIT: u8 = 5;
 /// `type` of an answer.
 const PONG: u8 = 1;
 const MESSAGE: u8 = 4;
+const LATER: u8 = 5;
+const CHOICES: u8 = 8;
+const MODAL: u8 = 9;
+/// `type` of a command, in its data: one on a message rather than a slash command.
+const ON_A_MESSAGE: u8 = 3;
+/// What a command on a message is called, in Discord's menu.
+const FROM_A_MESSAGE: &str = "Create a Bento issue";
 /// Only whoever asked sees it.
 const EPHEMERAL: u32 = 1 << 6;
 /// Of a member's permissions.
@@ -123,13 +184,25 @@ const MANAGE_CHANNELS: u64 = 1 << 4;
 /// The commands it registers, all of them: Discord replaces what was there with this.
 fn commands() -> Value {
     let team = json!({ "type": 3, "name": "team", "description": "The team's key, such as ENG", "required": true });
-    json!([{
-        "name": "bento", "type": 1, "description": "Bento, from Discord", "contexts": [0],
-        "options": [
-            { "type": 1, "name": "subscribe", "description": "Send a team's issues to this channel", "options": [team] },
-            { "type": 1, "name": "unsubscribe", "description": "Stop sending Bento's issues to this channel" },
-        ],
-    }])
+    let new_in =
+        json!({ "type": 3, "name": "team", "description": "The team, or this channel's", "autocomplete": true });
+    let key = json!({ "type": 3, "name": "key", "description": "Such as ENG-12", "required": true });
+    let text = json!({ "type": 3, "name": "text", "description": "What to look for", "required": true,
+                       "max_length": 200 });
+    json!([
+        {
+            "name": "bento", "type": 1, "description": "Bento, from Discord", "contexts": [0],
+            "options": [
+                { "type": 1, "name": "new", "description": "File an issue", "options": [new_in] },
+                { "type": 1, "name": "issue", "description": "Show an issue, to you only", "options": [key] },
+                { "type": 1, "name": "search", "description": "Find issues, for you only", "options": [text] },
+                { "type": 1, "name": "subscribe", "description": "Send a team's issues to this channel",
+                  "options": [team] },
+                { "type": 1, "name": "unsubscribe", "description": "Stop sending Bento's issues to this channel" },
+            ],
+        },
+        { "name": FROM_A_MESSAGE, "type": ON_A_MESSAGE, "contexts": [0] },
+    ])
 }
 
 fn private(text: &str) -> Value {
@@ -138,6 +211,11 @@ fn private(text: &str) -> Value {
 
 fn public(text: &str) -> Value {
     json!({ "type": MESSAGE, "data": { "content": text, "allowed_mentions": { "parse": [] } } })
+}
+
+/// At most `n` characters, lines kept.
+fn excerpt_lines(text: &str, n: usize) -> String {
+    if text.chars().count() <= n { text.to_owned() } else { format!("{}…", text.chars().take(n).collect::<String>()) }
 }
 
 /// At most `n` characters, on one line.
@@ -157,10 +235,24 @@ enum Failure {
 impl Service {
     /// What Discord shows for an interaction.
     async fn answer(&self, interaction: &Interaction) -> Value {
-        if interaction.kind == PING {
-            return json!({ "type": PONG });
+        let on_a_message = interaction.data.get("type").and_then(Value::as_u64) == Some(ON_A_MESSAGE.into());
+        let name = interaction.subcommand().and_then(|sub| sub.get("name")).and_then(Value::as_str);
+        match (interaction.kind, name) {
+            (PING, _) => json!({ "type": PONG }),
+            (AUTOCOMPLETE, _) => self.complete(interaction).await,
+            (MODAL_SUBMIT, _) => self.file(interaction).await,
+            (COMMAND, _) if on_a_message => self.new_from_message(interaction),
+            (COMMAND, Some("new")) => self.new_issue(interaction),
+            (COMMAND, Some("issue")) => self.show(interaction.option("key").unwrap_or_default()).await,
+            (COMMAND, Some("search")) => self.search(interaction.option("text").unwrap_or_default()).await,
+            (COMMAND, Some("subscribe" | "unsubscribe")) => self.channel_settings(interaction).await,
+            _ => private("This command is not known to this version of Bento's bot."),
         }
-        let sub = interaction.data.pointer("/options/0");
+    }
+
+    /// `subscribe` and `unsubscribe`, by who may manage the channel.
+    async fn channel_settings(&self, interaction: &Interaction) -> Value {
+        let sub = interaction.subcommand();
         let name = sub.and_then(|sub| sub.get("name")).and_then(Value::as_str).unwrap_or_default();
         let permissions = interaction.member.get("permissions").and_then(Value::as_str).unwrap_or_default();
         let permissions = permissions.parse::<u64>().unwrap_or_default();
@@ -169,10 +261,7 @@ impl Service {
         }
         let channel = interaction.channel_id.as_str();
         match name {
-            "subscribe" => {
-                let key = sub.and_then(|sub| sub.pointer("/options/0/value")).and_then(Value::as_str);
-                self.subscribe(channel, key.unwrap_or_default().trim()).await
-            }
+            "subscribe" => self.subscribe(channel, interaction.option("team").unwrap_or_default()).await,
             "unsubscribe" => match self.subscriptions.remove_channel(channel) {
                 Ok(0) => private("This channel gets no team's issues."),
                 Ok(_) => public("This channel no longer gets Bento's issues."),
@@ -180,6 +269,124 @@ impl Service {
             },
             _ => private("This command is not known to this version of Bento's bot."),
         }
+    }
+
+    /// The teams the agent files in whose key or name has `typed`, for the `team` option.
+    async fn complete(&self, interaction: &Interaction) -> Value {
+        let typed = interaction.option("team").unwrap_or_default().to_lowercase();
+        let teams = self.bento.teams().await.unwrap_or_default();
+        let choices: Vec<Value> = teams
+            .iter()
+            .filter(|team| team.joined)
+            .filter(|team| format!("{} {}", team.key, team.name).to_lowercase().contains(&typed))
+            .take(25)
+            .map(|team| json!({ "name": excerpt(&format!("{} · {}", team.key, team.name), 100), "value": team.key }))
+            .collect();
+        json!({ "type": CHOICES, "data": { "choices": choices } })
+    }
+
+    /// The form of a new issue, for `team` (a key, or an id), with its description already written.
+    fn modal(team: &str, description: &str) -> Value {
+        let input = |id: &str, label: &str, style: u8, max: u16, value: &str, required: bool| {
+            json!({ "type": 1, "components": [{
+                "type": 4, "custom_id": id, "label": label, "style": style, "max_length": max,
+                "value": value, "required": required,
+            }] })
+        };
+        json!({ "type": MODAL, "data": {
+            "custom_id": format!("new:{team}"), "title": "New Bento issue",
+            "components": [
+                input("title", "Title", 1, 255, "", true),
+                input("description", "Description", 2, 4000, description, false),
+            ],
+        } })
+    }
+
+    /// `/bento new`: the form, for the team named or the channel's.
+    fn new_issue(&self, interaction: &Interaction) -> Value {
+        let team = interaction.option("team").filter(|team| !team.is_empty()).map(str::to_owned);
+        match team.or_else(|| self.subscriptions.team(&interaction.channel_id)) {
+            Some(team) => Self::modal(&team, ""),
+            None => private("Name a team, `/bento new team:ENG`: this channel gets no team's issues."),
+        }
+    }
+
+    /// "Create a Bento issue" on a message: the form, with the message and a link back to it.
+    fn new_from_message(&self, interaction: &Interaction) -> Value {
+        let Some(team) = self.subscriptions.team(&interaction.channel_id) else {
+            return private(
+                "This channel gets no team's issues: `/bento subscribe ENG` first, or `/bento new team:ENG`.",
+            );
+        };
+        let id = interaction.data.get("target_id").and_then(Value::as_str).unwrap_or_default();
+        let message = interaction.data.pointer(&format!("/resolved/messages/{id}"));
+        let content = message.and_then(|message| message.get("content")).and_then(Value::as_str).unwrap_or_default();
+        let link = format!("https://discord.com/channels/{}/{}/{id}", interaction.guild_id, interaction.channel_id);
+        Self::modal(&team, &format!("{}\n\n[From Discord]({link})", excerpt_lines(content, 3000)))
+    }
+
+    /// The form sent back: the issue filed, for the channel to see.
+    async fn file(&self, interaction: &Interaction) -> Value {
+        let custom_id = interaction.data.get("custom_id").and_then(Value::as_str).unwrap_or_default();
+        let Some(wanted) = custom_id.strip_prefix("new:") else { return private("This form is not Bento's.") };
+        let teams = match self.bento.teams().await {
+            Ok(teams) => teams,
+            Err(e) => return private(&format!("Bento did not answer: {e}")),
+        };
+        let Some(team) = teams.iter().find(|team| team.id == wanted || team.key.eq_ignore_ascii_case(wanted)) else {
+            return private(&format!("No team {wanted}."));
+        };
+        let description = interaction.input("description").trim();
+        let by = format!("Filed from Discord by {}.", interaction.who());
+        let new = NewIssue {
+            title: interaction.input("title").split_whitespace().collect::<Vec<_>>().join(" "),
+            description: if description.is_empty() { by } else { format!("{description}\n\n{by}") },
+            ..NewIssue::default()
+        };
+        let issue = match self.bento.create(&team.id, &new).await {
+            Ok(issue) => issue,
+            Err(bento_sdk::Error::Api { message, .. }) => return private(&format!("Bento refused it: {message}")),
+            Err(e) => return private(&format!("Bento did not answer: {e}")),
+        };
+        match self.embed(&issue, &format!("Filed by {}", interaction.who()), None).await {
+            Ok(embed) => json!({ "type": MESSAGE, "data": { "embeds": [embed], "allowed_mentions": { "parse": [] } } }),
+            Err(_) => public(&format!("Filed {} {}/issue/{}", issue.identifier, self.pages, issue.identifier)),
+        }
+    }
+
+    /// `/bento issue ENG-12`, to whoever asked only.
+    async fn show(&self, key: &str) -> Value {
+        let issue = match self.bento.issue(key).await {
+            Ok(issue) => issue,
+            Err(bento_sdk::Error::Api { status, .. }) if status == 404 => return private(&format!("No issue {key}.")),
+            Err(e) => return private(&format!("Bento did not answer: {e}")),
+        };
+        match self.embed(&issue, "Only you see this", None).await {
+            Ok(embed) => json!({ "type": MESSAGE, "data": { "embeds": [embed], "flags": EPHEMERAL,
+                                                            "allowed_mentions": { "parse": [] } } }),
+            Err(e) => private(&format!("Bento did not answer: {e}")),
+        }
+    }
+
+    /// `/bento search text`: the first ten matches, to whoever asked only.
+    async fn search(&self, text: &str) -> Value {
+        let found = match self.bento.search(text).await {
+            Ok(found) => found,
+            Err(e) => return private(&format!("Bento did not answer: {e}")),
+        };
+        if found.is_empty() {
+            return private(&format!("Nothing found for {}.", excerpt(text, 100)));
+        }
+        let lines: Vec<String> = found
+            .iter()
+            .take(10)
+            .map(|issue| {
+                let title = excerpt(&issue.title, 120).replace(['[', ']'], "");
+                format!("[{} {title}]({}/issue/{})", issue.identifier, self.pages, issue.identifier)
+            })
+            .collect();
+        let embed = json!({ "title": excerpt(&format!("Search: {text}"), 256), "description": lines.join("\n") });
+        json!({ "type": MESSAGE, "data": { "embeds": [embed], "flags": EPHEMERAL, "allowed_mentions": { "parse": [] } } })
     }
 
     async fn subscribe(&self, channel: &str, key: &str) -> Value {
@@ -330,7 +537,29 @@ async fn interactions(service: Data<Service>, req: HttpRequest, body: Bytes) -> 
     let Ok(interaction) = serde_json::from_slice::<Interaction>(&body) else {
         return HttpResponse::BadRequest().body("This interaction cannot be read.");
     };
-    HttpResponse::Ok().json(service.answer(&interaction).await)
+    // Choices cannot come later; the rest can, as the edit of a first "thinking…" answer.
+    if interaction.kind == AUTOCOMPLETE || interaction.kind == PING {
+        return HttpResponse::Ok().json(service.answer(&interaction).await);
+    }
+    let filing = interaction.kind == MODAL_SUBMIT;
+    let (application, token) = (interaction.application_id.clone(), interaction.token.clone());
+    let working = service.clone();
+    let mut answer = actix_web::rt::spawn(async move { working.answer(&interaction).await });
+    match actix_web::rt::time::timeout(service.defer, &mut answer).await {
+        Ok(Ok(answer)) => HttpResponse::Ok().json(answer),
+        Ok(Err(_)) => HttpResponse::InternalServerError().body("The answer could not be made."),
+        Err(_) => {
+            actix_web::rt::spawn(async move {
+                let Ok(answer) = answer.await else { return };
+                let data = answer.get("data").cloned().unwrap_or_default();
+                if let Err(e) = service.discord.answer_later(&application, &token, &data).await {
+                    tracing::warn!("a later answer was refused: {e}");
+                }
+            });
+            let flags = if filing { 0 } else { EPHEMERAL };
+            HttpResponse::Ok().json(json!({ "type": LATER, "data": { "flags": flags } }))
+        }
+    }
 }
 
 /// Where Bento sends the events of the workspace.
@@ -415,6 +644,7 @@ async fn main() -> Result<(), StartError> {
         bento_secret: config.bento.webhook_secret.expose().to_owned(),
         public_key,
         pages,
+        defer: Duration::from_millis(2500),
     });
     tracing::info!("bento-discord listening on {}, commands in {} servers", config.listen, config.discord.guilds.len());
     HttpServer::new(move || {
@@ -440,20 +670,41 @@ mod tests {
         Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap()
     }
 
-    /// One team, `ENG`, and one issue in it, done and assigned to Ada.
-    struct FakeBento;
+    /// One team, `ENG`, and one issue in it, done and assigned to Ada; the issues it is asked to file.
+    #[derive(Clone, Default)]
+    struct FakeBento {
+        filed: Arc<Mutex<Vec<NewIssue>>>,
+        /// How long a search takes.
+        slow: Duration,
+    }
+
+    fn issue(title: &str) -> Issue {
+        serde_json::from_value(json!({
+            "id": "0199-issue", "identifier": "ENG-12", "team": "0199-team", "title": title,
+            "description": null, "description_version": null, "state": "0199-done", "priority": "high",
+            "estimate": null, "due_date": null, "creator": null, "assignee": "0199-ada",
+            "created_at": "2026-12-26T10:00:00Z", "updated_at": "2026-12-26T10:00:00Z",
+            "started_at": null, "completed_at": null, "canceled_at": null,
+        }))
+        .unwrap()
+    }
 
     #[async_trait]
     impl Bento for FakeBento {
-        async fn issue(&self, _: &str) -> Result<Issue, bento_sdk::Error> {
-            Ok(serde_json::from_value(json!({
-                "id": "0199-issue", "identifier": "ENG-12", "team": "0199-team", "title": "Fix the login",
-                "description": null, "description_version": null, "state": "0199-done", "priority": "high",
-                "estimate": null, "due_date": null, "creator": null, "assignee": "0199-ada",
-                "created_at": "2026-12-26T10:00:00Z", "updated_at": "2026-12-26T10:00:00Z",
-                "started_at": null, "completed_at": null, "canceled_at": null,
-            }))
-            .unwrap())
+        async fn issue(&self, id: &str) -> Result<Issue, bento_sdk::Error> {
+            if id == "ENG-99" {
+                let status = reqwest::StatusCode::NOT_FOUND;
+                return Err(bento_sdk::Error::Api { status, message: "No such issue".into() });
+            }
+            Ok(issue("Fix the login"))
+        }
+        async fn create(&self, _: &str, new: &NewIssue) -> Result<Issue, bento_sdk::Error> {
+            self.filed.lock().unwrap().push(new.clone());
+            Ok(issue(&new.title))
+        }
+        async fn search(&self, _: &str) -> Result<Vec<Issue>, bento_sdk::Error> {
+            actix_web::rt::time::sleep(self.slow).await;
+            Ok(vec![issue("Fix the [login]"), issue("Another")])
         }
         async fn states(&self, _: &str) -> Result<Vec<WorkflowState>, bento_sdk::Error> {
             let done = json!({ "id": "0199-done", "name": "Done", "category": "completed", "color": "#5e6ad2" });
@@ -481,6 +732,8 @@ mod tests {
     #[derive(Clone, Default)]
     struct FakeDiscord {
         sent: Arc<Mutex<Vec<Sent>>>,
+        /// The answers sent after "thinking…", to which application.
+        later: Arc<Mutex<Vec<(String, Value)>>>,
         down: Arc<Mutex<bool>>,
     }
 
@@ -501,17 +754,22 @@ mod tests {
             self.sent.lock().unwrap().push((channel.to_owned(), Some(id.to_owned()), message.clone()));
             Ok(())
         }
+        async fn answer_later(&self, application: &str, _: &str, message: &Value) -> Result<(), DiscordError> {
+            self.later.lock().unwrap().push((application.to_owned(), message.clone()));
+            Ok(())
+        }
     }
 
-    fn service(discord: FakeDiscord, dir: &tempfile::TempDir) -> Data<Service> {
+    fn service(bento: FakeBento, discord: FakeDiscord, dir: &tempfile::TempDir) -> Data<Service> {
         Data::new(Service {
-            bento: Box::new(FakeBento),
+            bento: Box::new(bento),
             discord: Box::new(discord),
             subscriptions: Subscriptions::load(dir.path().join("subscriptions.json")).unwrap(),
             last: Mutex::default(),
             bento_secret: "whsec".into(),
             public_key: application().public_key().as_ref().to_vec(),
             pages: "https://bento.example.com/acme".into(),
+            defer: Duration::from_millis(500),
         })
     }
 
@@ -579,7 +837,10 @@ mod tests {
     #[actix_web::test]
     async fn only_what_discord_signed_is_answered() {
         let dir = tempfile::tempdir().unwrap();
-        let app = init_service(App::new().app_data(service(FakeDiscord::default(), &dir)).service(interactions)).await;
+        let app = init_service(
+            App::new().app_data(service(FakeBento::default(), FakeDiscord::default(), &dir)).service(interactions),
+        )
+        .await;
         let ping = include_str!("../tests/fixtures/ping.json").trim_end();
         // What Discord does when the URL is set: a forged PING must be refused.
         assert_eq!(call_service(&app, interaction(ping, Some(&"0".repeat(128)))).await.status(), 401);
@@ -593,7 +854,7 @@ mod tests {
     #[actix_web::test]
     async fn a_channel_subscribes_to_a_team_by_who_may_manage_it() {
         let dir = tempfile::tempdir().unwrap();
-        let service = service(FakeDiscord::default(), &dir);
+        let service = service(FakeBento::default(), FakeDiscord::default(), &dir);
         let app = init_service(App::new().app_data(service.clone()).service(interactions)).await;
 
         let refused = answer(call_service(&app, interaction(&subscribe("2048"), None)).await).await;
@@ -623,7 +884,7 @@ mod tests {
     async fn a_teams_events_go_to_its_channel() {
         let dir = tempfile::tempdir().unwrap();
         let discord = FakeDiscord::default();
-        let service = service(discord.clone(), &dir);
+        let service = service(FakeBento::default(), discord.clone(), &dir);
         let app = init_service(App::new().app_data(service.clone()).service(bento_webhook)).await;
         let created = include_str!("../tests/fixtures/issue-created.json");
 
@@ -683,12 +944,92 @@ mod tests {
         assert_eq!(call_service(&app, event("not json")).await.status(), 400);
     }
 
+    /// `/bento <name>` with these options, in the channel of the recorded ones.
+    fn command(name: &str, options: Value) -> String {
+        let mut command: Value = serde_json::from_str(include_str!("../tests/fixtures/subscribe.json")).unwrap();
+        command["data"]["options"] = json!([{ "name": name, "type": 1, "options": options }]);
+        command.to_string()
+    }
+
+    #[actix_web::test]
+    async fn issues_are_filed_shown_and_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let bento = FakeBento::default();
+        let service = service(bento.clone(), FakeDiscord::default(), &dir);
+        let app = init_service(App::new().app_data(service.clone()).service(interactions)).await;
+        let ask = |body: String| {
+            let app = &app;
+            async move { answer(call_service(app, interaction(&body, None)).await).await }
+        };
+
+        let unsure = ask(command("new", json!([]))).await;
+        assert!(unsure["data"]["content"].as_str().unwrap().starts_with("Name a team"), "{unsure}");
+        let form = ask(command("new", json!([{ "name": "team", "type": 3, "value": "ENG" }]))).await;
+        assert_eq!((form["type"].as_u64(), form["data"]["custom_id"].as_str()), (Some(9), Some("new:ENG")));
+        service.subscriptions.set("0199-team", "1322156700000000001").unwrap();
+        let form = ask(command("new", json!([]))).await;
+        assert_eq!(form["data"]["custom_id"], "new:0199-team", "the channel's team");
+
+        let choices = ask(include_str!("../tests/fixtures/autocomplete.json").trim_end().to_owned()).await;
+        assert_eq!(
+            choices,
+            json!({ "type": 8, "data": { "choices": [{ "name": "ENG · Engineering", "value": "ENG" }] } })
+        );
+
+        let filed = ask(include_str!("../tests/fixtures/modal-submit.json").trim_end().to_owned()).await;
+        assert_eq!(filed["data"].get("flags"), None, "the channel sees it");
+        assert_eq!(filed["data"]["embeds"][0]["footer"]["text"], "Filed by Mason");
+        let new = bento.filed.lock().unwrap()[0].clone();
+        assert_eq!(
+            (new.title.as_str(), new.description.as_str()),
+            ("Fix the login", "Blank on Firefox.\n\nFiled from Discord by Mason.")
+        );
+
+        let from = ask(include_str!("../tests/fixtures/message-command.json").trim_end().to_owned()).await;
+        let description = &from["data"]["components"][1]["components"][0]["value"];
+        assert_eq!(
+            description,
+            "The login page is blank on Firefox\n\n[From Discord](https://discord.com/channels/1234567890123456780/1322156700000000001/1322156700000000777)"
+        );
+
+        let shown = ask(command("issue", json!([{ "name": "key", "type": 3, "value": "ENG-12" }]))).await;
+        assert_eq!(
+            (shown["data"]["flags"].as_u64(), shown["data"]["embeds"][0]["title"].as_str()),
+            (Some(64), Some("ENG-12 Fix the login"))
+        );
+        let missing = ask(command("issue", json!([{ "name": "key", "type": 3, "value": "ENG-99" }]))).await;
+        assert_eq!(missing["data"]["content"], "No issue ENG-99.");
+
+        let found = ask(command("search", json!([{ "name": "text", "type": 3, "value": "login" }]))).await;
+        assert_eq!(found["data"]["flags"], 64);
+        assert_eq!(
+            found["data"]["embeds"][0]["description"],
+            "[ENG-12 Fix the login](https://bento.example.com/acme/issue/ENG-12)\n[ENG-12 Another](https://bento.example.com/acme/issue/ENG-12)"
+        );
+    }
+
+    #[actix_web::test]
+    async fn a_slow_bento_is_answered_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bento, discord) =
+            (FakeBento { slow: Duration::from_secs(1), ..FakeBento::default() }, FakeDiscord::default());
+        let app = init_service(App::new().app_data(service(bento, discord.clone(), &dir)).service(interactions)).await;
+        let search = command("search", json!([{ "name": "text", "type": 3, "value": "login" }]));
+        let first = answer(call_service(&app, interaction(&search, None)).await).await;
+        assert_eq!(first, json!({ "type": 5, "data": { "flags": 64 } }), "thinking…, to whoever asked");
+        actix_web::rt::time::sleep(Duration::from_millis(1200)).await;
+        let later = discord.later.lock().unwrap().clone();
+        assert_eq!(later.len(), 1);
+        assert_eq!(later[0].0, "1234567890123456789");
+        assert_eq!(later[0].1["embeds"][0]["title"], "Search: login");
+    }
+
     #[test]
     fn one_command_with_its_subcommands() {
         let commands = commands();
-        assert_eq!(commands.as_array().unwrap().len(), 1);
         let subcommands: Vec<&str> =
             commands[0]["options"].as_array().unwrap().iter().filter_map(|c| c["name"].as_str()).collect();
-        assert_eq!(subcommands, ["subscribe", "unsubscribe"]);
+        assert_eq!(subcommands, ["new", "issue", "search", "subscribe", "unsubscribe"]);
+        assert_eq!((commands[1]["name"].as_str(), commands[1]["type"].as_u64()), (Some(FROM_A_MESSAGE), Some(3)));
     }
 }
