@@ -414,6 +414,8 @@ impl Mirror {
         let since = self.since.lock().map(|since| since.clone()).unwrap_or_default();
         let first = since.forge.is_none() && since.bento.is_none();
         let mut next = since.clone();
+        // A side with an issue that failed keeps its mark, so that the next pass lists that issue again.
+        let (mut forge_failed, mut bento_failed) = (false, false);
         let mut seen = HashSet::new();
         let warn = |what: &str, e: &dyn std::fmt::Display| {
             tracing::warn!(repository = %self.repository, error = %e, "cannot sync {what}; the next pass tries again");
@@ -439,6 +441,7 @@ impl Mirror {
                     };
                     if let Err(e) = synced.await {
                         warn(&format!("issue {}", forge.number), &e);
+                        forge_failed = true;
                     }
                 }
             }
@@ -478,10 +481,17 @@ impl Mirror {
                     };
                     if let Err(e) = synced.await {
                         warn(&issue.identifier, &e);
+                        bento_failed = true;
                     }
                 }
             }
             Err(e) => warn("the project's issues", &e),
+        }
+        if forge_failed {
+            next.forge = since.forge;
+        }
+        if bento_failed {
+            next.bento = since.bento;
         }
         if let Ok(mut since) = self.since.lock() {
             *since = next;
@@ -655,6 +665,8 @@ pub mod tests {
         pub labels: Arc<Mutex<Vec<Label>>>,
         pub forge: Arc<Mutex<Vec<ForgeIssue>>>,
         pub forge_comments: Arc<Mutex<Vec<(i64, ForgeComment)>>>,
+        /// Bento issues whose next read fails, as a dropped connection would.
+        pub failing_reads: Arc<Mutex<Vec<String>>>,
     }
 
     impl Both {
@@ -691,6 +703,12 @@ pub mod tests {
             Ok(self.bento.lock().unwrap().iter().find(|(_, n)| *n == Some(number)).map(|(i, _)| i.clone()))
         }
         async fn read(&self, issue: &str) -> Result<Option<Issue>, bento_sdk::Error> {
+            let mut failing = self.failing_reads.lock().unwrap();
+            if let Some(at) = failing.iter().position(|id| id == issue) {
+                failing.remove(at);
+                return Err(bento_sdk::Error::Api { status: reqwest::StatusCode::BAD_GATEWAY, message: String::new() });
+            }
+            drop(failing);
             Ok(self.bento.lock().unwrap().iter().find(|(i, _)| i.id == issue).map(|(i, _)| i.clone()))
         }
         async fn external_ref(&self, issue: &str) -> Result<Option<ExternalRef>, bento_sdk::Error> {
@@ -927,6 +945,22 @@ pub mod tests {
         both.forge.lock().unwrap()[0].updated_at = "2026-12-25T13:00:00+01:00".into();
         sync.reconcile().await;
         assert_eq!(both.issue("eng-1").description.as_deref(), Some("Newer on the forge"), "12:00 UTC is after 11:00");
+    }
+
+    #[tokio::test]
+    async fn an_issue_that_failed_is_tried_again_at_the_next_pass() {
+        let both = Both::default();
+        both.bento.lock().unwrap().push((issue("eng-1", "Refund flow", "todo", "2026-12-25T10:00:00Z"), None));
+        let sync = both.sync(Vec::new());
+        sync.reconcile().await;
+
+        let exported = |both: &Both| both.forge.lock().unwrap().iter().any(|i| i.title == "Invoice rounding");
+        both.bento.lock().unwrap().push((issue("eng-2", "Invoice rounding", "todo", "2026-12-25T12:00:00Z"), None));
+        both.failing_reads.lock().unwrap().push("eng-2".into());
+        sync.reconcile().await;
+        assert!(!exported(&both), "its read failed");
+        sync.reconcile().await;
+        assert!(exported(&both), "not left behind by the mark of the pass that failed");
     }
 
     #[tokio::test]
