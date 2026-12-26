@@ -1,0 +1,27 @@
+[package]
+name = "bento-discord"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+description = "Bento in Discord: interactions over HTTP, signed by Discord, and Bento's webhook"
+
+[lints]
+workspace = true
+
+[dependencies]
+bento-sdk = { path = "../bento-sdk" }
+actix-web = { version = "4.24.2", default-features = false, features = ["macros"] }
+aws-lc-rs = "1.20"
+chrono.workspace = true
+config = { version = "0.15", default-features = false, features = ["toml"] }
+hex = "0.4.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber = "0.3.24"
+
+[dev-dependencies]
+tempfile = "3"

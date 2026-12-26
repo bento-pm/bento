@@ -1,0 +1,22 @@
+# bento-discord: Bento in Discord. Copy to bento-discord.toml.
+# Any setting can also come from a variable, `BENTO_DISCORD__<SECTION>__<NAME>`, such as BENTO_DISCORD__DISCORD__BOT_TOKEN.
+# A secret is `env:NAME` (an environment variable), `file:/path` (a mounted secret), or the value itself.
+
+# Discord sends its interactions to https://<this host>/discord/interactions, Bento its webhook to /bento.
+listen = "0.0.0.0:8092"
+
+[bento]
+url = "https://bento.example.com"
+# The key of an agent made for it (Settings → Agents).
+api_key = "env:BENTO_DISCORD_API_KEY"
+# The secret of the Bento webhook (Settings → Webhooks) that sends the events here.
+webhook_secret = "env:BENTO_DISCORD_WEBHOOK_SECRET"
+
+[discord]
+# Your application in Discord's developer portal → General Information.
+application_id = "1234567890123456789"
+public_key = "env:DISCORD_PUBLIC_KEY"
+# Bot → Token.
+bot_token = "env:DISCORD_BOT_TOKEN"
+# The servers (guilds) it registers its commands in, at each start.
+guilds = ["1234567890123456780"]

@@ -450,6 +450,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bento-discord"
+version = "0.1.0-beta.1"
+dependencies = [
+ "actix-web",
+ "aws-lc-rs",
+ "bento-sdk",
+ "chrono",
+ "config",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "bento-domain"
 version = "0.1.0-beta.1"
 dependencies = [
