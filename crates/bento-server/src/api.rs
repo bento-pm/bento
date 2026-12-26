@@ -20,7 +20,7 @@ use crate::auth::{self, Caller, SignInError};
 use crate::limits::{self, Limiter};
 use crate::mail::Mail;
 use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
-use crate::workspace;
+use crate::{words, workspace};
 
 pub mod agent_sessions;
 pub mod agents;
@@ -136,6 +136,7 @@ async fn account_body(user: &User, stores: &Stores) -> Answer<Account> {
         current_workspace: workspace::current(&list, user).map(|w| w.id.to_string()),
         workspaces: list.into_iter().map(workspace_body).collect(),
         email_notifications: email_notifications(user.email_notifications),
+        language: user.language.clone(),
     }))
 }
 
@@ -292,6 +293,7 @@ pub async fn read_account(req: HttpRequest, stores: Data<Stores>) -> Answer<Acco
             current_workspace: Some(workspace.id.to_string()),
             workspaces: vec![workspace_body(workspace)],
             email_notifications: EmailNotifications::None,
+            language: None,
         }));
     };
     let Json(mut account) = account_body(&user, &stores).await?;
@@ -320,7 +322,10 @@ pub async fn change_profile(req: HttpRequest, stores: Data<Stores>, body: Json<P
 }
 
 /// Change what the signed-in person chose for themselves
-#[utoipa::path(tag = "account", responses((status = 200, description = "Saved", body = Account)), security(("session" = [])))]
+#[utoipa::path(tag = "account", responses(
+    (status = 200, description = "Saved", body = Account),
+    (status = 422, description = "A language this server does not know", body = Problem),
+), security(("session" = [])))]
 #[patch("/api/v1/me/preferences")]
 pub async fn change_preferences(req: HttpRequest, stores: Data<Stores>, body: Json<Preferences>) -> Answer<Account> {
     use bento_domain::EmailNotifications as Domain;
@@ -333,6 +338,13 @@ pub async fn change_preferences(req: HttpRequest, stores: Data<Stores>, body: Js
             EmailNotifications::None => Domain::None,
         };
         stores.accounts.set_email_notifications(user.id, choice).await.map_err(|e| Refusal::failed(&e))?;
+    }
+    if let Some(language) = body.language.as_deref() {
+        let language = match language {
+            "" => None,
+            id => Some(words::known(Some(id)).ok_or_else(|| Refusal::invalid(rules::LANGUAGE_UNKNOWN))?),
+        };
+        stores.accounts.set_language(user.id, language).await.map_err(|e| Refusal::failed(&e))?;
     }
     account_of(&req, &stores).await
 }

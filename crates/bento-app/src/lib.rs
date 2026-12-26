@@ -1,6 +1,9 @@
 //! The Bento client: one Rune app, native, on phones and in the browser (ADR-0001).
 //! `cargo run -p bento-app -- --snap out.png` draws it without a window.
 
+// First, so that `t!` and `tn!` reach every module.
+#[macro_use]
+mod i18n;
 mod agents;
 mod api_keys;
 mod assist;
@@ -113,6 +116,7 @@ const FONTS: &[&[u8]] = &[include_bytes!("../../../assets/fonts/InterVariable.wo
 
 /// Starts the client: the binary's `main`, and the entry point of the Android library.
 pub fn run() {
+    i18n::follow(None);
     let spec = AppSpec {
         setup: Some(|s: &mut State, wake| {
             s.setup(wake);

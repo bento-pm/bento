@@ -488,6 +488,7 @@ impl State {
     pub fn set_account(&mut self, account: Account) {
         let icons = account.workspaces.iter().filter_map(|w| w.icon.clone());
         let paths: Vec<String> = account.avatar.iter().cloned().chain(icons).collect();
+        crate::i18n::follow(account.language.as_deref());
         self.session = Session::In(account);
         self.load_images(paths);
         self.follow_workspace();
@@ -599,7 +600,7 @@ impl State {
         let Some(update) = &mut self.update else { return };
         if !update.installs_here() || matches!(update.step, Step::Failed(_)) {
             if let Err(e) = tx.open_url(&update.page) {
-                update.step = Step::Failed(format!("Cannot open the release page: {e}"));
+                update.step = Step::Failed(t!("state.cannot-open-release", e = e));
             }
             return;
         }
@@ -612,7 +613,7 @@ impl State {
                 update.step = match installed {
                     Ok(Installed::Open(path)) => match tx.open_path(&path) {
                         Ok(()) => Step::Opened,
-                        Err(e) => Step::Failed(format!("Cannot open the installer: {e}")),
+                        Err(e) => Step::Failed(t!("state.cannot-open-installer", e = e)),
                     },
                     Ok(Installed::Swapped) => Step::Restart,
                     Err(e) => Step::Failed(e),

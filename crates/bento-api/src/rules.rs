@@ -41,6 +41,8 @@ pub const DOMAIN_INVALID: &str = "Enter email domains split by commas, such as e
 /// What a sign-up hears when the domain of its email is not one the instance lets in.
 pub const DOMAIN_REFUSED: &str = "This server only lets in some email domains, and not this one.";
 
+pub const LANGUAGE_UNKNOWN: &str = "This server does not speak this language.";
+
 pub const ISSUER_INVALID: &str = "The issuer must start with https://, such as https://accounts.google.com.";
 pub const CLIENT_ID_INVALID: &str = "Enter the client ID the provider gave you.";
 pub const CLIENT_SECRET_INVALID: &str = "Enter the client secret the provider gave you.";

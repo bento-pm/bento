@@ -212,7 +212,7 @@ pub fn read(file: FileHandle, then: impl FnOnce(io::Result<Vec<u8>>) + Send + 's
 pub fn sign_in(server: String, request: Request) -> Result<(Session, Vec<u8>), Failure> {
     let (headers, body) = exchange(&Session { server: server.clone(), token: None }, request)?;
     let token = session_token(&headers)
-        .ok_or_else(|| Failure { status: 0, message: "The server did not open a session.".to_owned() })?;
+        .ok_or_else(|| Failure { status: 0, message: t!("client-native.no-session").to_owned() })?;
     Ok((Session { server, token: Some(token) }, body))
 }
 

@@ -162,9 +162,9 @@ fn key(draft: &Draft) -> String {
 fn writer(s: &State, t: &Theme, draft: Draft) -> El {
     let Some(text) = s.detail.thread.draft(&draft) else { return el() };
     let (name, placeholder, button) = match &draft {
-        Draft::New => ("Comment, in Markdown", "Leave a comment…", "Comment"),
-        Draft::Reply(_) => ("Reply, in Markdown", "Leave a reply…", "Reply"),
-        Draft::Change(_) => ("Comment, in Markdown", "Comment", "Save"),
+        Draft::New => (t!("comments.comment-markdown"), t!("comments.leave-comment"), t!("comments.comment")),
+        Draft::Reply(_) => (t!("comments.reply-markdown"), t!("comments.leave-reply"), t!("comments.reply")),
+        Draft::Change(_) => (t!("comments.comment-markdown"), t!("comments.comment"), t!("common.save")),
     };
     let (edit, submit, typed, keyed) = (draft.clone(), draft.clone(), draft.clone(), draft.clone());
     let field = bare_field(t, &key(&draft), name, text)
@@ -178,7 +178,7 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
     let send = draft.clone();
     let mut buttons = row().gap(6.0).justify_end().center_y();
     if draft == Draft::New {
-        let clip = icon_button(t, &icons::ATTACH, "Attach files to the comment")
+        let clip = icon_button(t, &icons::ATTACH, t!("comments.attach"))
             .size(28.0, 28.0)
             .key("comment-attach")
             .hover_fill(t.tertiary_hover)
@@ -186,7 +186,7 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
         buttons = buttons.child(crate::attachments::held(s, t).grow(1.0).min_w(0.0)).child(clip);
     }
     if draft != Draft::New {
-        let cancel = small_button(t, "Cancel", Tone::Ghost).key(format!("{}-cancel", key(&draft)));
+        let cancel = small_button(t, t!("common.cancel"), Tone::Ghost).key(format!("{}-cancel", key(&draft)));
         buttons = buttons.child(cancel.on_press(|s: &mut State, _: &mut Tx| s.detail.thread.open = None));
     }
     let buttons = buttons.child(
@@ -232,7 +232,7 @@ pub(crate) fn author(s: &State, name: El, key: String, member: &str, who: &str) 
     match workspace.filter(|_| s.issues.person(member).is_some()) {
         Some(workspace) => {
             let to = Route::Person { workspace, member: member.to_owned(), tab: PersonTab::Assigned };
-            link(name.py(3.0).my(-3.0).key(key).role("link").label(format!("{who}, their page")), to)
+            link(name.py(3.0).my(-3.0).key(key).role("link").label(t!("comments.their-page", who = who)), to)
         }
         None => name,
     }
@@ -246,7 +246,7 @@ fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) ->
     let photo = person.and_then(|person| s.images.get(person.avatar.as_deref()?));
     let mut when = crate::issue::moment(&comment.created_at);
     if comment.edited_at.is_some() {
-        when.push_str(" (edited)");
+        when = t!("comments.edited", when = when);
     }
     let mut head = row()
         .h(24.0)
@@ -273,7 +273,7 @@ fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) ->
     if comment.deleted_at.is_some() {
         return item
             .child(head)
-            .child(label("This comment was deleted.", MINI, t.text_secondary).key(format!("comment-gone-{id}")));
+            .child(label(t!("comments.deleted"), MINI, t.text_secondary).key(format!("comment-gone-{id}")));
     }
     let action = |glyph, name: &str, key: String| {
         icon_button(t, glyph, name).size(24.0, 24.0).key(key).hover_fill(t.tertiary_hover).group_opacity(0.0, 1.0)
@@ -281,7 +281,7 @@ fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) ->
     if member && comment.parent.is_none() && !changing {
         let parent = id.clone();
         head = head.child(
-            action(&icons::REPLY, "Reply", format!("comment-answer-{id}"))
+            action(&icons::REPLY, t!("comments.reply"), format!("comment-answer-{id}"))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.open_draft(Draft::Reply(parent.clone()), "", tx)),
         );
     }
@@ -289,11 +289,11 @@ fn comment(s: &State, t: &Theme, comment: &Comment, member: bool, mine: bool) ->
         let (edit, text, delete) = (id.clone(), comment.body.clone(), id.clone());
         head = head
             .child(
-                action(&icons::EDIT, "Edit", format!("comment-edit-{id}"))
+                action(&icons::EDIT, t!("common.edit"), format!("comment-edit-{id}"))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.open_draft(Draft::Change(edit.clone()), &text, tx)),
             )
             .child(
-                action(&icons::TRASH, "Delete", format!("comment-delete-{id}"))
+                action(&icons::TRASH, t!("common.delete"), format!("comment-delete-{id}"))
                     .on_press(move |s: &mut State, _: &mut Tx| s.delete_comment(delete.clone())),
             );
     }
@@ -325,7 +325,7 @@ pub fn card(s: &State, t: &Theme, top: &Comment, member: bool) -> El {
         .child(comment(s, t, top, member, mine(top)));
     let replies: Vec<&Comment> = thread.list.iter().filter(|c| c.parent.as_ref() == Some(&top.id)).collect();
     if !replies.is_empty() {
-        let mut answers = col().key(format!("replies-{}", top.id)).role("list").label("Replies");
+        let mut answers = col().key(format!("replies-{}", top.id)).role("list").label(t!("comments.replies"));
         for reply in replies {
             answers = answers.child(line()).child(comment(s, t, reply, member, mine(reply)));
         }
@@ -342,7 +342,7 @@ pub fn composer(s: &State, t: &Theme, member: bool) -> El {
     let mut box_ = col().key("comment-composer").w_full().gap(8.0);
     if let Some(error) = &s.detail.thread.error {
         let words = label(error.clone(), MINI, t.danger_text).wrap().role("alert");
-        let retry = small_button(t, "Try again", Tone::Secondary).key("comments-retry");
+        let retry = small_button(t, t!("comments.try-again"), Tone::Secondary).key("comments-retry");
         box_ = box_.child(
             col()
                 .key("comments-error")

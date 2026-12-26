@@ -64,6 +64,11 @@ email and a password, and the account is made once the link sent to that email i
 never says whether the email has an account. Sign-ups are limited to 3 per email and 10 per address in an hour. A new
 account joins no workspace, unless a workspace lists its domain under **Email domains** in its settings.
 
+The app speaks English and French. It follows the system or browser, unless someone picks a language in
+**Settings → Preferences**; the emails they get then speak it too. A new language is a file with the keys of `en.json`
+in `crates/bento-app/i18n/app/` (listed in `i18n/locales.json`) and one in `crates/bento-server/i18n/` (listed in
+`LANGUAGES`, `src/words.rs`).
+
 [bento.example.toml](bento.example.toml) lists the other settings: use it as `bento.toml`, or set
 `BENTO__<SECTION>__<NAME>` variables.
 

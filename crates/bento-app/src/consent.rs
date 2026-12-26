@@ -11,11 +11,16 @@ use crate::state::{Notice, State, request};
 use crate::theme::{HAIRLINE, MINI, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{Tone, button, card, label};
 
-const GONE: &str = "This request has expired or was already answered. Start again from the application.";
-const SCOPES: [(KeyScope, &str, &str); 2] = [
-    (KeyScope::Read, "Read only", "It reads issues, projects and documents."),
-    (KeyScope::Write, "Read and write", "It also creates and changes them, as you."),
-];
+fn gone() -> &'static str {
+    t!("consent.gone")
+}
+
+fn scopes() -> [(KeyScope, &'static str, &'static str); 2] {
+    [
+        (KeyScope::Read, t!("consent.read-only"), t!("consent.read-only-help")),
+        (KeyScope::Write, t!("consent.read-write"), t!("consent.read-write-help")),
+    ]
+}
 
 pub struct Consent {
     /// `None` until the server answers; `Err` says why there is nothing to answer.
@@ -44,14 +49,15 @@ impl State {
     pub fn open_consent(&mut self) {
         self.consent = Consent::default();
         let Some(path) = self.consent_path() else {
-            self.consent.asked = Some(Err(GONE.to_owned()));
+            self.consent.asked = Some(Err(gone().to_owned()));
             return;
         };
         self.get(&path, |s, asked: Result<OAuthRequest, Failure>, _| {
             if !matches!(s.route, Route::Consent(_)) {
                 return;
             }
-            let asked = asked.map_err(|failure| if failure.status == 404 { GONE.to_owned() } else { failure.message });
+            let asked =
+                asked.map_err(|failure| if failure.status == 404 { gone().to_owned() } else { failure.message });
             if let Ok(asked) = &asked {
                 let current = s.account().and_then(|account| account.current_workspace.clone());
                 let first = asked.workspaces.first().map(|w| w.id.clone());
@@ -72,7 +78,7 @@ impl State {
         };
         self.change(sent, |s, back: Result<OAuthRedirect, Failure>, tx| match back {
             Ok(back) => s.leave_for(&back.redirect_to, tx),
-            Err(failure) if failure.status == 404 => s.consent.asked = Some(Err(GONE.to_owned())),
+            Err(failure) if failure.status == 404 => s.consent.asked = Some(Err(gone().to_owned())),
             Err(failure) => s.fail(failure.message),
         });
     }
@@ -83,7 +89,7 @@ impl State {
         self.consent.leaving = true;
         if let Err(e) = crate::preference::leave(to, tx) {
             self.busy = false;
-            self.fail(format!("The application could not be opened: {e}"));
+            self.fail(t!("consent.cannot-open", e = e));
         }
     }
 }
@@ -102,17 +108,17 @@ pub fn host(url: &str) -> &str {
 
 pub fn view(s: &State, t: &Theme) -> El {
     let body = match &s.consent.asked {
-        None => vec![words(t, "Reading the request…").role("status")],
+        None => vec![words(t, t!("consent.reading")).role("status")],
         Some(Err(why)) => {
             let why = words(t, why.clone()).key("consent-gone").role("status").live_region(LiveRegion::Polite);
-            vec![why, text_link(t, "back-to-app", "Back to Bento", Route::Issues)]
+            vec![why, text_link(t, "back-to-app", t!("consent.back-to-bento"), Route::Issues)]
         }
         Some(Ok(asked)) => asking(s, t, asked),
     };
     let heading = match &s.consent.asked {
-        Some(Ok(asked)) => format!("Allow {}?", asked.client_name),
-        Some(Err(_)) => "This request does not work".to_owned(),
-        None => "Allow an application".to_owned(),
+        Some(Ok(asked)) => t!("consent.allow-name", name = asked.client_name),
+        Some(Err(_)) => t!("consent.does-not-work").to_owned(),
+        None => t!("consent.allow-an-application").to_owned(),
     };
     let card = card_of(s, t, &heading, (400.0, 48.0), body);
     col()
@@ -132,7 +138,7 @@ fn words(t: &Theme, words: impl Into<String>) -> El {
 }
 
 fn asking(s: &State, t: &Theme, asked: &OAuthRequest) -> Vec<El> {
-    let lead = words(t, format!("{} wants to use Bento as you, in one workspace.", asked.client_name));
+    let lead = words(t, t!("consent.lead", name = asked.client_name));
     let fact = |name: &str, value: &str| {
         row()
             .w_full()
@@ -142,32 +148,33 @@ fn asking(s: &State, t: &Theme, asked: &OAuthRequest) -> Vec<El> {
             .child(label(name, UI, t.text_secondary).grow(1.0))
             .child(label(value.to_owned(), UI_MEDIUM, t.text).truncate())
     };
-    let site = asked.client_site.as_deref().map_or("Not given", host);
-    let facts = card(t, [fact("Its site", site), fact("Sends you back to", host(&asked.redirect_uri))]);
+    let site = asked.client_site.as_deref().map_or(t!("consent.not-given"), host);
+    let facts =
+        card(t, [fact(t!("consent.its-site"), site), fact(t!("consent.sends-back-to"), host(&asked.redirect_uri))]);
 
     let workspaces = asked.workspaces.iter().map(|w| {
         let id = w.id.clone();
         choice(t, &format!("consent-workspace-{}", w.id), &w.name, None, s.consent.workspace == w.id)
             .on_press(move |s: &mut State| s.consent.workspace = id.clone())
     });
-    let workspaces = col().gap(8.0).role("radiogroup").label("Workspace").focus_group().children(workspaces);
-    let scopes = SCOPES.map(|(scope, name, help)| {
+    let workspaces =
+        col().gap(8.0).role("radiogroup").label(t!("consent.workspace")).focus_group().children(workspaces);
+    let scopes = scopes().map(|(scope, name, help)| {
         let id = if scope == KeyScope::Write { "write" } else { "read" };
         choice(t, &format!("consent-scope-{id}"), name, Some(help), s.consent.scope == scope)
             .grow(1.0)
             .flex_basis(0.0)
             .on_press(move |s: &mut State| s.consent.scope = scope)
     });
-    let scopes = row().gap(8.0).role("radiogroup").label("Access").focus_group().children(scopes);
-    let limits = "It can never manage members, API keys, the workspace or your account. Revoke it any time in \
-                  Settings → Connected apps.";
+    let scopes = row().gap(8.0).role("radiogroup").label(t!("consent.access")).focus_group().children(scopes);
+    let limits = t!("consent.limits");
 
     let mut body = vec![
         lead,
         facts,
-        label("Workspace", UI_MEDIUM, t.text).mt(8.0),
+        label(t!("consent.workspace"), UI_MEDIUM, t.text).mt(8.0),
         workspaces,
-        label("Access", UI_MEDIUM, t.text).mt(8.0),
+        label(t!("consent.access"), UI_MEDIUM, t.text).mt(8.0),
         scopes,
         label(limits, MINI, t.text_secondary).wrap(),
     ];
@@ -175,16 +182,16 @@ fn asking(s: &State, t: &Theme, asked: &OAuthRequest) -> Vec<El> {
         body.push(label(error.clone(), UI, t.danger_text).wrap().key("consent-error").role("alert"));
     }
     if s.consent.leaving {
-        let back = words(t, format!("Going back to {}…", asked.client_name));
+        let back = words(t, t!("consent.going-back", name = asked.client_name));
         body.push(back.key("consent-leaving").role("status").live_region(LiveRegion::Polite));
     }
     let on = !s.busy && !asked.workspaces.is_empty();
-    let deny = button(t, "Deny", Tone::Secondary, !s.busy).key("consent-deny").grow(1.0);
-    let allow = button(t, "Allow", Tone::Primary, on).key("consent-allow").grow(1.0);
+    let deny = button(t, t!("consent.deny"), Tone::Secondary, !s.busy).key("consent-deny").grow(1.0);
+    let allow = button(t, t!("consent.allow"), Tone::Primary, on).key("consent-allow").grow(1.0);
     let deny = if s.busy { deny } else { deny.on_press(|s: &mut State| s.answer_consent(false)) };
     let allow = if on { allow.on_press(|s: &mut State| s.answer_consent(true)) } else { allow };
     if asked.workspaces.is_empty() {
-        body.push(words(t, "You are in no workspace yet: there is nothing to allow it in."));
+        body.push(words(t, t!("consent.no-workspace")));
     }
     body.push(row().w_full().gap(8.0).mt(8.0).child(deny).child(allow));
     body

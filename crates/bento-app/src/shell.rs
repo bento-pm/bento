@@ -162,9 +162,10 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
         let here = matches!(&s.route, Route::Cycles { key, .. } | Route::Cycle { key, .. } if *key == team.key);
         if team.cycles || here {
             let to = Route::Cycles { workspace: workspace.url_key.clone(), key: team.key.clone() };
-            let item =
-                nav_item(t, nav_icon(&icons::CYCLE), "Cycles", here).pl(26.0).key(format!("team-{}-cycles", team.id));
-            items.push(link(item.label(format!("{} cycles", team.name)), to));
+            let item = nav_item(t, nav_icon(&icons::CYCLE), t!("shell.cycles"), here)
+                .pl(26.0)
+                .key(format!("team-{}-cycles", team.id));
+            items.push(link(item.label(t!("shell.team-cycles", team = team.name)), to));
         }
         items.extend(crate::views::sidebar_items(s, t, team, &workspace.url_key));
         items
@@ -172,13 +173,13 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
     col()
         .child(top(s, t, account, workspace, layer))
         .child(inbox_item(s, t))
-        .child(link(nav_item(t, nav_icon(&icons::ISSUES), "My issues", mine), Route::Issues))
-        .child(nav_section(t, "Workspace"))
+        .child(link(nav_item(t, nav_icon(&icons::ISSUES), t!("shell.my-issues"), mine), Route::Issues))
+        .child(nav_section(t, t!("shell.workspace")))
         .child(link(
             nav_item(
                 t,
                 nav_icon(&icons::PROJECTS),
-                "Projects",
+                t!("shell.projects"),
                 matches!(s.route, Route::Projects | Route::Project { .. }),
             )
             .key("nav-projects"),
@@ -188,19 +189,19 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
             nav_item(
                 t,
                 nav_icon(&icons::INITIATIVE),
-                "Initiatives",
+                t!("shell.initiatives"),
                 matches!(s.route, Route::Initiatives | Route::Initiative { .. }),
             )
             .key("nav-initiatives"),
             Route::Initiatives,
         ))
         .child(link(
-            nav_item(t, nav_icon(&icons::DOC), "Docs", matches!(s.route, Route::Docs | Route::Doc { .. }))
+            nav_item(t, nav_icon(&icons::DOC), t!("shell.docs"), matches!(s.route, Route::Docs | Route::Doc { .. }))
                 .key("nav-docs"),
             Route::Docs,
         ))
-        .child(nothing_yet(&icons::VIEWS, "Views"))
-        .child(nav_section(t, "Your teams"))
+        .child(nothing_yet(&icons::VIEWS, t!("shell.views")))
+        .child(nav_section(t, t!("shell.your-teams")))
         .children(teams)
         .child(el().grow(1.0))
         .children(offline_card(s, t))
@@ -222,8 +223,8 @@ fn offline_card(s: &State, t: &Theme) -> Option<El> {
             .fill(t.shade_hover)
             .border(HAIRLINE, t.border_solid)
             .role("status")
-            .child(label("Offline", UI_MEDIUM, t.text))
-            .child(label("Showing what this device saved. Changes need the server.", MINI, t.text_secondary).wrap())
+            .child(label(t!("shell.offline"), UI_MEDIUM, t.text))
+            .child(label(t!("shell.offline-help"), MINI, t.text_secondary).wrap())
     })
 }
 
@@ -234,11 +235,13 @@ fn update_card(s: &State, t: &Theme) -> Option<El> {
     use crate::update::Step;
     let update = s.update.as_ref()?;
     let (words, color, action) = match &update.step {
-        Step::Offered => (format!("Bento {} is ready to install.", update.version), t.text_secondary, Some("Update")),
-        Step::Downloading => (format!("Downloading Bento {}…", update.version), t.text_secondary, None),
-        Step::Opened => ("Finish in the installer that opened.".to_owned(), t.text_secondary, None),
-        Step::Restart => (format!("Restart Bento to use {}.", update.version), t.text_secondary, None),
-        Step::Failed(why) => (why.clone(), t.danger_text, Some("Open the release page")),
+        Step::Offered => {
+            (t!("shell.update-ready", version = update.version), t.text_secondary, Some(t!("shell.update")))
+        }
+        Step::Downloading => (t!("shell.update-downloading", version = update.version), t.text_secondary, None),
+        Step::Opened => (t!("shell.update-opened").to_owned(), t.text_secondary, None),
+        Step::Restart => (t!("shell.update-restart", version = update.version), t.text_secondary, None),
+        Step::Failed(why) => (why.clone(), t.danger_text, Some(t!("shell.update-release-page"))),
     };
     let button =
         action.map(|name| small_button(t, name, Tone::Secondary).key("update").on_press(State::install_update));
@@ -252,7 +255,7 @@ fn update_card(s: &State, t: &Theme) -> Option<El> {
         .fill(t.shade_hover)
         .border(HAIRLINE, t.border_solid)
         .role("status")
-        .child(label("Update available", UI_MEDIUM, t.text))
+        .child(label(t!("shell.update-available"), UI_MEDIUM, t.text))
         .child(label(words, MINI, color));
     Some(card.children(button.map(|button| row().pt(4.0).child(button))))
 }
@@ -265,8 +268,8 @@ fn update_card(_: &State, _: &Theme) -> Option<El> {
 /// Inbox, with how many are unread.
 fn inbox_item(s: &State, t: &Theme) -> El {
     let unread = s.inbox.unread();
-    let name = if unread > 0 { format!("Inbox, {unread} unread") } else { "Inbox".to_owned() };
-    let mut item = nav_item(t, nav_icon(&icons::INBOX), "Inbox", s.route == Route::Inbox).key("nav-inbox");
+    let name = if unread > 0 { tn!("shell.inbox-unread", unread) } else { t!("shell.inbox").to_owned() };
+    let mut item = nav_item(t, nav_icon(&icons::INBOX), t!("shell.inbox"), s.route == Route::Inbox).key("nav-inbox");
     if unread > 0 {
         let count = if unread > 99 { "99+".to_owned() } else { unread.to_string() };
         item = item.child(el().grow(1.0)).child(label(count, MINI, t.text_secondary).key("nav-inbox-count"));
@@ -285,7 +288,7 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
         .shrink()
         .hover_fill(t.translucent)
         .role("button")
-        .label(format!("Workspace menu: {}", workspace.name))
+        .label(t!("shell.workspace-menu", workspace = workspace.name))
         .child(workspace_logo(&s.images, workspace, LogoSize::Sidebar))
         .child(label(workspace.name.clone(), UI_SEMIBOLD, t.title).truncate())
         .child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.text_secondary));
@@ -299,8 +302,8 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
         .hover_fill(t.control_hover)
         .key("compose")
         .role("button")
-        .label("New issue")
-        .help("New issue  C")
+        .label(t!("shell.new-issue"))
+        .help(t!("shell.new-issue-help"))
         .has_popup(HasPopup::Dialog)
         .disabled(!s.may_compose())
         .on_press(State::open_compose)
@@ -312,10 +315,10 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
         .center_y()
         .child(row().grow(1.0).min_w(0.0).child(trigger))
         .child(
-            icon_button(t, &icons::SEARCH, "Search")
+            icon_button(t, &icons::SEARCH, t!("shell.search"))
                 .key("search")
                 .hover_fill(t.tertiary_hover)
-                .help("Search  ⌘K")
+                .help(t!("shell.search-help"))
                 .has_popup(HasPopup::Dialog)
                 .on_press(State::open_palette),
         )
@@ -326,11 +329,11 @@ fn menu(s: &State, account: &Account, current: &Workspace) -> Menu {
     let to =
         |name: &str, route: Route| MenuItem::new(name).on_select_tx(move |s: &mut State, tx| s.go(route.clone(), tx));
     let menu = opens_on(Menu::new("workspace-menu"), "workspace-menu-item0")
-        .label("Workspace")
+        .label(t!("shell.workspace"))
         .gutter(4.0)
         .min_width(224.0)
         .open_state(&s.menu, |s: &mut State| &mut s.menu)
-        .item(to("Settings", Route::Preferences).shortcut("G then S"))
+        .item(to(t!("common.settings"), Route::Preferences).shortcut(t!("shell.go-settings-keys")))
         .separator();
     let mut workspaces = vec![MenuEntry::Label(account.email.clone())];
     for workspace in &account.workspaces {
@@ -348,30 +351,30 @@ fn menu(s: &State, account: &Account, current: &Workspace) -> Menu {
         }));
     }
     workspaces.push(MenuEntry::Separator);
-    workspaces.push(MenuEntry::item(to("Create a workspace…", Route::NewWorkspace)));
+    workspaces.push(MenuEntry::item(to(t!("shell.create-workspace"), Route::NewWorkspace)));
     menu.item(
-        MenuItem::new("Switch workspace")
+        MenuItem::new(t!("shell.switch-workspace"))
             .key("switch-workspace")
             .submenu_entries(workspaces)
             .submenu_gutter(5.0)
             .submenu_min_width(224.0),
     )
-    .item(MenuItem::new("Log out").on_select_tx(|s: &mut State, tx: &mut Tx| s.log_out(tx)))
+    .item(MenuItem::new(t!("shell.log-out")).on_select_tx(|s: &mut State, tx: &mut Tx| s.log_out(tx)))
 }
 
 /// Who is signed in, at the bottom of the sidebar.
 fn signed_in(s: &State, t: &Theme, account: &Account, workspace: &Workspace) -> El {
-    let role = workspace.role.name();
+    let role = crate::members::role_name(workspace.role);
     let words = col()
         .grow(1.0)
         .min_w(0.0)
         .child(label(account.name.clone(), UI_MEDIUM.lh(17.0), t.text).truncate())
         .child(label(format!("{} · {role}", workspace.name), MINI.lh(16.0), t.text_secondary).truncate());
-    let settings = icon_button(t, &icons::SETTINGS, "Settings")
+    let settings = icon_button(t, &icons::SETTINGS, t!("common.settings"))
         .radius(radius::FLOATING)
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.tertiary_hover)
-        .help("Settings");
+        .help(t!("common.settings"));
     let line = el().h(HAIRLINE).mx(8.0).fill(t.border);
     let block = row().pt(12.0).px(8.0).gap(8.0).center_y();
     let block = block.child(avatar(&s.images, account)).child(words).child(link(settings, Route::Profile));

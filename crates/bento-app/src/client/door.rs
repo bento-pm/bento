@@ -17,11 +17,19 @@ const LOOK_EVERY: Duration = Duration::from_millis(200);
 const SILENCE_MAX: Duration = Duration::from_secs(2);
 const REQUEST_MAX: u64 = 16 * 1024;
 
-const PAGE: &str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Back to Bento</title>\
+fn page() -> String {
+    format!(
+        "<!doctype html><html lang=\"{}\"><meta charset=\"utf-8\"><title>{}</title>\
     <meta name=\"viewport\" content=\"width=device-width\">\
-    <style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;margin:20vh auto;padding:0 24px;\
-    max-width:360px;text-align:center}h1{font-size:20px;font-weight:600}</style>\
-    <h1>Go back to Bento</h1><p>The app goes on from here. You can close this window.</p>";
+    <style>:root{{color-scheme:light dark}}body{{font:16px/1.5 system-ui,sans-serif;margin:20vh auto;padding:0 24px;\
+    max-width:360px;text-align:center}}h1{{font-size:20px;font-weight:600}}</style>\
+    <h1>{}</h1><p>{}</p>",
+        crate::i18n::current(),
+        t!("client-door.title"),
+        t!("client-door.heading"),
+        t!("client-door.text"),
+    )
+}
 
 /// What the browser came back with.
 #[derive(Debug, PartialEq, Eq)]
@@ -99,7 +107,7 @@ impl Door {
             }
         }
         let back = self.understand(&first);
-        let (status, page) = if back.is_some() { ("200 OK", PAGE) } else { ("404 Not Found", "") };
+        let (status, page) = if back.is_some() { ("200 OK", page()) } else { ("404 Not Found", String::new()) };
         let head = "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close";
         // The code is here already: that the page does not show is no reason to lose it.
         let shown = write!(stream, "HTTP/1.1 {status}\r\n{head}\r\nContent-Length: {}\r\n\r\n{page}", page.len());
@@ -148,7 +156,7 @@ mod tests {
             assert!(call(port, bad).starts_with("HTTP/1.1 404"), "{bad}");
         }
         let answer = call(port, &format!("GET /?code=abc&state={state} HTTP/1.1"));
-        assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with(PAGE), "{answer}");
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with(&page()), "{answer}");
         assert_eq!(waits.join().unwrap(), Some(Back::Code("abc".into())));
     }
 

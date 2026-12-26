@@ -12,15 +12,26 @@ use crate::state::{State, request};
 use crate::theme::UI;
 use crate::ui::{Tone, card, field, label, secret_field, section, setting, small_button};
 
-const PRIORITIES: [(&str, &str); 4] = [("urgent", "Urgent"), ("high", "High"), ("medium", "Medium"), ("low", "Low")];
-const HOURS_INVALID: &str = "A deadline is a whole number of hours, 1 to 8760, or empty for none.";
+/// By priority: its id, the name of its deadline, of its field, and its help.
+fn priorities() -> [(&'static str, &'static str, &'static str, &'static str); 4] {
+    [
+        ("urgent", t!("workflow.sla-urgent"), t!("workflow.sla-urgent-field"), t!("workflow.sla-urgent-help")),
+        ("high", t!("workflow.sla-high"), t!("workflow.sla-high-field"), t!("workflow.sla-high-help")),
+        ("medium", t!("workflow.sla-medium"), t!("workflow.sla-medium-field"), t!("workflow.sla-medium-help")),
+        ("low", t!("workflow.sla-low"), t!("workflow.sla-low-field"), t!("workflow.sla-low-help")),
+    ]
+}
+
+fn hours_invalid() -> &'static str {
+    t!("workflow.hours-invalid")
+}
 
 /// The flow of the team whose settings are open. `None` until the server answers.
 #[derive(Default)]
 pub struct FlowForm {
     team: Option<String>,
     triage: bool,
-    /// Hours, by priority as `PRIORITIES` orders them.
+    /// Hours, by priority as `priorities` orders them.
     hours: [TextEdit; 4],
     ai: Option<AiMode>,
     ai_agent: Option<String>,
@@ -50,9 +61,9 @@ impl FlowForm {
             if text.is_empty() {
                 return Ok(None);
             }
-            let hours: u32 = text.parse().map_err(|_| HOURS_INVALID)?;
+            let hours: u32 = text.parse().map_err(|_| hours_invalid())?;
             if !(1..=8760).contains(&hours) {
-                return Err(HOURS_INVALID);
+                return Err(hours_invalid());
             }
             Ok(Some(hours.saturating_mul(60)))
         };
@@ -86,10 +97,20 @@ pub struct AiForm {
 
 fn mode_name(mode: Option<AiMode>) -> &'static str {
     match mode {
-        None => "As the workspace",
-        Some(AiMode::Off) => "Off",
-        Some(AiMode::Agent) => "An agent",
-        Some(AiMode::Llm) => "A model",
+        None => t!("workflow.mode-workspace"),
+        Some(AiMode::Off) => t!("workflow.mode-off"),
+        Some(AiMode::Agent) => t!("workflow.mode-agent"),
+        Some(AiMode::Llm) => t!("workflow.mode-model"),
+    }
+}
+
+/// The key of a mode's menu item, the same in every language.
+fn mode_id(mode: Option<AiMode>) -> &'static str {
+    match mode {
+        None => "as-the-workspace",
+        Some(AiMode::Off) => "off",
+        Some(AiMode::Agent) => "an-agent",
+        Some(AiMode::Llm) => "a-model",
     }
 }
 
@@ -127,7 +148,7 @@ impl State {
             move |s, saved: Result<TeamFlow, Failure>, _| match saved {
                 Ok(saved) if s.flow.team.as_deref() == Some(team.as_str()) => {
                     s.flow = FlowForm::new(team, &saved);
-                    s.done("Workflow saved.");
+                    s.done(t!("workflow.saved"));
                 }
                 Ok(_) => {}
                 Err(failure) => s.fail(failure.message),
@@ -186,7 +207,7 @@ impl State {
             |s, saved: Result<WorkspaceAi, Failure>, _| match saved {
                 Ok(saved) if s.route == Route::Ai => {
                     s.show_ai(&saved);
-                    s.done("AI settings saved.");
+                    s.done(t!("workflow.ai-saved"));
                 }
                 Ok(_) => {}
                 Err(failure) => s.fail(failure.message),
@@ -201,49 +222,50 @@ impl Page<'_> {
         let (s, t, narrow, width) = (self.s, self.t, self.narrow(), self.control_width());
         let form = &s.flow;
         form.team.as_ref()?;
-        let triage_help = "People outside the team may file issues in it. They wait in its Triage tab until a member \
-                           accepts or declines them.";
+        let triage_help = t!("workflow.triage-help");
         let triage = Switch::new(form.triage)
             .key("team-triage")
-            .label("Triage")
+            .label(t!("workflow.triage"))
             .hide_label()
             .disabled(!may_change)
             .on_toggle(|s: &mut State| s.flow.triage = !s.flow.triage)
             .build(&t.kit)
             .min_h(24.0)
             .description(triage_help);
-        let mut rows = vec![setting(t, "Triage", triage_help, triage, false)];
-        for (at, ((key, name), hours)) in PRIORITIES.into_iter().zip(&form.hours).enumerate() {
-            let help = format!(
-                "Hours to finish an issue of {} priority, from when it is created or accepted.",
-                name.to_lowercase()
-            );
-            let input = field(t, &format!("sla-{key}"), &format!("{name} deadline, in hours"), hours)
+        let mut rows = vec![setting(t, t!("workflow.triage"), triage_help, triage, false)];
+        for (at, ((key, name, field_name, help), hours)) in priorities().into_iter().zip(&form.hours).enumerate() {
+            let input = field(t, &format!("sla-{key}"), field_name, hours)
                 .w(width.min(120.0))
                 .max_len(4)
                 .autofill(Autofill::Off)
                 .disabled(!may_change)
-                .description("Empty: no deadline.")
+                .description(t!("workflow.sla-empty"))
                 .on_edit(move |s: &mut State| s.flow.hours.get_mut(at).unwrap_or(&mut s.flow.spare))
                 .on_submit(State::save_flow);
-            rows.push(setting(t, &format!("{name} deadline"), &help, input, narrow));
+            rows.push(setting(t, name, help, input, narrow));
         }
-        let ai_help =
-            "Suggests duplicates, a summary and properties for new issues, and for those that come in triage.";
+        let ai_help = t!("workflow.team-ai-help");
         let mut menu = Menu::new("team-ai-menu")
-            .label("AI")
+            .label(t!("workflow.ai"))
             .gutter(4.0)
             .min_width(200.0)
             .open_state(&form.ai_menu, |s: &mut State| &mut s.flow.ai_menu);
         for mode in [None, Some(AiMode::Off), Some(AiMode::Agent), Some(AiMode::Llm)] {
-            let key = format!("team-ai-{}", mode_name(mode).to_lowercase().replace(' ', "-"));
+            let key = format!("team-ai-{}", mode_id(mode));
             menu = menu.item(MenuItem::new(mode_name(mode)).key(key).on_select(move |s: &mut State| s.flow.ai = mode));
         }
         let trigger = small_button(t, mode_name(form.ai), Tone::Secondary).key("team-ai").disabled(!may_change);
-        rows.push(setting(t, "AI assistance", ai_help, menu.trigger(trigger).build(&t.kit, self.layer), narrow));
-        let mut part = col().key("team-flow").child(section(t, "Workflow", false)).child(card(t, rows));
+        rows.push(setting(
+            t,
+            t!("workflow.ai-assistance"),
+            ai_help,
+            menu.trigger(trigger).build(&t.kit, self.layer),
+            narrow,
+        ));
+        let mut part = col().key("team-flow").child(section(t, t!("workflow.workflow"), false)).child(card(t, rows));
         if may_change {
-            part = part.child(crate::settings::actions().child(self.submit("Save workflow", State::save_flow)));
+            part = part
+                .child(crate::settings::actions().child(self.submit(t!("workflow.save-workflow"), State::save_flow)));
         }
         Some(part)
     }
@@ -253,33 +275,38 @@ impl Page<'_> {
         let (s, t, narrow, width) = (self.s, self.t, self.narrow(), self.control_width());
         let form = &s.ai;
         if !form.loaded {
-            return col().child(label("Loading…", UI, t.text_secondary).role("status"));
+            return col().child(label(t!("common.loading"), UI, t.text_secondary).role("status"));
         }
-        let intro = "AI suggests duplicates, a summary, a priority, labels and an assignee for an issue. It changes \
-                     nothing until a member applies it. Teams may choose otherwise in their settings.";
+        let intro = t!("workflow.ai-intro");
         let mut mode_menu = Menu::new("ai-mode-menu")
-            .label("How it runs")
+            .label(t!("workflow.how-it-runs"))
             .gutter(4.0)
             .min_width(200.0)
             .open_state(&form.mode_menu, |s: &mut State| &mut s.ai.mode_menu);
         for mode in [AiMode::Off, AiMode::Agent, AiMode::Llm] {
-            let key = format!("ai-mode-{}", mode_name(Some(mode)).to_lowercase().replace(' ', "-"));
+            let key = format!("ai-mode-{}", mode_id(Some(mode)));
             let item = MenuItem::new(mode_name(Some(mode))).key(key);
             mode_menu = mode_menu.item(item.on_select(move |s: &mut State| s.ai.mode = mode));
         }
         let trigger = small_button(t, mode_name(Some(form.mode)), Tone::Secondary).key("ai-mode");
-        let mode_help = "An agent: a session one of its runners takes. A model: Bento calls it, with the issue, the \
-                         labels and people of its team, and the titles of its other open issues.";
-        let mut rows =
-            vec![setting(t, "How it runs", mode_help, mode_menu.trigger(trigger).build(&t.kit, self.layer), narrow)];
+        let mode_help = t!("workflow.mode-help");
+        let mut rows = vec![setting(
+            t,
+            t!("workflow.how-it-runs"),
+            mode_help,
+            mode_menu.trigger(trigger).build(&t.kit, self.layer),
+            narrow,
+        )];
         if form.mode == AiMode::Agent {
             let agent_name = form
                 .agent
                 .as_ref()
-                .map(|id| form.agents.iter().find(|a| a.id == *id).map_or("An agent", |a| a.name.as_str()))
-                .unwrap_or("None");
+                .map(|id| {
+                    form.agents.iter().find(|a| a.id == *id).map_or(t!("workflow.mode-agent"), |a| a.name.as_str())
+                })
+                .unwrap_or(t!("common.none"));
             let mut agent_menu = Menu::new("ai-agent-menu")
-                .label("Agent")
+                .label(t!("workflow.agent"))
                 .gutter(4.0)
                 .min_width(200.0)
                 .open_state(&form.agent_menu, |s: &mut State| &mut s.ai.agent_menu);
@@ -289,41 +316,46 @@ impl Page<'_> {
                 agent_menu = agent_menu.item(item.on_select(move |s: &mut State| s.ai.agent = Some(id.clone())));
             }
             let trigger = small_button(t, agent_name, Tone::Secondary).key("ai-agent");
-            let agent_help = "Its runners answer with the suggestion. Any member may ask it, whoever it is granted to.";
-            rows.push(setting(t, "Agent", agent_help, agent_menu.trigger(trigger).build(&t.kit, self.layer), narrow));
+            let agent_help = t!("workflow.agent-help");
+            rows.push(setting(
+                t,
+                t!("workflow.agent"),
+                agent_help,
+                agent_menu.trigger(trigger).build(&t.kit, self.layer),
+                narrow,
+            ));
         }
         if form.mode == AiMode::Llm {
-            let url = field(t, "ai-url", "Model URL", &form.url)
+            let url = field(t, "ai-url", t!("workflow.model-url"), &form.url)
                 .w(width)
                 .autofill(Autofill::Off)
-                .description("An OpenAI-compatible chat completions URL, of a public address.")
+                .description(t!("workflow.model-url-description"))
                 .on_edit(|s: &mut State| &mut s.ai.url)
                 .on_submit(State::save_ai);
-            rows.push(setting(t, "Model URL", "Such as https://api.openai.com/v1/chat/completions.", url, narrow));
-            let model = field(t, "ai-model", "Model", &form.model)
+            rows.push(setting(t, t!("workflow.model-url"), t!("workflow.model-url-help"), url, narrow));
+            let model = field(t, "ai-model", t!("workflow.model"), &form.model)
                 .w(width)
                 .max_len(200)
                 .autofill(Autofill::Off)
                 .on_edit(|s: &mut State| &mut s.ai.model)
                 .on_submit(State::save_ai);
-            rows.push(setting(t, "Model", "Its name at that address.", model, narrow));
-            let key_help =
-                if form.key_set { "A key is kept. Type another to replace it." } else { "Sent as a bearer token." };
+            rows.push(setting(t, t!("workflow.model"), t!("workflow.model-help"), model, narrow));
+            let key_help = if form.key_set { t!("workflow.key-kept") } else { t!("workflow.key-bearer") };
             let dots = if form.key_set { "••••••••••••" } else { "" };
-            let key = secret_field(t, "ai-key", "API key", &form.key)
+            let key = secret_field(t, "ai-key", t!("workflow.api-key"), &form.key)
                 .w(width)
                 .placeholder(dots, t.text_tertiary)
                 .autofill(Autofill::Off)
                 .on_secret_edit(|s: &mut State| &mut s.ai.key)
                 .on_submit(State::save_ai);
-            rows.push(setting(t, "API key", key_help, key, narrow));
+            rows.push(setting(t, t!("workflow.api-key"), key_help, key, narrow));
         }
         col()
             .key("ai-settings")
             .child(label(intro, UI, t.text_secondary).wrap().mb(16.0))
-            .child(section(t, "AI assistance", true))
+            .child(section(t, t!("workflow.ai-assistance"), true))
             .child(card(t, rows))
-            .child(crate::settings::actions().child(self.submit("Save", State::save_ai)))
+            .child(crate::settings::actions().child(self.submit(t!("common.save"), State::save_ai)))
     }
 }
 
@@ -340,7 +372,7 @@ mod tests {
         assert_eq!(form.flow().unwrap().slas, Slas { urgent: Some(120), high: Some(1440), medium: None, low: None });
         for wrong in ["0", "8761", "1.5", "soon"] {
             form.hours[2] = TextEdit::new(wrong);
-            assert_eq!(form.flow(), Err(HOURS_INVALID), "{wrong}");
+            assert_eq!(form.flow(), Err(hours_invalid()), "{wrong}");
         }
     }
 }

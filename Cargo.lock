@@ -415,6 +415,7 @@ dependencies = [
  "js-sys",
  "minisign-verify",
  "rune",
+ "rune-i18n",
  "rune-kit",
  "rustls",
  "rustls-platform-verifier",
@@ -3505,6 +3506,21 @@ dependencies = [
 name = "rune-hunspell"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=95dbbc8f9f54307b72a31b9f7863000fd8e8c65a#95dbbc8f9f54307b72a31b9f7863000fd8e8c65a"
+
+[[package]]
+name = "rune-i18n"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=95dbbc8f9f54307b72a31b9f7863000fd8e8c65a#95dbbc8f9f54307b72a31b9f7863000fd8e8c65a"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-json",
+ "rune-objc",
+ "rune-time",
+ "rune-win32",
+ "wasm-bindgen",
+ "web-sys",
+]
 
 [[package]]
 name = "rune-image"

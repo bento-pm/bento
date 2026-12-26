@@ -147,6 +147,7 @@ impl Memory {
             is_admin,
             avatar_key: None,
             email_notifications: bento_domain::EmailNotifications::default(),
+            language: None,
         };
         self.data().users.push((user, auth::hash_password("right").unwrap()));
         id
@@ -182,15 +183,16 @@ impl AccountStore for Memory {
         self.data().sessions.remove(token_hash);
         Ok(())
     }
-    async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<String>> {
+    async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<(String, Option<String>)>> {
         let mut data = self.data();
-        let Some((user, name)) = data.users.iter().find(|(u, _)| u.email == email).map(|(u, _)| (u.id, u.name.clone()))
-        else {
+        let found =
+            data.users.iter().find(|(u, _)| u.email == email).map(|(u, _)| (u.id, u.name.clone(), u.language.clone()));
+        let Some((user, name, language)) = found else {
             return Ok(None);
         };
         data.resets.retain(|(_, of)| *of != user);
         data.resets.push((token_hash.into(), user));
-        Ok(Some(name))
+        Ok(Some((name, language)))
     }
     async fn reset_email(&self, token_hash: &str) -> Result<Option<String>> {
         let data = self.data();
@@ -209,7 +211,15 @@ impl AccountStore for Memory {
         self.data().users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.name = name.into());
         Ok(())
     }
-    async fn ask_sign_up(&self, email: &str, name: &str, hash: &str, token: &str, _: DateTime<Utc>) -> Result<bool> {
+    async fn ask_sign_up(
+        &self,
+        email: &str,
+        name: &str,
+        hash: &str,
+        token: &str,
+        _: DateTime<Utc>,
+        _: Option<&str>,
+    ) -> Result<bool> {
         let mut data = self.data();
         if data.users.iter().any(|(u, _)| u.email == email) {
             return Ok(false);
@@ -239,6 +249,7 @@ impl AccountStore for Memory {
             is_admin: false,
             avatar_key: None,
             email_notifications: bento_domain::EmailNotifications::default(),
+            language: None,
         };
         data.users.push((user, hash));
         Ok(id)
@@ -248,6 +259,11 @@ impl AccountStore for Memory {
     }
     async fn set_email_notifications(&self, user: UserId, choice: bento_domain::EmailNotifications) -> Result<()> {
         self.data().users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.email_notifications = choice);
+        Ok(())
+    }
+    async fn set_language(&self, user: UserId, language: Option<&str>) -> Result<()> {
+        let language = language.map(str::to_owned);
+        self.data().users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.language = language.clone());
         Ok(())
     }
     /// The token is the id of the account.
@@ -581,6 +597,7 @@ impl MemberStore for Memory {
             is_admin: false,
             avatar_key: None,
             email_notifications: bento_domain::EmailNotifications::default(),
+            language: None,
         };
         self.data().users.push((user, password_hash.into()));
         self.accept(token_hash, id).await?;
@@ -1890,6 +1907,23 @@ async fn email_notifications_are_chosen_and_stopped_in_a_click() {
     assert_eq!(app.call(click("nope")).await.unwrap().status(), 404);
     let me = ann.send(TestRequest::with_uri("/api/v1/me")).await.1;
     assert_eq!(me["email_notifications"], "none");
+}
+
+#[actix_web::test]
+async fn a_language_is_chosen_among_those_the_server_speaks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let me = ann.send(TestRequest::with_uri("/api/v1/me")).await.1;
+    assert_eq!(me["language"], Value::Null, "the system's by default");
+
+    let (status, me) = ann.json(Method::PATCH, "/api/v1/me/preferences", json!({ "language": "fr" })).await;
+    assert_eq!((status, &me["language"]), (200, &json!("fr")));
+    let (status, me) = ann.json(Method::PATCH, "/api/v1/me/preferences", json!({ "language": "klingon" })).await;
+    assert_eq!((status, me["message"].as_str()), (422, Some(bento_api::rules::LANGUAGE_UNKNOWN)));
+    let (status, me) = ann.json(Method::PATCH, "/api/v1/me/preferences", json!({ "language": "" })).await;
+    assert_eq!((status, &me["language"]), (200, &Value::Null), "the system's again");
 }
 
 #[actix_web::test]

@@ -67,17 +67,17 @@ impl Inbox {
 /// What happened, after the name of who did it.
 pub fn sentence(n: &Notification) -> String {
     match n.kind {
-        NotificationKind::Assigned => "assigned the issue to you".to_owned(),
-        NotificationKind::Commented => "commented".to_owned(),
+        NotificationKind::Assigned => t!("inbox.assigned").to_owned(),
+        NotificationKind::Commented => t!("inbox.commented").to_owned(),
         NotificationKind::StateChanged => match (&n.from, &n.to) {
-            (Some(from), Some(to)) => format!("changed the status from {from} to {to}"),
-            (_, Some(to)) => format!("changed the status to {to}"),
-            _ => "changed the status".to_owned(),
+            (Some(from), Some(to)) => t!("inbox.state-from-to", from = from, to = to),
+            (_, Some(to)) => t!("inbox.state-to", to = to),
+            _ => t!("inbox.state-changed").to_owned(),
         },
-        NotificationKind::AutoClosed => "closed the issue: its run had nothing to do".to_owned(),
-        NotificationKind::AnswerWanted => "waits for your answer".to_owned(),
-        NotificationKind::SlaNear => "says its deadline is near".to_owned(),
-        NotificationKind::SlaMissed => "says its deadline was missed".to_owned(),
+        NotificationKind::AutoClosed => t!("inbox.auto-closed").to_owned(),
+        NotificationKind::AnswerWanted => t!("inbox.answer-wanted").to_owned(),
+        NotificationKind::SlaNear => t!("inbox.sla-near").to_owned(),
+        NotificationKind::SlaMissed => t!("inbox.sla-missed").to_owned(),
     }
 }
 
@@ -90,7 +90,7 @@ fn summary(n: &Notification) -> String {
     match (&n.kind, &n.comment) {
         (NotificationKind::Commented, Some(comment)) => {
             let line = comment.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
-            format!("{}: {line}", actor_name(n))
+            t!("inbox.comment-summary", actor = actor_name(n), line = line)
         }
         _ => format!("{} {}", actor_name(n), sentence(n)),
     }
@@ -222,7 +222,7 @@ impl State {
             match saved {
                 Ok(saved) => {
                     s.detail.subscribed = Some(saved.subscribed);
-                    s.done(if saved.subscribed { "Subscribed to the issue." } else { "Unsubscribed from the issue." });
+                    s.done(if saved.subscribed { t!("inbox.subscribed") } else { t!("inbox.unsubscribed") });
                 }
                 Err(failure) => {
                     s.detail.subscribed = Some(!subscribed);
@@ -266,7 +266,7 @@ pub fn view(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
         .px(16.0)
         .gap(8.0)
         .center_y()
-        .child(label("Inbox", UI_MEDIUM, t.text).role("heading").level(1));
+        .child(label(t!("inbox.inbox"), UI_MEDIUM, t.text).role("heading").level(1));
     if unread > 0 {
         header = header.child(label(unread.to_string(), MINI, t.text_secondary).key("inbox-unread"));
     }
@@ -279,21 +279,18 @@ pub fn view(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     let body = match &inbox.list {
         _ if inbox.error.is_some() => {
             let words = label(inbox.error.clone().unwrap_or_default(), UI, t.danger_text).wrap().role("alert");
-            let again = small_button(t, "Try again", Tone::Secondary).key("inbox-retry").on_press(State::load_inbox);
+            let again =
+                small_button(t, t!("inbox.try-again"), Tone::Secondary).key("inbox-retry").on_press(State::load_inbox);
             col().grow(1.0).center().gap(12.0).px(16.0).child(words).child(again)
         }
-        None => col().grow(1.0).center().child(label("Loading the inbox…", UI, t.text_secondary).role("status")),
-        Some(list) if list.is_empty() => empty_state(
-            t,
-            &icons::INBOX,
-            "You're all caught up",
-            "Assignments, comments and status changes of the issues you follow show up here.",
-            None,
-        ),
+        None => col().grow(1.0).center().child(label(t!("inbox.loading"), UI, t.text_secondary).role("status")),
+        Some(list) if list.is_empty() => {
+            empty_state(t, &icons::INBOX, t!("inbox.caught-up"), t!("inbox.caught-up-help"), None)
+        }
         Some(_) if inbox.shown().next().is_none() => {
-            let all = small_button(t, "Show all", Tone::Secondary).key("inbox-show-all");
+            let all = small_button(t, t!("inbox.show-all"), Tone::Secondary).key("inbox-show-all");
             let all = all.on_press(|s: &mut State| s.inbox.unread_only = false);
-            empty_state(t, &icons::INBOX, "No unread notifications", "Read ones are hidden.", Some(all))
+            empty_state(t, &icons::INBOX, t!("inbox.no-unread"), t!("inbox.no-unread-help"), Some(all))
         }
         Some(_) => {
             let list = list(s, t, narrow);
@@ -311,19 +308,20 @@ pub fn view(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
 
 fn more_menu(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
     let menu = Menu::new("inbox-more")
-        .label("Inbox actions")
+        .label(t!("inbox.actions"))
         .gutter(4.0)
         .min_width(220.0)
         .open_state(&s.inbox.menu, |s: &mut State| &mut s.inbox.menu)
-        .item(MenuItem::new("Mark all as read").key("inbox-read-all").on_select(State::read_all))
+        .item(MenuItem::new(t!("inbox.read-all")).key("inbox-read-all").on_select(State::read_all))
         .item(
-            MenuItem::new("Show unread only")
+            MenuItem::new(t!("inbox.unread-only"))
                 .key("inbox-unread-only")
                 .checked(s.inbox.unread_only)
                 .on_select(|s: &mut State| s.inbox.unread_only = !s.inbox.unread_only),
         );
-    let trigger = icon_button(t, &icons::MORE, "Inbox actions").key("inbox-more-button").hover_fill(t.tertiary_hover);
-    menu.trigger(trigger.help("Inbox actions")).build(&t.kit, layer)
+    let trigger =
+        icon_button(t, &icons::MORE, t!("inbox.actions")).key("inbox-more-button").hover_fill(t.tertiary_hover);
+    menu.trigger(trigger.help(t!("inbox.actions"))).build(&t.kit, layer)
 }
 
 fn list(s: &State, t: &Theme, narrow: bool) -> El {
@@ -336,7 +334,7 @@ fn list(s: &State, t: &Theme, narrow: bool) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .focusable(true)
         .role("listbox")
-        .label("Notifications")
+        .label(t!("inbox.notifications"))
         .active_descendant(selected.map(|id| format!("notification-{id}")).unwrap_or_default())
         .on_key(|s: &mut State, event: &KeyEvent, tx: &mut Tx| s.inbox_key(event, tx))
         .focus_ring(1.0, -1.0, t.accent)
@@ -380,7 +378,7 @@ fn line(s: &State, t: &Theme, n: &Notification, narrow: bool) -> El {
         .child(small_photo(actor_name(n), image))
         .child(col().grow(1.0).min_w(0.0).gap(4.0).child(top).child(bottom));
     let inner = if selected { inner.fill(t.translucent_strong) } else { inner.hover_fill(t.translucent) };
-    let read = if unread { "unread" } else { "read" };
+    let read = if unread { t!("inbox.unread") } else { t!("inbox.read") };
     let id = n.id.clone();
     row()
         .key(format!("notification-{}", n.id))
@@ -403,8 +401,8 @@ fn line(s: &State, t: &Theme, n: &Notification, narrow: bool) -> El {
 fn preview(s: &State, t: &Theme) -> El {
     let pane = col().key("inbox-preview").grow(1.0).min_w(0.0);
     let Some(n) = s.inbox.current() else {
-        let words = "J and K move between notifications. Return opens the issue.";
-        return pane.child(empty_state(t, &icons::INBOX, "No notification selected", words, None));
+        let words = t!("inbox.preview-help");
+        return pane.child(empty_state(t, &icons::INBOX, t!("inbox.none-selected"), words, None));
     };
     let actor = n.actor.as_ref();
     let image = actor.and_then(|a| s.images.get(a.avatar.as_deref()?));
@@ -442,12 +440,16 @@ fn preview(s: &State, t: &Theme) -> El {
     let busy = s.busy;
     let mut actions = row().gap(8.0).mt(8.0);
     if n.issue.is_some() {
-        let open = button(t, "Open issue", Tone::Primary, !busy).key("inbox-open").help("Open issue  ↵");
+        let open =
+            button(t, t!("inbox.open-issue"), Tone::Primary, !busy).key("inbox-open").help(t!("inbox.open-issue-help"));
         actions = actions.child(open.on_press(State::open_notification));
     }
-    let toggle = if n.read_at.is_none() { "Mark as read" } else { "Mark as unread" };
-    let toggle = button(t, toggle, Tone::Secondary, true).key("inbox-toggle-read").help(format!("{toggle}  U"));
-    let archive = button(t, "Archive", Tone::Ghost, true).key("inbox-archive").help("Archive  ⌫");
+    let toggle = if n.read_at.is_none() { t!("inbox.mark-read") } else { t!("inbox.mark-unread") };
+    let toggle = button(t, toggle, Tone::Secondary, true)
+        .key("inbox-toggle-read")
+        .help(t!("inbox.toggle-help", toggle = toggle));
+    let archive =
+        button(t, t!("common.archive"), Tone::Ghost, true).key("inbox-archive").help(t!("inbox.archive-help"));
     actions = actions
         .child(toggle.on_press(|s: &mut State| s.toggle_read()))
         .child(archive.on_press(|s: &mut State| s.archive_selected()));

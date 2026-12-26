@@ -62,7 +62,7 @@ impl State {
         self.close_block(false, tx);
         let shared = self.described().and_then(|(name, _)| self.documents.get(&name));
         let Some(shared) = shared.filter(|shared| shared.ready) else {
-            return self.fail("The description cannot be changed until the connection is back.");
+            return self.fail(t!("blocks.offline"));
         };
         let all = shared.document.markdown();
         let mut end = 0usize;
@@ -83,7 +83,7 @@ impl State {
                 self.detail.editing = Some(Editing { draft: TextEdit::new(text.to_owned()), passage, lost: false });
                 tx.focus_when_shown(EDITOR, false);
             }
-            Err(e) => self.fail(format!("This block cannot be changed: {e}.")),
+            Err(e) => self.fail(t!("blocks.change-failed", error = e)),
         }
     }
 
@@ -139,7 +139,7 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
     let page = col().key("issue-description").gap(12.0);
     if !editable {
         return page.child(if text.trim().is_empty() {
-            label("No description.", UI, t.text_secondary)
+            label(t!("blocks.no-description"), UI, t.text_secondary)
         } else {
             markdown(s, t, "description", text)
         });
@@ -155,7 +155,7 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
                 // At the end of the text, no block follows for who is there.
                 let last = end.saturating_add(usize::from(end == text.len()));
                 let here = shared.map(|shared| writers(shared, start, last)).unwrap_or_default();
-                let here = people(s, t, &format!("block-{at}-people"), &here, "writing here", false);
+                let here = people(s, t, &format!("block-{at}-people"), &here, t!("blocks.writing-here"), false);
                 rows.push(closed(s, t, at, block, here));
             }
             start = end;
@@ -171,7 +171,7 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
             let from = blocks(text.get(..range.end).unwrap_or_default()).len();
             let start = text.len().saturating_sub(after.len());
             let here = shared.map(|shared| writers(shared, range.start, range.end.saturating_add(1)));
-            let here = people(s, t, "block-people", &here.unwrap_or_default(), "writing here", true);
+            let here = people(s, t, "block-people", &here.unwrap_or_default(), t!("blocks.writing-here"), true);
             page.children(shown(before, 0, 0))
                 .child(editor(s, t, open, shared, here))
                 .children(shown(after, from, start))
@@ -180,7 +180,11 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
     };
     // Empty, the place of the text says so; otherwise a line under it continues it, shown on hover.
     let empty = text.trim().is_empty();
-    let (name, words) = if empty { ("Add description", "Add description…") } else { ("Write more", "Write more…") };
+    let (name, words) = if empty {
+        (t!("blocks.add-description"), t!("blocks.add-description-placeholder"))
+    } else {
+        (t!("blocks.write-more"), t!("blocks.write-more-placeholder"))
+    };
     let words = label(words, BODY, t.text_tertiary);
     let add = row()
         .key(NEW)
@@ -205,7 +209,7 @@ fn closed(s: &State, t: &Theme, at: usize, block: &str, here: Option<El>) -> El 
     let start: String = block.trim().chars().take(40).collect();
     let text = block.to_owned();
     let opened = text.clone();
-    let edit = icon_button(t, &icons::EDIT, &format!("Edit block: {}", start.replace('\n', " ")))
+    let edit = icon_button(t, &icons::EDIT, &t!("blocks.edit", start = start.replace('\n', " ")))
         .key(format!("edit-{at}"))
         .size(24.0, 24.0)
         .hover_fill(t.tertiary_hover)
@@ -236,7 +240,7 @@ fn editor(s: &State, t: &Theme, open: &Editing, shared: Option<&Shared>, here: O
     let start = open.passage.range().start;
     let marks = shared.map(|shared| highlights(shared, start, &open.draft.text)).unwrap_or_default();
     let code = fenced(&open.draft.text);
-    let field = bare_field(t, EDITOR, "Block, in Markdown", &open.draft);
+    let field = bare_field(t, EDITOR, t!("blocks.field"), &open.draft);
     // Code is written in the code font: Inter would draw `-->` as an arrow.
     let field = if code { field.font(CODE) } else { field };
     let field = field
@@ -245,7 +249,7 @@ fn editor(s: &State, t: &Theme, open: &Editing, shared: Option<&Shared>, here: O
         .max_len(LENGTH_MAX)
         .read_only(open.lost)
         .text_highlights(marks)
-        .description("Saved as you type. Escape, or Control and Return, closes it.")
+        .description(t!("blocks.field-help"))
         .on_edit_opt(|s: &mut State| s.detail.editing.as_mut().map(|open| &mut open.draft))
         .on_input_change(|s: &mut State, tx: &mut Tx| {
             s.write_block(tx);
@@ -259,8 +263,8 @@ fn editor(s: &State, t: &Theme, open: &Editing, shared: Option<&Shared>, here: O
             }
         });
     let problem = match (open.lost, connected) {
-        (true, _) => "This was not saved, and the description cannot be changed here any more. Copy what you need.",
-        (false, false) => "The connection is lost. What you write is saved when it is back.",
+        (true, _) => t!("blocks.lost"),
+        (false, false) => t!("blocks.disconnected"),
         (false, true) => "",
     };
     // In place of the block, a light box: what is written shows as it will read.

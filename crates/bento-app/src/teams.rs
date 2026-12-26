@@ -247,10 +247,10 @@ impl State {
                 let people = std::mem::take(&mut s.teams.form.people);
                 s.teams.form = s.edited_team().map(TeamForm::new).unwrap_or_default();
                 s.teams.form.people = people;
-                s.done("Team saved.");
+                s.done(t!("teams.saved"));
             } else {
                 s.go(Route::Teams, tx);
-                s.done("Team created.");
+                s.done(t!("teams.created"));
             }
         });
     }
@@ -284,7 +284,7 @@ impl State {
 }
 
 fn members(count: i64) -> String {
-    if count == 1 { "1 member".to_owned() } else { format!("{count} members") }
+    tn!("teams.members", usize::try_from(count).unwrap_or(0))
 }
 
 impl Page<'_> {
@@ -293,7 +293,7 @@ impl Page<'_> {
         let (t, teams) = (self.t, &self.s.teams);
         match &teams.error {
             Some(error) => label(error.clone(), UI, t.danger_text).wrap().role("alert"),
-            None => label("Loading the teams…", UI, t.text_secondary).role("status"),
+            None => label(t!("teams.loading"), UI, t.text_secondary).role("status"),
         }
     }
 
@@ -301,8 +301,8 @@ impl Page<'_> {
         let t = self.t;
         let Some(teams) = &self.s.teams.list else { return col().child(self.teams_wait()) };
         if teams.is_empty() {
-            let words = "Teams you can see will show up here.";
-            return col().h(320.0).child(empty_state(t, &crate::icons::PROFILE, "No teams", words, None));
+            let words = t!("teams.empty");
+            return col().h(320.0).child(empty_state(t, &crate::icons::PROFILE, t!("teams.empty-title"), words, None));
         }
         card(t, teams.iter().map(|team| self.team_row(team)))
     }
@@ -330,7 +330,7 @@ impl Page<'_> {
         if !self.narrow() {
             line = line.child(label(count, MINI, t.text_secondary));
         }
-        for (on, word) in [(team.private, "Private"), (team.joined, "Joined")] {
+        for (on, word) in [(team.private, t!("teams.private")), (team.joined, t!("teams.joined"))] {
             if on {
                 line = line.child(pill(t, word));
                 name = format!("{name}, {word}");
@@ -349,12 +349,11 @@ impl Page<'_> {
         let admin = self.account.current().is_some_and(|w| w.is_admin());
         // The others read it, and may join.
         let may_change = admin || editing.is_none_or(|team| team.joined);
-        let name_help = "Shown in the sidebar.";
-        let key_help =
-            "Starts the identifier of each issue, such as ENG-123. Issues can still be found by their old one.";
-        let private_help = "Only its members and the admins of the workspace see it and its issues.";
+        let name_help = t!("teams.name-help");
+        let key_help = t!("teams.key-help");
+        let private_help = t!("teams.private-help");
         let (name, key, private) = if may_change {
-            let name = field(t, "team-name", "Name", &form.name)
+            let name = field(t, "team-name", t!("common.name"), &form.name)
                 .w(width)
                 .max_len(64)
                 .required(true)
@@ -363,7 +362,7 @@ impl Page<'_> {
                 .on_edit(|s: &mut State| &mut s.teams.form.name)
                 .on_input_change(|s: &mut State, _: &mut Tx| s.teams.form.name_changed())
                 .on_submit(State::save_team);
-            let key = field(t, "team-key", "Key", &form.key)
+            let key = field(t, "team-key", t!("teams.key"), &form.key)
                 .w(width)
                 .max_len(7)
                 .autofill(Autofill::Off)
@@ -373,7 +372,7 @@ impl Page<'_> {
                 .on_submit(State::save_team);
             let private = Switch::new(form.private)
                 .key("team-private")
-                .label("Private")
+                .label(t!("teams.private"))
                 .hide_label()
                 .on_toggle(|s: &mut State| s.teams.form.private = !s.teams.form.private)
                 .build(&t.kit)
@@ -382,18 +381,22 @@ impl Page<'_> {
             (name, key, private)
         } else {
             let locked = |key, name, value: &str| locked_field(t, key, name, value).w(width);
-            let private = label(if form.private { "Yes" } else { "No" }, UI, t.text_secondary);
-            (locked("team-name", "Name", &form.name.text), locked("team-key", "Key", &form.key.text), private)
+            let private = label(if form.private { t!("teams.yes") } else { t!("teams.no") }, UI, t.text_secondary);
+            (
+                locked("team-name", t!("common.name"), &form.name.text),
+                locked("team-key", t!("teams.key"), &form.key.text),
+                private,
+            )
         };
         let rows = [
-            setting(t, "Name", name_help, name, narrow),
-            setting(t, "Key", key_help, key, narrow),
-            setting(t, "Private", private_help, private, false),
+            setting(t, t!("common.name"), name_help, name, narrow),
+            setting(t, t!("teams.key"), key_help, key, narrow),
+            setting(t, t!("teams.private"), private_help, private, false),
         ];
-        let mut page = col().child(section(t, "General", true)).child(card(t, rows));
+        let mut page = col().child(section(t, t!("teams.general"), true)).child(card(t, rows));
         if may_change {
-            let cancel = link(crate::ui::button(t, "Cancel", Tone::Ghost, true), Route::Teams);
-            let save = if editing.is_some() { "Save changes" } else { "Create team" };
+            let cancel = link(crate::ui::button(t, t!("common.cancel"), Tone::Ghost, true), Route::Teams);
+            let save = if editing.is_some() { t!("teams.save-changes") } else { t!("teams.create-team") };
             page = page.child(crate::settings::actions().child(cancel).child(self.submit(save, State::save_team)));
         }
         if let Some(team) = editing {
@@ -401,8 +404,8 @@ impl Page<'_> {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(label("Recurring tasks", UI_MEDIUM, t.text))
-                .child(label("Issues that come back on a schedule, in its projects.", UI, t.text_secondary).wrap());
+                .child(label(t!("teams.recurring-tasks"), UI_MEDIUM, t.text))
+                .child(label(t!("teams.recurring-tasks-help"), UI, t.text_secondary).wrap());
             let line = row()
                 .key("team-recurring-tasks")
                 .w_full()
@@ -415,9 +418,9 @@ impl Page<'_> {
                 .child(chevron(t))
                 .hover_fill(t.sub.alpha(0.6))
                 .focus_ring(1.0, -1.0, t.accent)
-                .label("Recurring tasks: issues that come back on a schedule, in its projects.");
+                .label(t!("teams.recurring-tasks-label"));
             page = page
-                .child(section(t, "Recurring tasks", false))
+                .child(section(t, t!("teams.recurring-tasks"), false))
                 .child(card(t, [link(line, Route::RecurringTasks(team.id.clone()))]));
         }
         if editing.is_none() {
@@ -425,7 +428,7 @@ impl Page<'_> {
         }
         if !form.people.is_empty() {
             let people: Vec<El> = form.people.iter().map(|person| self.person_row(person, may_change)).collect();
-            page = page.child(section(t, "Members", false)).child(card(t, people));
+            page = page.child(section(t, t!("common.members"), false)).child(card(t, people));
         }
         page.children(self.team_flow(may_change))
     }
@@ -434,7 +437,7 @@ impl Page<'_> {
         let (t, busy) = (self.t, self.s.busy);
         let is_me = person.user.as_ref() == Some(&self.account.id);
         let image = person.avatar.as_deref().and_then(|path| self.s.images.get(path));
-        let name = if is_me { format!("{} (you)", person.name) } else { person.name.clone() };
+        let name = if is_me { t!("teams.you", name = person.name) } else { person.name.clone() };
         let mut line = row()
             .w_full()
             .min_h(48.0)
@@ -444,23 +447,23 @@ impl Page<'_> {
             .child(photo(&person.name, image))
             .child(label(name.clone(), UI_MEDIUM, t.text).truncate())
             .child(spacer());
-        let (action, tone) = match (person.joined, is_me) {
-            (true, true) => ("Leave", Tone::Ghost),
-            (true, false) => ("Remove", Tone::Ghost),
-            (false, true) => ("Join", Tone::Secondary),
-            (false, false) => ("Add", Tone::Secondary),
+        let (action, action_name, tone) = match (person.joined, is_me) {
+            (true, true) => (t!("teams.leave"), t!("teams.leave-name", name = name), Tone::Ghost),
+            (true, false) => (t!("common.remove"), t!("teams.remove-name", name = name), Tone::Ghost),
+            (false, true) => (t!("teams.join"), t!("teams.join-name", name = name), Tone::Secondary),
+            (false, false) => (t!("common.add"), t!("teams.add-name", name = name), Tone::Secondary),
         };
         if person.user.is_none() {
-            line = line.child(pill(t, "Agent"));
+            line = line.child(pill(t, t!("teams.agent")));
         }
         if person.joined {
-            line = line.child(pill(t, "Member"));
+            line = line.child(pill(t, t!("common.member")));
         }
         if !may_change && !is_me {
             return line;
         }
         let (id, joined) = (person.id.clone(), !person.joined);
-        let button = small_button(t, action, tone).key(format!("member-{id}")).label(format!("{action} {name}"));
+        let button = small_button(t, action, tone).key(format!("member-{id}")).label(action_name);
         line.child(if busy {
             button.disabled(true)
         } else {

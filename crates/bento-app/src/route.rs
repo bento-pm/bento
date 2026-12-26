@@ -112,8 +112,13 @@ pub enum PersonTab {
 }
 
 impl PersonTab {
-    pub const ALL: [(Self, &'static str); 3] =
-        [(Self::Assigned, "Assigned"), (Self::Created, "Created"), (Self::Mentioned, "Mentioned")];
+    pub fn all() -> [(Self, &'static str); 3] {
+        [
+            (Self::Assigned, t!("route.tab-assigned")),
+            (Self::Created, t!("route.tab-created")),
+            (Self::Mentioned, t!("route.tab-mentioned")),
+        ]
+    }
 
     /// What the server calls it.
     pub fn role(self) -> &'static str {
@@ -310,45 +315,45 @@ impl Route {
     /// The heading of the screen.
     pub fn title(&self) -> &'static str {
         match self {
-            Self::Login => "Log in",
-            Self::ForgotPassword => "Reset your password",
-            Self::ResetPassword(_) => "Choose a new password",
-            Self::SignUp => "Create your account",
-            Self::ConfirmSignUp(_) => "Confirm your account",
-            Self::Inbox => "Inbox",
-            Self::Projects => "Projects",
-            Self::Initiatives | Self::Initiative { .. } => "Initiatives",
-            Self::Docs | Self::Doc { .. } => "Docs",
-            Self::Project { .. } => "Project",
-            Self::Cycles { .. } => "Cycles",
-            Self::Cycle { .. } => "Cycle",
-            Self::Issues | Self::CreatedIssues => "My issues",
-            Self::TeamIssues { .. } => "Issues",
-            Self::View { .. } => "View",
-            Self::Person { .. } => "Member",
-            Self::Issue { .. } => "Issue",
-            Self::Profile => "Profile",
-            Self::Preferences => "Preferences",
-            Self::Workspaces => "Workspaces",
-            Self::NewWorkspace => "Create workspace",
-            Self::Workspace(_) => "Workspace",
-            Self::Teams => "Teams",
-            Self::NewTeam => "Create team",
-            Self::Team(_) => "Team",
-            Self::RecurringTasks(_) => "Recurring tasks",
-            Self::Labels => "Labels",
-            Self::Members => "Members",
-            Self::ApiKeys => "API keys",
-            Self::ConnectedApps => "Connected apps",
-            Self::Consent(_) => "Allow an application",
-            Self::Webhooks => "Webhooks",
-            Self::Ai => "AI",
-            Self::Agents => "Agents",
-            Self::Storage => "Storage",
-            Self::Email => "Email",
-            Self::SignIn => "Sign-in",
-            Self::Invite(_) => "Invitation",
-            Self::NotFound => "Page not found",
+            Self::Login => t!("route.log-in"),
+            Self::ForgotPassword => t!("route.reset-your-password"),
+            Self::ResetPassword(_) => t!("route.choose-a-new-password"),
+            Self::SignUp => t!("route.create-your-account"),
+            Self::ConfirmSignUp(_) => t!("route.confirm-your-account"),
+            Self::Inbox => t!("route.inbox"),
+            Self::Projects => t!("route.projects"),
+            Self::Initiatives | Self::Initiative { .. } => t!("route.initiatives"),
+            Self::Docs | Self::Doc { .. } => t!("route.docs"),
+            Self::Project { .. } => t!("common.project"),
+            Self::Cycles { .. } => t!("route.cycles"),
+            Self::Cycle { .. } => t!("route.cycle"),
+            Self::Issues | Self::CreatedIssues => t!("route.my-issues"),
+            Self::TeamIssues { .. } => t!("route.issues"),
+            Self::View { .. } => t!("route.view"),
+            Self::Person { .. } => t!("common.member"),
+            Self::Issue { .. } => t!("route.issue"),
+            Self::Profile => t!("route.profile"),
+            Self::Preferences => t!("route.preferences"),
+            Self::Workspaces => t!("route.workspaces"),
+            Self::NewWorkspace => t!("route.create-workspace"),
+            Self::Workspace(_) => t!("route.workspace"),
+            Self::Teams => t!("route.teams"),
+            Self::NewTeam => t!("route.create-team"),
+            Self::Team(_) => t!("common.team"),
+            Self::RecurringTasks(_) => t!("route.recurring-tasks"),
+            Self::Labels => t!("common.labels"),
+            Self::Members => t!("common.members"),
+            Self::ApiKeys => t!("route.api-keys"),
+            Self::ConnectedApps => t!("route.connected-apps"),
+            Self::Consent(_) => t!("route.allow-an-application"),
+            Self::Webhooks => t!("route.webhooks"),
+            Self::Ai => t!("route.ai"),
+            Self::Agents => t!("route.agents"),
+            Self::Storage => t!("route.storage"),
+            Self::Email => t!("common.email"),
+            Self::SignIn => t!("route.sign-in"),
+            Self::Invite(_) => t!("route.invitation"),
+            Self::NotFound => t!("route.page-not-found"),
         }
     }
 
@@ -356,7 +361,7 @@ impl Route {
         let title = self.title();
         match self {
             Self::TeamIssues { key, .. } | Self::Cycles { key, .. } => format!("{key} · {title} · Bento"),
-            Self::Cycle { key, number, .. } => format!("{key} · Cycle {number} · Bento"),
+            Self::Cycle { key, number, .. } => t!("route.window-cycle", key = key, number = number),
             Self::Issue { identifier, .. } => format!("{identifier} · Bento"),
             Self::Login
             | Self::ForgotPassword
@@ -379,7 +384,7 @@ impl Route {
             | Self::NotFound => {
                 format!("{title} · Bento")
             }
-            _ => format!("{title} · Settings · Bento"),
+            _ => t!("route.window-settings", title = title),
         }
     }
 }

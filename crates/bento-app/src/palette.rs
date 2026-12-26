@@ -111,27 +111,45 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
         action,
     };
     if s.may_compose() {
-        all.push(command("compose", "Create new issue", glyph(t, &icons::COMPOSE), "C", Action::Compose));
+        all.push(command("compose", t!("palette.create-issue"), glyph(t, &icons::COMPOSE), "C", Action::Compose));
     }
-    all.push(command("inbox", "Go to Inbox", glyph(t, &icons::INBOX), "G then I", Action::Go(Route::Inbox)));
-    all.push(command("my-issues", "Go to My issues", glyph(t, &icons::ISSUES), "", Action::Go(Route::Issues)));
+    all.push(command(
+        "inbox",
+        t!("palette.go-inbox"),
+        glyph(t, &icons::INBOX),
+        t!("palette.keys-go-inbox"),
+        Action::Go(Route::Inbox),
+    ));
+    all.push(command("my-issues", t!("palette.go-my-issues"), glyph(t, &icons::ISSUES), "", Action::Go(Route::Issues)));
     all.push(command(
         "projects",
-        "Go to Projects",
+        t!("palette.go-projects"),
         glyph(t, &icons::PROJECTS),
-        "G then P",
+        t!("palette.keys-go-projects"),
         Action::Go(Route::Projects),
     ));
     let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone()).unwrap_or_default();
     for team in s.teams.list.iter().flatten().filter(|team| team.joined) {
         let to = Route::TeamIssues { workspace: workspace.clone(), key: team.key.clone() };
         let mark = team_mark().size(14.0, 14.0).radius(radius::SMALL);
-        all.push(command(&format!("team-{}", team.id), &format!("Go to {}", team.name), mark, "", Action::Go(to)));
+        all.push(command(
+            &format!("team-{}", team.id),
+            &t!("palette.go-to", name = team.name),
+            mark,
+            "",
+            Action::Go(to),
+        ));
         if team.cycles {
             let to = Route::Cycles { workspace: workspace.clone(), key: team.key.clone() };
             let glyph = glyph(t, &icons::CYCLE);
-            let name = format!("Go to {} cycles", team.name);
-            all.push(command(&format!("team-{}-cycles", team.id), &name, glyph, "G then C", Action::Go(to)));
+            let name = t!("palette.go-cycles", team = team.name);
+            all.push(command(
+                &format!("team-{}-cycles", team.id),
+                &name,
+                glyph,
+                t!("palette.keys-go-cycles"),
+                Action::Go(to),
+            ));
         }
     }
     for project in s.projects.list.iter().flatten() {
@@ -139,7 +157,7 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
         let mark = crate::projects::mark(&project.color, 16.0);
         all.push(command(
             &format!("project-{}", project.id),
-            &format!("Go to {}", project.name),
+            &t!("palette.go-to", name = project.name),
             mark,
             "",
             Action::Go(to),
@@ -147,16 +165,20 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
     }
     all.push(command(
         "settings",
-        "Go to settings",
+        t!("palette.go-settings"),
         glyph(t, &icons::SETTINGS),
-        "G then S",
+        t!("palette.keys-go-settings"),
         Action::Go(Route::Preferences),
     ));
-    all.push(command("shortcuts", "Keyboard shortcuts", glyph(t, &icons::DISPLAY), "?", Action::Shortcuts));
-    for (theme, name) in [(ThemeChoice::Dark, "dark"), (ThemeChoice::Light, "light"), (ThemeChoice::System, "system")] {
+    all.push(command("shortcuts", t!("palette.shortcuts"), glyph(t, &icons::DISPLAY), "?", Action::Shortcuts));
+    let themes = [
+        (ThemeChoice::Dark, "dark", t!("palette.theme-dark")),
+        (ThemeChoice::Light, "light", t!("palette.theme-light")),
+        (ThemeChoice::System, "system", t!("palette.theme-system")),
+    ];
+    for (theme, name, words) in themes {
         if theme != s.theme {
-            let words = format!("Switch to {name} theme");
-            all.push(command(&format!("theme-{name}"), &words, glyph(t, &icons::DISPLAY), "", Action::Theme(theme)));
+            all.push(command(&format!("theme-{name}"), words, glyph(t, &icons::DISPLAY), "", Action::Theme(theme)));
         }
     }
     all.retain(|command| command.name.to_lowercase().contains(&query));
@@ -195,13 +217,13 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     let query = text_input(&s.palette.query, UI)
         .single_line()
         .key(QUERY)
-        .label("Type a command or search")
+        .label(t!("palette.query"))
         .w_full()
         .py(2.5)
         .autofill(Autofill::Off)
         .color(t.text)
         .caret_color(t.text)
-        .placeholder("Type a command or search…", t.text_tertiary)
+        .placeholder(t!("palette.query-placeholder"), t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.palette.query)
         .on_input_change(|s: &mut State, _: &mut Tx| {
             s.palette.selected = 0;
@@ -244,7 +266,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     });
     let list = col().key("palette-list").px(6.0).py(6.0).max_h(360.0).scroll(rune::ScrollSpec { stick_bottom: false });
     let list = if count == 0 {
-        let words = label("No results", UI, t.text_secondary);
+        let words = label(t!("palette.no-results"), UI, t.text_secondary);
         list.child(
             row()
                 .key("palette-empty")
@@ -256,7 +278,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
                 .child(words),
         )
     } else {
-        list.role("listbox").label("Commands").children(rows)
+        list.role("listbox").label(t!("palette.commands")).children(rows)
     };
     let panel = col()
         .key("palette")
@@ -265,7 +287,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")
-        .label("Command palette")
+        .label(t!("palette.title"))
         .modal(true, |s: &mut State| s.palette.open = false)
         .child(row().h(52.0).px(16.0).center_y().child(query))
         .child(el().w_full().h(HAIRLINE).fill(t.border).a11y_hidden())

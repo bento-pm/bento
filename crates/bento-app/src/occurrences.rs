@@ -68,7 +68,7 @@ impl State {
 
 /// The name of a recurring task, once its team's tasks are read.
 pub fn task_name(s: &State, id: &str) -> String {
-    s.issues.tasks.get(id).cloned().unwrap_or_else(|| "A recurring task".to_owned())
+    s.issues.tasks.get(id).cloned().unwrap_or_else(|| t!("occurrences.a-recurring-task").to_owned())
 }
 
 /// Under its links: the task that made it, and what it made before in the project.
@@ -77,15 +77,19 @@ pub fn view(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
     let heading = row()
         .gap(8.0)
         .center_y()
-        .child(label("Previous occurrences", SECTION, t.title).role("heading").level(2))
-        .child(label(format!("of {}", task_name(s, task)), MINI, t.text_secondary).truncate().min_w(0.0));
+        .child(label(t!("occurrences.previous"), SECTION, t.title).role("heading").level(2))
+        .child(
+            label(t!("occurrences.of-task", task = task_name(s, task)), MINI, t.text_secondary).truncate().min_w(0.0),
+        );
     let section = col().key("occurrences").w_full().gap(8.0).child(heading);
     let body = match &s.detail.occurrences {
-        None => label("Loading…", UI, t.text_secondary).role("status"),
-        Some(before) if before.is_empty() => label("None: this is the first one.", UI, t.text_secondary),
-        Some(before) => before.iter().fold(col().gap(2.0).role("list").label("Previous occurrences"), |list, other| {
-            list.child(line(s, t, other))
-        }),
+        None => label(t!("common.loading"), UI, t.text_secondary).role("status"),
+        Some(before) if before.is_empty() => label(t!("occurrences.first"), UI, t.text_secondary),
+        Some(before) => {
+            before.iter().fold(col().gap(2.0).role("list").label(t!("occurrences.previous")), |list, other| {
+                list.child(line(s, t, other))
+            })
+        }
     };
     Some(section.child(body))
 }
@@ -122,7 +126,7 @@ pub fn property(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
     let line = line
         .radius(radius::CONTROL)
         .hover_fill(t.tertiary_hover)
-        .label(format!("Recurring task: {name}"))
+        .label(t!("occurrences.recurring-task", name = name))
         .child(mark)
         .child(label(name, UI, t.text).truncate().grow(1.0).min_w(0.0));
     // A task is of the team of its issues: its page is the team's list of them.

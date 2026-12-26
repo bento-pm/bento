@@ -25,3 +25,4 @@
 | [0023](0023-metrics-written-by-hand-behind-a-token.md) | Metrics are written by hand, off by default and behind a token | 2026-12-26 |
 | [0027](0027-notification-emails-follow-the-inbox.md) | Notification emails follow the inbox rows, taken once by a job | 2026-12-26 |
 | [0028](0028-a-sign-up-is-an-account-only-once-confirmed.md) | A sign-up becomes an account only once its email is confirmed | 2026-12-26 |
+| [0029](0029-words-in-catalogues-checked-at-build-time.md) | The app's words are in one catalogue per language, checked at build time | 2026-12-26 |

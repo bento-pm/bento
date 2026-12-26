@@ -279,7 +279,16 @@ pub fn list(s: &State, t: &Theme, field: &Field) -> Option<El> {
         }
         line
     });
-    Some(col().key("suggest").w_full().max_w(420.0).py(4.0).role("listbox").label("Suggestions").children(lines))
+    Some(
+        col()
+            .key("suggest")
+            .w_full()
+            .max_w(420.0)
+            .py(4.0)
+            .role("listbox")
+            .label(t!("refs.suggestions"))
+            .children(lines),
+    )
 }
 
 #[cfg(test)]

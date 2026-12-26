@@ -11,6 +11,8 @@ pub struct User {
     pub is_admin: bool,
     pub avatar_key: Option<String>,
     pub email_notifications: EmailNotifications,
+    /// By id, as the app and the emails know them. None follows the system.
+    pub language: Option<String>,
 }
 
 /// How often someone is sent by email what lands in their inbox (#244).
