@@ -25,8 +25,6 @@ use crate::discord::{Discord, DiscordError, Rest};
 use crate::link::{Accounts, Linked, Links, OAuth, OAuthError, Pending};
 use crate::subscriptions::Subscriptions;
 
-const DISCORD_API: &str = "https://discord.com/api/v10";
-
 /// What it needs of Bento, in one workspace.
 #[async_trait]
 pub trait Bento: Send + Sync {
@@ -899,7 +897,7 @@ enum StartError {
 /// Overwrites the commands of each server with these, so that a new version brings its commands with it.
 async fn register(http: &reqwest::Client, discord: &config::Discord) -> Result<(), reqwest::Error> {
     for guild in &discord.guilds {
-        let url = format!("{DISCORD_API}/applications/{}/guilds/{guild}/commands", discord.application_id);
+        let url = format!("{}/applications/{}/guilds/{guild}/commands", discord.api_url, discord.application_id);
         http.put(url)
             .header("Authorization", format!("Bot {}", discord.bot_token.expose()))
             .json(&commands())
@@ -945,7 +943,11 @@ async fn main() -> Result<(), StartError> {
         }
         None => None,
     };
-    let discord = Rest { http, api: DISCORD_API.into(), bot_token: config.discord.bot_token.expose().to_owned() };
+    let discord = Rest {
+        http,
+        api: config.discord.api_url.trim_end_matches('/').to_owned(),
+        bot_token: config.discord.bot_token.expose().to_owned(),
+    };
     let service = Data::new(Service {
         bento: Box::new(Sdk { client, workspace: workspace.clone() }),
         discord: Box::new(discord),

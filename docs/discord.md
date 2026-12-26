@@ -1,0 +1,70 @@
+# Bento in Discord
+
+`bento-discord` is a small service next to Bento, like `bento-slack` (ADR-0030). Bento runs the same without it.
+
+- A team's issues in a channel: created, moved, assigned, commented, and an agent that waits for an answer. Each issue
+  has buttons under its message: **Assign to me**, **Move to…**, **Open in Bento**; a waiting agent has **Answer**.
+- `/bento new` files an issue, in the team named or the channel's; **Create a Bento issue**, in a message's menu, files
+  that message. `/bento issue ENG-12` and `/bento search` answer you only.
+- `/bento link` lets you act as yourself in Bento (ADR-0031). Until then, what you file is the agent's, and buttons
+  ask you to link first.
+
+It acts through the public API, as one agent, or as the members who linked. It never reads messages: Discord sends it
+only what people do with its commands and buttons.
+
+## Set it up
+
+1. **An agent in Bento.** In **Settings → Agents**, make one (`Discord`) and keep its key. Add it to the teams whose
+   issues go to Discord, and to those people file in as the agent.
+2. **A Discord application.** At <https://discord.com/developers/applications>, **New Application**. Keep the
+   **Application ID** and the **Public Key** of **General Information**, and under **Bot**, **Reset Token**: the bot
+   token. It needs no privileged intent.
+3. **Invite it** to your server, with this link (your application id in it):
+
+   ```text
+   https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=19456
+   ```
+
+   19456 is *View Channels*, *Send Messages* and *Embed Links*. Keep the server's id: **User Settings → Advanced →
+   Developer Mode**, then **Copy Server ID** in the server's menu.
+4. **Its configuration.** Write `bento-discord.toml` from [the example](../crates/bento-discord/bento-discord.example.toml),
+   or set the same as `BENTO_DISCORD__<SECTION>__<NAME>` variables: Bento's URL and the agent's key, a webhook secret
+   you choose, the application id, public key and bot token, the server ids in `guilds`, and `public_url`, its own
+   address, for linking accounts.
+5. **Run it**: `ghcr.io/bento-pm/bento-discord`, with a volume at `/var/lib/bento-discord` (its subscriptions and the
+   linked members' tokens), or `cargo run -p bento-discord`. It listens on port 8092 and registers its commands in
+   each server at start. Discord must reach `/discord/interactions` over HTTPS, and members' browsers
+   `/oauth/callback`: put both behind your reverse proxy, at `public_url`.
+6. **Its interactions URL.** In the application's **General Information**, set **Interactions Endpoint URL** to
+   `https://<public_url>/discord/interactions`. Discord checks it when you save, with a signed `PING` and a forged one:
+   it must be running.
+7. **A Bento webhook.** In **Settings → Webhooks**, send to `http://<bento-discord>:8092/bento`, with the secret of step
+   4, and the events `issue.created`, `issue.updated`, `comment.created` and `agent_session.updated` (it ignores the
+   others). For Bento to send to a private address, whoever runs the server lists its range in
+   `server.webhook_private_networks`.
+8. **A channel.** In it, `/bento subscribe ENG`, by someone who may manage the channel. `/bento unsubscribe` stops it.
+
+With the Helm chart: `discord.enabled`, and the values under `discord` (a Secret with the keys and tokens, the
+application id, the servers, `publicUrl`); route `<release>-discord`, port 8092, at `publicUrl`. With
+docker-compose: `docker compose --profile discord up`, with the `DISCORD_*` variables of `docker-compose.yml`.
+
+## Linked accounts
+
+`/bento link` shows you a button to Bento, which works once and for ten minutes. Sign in, pick the bot's workspace and
+allow it: from then on, what you do from Discord is done as you, with your rights. It is an OAuth grant like any
+connected app: **Settings → Connected apps** lists and revokes it, and it ends when you leave the workspace.
+`/bento unlink` makes the bot forget you; revoke the grant there too.
+
+For linking, `bento.url` must be Bento's public URL, the one browsers reach: Bento's tokens are for its own address.
+With `require_link = true`, nothing is filed, shown or searched as the agent: who has not linked is asked to.
+
+## What it checks
+
+- Every interaction is signed by Discord with the application's key: one that is not, or that was signed more than
+  five minutes ago, is refused before anything is done.
+- Every event is signed by Bento with the webhook's secret, under the same five minutes.
+- When Discord does not take a message, it answers Bento with an error, and Bento sends the event again later; a short
+  rate limit is waited for.
+- No message it writes mentions anyone, whatever an issue's title or a comment says.
+
+The linked members' tokens are in its volume, readable by its user only: back it up as a secret.

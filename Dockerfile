@@ -5,8 +5,9 @@ ENV RUSTUP_TOOLCHAIN=1.100.1
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/bento/target \
-    cargo build --release --locked -p bento-server -p bento-git -p bento-slack \
-    && cp target/release/bento target/release/bento-git target/release/bento-slack /usr/local/bin/
+    cargo build --release --locked -p bento-server -p bento-git -p bento-slack -p bento-discord \
+    && cp target/release/bento target/release/bento-git target/release/bento-slack target/release/bento-discord \
+        /usr/local/bin/
 
 FROM rust:1.100.1-trixie AS web
 WORKDIR /bento
@@ -37,6 +38,18 @@ USER 10001
 ENV BENTO_SLACK_CONFIG=/etc/bento-slack/bento-slack.toml
 EXPOSE 8091
 CMD ["bento-slack"]
+
+# bento-discord, Bento in Discord (#263): `--target bento-discord`. What it keeps (subscriptions, linked accounts) is
+# in its working directory: mount a volume there.
+FROM debian:trixie-slim AS bento-discord
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /var/lib/bento-discord && chown 10001:10001 /var/lib/bento-discord
+COPY --from=build /usr/local/bin/bento-discord /usr/local/bin/bento-discord
+USER 10001
+WORKDIR /var/lib/bento-discord
+ENV BENTO_DISCORD_CONFIG=/etc/bento-discord/bento-discord.toml
+EXPOSE 8092
+CMD ["bento-discord"]
 
 # The server, the default target.
 FROM debian:trixie-slim
