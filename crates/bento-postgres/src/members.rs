@@ -416,6 +416,11 @@ impl MemberStore for Postgres {
         tx.commit().await.map_err(error)?;
         Ok(UserId(user))
     }
+
+    async fn purge_invitations(&self, before: DateTime<Utc>) -> Result<u64> {
+        let delete = "DELETE FROM invitations WHERE id IN (SELECT id FROM invitations WHERE expires_at < $1 LIMIT $2)";
+        crate::purge(&self.0, delete, before).await
+    }
 }
 
 #[cfg(test)]
@@ -596,5 +601,19 @@ mod tests {
         pg.invite(ws, owner, &invitation("bob@b.c", Role::Member, vec![], "again")).await.unwrap();
         pg.accept("again", user).await.unwrap();
         assert_eq!(pg.agents(ws, owner).await.unwrap()[0].owner, None);
+    }
+
+    #[sqlx::test]
+    async fn the_purge_takes_only_expired_invitations(pool: PgPool) {
+        let pg = Postgres(pool);
+        let (ws, owner) = workspace(&pg).await;
+        pg.invite(ws, owner, &invitation("live@b.c", Role::Member, vec![], "live")).await.unwrap();
+        let mut old = invitation("old@b.c", Role::Member, vec![], "old");
+        old.expires_at = Utc::now().checked_sub_signed(TimeDelta::hours(1)).unwrap();
+        pg.invite(ws, owner, &old).await.unwrap();
+        assert_eq!(pg.purge_invitations(Utc::now()).await.unwrap(), 1);
+        assert!(pg.invitation("live").await.unwrap().is_some());
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM invitations").fetch_one(&pg.0).await.unwrap();
+        assert_eq!(left, 1);
     }
 }

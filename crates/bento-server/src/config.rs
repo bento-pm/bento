@@ -67,13 +67,12 @@ impl Default for Server {
 #[serde(deny_unknown_fields, default)]
 pub struct Retention {
     pub change_log_days: NonZeroU16,
-    /// `None` keeps events forever.
-    pub events_days: Option<NonZeroU16>,
+    pub events_days: NonZeroU16,
 }
 
 impl Default for Retention {
     fn default() -> Self {
-        Self { change_log_days: days(30), events_days: None }
+        Self { change_log_days: days(30), events_days: days(365) }
     }
 }
 
@@ -165,7 +164,7 @@ mod tests {
         let c = load("", &[("DATABASE_URL", "postgres://x"), ("PUBLIC_URL", "")]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!((c.database.url.as_str(), c.server.port), ("postgres://x", 8080));
         assert_eq!(c.server.public_url, "http://localhost:8080");
-        assert_eq!((c.retention.change_log_days.get(), c.retention.events_days), (30, None));
+        assert_eq!((c.retention.change_log_days.get(), c.retention.events_days.get()), (30, 365));
     }
 
     #[test]

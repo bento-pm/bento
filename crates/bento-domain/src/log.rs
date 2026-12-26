@@ -48,6 +48,8 @@ pub enum Notice {
     Presence(Box<Presence>),
     /// A session of this agent waits for a runner.
     Pending(MemberId),
+    /// A webhook delivery was queued.
+    Deliveries,
     /// Some may have been missed, about anything.
     Missed,
 }

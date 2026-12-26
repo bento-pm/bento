@@ -209,6 +209,10 @@ impl AccountStore for Memory {
     async fn avatar(&self, user: UserId, _: UserId) -> Result<Option<StoredImage>> {
         Ok(self.data().photos.get(&user).cloned())
     }
+
+    async fn purge_sessions(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
+    }
 }
 
 #[async_trait]
@@ -511,6 +515,10 @@ impl MemberStore for Memory {
         self.accept(token_hash, id).await?;
         Ok(id)
     }
+
+    async fn purge_invitations(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
+    }
 }
 
 /// The rules of who is told are tested with the database; here, what the routes need.
@@ -556,6 +564,10 @@ impl InboxStore for Memory {
             data.subscriptions.push((member, issue));
         }
         Ok(())
+    }
+
+    async fn purge_archived(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
     }
 }
 
@@ -2663,7 +2675,7 @@ async fn each_one_is_told_what_they_may_see() {
         let mut all = Vec::new();
         for user in [ann, bob] {
             let workspace = memory.of(user).await.unwrap().remove(0);
-            let (_, message) = live::next(&stores, &workspace, Some(seq)).await.unwrap().unwrap();
+            let (_, message, _) = live::next(&stores, &workspace, Some(seq)).await.unwrap().unwrap();
             let message = serde_json::to_value(message).unwrap();
             assert_eq!(message["last"], seq.saturating_add(1));
             all.push(if message["type"] == "reload" { json!("reload") } else { message["changes"].clone() });
@@ -2737,9 +2749,26 @@ async fn each_one_is_told_what_they_may_see() {
     for after in [None, Some(-1), Some(99)] {
         assert_eq!(
             live::next(&stores, &ann, after).await.unwrap(),
-            Some((last, bento_api::LiveMessage::Reload { last }))
+            Some((last, bento_api::LiveMessage::Reload { last }, true))
         );
     }
+
+    // A page shorter than a batch is the end; a full one may have more after it.
+    let (_, _, more) = live::next(&stores, &ann, Some(last.saturating_sub(1))).await.unwrap().unwrap();
+    assert!(!more);
+    for seq in 1..=200 {
+        let id = uuid::Uuid::now_v7();
+        let change = Change {
+            seq: last.saturating_add(seq),
+            entity: "invitation".into(),
+            entity_id: id,
+            op: Upsert,
+            payload: json!({}),
+        };
+        memory.data().changes.push(change);
+    }
+    let (_, _, more) = live::next(&stores, &ann, Some(last)).await.unwrap().unwrap();
+    assert!(more);
 }
 
 #[actix_web::test]
@@ -3635,6 +3664,10 @@ impl WebhookStore for Memory {
     async fn record(&self, _: bento_domain::WebhookDeliveryId, _: &bento_domain::Outcome) -> Result<()> {
         Ok(())
     }
+    async fn next_due(&self) -> Result<Option<DateTime<Utc>>> {
+        Ok(None)
+    }
+
     async fn purge_deliveries_before(&self, _: DateTime<Utc>) -> Result<u64> {
         Ok(0)
     }

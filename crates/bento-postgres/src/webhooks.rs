@@ -136,6 +136,13 @@ impl WebhookStore for Postgres {
         Ok(())
     }
 
+    async fn next_due(&self) -> Result<Option<DateTime<Utc>>> {
+        sqlx::query_scalar("SELECT min(next_attempt_at) FROM webhook_deliveries WHERE status = 'pending'")
+            .fetch_one(&self.0)
+            .await
+            .map_err(error)
+    }
+
     async fn purge_deliveries_before(&self, before: DateTime<Utc>) -> Result<u64> {
         sqlx::query("DELETE FROM webhook_deliveries WHERE status <> 'pending' AND created_at < $1")
             .bind(before)
@@ -224,8 +231,10 @@ mod tests {
         let hook = pg.add_webhook(workspace, by, &new(&["issue.created"])).await.unwrap();
         event(&pg, workspace, "issue.created").await;
 
+        assert!(pg.next_due().await.unwrap().unwrap() <= Utc::now());
         let due = pg.take_due(10, 60).await.unwrap();
         assert_eq!(due.len(), 1);
+        assert!(pg.next_due().await.unwrap().unwrap() > Utc::now(), "at the end of the lease");
         assert_eq!(
             (due[0].url.as_str(), due[0].sealed_secret.as_slice()),
             ("https://example.com/hook", &[1u8, 2, 3][..])
@@ -261,5 +270,26 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(names, ["webhook.created", "webhook.deleted"]);
+    }
+
+    #[sqlx::test]
+    async fn a_queued_delivery_wakes_the_deliverers(pool: PgPool) {
+        use bento_domain::Notice;
+        use bento_domain::ports::ChangeLog;
+        let pg = Postgres(pool);
+        let workspace = first_workspace(&pg).await;
+        let by = admin(&pg, workspace).await;
+        let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let heard = move |notice| tell.send(notice).unwrap();
+        let check = async {
+            assert_eq!(told.recv().await.unwrap(), Notice::Missed, "listening");
+            // The webhook hears of itself.
+            pg.add_webhook(workspace, by, &new(&[])).await.unwrap();
+            while told.recv().await.unwrap() != Notice::Deliveries {}
+        };
+        tokio::select! {
+            stopped = pg.watch(&heard) => panic!("{stopped:?}"),
+            () = check => {}
+        }
     }
 }

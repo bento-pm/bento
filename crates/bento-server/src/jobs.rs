@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use actix_web::web::Data;
-use bento_domain::ports::{ChangeLog, EventStore, RecurringTaskStore, StoreError, WebhookStore};
+use bento_domain::ports::{RecurringTaskStore, StoreError};
 use bento_domain::{RecurringTask, RecurringTaskDetails, Trigger};
 use chrono::{DateTime, TimeDelta, Utc};
 
@@ -12,28 +12,29 @@ use crate::storage::Storage;
 
 const TRASH_DAYS: u16 = 30;
 const DELIVERY_DAYS: u16 = 30;
+const ARCHIVED_NOTIFICATION_DAYS: u16 = 90;
 const RECURRING_BATCH: u16 = 50;
 /// A task that failed is taken again when its lease ends, not at each pass (ADR-0015).
 const RECURRING_LEASE_SECONDS: u16 = 60;
 
 /// Deletes what is past its retention, at start then every hour.
-pub async fn purge(
-    changes: Arc<dyn ChangeLog>,
-    events: Arc<dyn EventStore>,
-    webhooks: Arc<dyn WebhookStore>,
-    keep: Retention,
-) {
+pub async fn purge(stores: Data<Stores>, keep: Retention) {
     let mut hourly = tokio::time::interval(Duration::from_secs(3600));
     loop {
         hourly.tick().await;
         if let Some(before) = days_ago(keep.change_log_days.get()) {
-            report("changes", changes.purge_before(before).await);
+            report("changes", stores.changes.purge_before(before).await);
         }
-        if let Some(before) = keep.events_days.and_then(|days| days_ago(days.get())) {
-            report("events", events.purge_before(before).await);
+        if let Some(before) = days_ago(keep.events_days.get()) {
+            report("events", stores.events.purge_before(before).await);
         }
         if let Some(before) = days_ago(DELIVERY_DAYS) {
-            report("webhook deliveries", webhooks.purge_deliveries_before(before).await);
+            report("webhook deliveries", stores.webhooks.purge_deliveries_before(before).await);
+        }
+        report("expired sessions", stores.accounts.purge_sessions(Utc::now()).await);
+        report("expired invitations", stores.members.purge_invitations(Utc::now()).await);
+        if let Some(before) = days_ago(ARCHIVED_NOTIFICATION_DAYS) {
+            report("archived notifications", stores.inbox.purge_archived(before).await);
         }
     }
 }

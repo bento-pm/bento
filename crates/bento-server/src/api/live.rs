@@ -295,7 +295,7 @@ impl Connection {
             Ok(Notice::Document(document)) => {
                 heard.documents.extend(self.rooms.contains_key(&document).then_some(document));
             }
-            Ok(Notice::Pending(_)) => {}
+            Ok(Notice::Pending(_) | Notice::Deliveries) => {}
             Ok(Notice::Presence(told)) => {
                 if told.connection != self.me && self.rooms.contains_key(&told.document) {
                     heard.presences.push(*told);
@@ -606,27 +606,32 @@ impl Connection {
         loop {
             let workspace = self.workspace().await?;
             let next = next(&self.stores, &workspace, self.after).await.map_err(|e| failed(&e))?;
-            let Some((last, message)) = next else { return Ok(()) };
+            let Some((last, message, more)) = next else { return Ok(()) };
             self.after = Some(last);
             self.send(&message).await?;
             self.check(&message).await?;
+            if !more {
+                return Ok(());
+            }
         }
     }
 }
 
-/// What comes after a number, as one person may see it, and the last number it holds. `None`: they are up to date.
+/// What comes after a number, as one person may see it, the last number it holds, and whether more may follow it.
+/// `None`: they are up to date.
 pub(super) async fn next(
     stores: &Stores,
     workspace: &Workspace,
     after: Option<i64>,
-) -> Result<Option<(i64, LiveMessage)>> {
+) -> Result<Option<(i64, LiveMessage, bool)>> {
     let reload = async || {
         let last = stores.changes.last(workspace.id).await?;
-        Ok(Some((last, LiveMessage::Reload { last })))
+        Ok(Some((last, LiveMessage::Reload { last }, true)))
     };
     let Some(after) = after else { return reload().await };
     let Changes::Next(list) = stores.changes.since(workspace.id, after, BATCH).await? else { return reload().await };
     let Some(last) = list.last().map(|change| change.seq) else { return Ok(None) };
+    let more = list.len() >= usize::from(BATCH);
     // After the changes: whoever just lost a team does not get what followed.
     let teams = stores.teams.list(workspace.id, workspace.member).await?;
     let mut changes = Vec::new();
@@ -766,7 +771,7 @@ pub(super) async fn next(
             (entity, _) => tracing::warn!("changes of {entity} are not sent"),
         }
     }
-    Ok(Some((last, LiveMessage::Changes { last, changes })))
+    Ok(Some((last, LiveMessage::Changes { last, changes }, more)))
 }
 
 fn named_member(payload: &serde_json::Value) -> Option<bento_domain::MemberId> {

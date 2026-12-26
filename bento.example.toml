@@ -25,5 +25,5 @@ web_dir = "target/web"
 [retention]
 # A client offline for longer loads its workspace again.
 change_log_days = 30
-# Activity and audit. Kept forever when unset.
-#: events_days = 365
+# Activity and audit.
+events_days = 365
