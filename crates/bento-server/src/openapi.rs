@@ -66,6 +66,8 @@ pub fn routes(cfg: &mut ServiceConfig) {
             QueryConfig::default().error_handler(|e, _| Refusal::new(StatusCode::BAD_REQUEST, e.to_string()).into()),
         )
         .service(api::instance)
+        .service(api::health)
+        .service(api::readiness)
         .service(api::read_storage)
         .service(api::change_storage)
         .service(mail::read_email)

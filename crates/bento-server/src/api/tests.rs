@@ -1256,6 +1256,9 @@ impl InstanceStore for Memory {
         let attachments = data.attachments.iter().map(|(w, a)| attachment_key(*w, a.id));
         Ok(data.photos.values().map(|i| i.key.clone()).chain(attachments).collect())
     }
+    async fn ready(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -1514,6 +1517,26 @@ async fn signing_in_and_out() {
 
     assert_eq!(ann.send(TestRequest::delete().uri("/api/v1/session")).await.0, 204);
     assert_eq!(ann.send(TestRequest::with_uri("/api/v1/me")).await.0, 401);
+}
+
+#[actix_web::test]
+async fn health_and_readiness_need_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let nobody = Client { app: &app, cookie: Cookie::new("none", "") };
+
+    assert_eq!(nobody.send(TestRequest::with_uri("/health")).await.0, 204);
+    let ready = nobody.send(TestRequest::with_uri("/ready")).await;
+    assert_eq!(ready, (200, json!({ "database": "ok", "storage": "ok" })));
+
+    // The upload folder becomes a file: nothing can be written there any more.
+    let uploads = dir.path().join("one");
+    std::fs::remove_dir_all(&uploads).unwrap();
+    std::fs::write(&uploads, "").unwrap();
+    let ready = nobody.send(TestRequest::with_uri("/ready")).await;
+    assert_eq!(ready, (503, json!({ "database": "ok", "storage": "failed" })));
+    assert_eq!(nobody.send(TestRequest::with_uri("/health")).await.0, 204);
 }
 
 #[actix_web::test]

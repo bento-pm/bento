@@ -372,6 +372,8 @@ pub trait InstanceStore: Send + Sync {
     /// The key of every file the database knows of. A table that stores one must be added here, or
     /// its files stay behind when the storage changes.
     async fn files(&self) -> Result<Vec<String>>;
+    /// The database answers, and its schema is the one this version expects.
+    async fn ready(&self) -> Result<()>;
 }
 
 /// Sends email. Plain text: what Bento says needs no more.
