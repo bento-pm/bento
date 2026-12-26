@@ -1,0 +1,18 @@
+# bento-slack: Bento events in a Slack channel, and a /bento slash command that files issues. Copy to bento-slack.toml.
+# A secret is `env:NAME` (an environment variable), `file:/path` (a mounted secret), or the value itself.
+
+# Bento sends its webhook to http://<this host>:8091/bento, Slack its slash command to /slack/command.
+listen = "0.0.0.0:8091"
+
+[bento]
+url = "https://bento.example.com"
+# The key of an agent made for it (Settings → Agents), added to the teams the slash command files issues in.
+api_key = "env:BENTO_SLACK_API_KEY"
+# The secret of the Bento webhook (Settings → Webhooks) that sends the events here.
+webhook_secret = "env:BENTO_SLACK_WEBHOOK_SECRET"
+
+[slack]
+# The channel's incoming webhook (your Slack app → Incoming Webhooks).
+webhook_url = "env:SLACK_WEBHOOK_URL"
+# The app's signing secret (Basic Information → App Credentials): it signs the slash commands.
+signing_secret = "env:SLACK_SIGNING_SECRET"

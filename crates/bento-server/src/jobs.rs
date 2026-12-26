@@ -19,7 +19,7 @@ const RECURRING_BATCH: u16 = 50;
 const RECURRING_LEASE_SECONDS: u16 = 60;
 
 /// Deletes what is past its retention, at start then every hour.
-pub async fn purge(stores: Data<Stores>, keep: Retention) {
+pub async fn purge(stores: Data<Stores>, files: Data<Storage>, keep: Retention) {
     let mut hourly = tokio::time::interval(Duration::from_secs(3600));
     loop {
         hourly.tick().await;
@@ -37,6 +37,15 @@ pub async fn purge(stores: Data<Stores>, keep: Retention) {
         report("expired sign-ups", stores.accounts.purge_sign_ups(Utc::now()).await);
         if let Some(before) = days_ago(ARCHIVED_NOTIFICATION_DAYS) {
             report("archived notifications", stores.inbox.purge_archived(before).await);
+        }
+        match stores.exports.purge_exports(Utc::now()).await {
+            Ok(keys) => {
+                for key in &keys {
+                    files.delete(key).await;
+                }
+                report("exports", Ok(u64::try_from(keys.len()).unwrap_or(u64::MAX)));
+            }
+            Err(e) => report("exports", Err(e)),
         }
     }
 }

@@ -62,6 +62,11 @@ pub enum Route {
         workspace: String,
         key: String,
     },
+    /// The charts of a team: the URL key of the workspace and the key of the team.
+    Insights {
+        workspace: String,
+        key: String,
+    },
     /// One cycle of a team and its issues, by its number.
     Cycle {
         workspace: String,
@@ -174,6 +179,9 @@ impl Route {
             [workspace, "team", key, "cycles"] => {
                 Self::Cycles { workspace: (*workspace).to_owned(), key: key.to_uppercase() }
             }
+            [workspace, "team", key, "insights"] => {
+                Self::Insights { workspace: (*workspace).to_owned(), key: key.to_uppercase() }
+            }
             [workspace, "team", key, "cycle", number] => match number.parse() {
                 Ok(number) => Self::Cycle { workspace: (*workspace).to_owned(), key: key.to_uppercase(), number },
                 Err(_) => Self::NotFound,
@@ -220,6 +228,7 @@ impl Route {
                 | Self::Doc { .. }
                 | Self::Cycles { .. }
                 | Self::Cycle { .. }
+                | Self::Insights { .. }
         )
     }
 
@@ -246,7 +255,8 @@ impl Route {
             | Self::Initiative { workspace, .. }
             | Self::Doc { workspace, .. }
             | Self::Cycles { workspace, .. }
-            | Self::Cycle { workspace, .. } => Some(workspace),
+            | Self::Cycle { workspace, .. }
+            | Self::Insights { workspace, .. } => Some(workspace),
             _ => None,
         }
     }
@@ -268,6 +278,7 @@ impl Route {
                 return format!("/{workspace}/project/{id}{}", if *issues { "/issues" } else { "" });
             }
             Self::Cycles { workspace, key } => return format!("/{workspace}/team/{key}/cycles"),
+            Self::Insights { workspace, key } => return format!("/{workspace}/team/{key}/insights"),
             Self::Cycle { workspace, key, number } => return format!("/{workspace}/team/{key}/cycle/{number}"),
             Self::Issues | Self::NotFound => "/",
             Self::CreatedIssues => "/my-issues/created",
@@ -322,6 +333,7 @@ impl Route {
             Self::Project { .. } => "Project",
             Self::Cycles { .. } => "Cycles",
             Self::Cycle { .. } => "Cycle",
+            Self::Insights { .. } => "Insights",
             Self::Issues | Self::CreatedIssues => "My issues",
             Self::TeamIssues { .. } => "Issues",
             Self::View { .. } => "View",
@@ -355,7 +367,9 @@ impl Route {
     pub fn window_title(&self) -> String {
         let title = self.title();
         match self {
-            Self::TeamIssues { key, .. } | Self::Cycles { key, .. } => format!("{key} · {title} · Bento"),
+            Self::TeamIssues { key, .. } | Self::Cycles { key, .. } | Self::Insights { key, .. } => {
+                format!("{key} · {title} · Bento")
+            }
             Self::Cycle { key, number, .. } => format!("{key} · Cycle {number} · Bento"),
             Self::Issue { identifier, .. } => format!("{identifier} · Bento"),
             Self::Login
@@ -435,6 +449,7 @@ mod tests {
             Route::Project { workspace: "acme".into(), id: "0199".into(), issues: true },
             Route::Cycles { workspace: "acme".into(), key: "ENG".into() },
             Route::Cycle { workspace: "acme".into(), key: "ENG".into(), number: 3 },
+            Route::Insights { workspace: "acme".into(), key: "ENG".into() },
             Route::Issues,
             Route::CreatedIssues,
             Route::TeamIssues { workspace: "acme".into(), key: "ENG".into() },

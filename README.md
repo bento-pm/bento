@@ -345,7 +345,8 @@ answers of their APIs.
 
 ## Import: bento-import
 
-`bento-import` brings a backlog into a Bento team, from Linear, Jira, a GitHub repository or any CSV file. Like
+`bento-import` brings a backlog into a Bento team, from Linear, Jira, a GitHub repository, any CSV file or a Bento
+export. Like
 `bento-git`, it is outside the server and writes through the API with a key. It only prints what it would do until
 given `--apply`, and a second run updates the issues the first one made instead of making them again.
 
@@ -369,6 +370,21 @@ and its address (from GitHub, a `url` column, or `--url`) as a link. A second ru
 differently: a field the source leaves empty keeps its Bento value, and labels are only added.
 
 Jira writes descriptions in its own markup, not Markdown: they come over as they are.
+
+`bento-import bento export.tar.gz --team NEW --from-team ENG` reads a Bento export (below) back: the issues of one of
+its teams, with their states, labels, assignees and comments. Attached files are not read back.
+
+## Export
+
+An admin downloads the whole workspace from **Settings → Workspace → Export**: one `.tar.gz` with a JSON file per kind
+of thing, the docs as Markdown and the attached files. The server makes it in the background, one at a time per
+workspace, into the file storage; it is deleted 7 days later. The format is in [docs/export.md](docs/export.md).
+
+## Slack: bento-slack
+
+`bento-slack` posts to a Slack channel when an issue is created, moves to another state or gets a comment, and files
+an issue from `/bento ENG Fix the login page`. Like `bento-git`, it is a service of its own, on the public API, and
+checks the signatures of both Slack and Bento. To set it up: [docs/slack.md](docs/slack.md).
 
 ## Desktop app
 

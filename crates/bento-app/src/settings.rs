@@ -419,7 +419,8 @@ impl Page<'_> {
         let page = col()
             .child(section(t, "General", true))
             .child(card(t, rows))
-            .child(actions().child(cancel).child(self.submit(save, State::save_workspace)));
+            .child(actions().child(cancel).child(self.submit(save, State::save_workspace)))
+            .children(self.exports());
         // Only an owner deletes it.
         let Some(workspace) = editing.filter(|w| w.is_owner()) else { return page };
         let mut words = name_and_help(

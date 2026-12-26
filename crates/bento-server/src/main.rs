@@ -3,6 +3,7 @@ mod api;
 #[rustfmt::skip]
 mod auth;
 mod config;
+mod export;
 mod images;
 mod jobs;
 mod limits;
@@ -31,9 +32,9 @@ use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
-    DocStore, DocumentStore, EventStore, IdentityStore, InboxStore, InitiativeStore, InstanceStore, IssueStore,
-    LabelStore, LinkStore, MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, SavedViewStore,
-    SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
+    DocStore, DocumentStore, EventStore, ExportStore, IdentityStore, InboxStore, InitiativeStore, InstanceStore,
+    IssueStore, LabelStore, LinkStore, MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore,
+    SavedViewStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -68,6 +69,7 @@ pub struct Stores {
     pub keys: Arc<dyn ApiKeyStore>,
     pub oauth: Arc<dyn OAuthStore>,
     pub webhooks: Arc<dyn WebhookStore>,
+    pub exports: Arc<dyn ExportStore>,
     pub agents: Arc<dyn AgentStore>,
     pub sessions: Arc<dyn AgentSessionStore>,
     pub suggestions: Arc<dyn SuggestionStore>,
@@ -157,6 +159,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         keys: postgres.clone(),
         oauth: postgres.clone(),
         webhooks: postgres.clone(),
+        exports: postgres.clone(),
         agents: postgres.clone(),
         sessions: postgres.clone(),
         suggestions: postgres.clone(),
@@ -167,7 +170,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return reset_password(&stores, std::env::args().nth(2)).await;
     }
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
-    tokio::spawn(jobs::purge(stores.clone(), config.retention));
+    tokio::spawn(jobs::purge(stores.clone(), files.clone(), config.retention));
+    let exports = Data::new(export::ExportQueue::default());
+    tokio::spawn(export::run(stores.clone(), files.clone(), exports.clone()));
     let seal = config.server.instance_key.as_deref().map(webhooks::Seal::new).transpose()?;
     let allowed = webhooks::Allowed::new(&config.server.webhook_private_networks);
     let live = Data::new(Live::new());
@@ -216,6 +221,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(reference.clone())
             .app_data(seal.clone())
             .app_data(allowed.clone())
+            .app_data(exports.clone())
             .configure(reference::routes)
             .app_data(metrics_token.clone())
             .service(metrics::scrape)
@@ -248,6 +254,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/{workspace}/initiative/{id}", get().to(client_page))
             .route("/{workspace}/doc/{id}", get().to(client_page))
             .route("/{workspace}/team/{key}/cycles", get().to(client_page))
+            .route("/{workspace}/team/{key}/insights", get().to(client_page))
             .route("/{workspace}/team/{key}/cycle/{number}", get().to(client_page))
             .route("/{workspace}/project/{id}", get().to(client_page))
             .route("/{workspace}/project/{id}/issues", get().to(client_page))

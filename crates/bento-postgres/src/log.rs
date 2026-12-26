@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{ChangeLog, EventStore, Result, StoreError};
 use bento_domain::{
-    Change, ChangeOp, Changes, DocumentId, Event, EventId, EventSubject, MemberId, Notice, Presence, WorkspaceId,
+    Change, ChangeOp, Changes, DocumentId, Event, EventId, EventSubject, MemberId, Notice, Presence, Within,
+    WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -236,6 +237,34 @@ impl EventStore for Postgres {
         .await
         .map_err(error)?;
         rows.reverse();
+        Ok(rows.into_iter().map(event_of).collect())
+    }
+
+    async fn issue_history(
+        &self,
+        workspace: WorkspaceId,
+        within: Within,
+        since: Option<DateTime<Utc>>,
+    ) -> Result<Vec<Event>> {
+        let (field, id) = within.field();
+        // shortcut: reads every issue event of the workspace, indexed by workspace only; an index on the fields, or
+        // ClickHouse (ADR-0004), when a workspace has millions of them.
+        let rows: Vec<EventRow> = sqlx::query_as(
+            "SELECT id, occurred_at, name, actor_id, subject_kind, subject_id, payload FROM events
+             WHERE workspace_id = $1 AND subject_kind = 'issue'
+               AND subject_id IN (SELECT subject_id FROM events WHERE workspace_id = $1 AND subject_kind = 'issue'
+                   AND (payload->>$2 = $3 OR payload->'after'->>$2 = $3 OR payload->'before'->>$2 = $3))
+               AND ($4::timestamptz IS NULL OR subject_id IN (SELECT subject_id FROM events
+                   WHERE workspace_id = $1 AND subject_kind = 'issue' AND occurred_at >= $4))
+             ORDER BY occurred_at, id",
+        )
+        .bind(workspace.0)
+        .bind(field)
+        .bind(id.to_string())
+        .bind(since)
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?;
         Ok(rows.into_iter().map(event_of).collect())
     }
 
