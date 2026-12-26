@@ -151,7 +151,9 @@ impl Client {
 
     /// Show an image attachment
     ///
-    /// Only a PNG, JPEG, GIF or WebP image of 4 MB at most (`rules::has_preview`), whose bytes are one.
+    /// Only a PNG, JPEG, GIF or WebP image of 4 MB at most (`rules::has_preview`), whose bytes are one. A
+    /// bigger one than 320 px is shown shrunk to fit in 320 px, as a PNG or a JPEG: download it for the
+    /// original.
     ///
     /// - `id`: Id of the workspace
     /// - `attachment`: Id of the attachment

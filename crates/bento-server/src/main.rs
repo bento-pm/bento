@@ -3,6 +3,7 @@ mod api;
 #[rustfmt::skip]
 mod auth;
 mod config;
+mod images;
 mod jobs;
 mod limits;
 #[rustfmt::skip]
@@ -17,7 +18,7 @@ mod webhooks;
 mod workspace;
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use actix_files::{Files, NamedFile};
@@ -81,23 +82,26 @@ async fn client_page(dir: Data<WebDir>) -> std::io::Result<impl Responder> {
     Ok(page.customize().insert_header((CACHE_CONTROL, "no-cache")))
 }
 
-/// The files of the client, already compressed when `scripts/app-web --split` made them. Each build
-/// has its own folder, so browsers keep them for good.
-fn client_files(dir: &Path) -> impl HttpServiceFactory + use<> {
-    scope("/app")
-        .wrap_fn(|req, files| {
+/// Each build of the client has its own folder, so browsers keep it for good.
+const FOREVER: &str = "public, max-age=31536000, immutable";
+/// The fonts and icons keep their URLs from one release to the next.
+const A_WEEK: &str = "public, max-age=604800";
+
+/// The files of a folder, as compressed as `scripts/app-web --split` made them, kept by browsers for `cache`.
+fn static_files(at: &str, dir: PathBuf, cache: &'static str) -> impl HttpServiceFactory + use<> {
+    scope(at)
+        .wrap_fn(move |req, files| {
             let answer = files.call(req);
-            async {
+            async move {
                 let mut answer = answer.await?;
                 // Not on a 404: the file may be there after an update.
                 if answer.status().is_success() {
-                    let forever = HeaderValue::from_static("public, max-age=31536000, immutable");
-                    answer.headers_mut().insert(CACHE_CONTROL, forever);
+                    answer.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static(cache));
                 }
                 Ok(answer)
             }
         })
-        .service(Files::new("", dir.join("app")).try_compressed())
+        .service(Files::new("", dir).try_compressed())
 }
 
 /// Rune compiles WebAssembly, and draws diagrams and math in workers it makes from blobs.
@@ -211,8 +215,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(Data::new(WebDir(web_dir.clone())))
             .wrap(headers)
             .wrap(Compress::default())
-            .service(Files::new("/assets", &assets_dir))
-            .service(client_files(&web_dir))
+            .service(static_files("/assets", assets_dir.clone(), A_WEEK))
+            .service(static_files("/app", web_dir.join("app"), FOREVER))
             .service(auth::avatar_file)
             .service(workspace::icon_file)
             // The screens of the client have their own URLs, and no file there.
@@ -274,11 +278,14 @@ mod tests {
         std::fs::write(build.join("app_bg.wasm"), "plain").unwrap();
         std::fs::write(build.join("app_bg.wasm.br"), "compressed").unwrap();
         std::fs::write(dir.path().join("index.html"), "page").unwrap();
+        std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+        std::fs::write(dir.path().join("assets/font.woff2"), "font").unwrap();
         let app = init_service(
             App::new()
                 .app_data(Data::new(WebDir(dir.path().into())))
                 .wrap(Compress::default())
-                .service(client_files(dir.path()))
+                .service(static_files("/assets", dir.path().join("assets"), A_WEEK))
+                .service(static_files("/app", dir.path().join("app"), FOREVER))
                 .route("/", get().to(client_page)),
         )
         .await;
@@ -297,6 +304,9 @@ mod tests {
 
         let gone = call_service(&app, ask("/app/4567/app_bg.wasm", "br")).await;
         assert_eq!((gone.status().as_u16(), gone.headers().get(CACHE_CONTROL)), (404, None));
+
+        let font = call_service(&app, ask("/assets/font.woff2", "br")).await;
+        assert_eq!(font.headers().get(CACHE_CONTROL).unwrap(), "public, max-age=604800");
 
         let page = call_service(&app, ask("/", "identity")).await;
         assert_eq!(page.headers().get(CACHE_CONTROL).unwrap(), "no-cache");

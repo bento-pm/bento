@@ -61,6 +61,7 @@ skip = [
     { name = "block-buffer", version = "0.10" },     # digest 0.10
     { name = "const-oid", version = "0.9" },         # rsa (openidconnect)
     { name = "cpufeatures", version = "0.2" },       # sha2 0.10 (oauth2, openidconnect)
+    { name = "miniz_oxide", version = "0.8" },       # png (image), flate2 is on 0.9
     { name = "crypto-common", version = "0.1" },     # digest 0.10
     { name = "der", version = "0.7" },               # pkcs1, pkcs8 0.10, spki 0.7 (rsa)
     { name = "digest", version = "0.10" },           # rsa, hmac 0.12, sha2 0.10, crc-fast

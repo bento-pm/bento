@@ -699,7 +699,7 @@
         "summary": "Set the profile photo",
         "operationId": "put_avatar",
         "requestBody": {
-          "description": "PNG, JPEG, WebP or GIF, 512 KB at most",
+          "description": "PNG, JPEG, WebP or GIF, 512 KB at most; kept shrunk to fit in 128 px",
           "content": {
             "application/octet-stream": {
               "schema": {
@@ -3010,7 +3010,7 @@
           "attachments"
         ],
         "summary": "Show an image attachment",
-        "description": "Only a PNG, JPEG, GIF or WebP image of 4 MB at most (`rules::has_preview`), whose bytes are one.",
+        "description": "Only a PNG, JPEG, GIF or WebP image of 4 MB at most (`rules::has_preview`), whose bytes are one. A\nbigger one than 320 px is shown shrunk to fit in 320 px, as a PNG or a JPEG: download it for the\noriginal.",
         "operationId": "preview_attachment",
         "parameters": [
           {
@@ -3817,7 +3817,7 @@
           }
         ],
         "requestBody": {
-          "description": "PNG, JPEG, WebP or GIF, 512 KB at most",
+          "description": "PNG, JPEG, WebP or GIF, 512 KB at most; kept shrunk to fit in 128 px",
           "content": {
             "application/octet-stream": {
               "schema": {

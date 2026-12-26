@@ -19,3 +19,8 @@ pub struct Attachment {
 pub fn attachment_key(workspace: WorkspaceId, id: AttachmentId) -> String {
     format!("workspaces/{workspace}/attachments/{id}")
 }
+
+/// Where the small copy of a stored image is kept, made on its first preview.
+pub fn preview_key(key: &str) -> String {
+    format!("{key}.preview")
+}

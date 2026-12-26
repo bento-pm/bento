@@ -23,7 +23,7 @@ use bento_domain::{
     Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange,
     ProjectDetails, ProjectId, PurgedIssues, Relation, Role, SavedView, SavedViewDetails, SavedViewId, Sign,
     SignInAttempt, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WebhookId,
-    WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId, attachment_key,
+    WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId, attachment_key, preview_key,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -34,7 +34,17 @@ use bento_collab::Document;
 
 use super::*;
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+/// A PNG of one pixel.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\x0cIDATx\x9cc```\0\0\0\x04\0\x01\xf6\x178U\0\0\0\0IEND\xaeB`\x82";
+
+/// A black PNG of this size.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    image::DynamicImage::new_rgb8(width, height)
+        .write_with_encoder(image::codecs::png::PngEncoder::new(&mut out))
+        .unwrap();
+    out
+}
 /// 32 bytes of zeros, in base64.
 const TEST_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
@@ -1641,7 +1651,7 @@ async fn a_form_of_another_site_changes_nothing() {
 #[actix_web::test]
 async fn profile() {
     let dir = tempfile::tempdir().unwrap();
-    let (_, stores, files) = fixture(dir.path()).await;
+    let (memory, stores, files) = fixture(dir.path()).await;
     let app = app!(stores, files);
     let ann = sign_in_as(&app, "ann@b.c").await;
 
@@ -1657,6 +1667,13 @@ async fn profile() {
     assert!(me["avatar"].as_str().unwrap().starts_with("/users/"));
     let (status, problem) = ann.bytes(Method::PUT, "/api/v1/me/avatar", b"<svg onload=alert(1)>").await;
     assert_eq!((status, &problem["message"]), (422, &json!(rules::IMAGE_UNKNOWN)));
+    let (status, problem) = ann.bytes(Method::PUT, "/api/v1/me/avatar", b"\x89PNG\r\n\x1a\nbroken").await;
+    assert_eq!((status, &problem["message"]), (422, &json!(rules::IMAGE_UNKNOWN)), "named a PNG, but not one");
+    assert_eq!(ann.bytes(Method::PUT, "/api/v1/me/avatar", &png(1000, 500)).await.0, 200);
+    let key = memory.data().users.iter().find_map(|(u, _)| u.avatar_key.clone()).unwrap();
+    assert!(key.ends_with(".jpeg"), "{key}");
+    let photo = image::load_from_memory(&files.get(&key).await.unwrap()).unwrap();
+    assert_eq!((photo.width(), photo.height()), (128, 64), "kept as small as it is drawn");
     let mut big = PNG.to_vec();
     big.resize(rules::IMAGE_MAX, 0);
     assert_eq!(ann.bytes(Method::PUT, "/api/v1/me/avatar", &big).await.0, 200);
@@ -2143,17 +2160,34 @@ async fn attachments_are_added_by_the_team_and_downloaded_as_files() {
     assert_eq!(ann.json(Method::PUT, "/api/v1/admin/storage", json!({ "attachment_max_mb": "0" })).await.0, 422);
 
     // A small image is shown, once its bytes are one; anything else only downloads.
-    let png = [&[0x89, b'P', b'N', b'G'][..], &[0; 8]].concat();
-    let (_, shot) = ann.bytes(Method::POST, &format!("{of}?name=shot.png"), &png).await;
+    let header_only = [&[0x89, b'P', b'N', b'G'][..], &[0; 8]].concat();
+    let (_, shot) = ann.bytes(Method::POST, &format!("{of}?name=shot.png"), &header_only).await;
     let (_, fake) = ann.bytes(Method::POST, &format!("{of}?name=fake.png"), b"<html>").await;
     let preview = |of: &Value| format!("{ws}/attachments/{}/preview", of["id"].as_str().unwrap());
     let response =
         app.call(TestRequest::with_uri(&preview(&shot)).cookie_0_18(bob.cookie.clone()).to_request()).await.unwrap();
     assert_eq!(response.headers().get("content-type").unwrap(), "image/png");
-    assert_eq!(read_body(response).await.as_ref(), &png[..]);
+    assert_eq!(read_body(response).await.as_ref(), &header_only[..], "shown as it is when it does not decode");
     for not_shown in [&fake, &added] {
         assert_eq!(bob.send(TestRequest::with_uri(&preview(not_shown))).await.0, 404);
     }
+    // A big one is shown shrunk, made on its first preview and kept until it is deleted.
+    let (_, photo) = ann.bytes(Method::POST, &format!("{of}?name=photo.png"), &png(1000, 500)).await;
+    let photo_key =
+        attachment_key(memory.data().workspaces[0].0.id, AttachmentId(photo["id"].as_str().unwrap().parse().unwrap()));
+    for _ in 0..2 {
+        let response = app
+            .call(TestRequest::with_uri(&preview(&photo)).cookie_0_18(bob.cookie.clone()).to_request())
+            .await
+            .unwrap();
+        assert_eq!(response.headers().get("content-type").unwrap(), "image/jpeg");
+        let shown = image::load_from_memory(&read_body(response).await).unwrap();
+        assert_eq!((shown.width(), shown.height()), (320, 160));
+    }
+    assert!(files.get(&preview_key(&photo_key)).await.is_some());
+    let photo_file = format!("{ws}/attachments/{}", photo["id"].as_str().unwrap());
+    assert_eq!(ann.bytes(Method::DELETE, &photo_file, b"").await.0, 200);
+    assert!(files.get(&preview_key(&photo_key)).await.is_none(), "its preview is gone with it");
 
     // A file added with a comment goes with it.
     let comments = format!("{ws}/issues/COR-1/comments");
