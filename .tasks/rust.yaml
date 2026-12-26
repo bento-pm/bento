@@ -34,6 +34,11 @@ tasks:
     cmds:
       - scripts/vitrine-e2e
 
+  test:backup:
+    desc: Back up an instance, wipe it, restore it and read an issue and its attachment back (needs podman or docker, jq, and `task db`)
+    cmds:
+      - scripts/backup-e2e
+
   test:s3:
     desc: Test the S3 storage against a local S3 server (needs podman or docker)
     env:
