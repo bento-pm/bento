@@ -754,6 +754,28 @@ pub fn day(date: &str) -> String {
     month.map_or_else(|| date.to_owned(), |month| t!("list.day", month = month, day = day, year = year))
 }
 
+/// The day and month of `2026-12-21`, without the year.
+pub fn short_day(date: &str) -> String {
+    let mut parts = date.split('-').skip(1).map(str::parse::<usize>);
+    let (Some(Ok(month)), Some(Ok(day))) = (parts.next(), parts.next()) else { return date.to_owned() };
+    let months = [
+        t!("list.month-1"),
+        t!("list.month-2"),
+        t!("list.month-3"),
+        t!("list.month-4"),
+        t!("list.month-5"),
+        t!("list.month-6"),
+        t!("list.month-7"),
+        t!("list.month-8"),
+        t!("list.month-9"),
+        t!("list.month-10"),
+        t!("list.month-11"),
+        t!("list.month-12"),
+    ];
+    let month = month.checked_sub(1).and_then(|at| months.get(at));
+    month.map_or_else(|| date.to_owned(), |month| t!("list.short-day", month = month, day = day))
+}
+
 /// The small drawing that goes with a group, a filter or an issue. Its name is always written beside it.
 pub fn mark(t: &Theme, list: &Issues, images: &Images, of: &Trait) -> El {
     match of {

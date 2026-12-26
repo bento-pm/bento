@@ -50,7 +50,7 @@ impl State {
             Ok(list) => {
                 let was_making = self.exports.list.as_deref().is_some_and(making);
                 if was_making && !making(&list) && list.first().is_some_and(|e| e.status == ExportStatus::Done) {
-                    self.done("The export is ready to download.");
+                    self.done(t!("exports.ready"));
                 }
                 self.exports.check_at = None;
                 self.exports.list = Some(list);
@@ -64,7 +64,7 @@ impl State {
         let then = |s: &mut State, made: Result<WorkspaceExport, Failure>, _: &mut Tx| match made {
             Ok(made) => {
                 s.exports.list.get_or_insert_default().insert(0, made);
-                s.done("Export started. It is made in the background: you can leave this page.");
+                s.done(t!("exports.started"));
             }
             Err(failure) => s.fail(failure.message),
         };
@@ -91,16 +91,16 @@ impl State {
     fn save_export(&mut self, path: String, name: String, tx: &mut Tx) {
         let options = rune::FileDialogOptions::new()
             .add_to_recent(false)
-            .message(format!("Save {name}"))
-            .filter("Archive", &["gz"]);
+            .message(t!("exports.save-name", name = name))
+            .filter(t!("exports.archive"), &["gz"]);
         tx.pick_save_file(options, move |s: &mut Self, picked: rune::FileHandleResult, _| {
             let to = match picked {
                 Ok(Some(to)) => to,
                 Ok(None) => return,
-                Err(e) => return s.fail(format!("The archive could not be saved: {e}")),
+                Err(e) => return s.fail(t!("exports.not-saved", error = e)),
             };
             s.client.download(path, to, |s, done, _| match done {
-                Ok(()) => s.done("Archive saved."),
+                Ok(()) => s.done(t!("exports.saved")),
                 Err(failure) => s.fail(failure.message),
             });
         });
@@ -112,17 +112,16 @@ fn status(export: &WorkspaceExport) -> String {
     let asked = moment(&export.created_at);
     let expires = export.expires_at.as_deref().map(moment).unwrap_or_default();
     match export.status {
-        ExportStatus::Queued => format!("Waiting to start · Asked {asked}"),
-        ExportStatus::Running => format!("Being made · Asked {asked}"),
+        ExportStatus::Queued => t!("exports.queued", asked = asked),
+        ExportStatus::Running => t!("exports.running", asked = asked),
         ExportStatus::Done => {
             let size = size(export.size.and_then(|s| u64::try_from(s).ok()).unwrap_or_default());
-            format!(
-                "{size} · Made {} · Deleted {expires}",
-                export.finished_at.as_deref().map(moment).unwrap_or_default()
-            )
+            let made = export.finished_at.as_deref().map(moment).unwrap_or_default();
+            t!("exports.done", size = size, made = made, expires = expires)
         }
         ExportStatus::Failed => {
-            format!("Failed: {} · Asked {asked}", export.error.as_deref().unwrap_or("no reason given"))
+            let reason = export.error.as_deref().unwrap_or(t!("exports.no-reason"));
+            t!("exports.failed", reason = reason, asked = asked)
         }
     }
 }
@@ -134,20 +133,14 @@ impl Page<'_> {
         let (s, t, narrow) = (self.s, self.t, self.narrow());
         let list = s.exports.list.as_deref();
         let busy = s.busy || list.is_none_or(making);
-        let words = name_and_help(
-            t,
-            "Export workspace",
-            "One archive of everything in it, private teams included: issues, comments, projects, cycles, \
-             initiatives, docs, views, recurring tasks, links and attached files. It is made in the background and \
-             kept for 7 days. Bento's importer reads it back.",
-        );
-        let start = button(t, "Export workspace", Tone::Secondary, !busy).key("export-workspace");
+        let words = name_and_help(t, t!("exports.export-workspace"), t!("exports.export-help"));
+        let start = button(t, t!("exports.export-workspace"), Tone::Secondary, !busy).key("export-workspace");
         let start = if busy { start } else { start.on_press(State::export_workspace) };
         let mut rows = vec![setting_with(words, start, narrow)];
         for export in list.into_iter().flatten() {
             rows.push(self.export_row(&path, export));
         }
-        Some(col().child(section(t, "Export", false)).child(card(t, rows)))
+        Some(col().child(section(t, t!("exports.export"), false)).child(card(t, rows)))
     }
 
     fn export_row(&self, path: &str, export: &WorkspaceExport) -> El {
@@ -160,7 +153,7 @@ impl Page<'_> {
             .min_w(0.0)
             .gap(2.0)
             .child(label(
-                format!("Export of {}", made.get(..10).map(crate::list::day).unwrap_or_default()),
+                t!("exports.export-of", day = made.get(..10).map(crate::list::day).unwrap_or_default()),
                 UI_MEDIUM,
                 t.text,
             ))
@@ -175,13 +168,13 @@ impl Page<'_> {
             .center_y()
             .child(words);
         if matches!(export.status, ExportStatus::Queued | ExportStatus::Running) {
-            line = line.child(label("Preparing…", UI, t.text_secondary).role("status"));
+            line = line.child(label(t!("exports.preparing"), UI, t.text_secondary).role("status"));
         }
         if export.status == ExportStatus::Done {
             let archive = format!("{path}/{}/archive", export.id);
-            let download = small_button(t, "Download", Tone::Ghost)
+            let download = small_button(t, t!("exports.download"), Tone::Ghost)
                 .key(format!("download-export-{}", export.id))
-                .label(format!("Download {name}"));
+                .label(t!("exports.download-name", name = name));
             #[cfg(target_arch = "wasm32")]
             let download = download.href(format!("{}{archive}", crate::preference::origin()));
             #[cfg(not(target_arch = "wasm32"))]

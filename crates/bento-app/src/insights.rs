@@ -6,7 +6,6 @@ use rune::{Color, El, ScrollSpec, Shape, Tx, canvas, col, el, row, spacer};
 
 use crate::client::Failure;
 use crate::icons;
-use crate::list::day;
 use crate::route::Route;
 use crate::state::State;
 use crate::theme::{HAIRLINE, MINI, Theme, UI, UI_MEDIUM, hue, radius};
@@ -80,7 +79,7 @@ fn number(value: f32) -> String {
 
 /// `Dec 21`.
 fn short(date: &str) -> String {
-    day(date).split(',').next().unwrap_or_default().to_owned()
+    crate::list::short_day(date)
 }
 
 /// Bars side by side over each label, or lines through them, from 0 to the highest value. Its words say every
@@ -110,7 +109,7 @@ fn chart(t: &Theme, key: &str, title: &str, labels: &[String], series: &[Series]
     let words = series.iter().map(|line| {
         let values = labels.iter().zip(&line.values).map(|(at, value)| match value {
             Some(value) => format!("{at} {}", number(*value)),
-            None => format!("{at} none"),
+            None => t!("insights.no-value", at = at),
         });
         format!("{}: {}", line.name, values.collect::<Vec<_>>().join(", "))
     });
@@ -164,18 +163,20 @@ pub fn burnup(s: &State, t: &Theme) -> Option<El> {
         values: burnup.days.iter().map(|d| Some(of(&d.tally) as f32)).collect(),
     };
     let done = Color::srgb(hue::DONE);
-    let issues = [line("Scope", t.text_tertiary, |t| t.issues), line("Done", done, |t| t.done)];
-    let points = [line("Scope", t.text_tertiary, |t| t.points), line("Done", done, |t| t.done_points)];
+    let issues = [line(t!("insights.scope"), t.text_tertiary, |t| t.issues), line(t!("common.done"), done, |t| t.done)];
+    let points =
+        [line(t!("insights.scope"), t.text_tertiary, |t| t.points), line(t!("common.done"), done, |t| t.done_points)];
     let mut charts = row()
         .key("cycle-burnup")
         .w_full()
         .gap(16.0)
         .px(16.0)
         .pt(16.0)
-        .child(chart(t, "burnup-issues", "Issues", &labels, &issues, false).grow(1.0).flex_basis(0.0));
+        .child(chart(t, "burnup-issues", t!("insights.issues"), &labels, &issues, false).grow(1.0).flex_basis(0.0));
     if burnup.days.iter().any(|d| d.tally.points > 0) {
-        charts =
-            charts.child(chart(t, "burnup-points", "Estimates", &labels, &points, false).grow(1.0).flex_basis(0.0));
+        charts = charts.child(
+            chart(t, "burnup-points", t!("insights.estimates"), &labels, &points, false).grow(1.0).flex_basis(0.0),
+        );
     }
     Some(charts)
 }
@@ -183,7 +184,11 @@ pub fn burnup(s: &State, t: &Theme) -> Option<El> {
 /// A team's charts.
 pub fn page(s: &State, t: &Theme) -> El {
     let Some(team) = s.listed_team() else {
-        return col().key("insights").grow(1.0).center().child(label("Loading…", UI, t.text_secondary).role("status"));
+        return col()
+            .key("insights")
+            .grow(1.0)
+            .center()
+            .child(label(t!("common.loading"), UI, t.text_secondary).role("status"));
     };
     let to = s
         .account()
@@ -202,10 +207,10 @@ pub fn page(s: &State, t: &Theme) -> El {
         .center_y()
         .child(team_name)
         .child(chevron(t))
-        .child(label("Insights", UI_MEDIUM, t.text).role("heading").level(1));
+        .child(label(t!("route.insights"), UI_MEDIUM, t.text).role("heading").level(1));
     let i = &s.insights;
     let body = if let Some(error) = &i.error {
-        let again = small_button(t, "Try again", Tone::Secondary).key("insights-retry");
+        let again = small_button(t, t!("insights.try-again"), Tone::Secondary).key("insights-retry");
         let again = again.on_press(|s: &mut State, _: &mut Tx| {
             if let Some(team) = s.listed_team().cloned() {
                 s.load_insights(&team);
@@ -214,45 +219,50 @@ pub fn page(s: &State, t: &Theme) -> El {
         let words = label(error.clone(), UI, t.danger_text).wrap().role("alert");
         col().grow(1.0).center().gap(12.0).px(16.0).child(words).child(again)
     } else if i.created_closed.is_none() || i.cycle_time.is_none() || i.velocity.is_none() {
-        col().grow(1.0).center().child(label("Loading the charts…", UI, t.text_secondary).role("status"))
+        col().grow(1.0).center().child(label(t!("insights.loading-charts"), UI, t.text_secondary).role("status"))
     } else {
         let mut charts = col().key("insights-charts").w_full().max_w(960.0).px(24.0).py(24.0).gap(16.0);
         if let Some(velocity) = i.velocity.as_ref().filter(|v| !v.cycles.is_empty()) {
-            let labels: Vec<String> = velocity.cycles.iter().map(|c| format!("Cycle {}", c.number)).collect();
+            let labels: Vec<String> =
+                velocity.cycles.iter().map(|c| t!("cycles.cycle-number", number = c.number)).collect();
             let bar = |name, ink, of: fn(&bento_api::Tally) -> u32| Series {
                 name,
                 ink,
                 values: velocity.cycles.iter().map(|c| Some(of(&c.tally) as f32)).collect(),
             };
-            let series = [bar("Scope", t.text_tertiary, |t| t.issues), bar("Done", Color::srgb(hue::DONE), |t| t.done)];
-            charts = charts.child(chart(t, "insights-velocity", "Velocity", &labels, &series, true));
+            let series = [
+                bar(t!("insights.scope"), t.text_tertiary, |t| t.issues),
+                bar(t!("common.done"), Color::srgb(hue::DONE), |t| t.done),
+            ];
+            charts = charts.child(chart(t, "insights-velocity", t!("insights.velocity"), &labels, &series, true));
         }
         if let Some(times) = &i.cycle_time {
             let labels: Vec<String> = times.weeks.iter().map(|w| short(&w.week)).collect();
             let series = [
                 Series {
-                    name: "Cycle time",
+                    name: t!("insights.cycle-time"),
                     ink: t.started,
                     values: times.weeks.iter().map(|w| w.cycle_days).collect(),
                 },
                 Series {
-                    name: "Lead time",
+                    name: t!("insights.lead-time"),
                     ink: Color::srgb(hue::TEAM),
                     values: times.weeks.iter().map(|w| w.lead_days).collect(),
                 },
             ];
-            charts = charts.child(chart(t, "insights-cycle-time", "Days to complete, median", &labels, &series, false));
+            charts =
+                charts.child(chart(t, "insights-cycle-time", t!("insights.days-to-complete"), &labels, &series, false));
         }
         if let Some(flow) = &i.created_closed {
             let labels: Vec<String> = flow.weeks.iter().map(|w| short(&w.week)).collect();
             let series = [
                 Series {
-                    name: "Created",
+                    name: t!("insights.created"),
                     ink: t.text_tertiary,
                     values: flow.weeks.iter().map(|w| Some(w.created as f32)).collect(),
                 },
                 Series {
-                    name: "Closed",
+                    name: t!("insights.closed"),
                     ink: Color::srgb(hue::DONE),
                     values: flow.weeks.iter().map(|w| Some(w.closed as f32)).collect(),
                 },
@@ -260,7 +270,7 @@ pub fn page(s: &State, t: &Theme) -> El {
             charts = charts.child(chart(
                 t,
                 "insights-created-closed",
-                "Created and closed, by week",
+                t!("insights.created-closed"),
                 &labels,
                 &series,
                 true,
@@ -275,8 +285,8 @@ pub fn page(s: &State, t: &Theme) -> El {
 /// The button of a team's header that opens its insights.
 pub fn button(s: &State, t: &Theme, team: &Team) -> Option<El> {
     let to = s.insights_route(team)?;
-    let button = crate::ui::icon_button(t, &icons::INSIGHTS, "Insights").hover_fill(t.tertiary_hover);
-    Some(link(button.key("team-insights").help("Insights"), to))
+    let button = crate::ui::icon_button(t, &icons::INSIGHTS, t!("route.insights")).hover_fill(t.tertiary_hover);
+    Some(link(button.key("team-insights").help(t!("route.insights")), to))
 }
 
 #[cfg(test)]
