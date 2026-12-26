@@ -83,6 +83,7 @@ pub struct State {
     pub apps: crate::connected_apps::Apps,
     pub consent: crate::consent::Consent,
     pub hooks: crate::webhooks::Hooks,
+    pub exports: crate::exports::Exports,
     pub flow: crate::workflow::FlowForm,
     pub initiatives: crate::initiatives::Initiatives,
     pub ai: crate::workflow::AiForm,
@@ -136,6 +137,7 @@ impl Default for State {
             apps: crate::connected_apps::Apps::default(),
             consent: crate::consent::Consent::default(),
             hooks: crate::webhooks::Hooks::default(),
+            exports: crate::exports::Exports::default(),
             flow: crate::workflow::FlowForm::default(),
             initiatives: crate::initiatives::Initiatives::default(),
             ai: crate::workflow::AiForm::default(),
@@ -427,6 +429,7 @@ impl State {
 
     pub fn fill_workspace(&mut self) {
         self.workspace = self.edited_workspace().map(WorkspaceForm::new).unwrap_or_default();
+        self.open_exports();
     }
 
     pub fn sign_in(&mut self, account: Account, tx: &mut Tx) {
@@ -621,6 +624,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.hear_documents(tx);
     s.send_edits(now, tx);
     s.tell_place(now, tx);
+    s.check_exports(now, tx);
     changed |= s.prose.poll(tx);
     speak(s, tx);
     changed

@@ -3584,6 +3584,217 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/exports": {
+      "get": {
+        "tags": [
+          "exports"
+        ],
+        "summary": "List the exports of the workspace",
+        "operationId": "read_exports",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Those not expired, the last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceExport"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "exports"
+        ],
+        "summary": "Export the whole workspace",
+        "description": "Queues an archive of everything in it, private teams included: a JSON file per kind of thing, the docs as\nMarkdown and the attachments' files (docs/export.md). The server makes it in the background; it can then be\ndownloaded for 7 days.",
+        "operationId": "create_export",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewExport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceExport"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another one is queued or being made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/exports/{export}/archive": {
+      "get": {
+        "tags": [
+          "exports"
+        ],
+        "summary": "Download the archive of an export",
+        "operationId": "download_export",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "export",
+            "in": "path",
+            "description": "Id of the export",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The `.tar.gz`",
+            "content": {
+              "application/gzip": {}
+            }
+          },
+          "303": {
+            "description": "Where to get it: a link to the bucket, signed for 5 minutes, when direct downloads are on"
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such export, not made yet, or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The file storage did not give it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/external_refs": {
       "get": {
         "tags": [
@@ -13384,6 +13595,15 @@
           }
         }
       },
+      "ExportStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "done",
+          "failed"
+        ]
+      },
       "ExternalLink": {
         "type": "object",
         "description": "Something outside Bento attached to an issue, and maybe to one of its sessions: a merge request, a pipeline, a\npage. Its URL is unique on the issue.",
@@ -15080,6 +15300,11 @@
             "description": "1 to 255 characters, on one line."
           }
         },
+        "additionalProperties": false
+      },
+      "NewExport": {
+        "type": "object",
+        "description": "What asks for an export: `{}`. A JSON body, so that a form of another site cannot ask for one.",
         "additionalProperties": false
       },
       "NewInitiative": {
@@ -17836,6 +18061,59 @@
             "description": "2 to 32 lowercase letters, digits and dashes. Empty: made from the name."
           }
         }
+      },
+      "WorkspaceExport": {
+        "type": "object",
+        "description": "An archive of the whole workspace (docs/export.md), made in the background. Dates are RFC 3339, in UTC.",
+        "required": [
+          "id",
+          "status",
+          "requested_by",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it is deleted: a few days after it is finished."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string",
+            "description": "Id of the membership of who asked for it."
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Of the archive, in bytes, once done."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExportStatus"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -17878,6 +18156,10 @@
     {
       "name": "webhooks",
       "description": "Where the events of a workspace are sent"
+    },
+    {
+      "name": "exports",
+      "description": "Archives of a whole workspace"
     },
     {
       "name": "agents",
