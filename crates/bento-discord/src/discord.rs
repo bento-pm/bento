@@ -22,6 +22,8 @@ pub trait Discord: Send + Sync {
     async fn edit(&self, channel: &str, id: &str, message: &Value) -> Result<(), DiscordError>;
     /// Replaces the first answer to an interaction, once told it comes later.
     async fn answer_later(&self, application: &str, token: &str, message: &Value) -> Result<(), DiscordError>;
+    /// A new message in answer to an interaction, after its first answer.
+    async fn follow_up(&self, application: &str, token: &str, message: &Value) -> Result<(), DiscordError>;
 }
 
 pub struct Rest {
@@ -69,6 +71,11 @@ impl Discord for Rest {
     async fn answer_later(&self, application: &str, token: &str, message: &Value) -> Result<(), DiscordError> {
         let url = format!("{}/webhooks/{application}/{token}/messages/@original", self.api);
         self.send(|| self.http.patch(&url).json(message)).await.map(drop)
+    }
+
+    async fn follow_up(&self, application: &str, token: &str, message: &Value) -> Result<(), DiscordError> {
+        let url = format!("{}/webhooks/{application}/{token}", self.api);
+        self.send(|| self.http.post(&url).json(message)).await.map(drop)
     }
 }
 
