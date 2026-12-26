@@ -185,6 +185,12 @@ impl AccountStore for Postgres {
         .map_err(error)?;
         Ok(row.map(|(key, content_type)| StoredImage { key, content_type }))
     }
+
+    async fn purge_sessions(&self, before: DateTime<Utc>) -> Result<u64> {
+        let delete = "DELETE FROM sessions WHERE token_hash IN
+             (SELECT token_hash FROM sessions WHERE expires_at < $1 LIMIT $2)";
+        crate::purge(&self.0, delete, before).await
+    }
 }
 
 #[cfg(test)]
@@ -274,5 +280,17 @@ mod tests {
         assert_eq!(pg.avatar(owner, stranger).await.unwrap(), None);
         assert_eq!(pg.set_avatar(owner, None).await.unwrap(), Some("2".into()));
         assert_eq!(pg.avatar(owner, owner).await.unwrap(), None);
+    }
+
+    #[sqlx::test]
+    async fn the_purge_takes_only_expired_sessions(pool: PgPool) {
+        let pg = Postgres(pool);
+        let user = new_user(&pg, "a@b.c").await;
+        let at = |hours| Utc::now().checked_add_signed(TimeDelta::hours(hours)).unwrap();
+        pg.open_session("live", user, at(1)).await.unwrap();
+        pg.open_session("old", user, at(-1)).await.unwrap();
+        assert_eq!(pg.purge_sessions(Utc::now()).await.unwrap(), 1);
+        assert_eq!(pg.session_user("live").await.unwrap().unwrap().id, user);
+        assert_eq!(pg.purge_sessions(Utc::now()).await.unwrap(), 0);
     }
 }

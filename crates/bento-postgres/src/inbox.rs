@@ -293,6 +293,12 @@ impl InboxStore for Postgres {
         log::event(&mut tx, workspace, member, name, ("issue", issue.0), &json!({})).await?;
         tx.commit().await.map_err(error)
     }
+
+    async fn purge_archived(&self, before: DateTime<Utc>) -> Result<u64> {
+        let delete = "DELETE FROM notifications WHERE id IN
+             (SELECT id FROM notifications WHERE archived_at < $1 LIMIT $2)";
+        crate::purge(&self.0, delete, before).await
+    }
 }
 
 #[cfg(test)]
@@ -390,5 +396,37 @@ mod tests {
         assert_eq!(pg.notifications(ws, bob, 50).await.unwrap().len(), 2);
         TeamStore::leave(&pg, ws, ann, team, bob).await.unwrap();
         assert_eq!(pg.notifications(ws, bob, 50).await.unwrap().len(), 1);
+    }
+
+    #[sqlx::test]
+    async fn the_purge_takes_only_notifications_archived_long_ago(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let ann = admin(&pg, ws).await;
+        let bob = new_member(&pg, ws, "bob@b.c").await;
+        let team = TeamStore::list(&pg, ws, ann).await.unwrap()[0].id;
+        TeamStore::join(&pg, ws, ann, team, bob).await.unwrap();
+        for title in ["old", "recent", "kept"] {
+            let new = NewIssue { title: title.into(), assignee: Some(bob), ..NewIssue::default() };
+            IssueStore::create(&pg, ws, ann, team, &new).await.unwrap();
+        }
+        let told = pg.notifications(ws, bob, 50).await.unwrap();
+        pg.archive(ws, bob, told[1].id).await.unwrap();
+        pg.archive(ws, bob, told[2].id).await.unwrap();
+        // "old" was archived 100 days ago; "kept" is old too but still in the inbox.
+        sqlx::query("UPDATE notifications SET created_at = now() - interval '100 days'").execute(&pg.0).await.unwrap();
+        sqlx::query("UPDATE notifications SET archived_at = now() - interval '100 days' WHERE id = $1")
+            .bind(told[2].id.0)
+            .execute(&pg.0)
+            .await
+            .unwrap();
+        let before = Utc::now().checked_sub_signed(chrono::TimeDelta::days(90)).unwrap();
+        assert_eq!(pg.purge_archived(before).await.unwrap(), 1);
+        let mut left: Vec<uuid::Uuid> =
+            sqlx::query_scalar("SELECT id FROM notifications").fetch_all(&pg.0).await.unwrap();
+        left.sort();
+        let mut kept = vec![told[0].id.0, told[1].id.0];
+        kept.sort();
+        assert_eq!(left, kept);
     }
 }

@@ -11,11 +11,13 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bento_domain::ports::WebhookStore;
-use bento_domain::{DueDelivery, Outcome};
+use bento_domain::{DueDelivery, Notice, Outcome};
 use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
+use tokio::sync::broadcast::Receiver;
+use tokio::sync::broadcast::error::RecvError;
 
 /// Tries of one delivery, the first included: about an hour from the first to the last.
 pub const MAX_ATTEMPTS: u16 = 8;
@@ -24,6 +26,10 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// Longer than a try, so that no other server sends the same delivery meanwhile.
 const LEASE_SECONDS: u16 = 60;
 const BATCH: u16 = 20;
+/// The longest the deliverer sleeps, in case a notice got lost.
+const FALLBACK: Duration = Duration::from_secs(60);
+/// The shortest: rows another server is taking stay due a moment, and must not make it spin.
+const NAP: Duration = Duration::from_secs(1);
 pub const SECRET_PREFIX: &str = "whsec_";
 
 /// Seals what must be read again, such as the secrets of webhooks, with `server.instance_key`.
@@ -254,25 +260,51 @@ pub fn retry_at(attempts: u16, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     now.checked_add_signed(TimeDelta::seconds(delay))
 }
 
-/// Sends what is due, every 5 seconds.
-pub async fn deliver(store: Arc<dyn WebhookStore>, sender: Sender, seal: Seal) {
-    let mut tick = tokio::time::interval(Duration::from_secs(5));
+/// Sends what is due: when a delivery is queued, when the next one is due, and at least every minute.
+pub async fn deliver(store: Arc<dyn WebhookStore>, sender: Sender, seal: Seal, mut heard: Receiver<Notice>) {
     loop {
-        tick.tick().await;
-        let due = match store.take_due(BATCH, LEASE_SECONDS).await {
-            Ok(due) => due,
+        let wait = match store.take_due(BATCH, LEASE_SECONDS).await {
+            Ok(due) => {
+                let sent = due.iter().map(|due| async { (due.id, sender.send(&seal, due, Utc::now()).await) });
+                for (id, outcome) in futures_util::future::join_all(sent).await {
+                    if let Err(e) = store.record(id, &outcome).await {
+                        tracing::error!(error = ?e, "cannot record a webhook delivery, it will be sent again");
+                    }
+                }
+                if due.len() >= usize::from(BATCH) {
+                    continue;
+                }
+                match store.next_due().await {
+                    Ok(Some(at)) => at.signed_duration_since(Utc::now()).to_std().unwrap_or(NAP).clamp(NAP, FALLBACK),
+                    Ok(None) => FALLBACK,
+                    Err(e) => {
+                        tracing::error!(error = ?e, "cannot read when the next webhook delivery is due");
+                        FALLBACK
+                    }
+                }
+            }
             Err(e) => {
-                tracing::error!(error = ?e, "cannot read the webhook deliveries, next try in 5 seconds");
-                continue;
+                tracing::error!(error = ?e, "cannot read the webhook deliveries, next try in a minute");
+                FALLBACK
             }
         };
-        let sent = due.iter().map(|due| async { (due.id, sender.send(&seal, due, Utc::now()).await) });
-        for (id, outcome) in futures_util::future::join_all(sent).await {
-            if let Err(e) = store.record(id, &outcome).await {
-                tracing::error!(error = ?e, "cannot record a webhook delivery, it will be sent again");
+        woken(&mut heard, wait).await;
+    }
+}
+
+/// Waits until a delivery may have been queued, or for `wait` at most.
+async fn woken(heard: &mut Receiver<Notice>, wait: Duration) {
+    let wake = async {
+        loop {
+            match heard.recv().await {
+                Ok(Notice::Deliveries | Notice::Missed) | Err(RecvError::Lagged(_)) => return,
+                Err(RecvError::Closed) => std::future::pending().await,
+                Ok(_) => {}
             }
         }
-    }
+    };
+    // Time up wakes it too.
+    tokio::time::timeout(wait, wake).await.unwrap_or(());
 }
 
 #[cfg(test)]
@@ -355,6 +387,20 @@ mod tests {
         }
         assert!(url_problem("http://10.0.0.7/").is_some(), "what is not a webhook stays public");
         assert!(url_problem("http://bento-git.internal/").is_some());
+    }
+
+    #[tokio::test]
+    async fn the_deliverer_wakes_on_a_queued_delivery_or_when_time_is_up() {
+        let (tell, mut heard) = tokio::sync::broadcast::channel(8);
+        tell.send(Notice::Pending(bento_domain::MemberId::new())).unwrap();
+        tell.send(Notice::Deliveries).unwrap();
+        let long = Duration::from_secs(30);
+        tokio::time::timeout(Duration::from_secs(5), woken(&mut heard, long)).await.expect("woken by the notice");
+        let started = std::time::Instant::now();
+        woken(&mut heard, Duration::from_millis(50)).await;
+        assert!(started.elapsed() >= Duration::from_millis(50), "nothing told: waits");
+        drop(tell);
+        woken(&mut heard, Duration::from_millis(50)).await;
     }
 
     #[tokio::test]

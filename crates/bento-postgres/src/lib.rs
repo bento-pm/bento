@@ -28,6 +28,7 @@ mod webhooks;
 mod workspaces;
 
 use bento_domain::ports::{Result, StoreError};
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
@@ -54,6 +55,22 @@ fn error(e: sqlx::Error) -> StoreError {
             StoreError::Invalid(db.constraint().unwrap_or_default().to_string())
         }
         _ => StoreError::backend(e),
+    }
+}
+
+const PURGE_BATCH: i64 = 10_000;
+
+/// Runs `delete`, which binds `$1` to `before` and takes at most `$2` rows, until it deletes nothing: short
+/// transactions, no long lock. Returns how many rows went.
+async fn purge(pool: &PgPool, delete: &'static str, before: DateTime<Utc>) -> Result<u64> {
+    let mut total = 0u64;
+    loop {
+        let deleted =
+            sqlx::query(delete).bind(before).bind(PURGE_BATCH).execute(pool).await.map_err(error)?.rows_affected();
+        if deleted == 0 {
+            return Ok(total);
+        }
+        total = total.saturating_add(deleted);
     }
 }
 

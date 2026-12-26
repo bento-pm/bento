@@ -19,7 +19,8 @@ const DOCUMENTS: &str = "bento_documents";
 const PRESENCE: &str = "bento_presence";
 /// Wakes the runners of an agent that wait for a session.
 const PENDING: &str = "bento_pending_sessions";
-const PURGE_BATCH: i64 = 10_000;
+/// Wakes the webhook deliverers.
+const DELIVERIES: &str = "bento_webhook_deliveries";
 
 /// Writes an event in the transaction of the operation it tells about, and queues it for the webhooks of its workspace
 /// (ADR-0020), but for what changes in someone's inbox. No actor: the server did it. No workspace: it is about the instance.
@@ -31,7 +32,7 @@ pub async fn event(
     (subject_kind, subject_id): (&str, Uuid),
     payload: &Value,
 ) -> Result<()> {
-    sqlx::query(
+    let queued = sqlx::query(
         "WITH e AS (
              INSERT INTO events (id, workspace_id, occurred_at, actor_id, name, subject_kind, subject_id, payload)
              VALUES ($1, $2, now(), $3, $4, $5, $6, $7) RETURNING *)
@@ -51,9 +52,12 @@ pub async fn event(
     .bind(subject_kind)
     .bind(subject_id)
     .bind(payload)
-    .execute(tx)
+    .execute(&mut *tx)
     .await
     .map_err(error)?;
+    if queued.rows_affected() > 0 {
+        notify(tx, DELIVERIES, String::new()).await?;
+    }
     Ok(())
 }
 
@@ -151,7 +155,7 @@ impl ChangeLog for Postgres {
 
     async fn watch(&self, heard: &(dyn Fn(Notice) + Send + Sync)) -> Result<()> {
         let mut listener = PgListener::connect_with(&self.0).await.map_err(error)?;
-        listener.listen_all([CHANNEL, DOCUMENTS, PRESENCE, PENDING]).await.map_err(error)?;
+        listener.listen_all([CHANNEL, DOCUMENTS, PRESENCE, PENDING, DELIVERIES]).await.map_err(error)?;
         heard(Notice::Missed);
         loop {
             // None: the connection was lost, and is open again.
@@ -162,6 +166,7 @@ impl ChangeLog for Postgres {
                     PRESENCE => Notice::Presence(serde_json::from_str(message).ok()?),
                     DOCUMENTS => Notice::Document(DocumentId(message.parse().ok()?)),
                     PENDING => Notice::Pending(MemberId(message.parse().ok()?)),
+                    DELIVERIES => Notice::Deliveries,
                     _ => Notice::Workspace(WorkspaceId(message.parse().ok()?)),
                 })
             });
@@ -170,23 +175,9 @@ impl ChangeLog for Postgres {
     }
 
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64> {
-        let mut total = 0u64;
-        loop {
-            let deleted = sqlx::query(
-                "DELETE FROM change_log WHERE (workspace_id, seq) IN
-                 (SELECT workspace_id, seq FROM change_log WHERE created_at < $1 ORDER BY created_at, seq LIMIT $2)",
-            )
-            .bind(before)
-            .bind(PURGE_BATCH)
-            .execute(&self.0)
-            .await
-            .map_err(error)?
-            .rows_affected();
-            if deleted == 0 {
-                return Ok(total);
-            }
-            total = total.saturating_add(deleted);
-        }
+        let delete = "DELETE FROM change_log WHERE (workspace_id, seq) IN
+             (SELECT workspace_id, seq FROM change_log WHERE created_at < $1 ORDER BY created_at, seq LIMIT $2)";
+        crate::purge(&self.0, delete, before).await
     }
 }
 
@@ -249,23 +240,9 @@ impl EventStore for Postgres {
     }
 
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64> {
-        let mut total = 0u64;
-        loop {
-            let deleted = sqlx::query(
-                "DELETE FROM events WHERE id IN
-                 (SELECT id FROM events WHERE occurred_at < $1 ORDER BY occurred_at LIMIT $2)",
-            )
-            .bind(before)
-            .bind(PURGE_BATCH)
-            .execute(&self.0)
-            .await
-            .map_err(error)?
-            .rows_affected();
-            if deleted == 0 {
-                return Ok(total);
-            }
-            total = total.saturating_add(deleted);
-        }
+        let delete = "DELETE FROM events WHERE id IN
+             (SELECT id FROM events WHERE occurred_at < $1 ORDER BY occurred_at LIMIT $2)";
+        crate::purge(&self.0, delete, before).await
     }
 }
 

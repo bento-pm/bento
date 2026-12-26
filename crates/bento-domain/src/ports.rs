@@ -69,6 +69,8 @@ pub trait AccountStore: Send + Sync {
     async fn set_avatar(&self, user: UserId, image: Option<&StoredImage>) -> Result<Option<String>>;
     /// `None` too when `viewer` shares no workspace with them.
     async fn avatar(&self, user: UserId, viewer: UserId) -> Result<Option<StoredImage>>;
+    /// Those that expired before `before`. Returns how many were deleted.
+    async fn purge_sessions(&self, before: DateTime<Utc>) -> Result<u64>;
 }
 
 #[async_trait]
@@ -117,6 +119,8 @@ pub trait MemberStore: Send + Sync {
     /// Creates the account with the email of the invitation, then accepts it, all or nothing. `Conflict`: an account
     /// has this email.
     async fn sign_up(&self, token_hash: &str, name: &str, password_hash: &str) -> Result<UserId>;
+    /// Those that expired before `before`. Returns how many were deleted.
+    async fn purge_invitations(&self, before: DateTime<Utc>) -> Result<u64>;
 }
 
 /// The keys programs act as a member with. Each change writes `events` (ADR-0004). The caller checks first that `by` may
@@ -314,6 +318,8 @@ pub trait WebhookStore: Send + Sync {
     /// Takes up to `limit` deliveries due now, for `lease` seconds: another server does not take them meanwhile.
     async fn take_due(&self, limit: u16, lease: u16) -> Result<Vec<DueDelivery>>;
     async fn record(&self, delivery: WebhookDeliveryId, outcome: &Outcome) -> Result<()>;
+    /// When the next pending delivery is due, or its lease ends.
+    async fn next_due(&self) -> Result<Option<DateTime<Utc>>>;
     /// Those no longer pending. Returns how many were deleted.
     async fn purge_deliveries_before(&self, before: DateTime<Utc>) -> Result<u64>;
 }
@@ -601,6 +607,8 @@ pub trait InboxStore: Send + Sync {
     async fn read_all(&self, workspace: WorkspaceId, member: MemberId) -> Result<()>;
     async fn subscribed(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId) -> Result<bool>;
     async fn subscribe(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId, on: bool) -> Result<()>;
+    /// Those archived before `before`, in every workspace. Returns how many were deleted.
+    async fn purge_archived(&self, before: DateTime<Utc>) -> Result<u64>;
 }
 
 /// What people say about an issue.

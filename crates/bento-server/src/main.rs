@@ -158,12 +158,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return reset_password(&stores, std::env::args().nth(2)).await;
     }
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
-    tokio::spawn(jobs::purge(postgres.clone(), postgres.clone(), postgres.clone(), config.retention));
+    tokio::spawn(jobs::purge(stores.clone(), config.retention));
     let seal = config.server.instance_key.as_deref().map(webhooks::Seal::new).transpose()?;
     let allowed = webhooks::Allowed::new(&config.server.webhook_private_networks);
+    let live = Data::new(Live::new());
     match &seal {
         Some(seal) => {
-            tokio::spawn(webhooks::deliver(postgres, webhooks::Sender::new(allowed.clone())?, seal.clone()));
+            let sender = webhooks::Sender::new(allowed.clone())?;
+            tokio::spawn(webhooks::deliver(postgres, sender, seal.clone(), live.hear()));
         }
         None => tracing::warn!("server.instance_key is not set: webhooks cannot be made, and none are sent"),
     }
@@ -177,7 +179,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tokio::spawn(jobs::fire_recurring(stores.recurring.clone()));
     let mail = Data::new(mail::Mail::start(stores.instance.as_ref()).await?);
     let limiter = Data::new(limits::Limiter::default());
-    let live = Data::new(Live::new());
     tokio::spawn({
         let (live, changes) = (live.clone(), stores.changes.clone());
         async move { live.follow(changes).await }
