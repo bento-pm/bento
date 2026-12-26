@@ -457,6 +457,7 @@ dependencies = [
  "actix-web",
  "async-trait",
  "aws-lc-rs",
+ "base64 0.22.1",
  "bento-sdk",
  "chrono",
  "config",
@@ -466,6 +467,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "tracing-subscriber",
 ]

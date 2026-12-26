@@ -6,6 +6,13 @@
 listen = "0.0.0.0:8092"
 # Which team goes to which channel, as `/bento subscribe ENG` sets it in a channel. Keep it on a volume.
 subscriptions = "/var/lib/bento-discord/subscriptions.json"
+# Members who run `/bento link` act as themselves in Bento: their tokens are kept here, readable by this user only.
+links = "/var/lib/bento-discord/links.json"
+# Its own address, which Bento sends a member back to once they allowed it (`<public_url>/oauth/callback`).
+# Without it, `/bento link` is off and everything is done as the agent.
+public_url = "https://discord-bot.example.com"
+# true: who has not linked their account cannot file, show or search issues.
+require_link = false
 
 [bento]
 url = "https://bento.example.com"

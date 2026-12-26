@@ -49,17 +49,27 @@ impl Subscriptions {
         Ok(removed)
     }
 
-    /// Changes them, then writes them whole: to a file beside, then over the old one, never half written.
+    /// Changes them, then writes them whole.
     fn change(&self, change: impl FnOnce(&mut HashMap<String, String>)) -> std::io::Result<()> {
         let mut teams = self.teams.lock().unwrap_or_else(PoisonError::into_inner);
         let mut changed = teams.clone();
         change(&mut changed);
-        let written = self.file.with_extension("json.new");
-        std::fs::write(&written, serde_json::to_vec_pretty(&changed).map_err(std::io::Error::other)?)?;
-        std::fs::rename(&written, &self.file)?;
+        write_whole(&self.file, &changed)?;
         *teams = changed;
         Ok(())
     }
+}
+
+/// To a file beside, then over the old one: never half written. Readable by this user only, as it may hold tokens.
+pub fn write_whole(file: &std::path::Path, value: &impl serde::Serialize) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let written = file.with_extension("json.new");
+    let mut out = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&written)?;
+    out.write_all(&serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?)?;
+    out.sync_all()?;
+    std::fs::rename(&written, file)
 }
 
 #[cfg(test)]
