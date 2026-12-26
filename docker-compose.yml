@@ -71,7 +71,27 @@ services:
       BUCKET: ${S3_BUCKET:-bento}
     restart: "no"
 
+  # Bento in Discord, for `docker compose --profile discord up`: docs/discord.md. Discord must reach it over https.
+  discord:
+    profiles: [discord]
+    build: { context: ., target: bento-discord }
+    depends_on: [app]
+    environment:
+      # Bento's public URL, as people's browsers reach it, for linking accounts; http://app:8080 does without.
+      BENTO_DISCORD__BENTO__URL: ${DISCORD_BENTO_URL:-http://app:8080}
+      BENTO_DISCORD__BENTO__API_KEY: ${DISCORD_BENTO_API_KEY:-}
+      BENTO_DISCORD__BENTO__WEBHOOK_SECRET: ${DISCORD_WEBHOOK_SECRET:-}
+      BENTO_DISCORD__DISCORD__APPLICATION_ID: ${DISCORD_APPLICATION_ID:-}
+      BENTO_DISCORD__DISCORD__PUBLIC_KEY: ${DISCORD_PUBLIC_KEY:-}
+      BENTO_DISCORD__DISCORD__BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      BENTO_DISCORD__DISCORD__GUILDS: ${DISCORD_GUILDS:-}
+      BENTO_DISCORD__PUBLIC_URL: ${DISCORD_PUBLIC_URL:-}
+    volumes: [bento-discord:/var/lib/bento-discord]
+    ports: ["${DISCORD_PORT:-8092}:8092"]
+    restart: unless-stopped
+
 volumes:
   bento-db:
   bento-uploads:
   silo-data:
+  bento-discord:

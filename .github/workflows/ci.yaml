@@ -36,6 +36,8 @@ jobs:
       - run: task test:s3
       # bento-git against a real Forgejo, in a container next to the job's Postgres (#191).
       - run: task test:forge
+      # bento-discord against a real Bento, Discord stubbed, interactions signed with a key of the run's (#269).
+      - run: task test:discord
       # A page published on a real Vitrine, captured and linked to an issue over MCP (#211).
       - run: task test:vitrine
       # docs/backup.md, followed on a real instance (#247).

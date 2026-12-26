@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# bento-discord against a real Bento (#269), with a stub in place of Discord: it records what the bot writes, and the
+# interactions Discord would send are signed here with the application's key. Covers the commands registered, the
+# signed PING, a channel subscribed, an event posted, an issue filed, an account linked over OAuth, and a button that
+# acts as that member and whose event edits the message clicked. Tears everything down.
+# Needs curl, jq, openssl 3, python3, and DATABASE_URL: a Postgres whose user may create databases.
+set -euo pipefail
+[ -n "${TRACE:-}" ] && set -x
+cd "$(dirname "$0")/.."
+
+BENTO=http://127.0.0.1:8094
+BOT=http://127.0.0.1:8093
+DISCORD=http://127.0.0.1:8096
+ENGINE=$(command -v podman || command -v docker || true)
+WORK=$(mktemp -d)
+DB_URL="${DATABASE_URL%/*}/bento_discord_e2e"
+APP=1234567890123456789 GUILD=1234567890123456780 CHANNEL=1322156700000000001 USER_ID=53908232506183680
+
+cleanup() {
+    for pid in "${BOT_PID:-}" "${BENTO_PID:-}" "${DISCORD_PID:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null; done
+    if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
+}
+trap cleanup EXIT
+fail() {
+    echo "FAIL: $*" >&2
+    echo "--- bento-discord" >&2; tail -30 "$WORK/bot.log" >&2 || true
+    echo "--- Discord saw" >&2; tail -10 "$WORK/discord.jsonl" >&2 || true
+    exit 1
+}
+until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
+
+cargo build -q --locked -p bento-server -p bento-discord
+
+echo "Bento…"
+psql "$DATABASE_URL" -qc "DROP DATABASE IF EXISTS bento_discord_e2e" -c "CREATE DATABASE bento_discord_e2e" 2>/dev/null \
+    || "$ENGINE" exec bento-dev-db psql -U bento -d bento -qc "DROP DATABASE IF EXISTS bento_discord_e2e" \
+        -c "CREATE DATABASE bento_discord_e2e"
+BENTO_CONFIG=/nonexistent BENTO__DATABASE__URL=$DB_URL BENTO__SERVER__PORT=8094 BENTO__SERVER__PUBLIC_URL=$BENTO \
+    BENTO__SERVER__WEBHOOK_PRIVATE_NETWORKS=127.0.0.0/8 BENTO__SERVER__INSTANCE_KEY=$(openssl rand -base64 32) \
+    ADMIN_PASSWORD=e2e-password-1 ./target/debug/bento >"$WORK/bento.log" 2>&1 &
+BENTO_PID=$!
+until_ok "curl -sf $BENTO/api/v1/instance" "Bento did not start"
+curl -sf -c "$WORK/jar" -H 'content-type: application/json' \
+    -d '{"email":"admin@bento.local","password":"e2e-password-1"}' "$BENTO/api/v1/session" >/dev/null
+bento() { local method=$1 path=$2; shift 2; curl -sf -b "$WORK/jar" -X "$method" -H 'content-type: application/json' "$BENTO/api/v1$path" "$@"; }
+WS=$(bento GET /me | jq -r .current_workspace)
+TEAM=$(bento GET "/workspaces/$WS/teams" | jq -r '.[0].id')
+TEAM_KEY=$(bento GET "/workspaces/$WS/teams" | jq -r '.[0].key')
+AGENT=$(bento POST "/workspaces/$WS/agents" -d '{"name":"Discord","mode":"headless"}')
+AGENT_ID=$(echo "$AGENT" | jq -r .agent.id)
+bento PUT "/workspaces/$WS/teams/$TEAM/members/$AGENT_ID" >/dev/null
+ADMIN_ID=$(bento GET "/workspaces/$WS/members" | jq -r '.[] | select(.email=="admin@bento.local") | .id')
+BENTO_SECRET=$(bento POST "/workspaces/$WS/webhooks" \
+    -d "{\"url\":\"$BOT/bento\",\"events\":[\"issue.created\",\"issue.updated\",\"comment.created\",\"agent_session.updated\"]}" \
+    | jq -r .secret)
+
+echo "A stub of Discord…"
+python3 -I - "$WORK/discord.jsonl" >"$WORK/discord.log" 2>&1 <<'PY' &
+import itertools, json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+log, ids = open(sys.argv[1], "a", buffering=1), itertools.count(1322156700000000900)
+class Stub(BaseHTTPRequestHandler):
+    def answer(self):
+        body = self.rfile.read(int(self.headers.get("content-length") or 0))
+        log.write(json.dumps({"method": self.command, "path": self.path, "auth": self.headers.get("authorization"),
+                              "body": json.loads(body or "null")}) + "\n")
+        out = json.dumps({"id": str(next(ids))}).encode()
+        self.send_response(200); self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    do_PUT = do_POST = do_PATCH = answer
+HTTPServer(("127.0.0.1", 8096), Stub).serve_forever()
+PY
+DISCORD_PID=$!
+seen() { jq -c "select($1)" "$WORK/discord.jsonl" 2>/dev/null | tail -1; }
+
+echo "bento-discord…"
+openssl genpkey -algorithm ed25519 -out "$WORK/app.pem" 2>/dev/null
+PUBLIC_KEY=$(openssl pkey -in "$WORK/app.pem" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
+cat >"$WORK/bento-discord.toml" <<TOML
+listen = "127.0.0.1:8093"
+subscriptions = "$WORK/subscriptions.json"
+links = "$WORK/links.json"
+public_url = "$BOT"
+[bento]
+url = "$BENTO"
+api_key = "env:E2E_BENTO_KEY"
+webhook_secret = "$BENTO_SECRET"
+[discord]
+application_id = "$APP"
+public_key = "$PUBLIC_KEY"
+bot_token = "e2e-bot-token"
+api_url = "$DISCORD"
+guilds = ["$GUILD"]
+TOML
+E2E_BENTO_KEY=$(echo "$AGENT" | jq -r .token) BENTO_DISCORD_CONFIG=$WORK/bento-discord.toml \
+    ./target/debug/bento-discord >"$WORK/bot.log" 2>&1 &
+BOT_PID=$!
+until_ok "curl -sf $BOT/health" "bento-discord did not start"
+
+[ -n "$(seen ".method==\"PUT\" and .path==\"/applications/$APP/guilds/$GUILD/commands\" and .auth==\"Bot e2e-bot-token\"")" ] \
+    || fail "its commands were not registered"
+echo "  its commands registered in the server"
+
+# An interaction as Discord sends it, signed with the application's key: `discord <type> <data> [message]`.
+discord() {
+    local body t
+    # STATUS=1: the HTTP status, not the body. SIGNATURE=…: that one, not the application's.
+    body=$(jq -cn --argjson type "$1" --argjson data "$2" --argjson message "${3:-null}" \
+        '{type: $type, data: $data, message: $message, id: "1322156786291707905", token: "e2e-token",
+          application_id: "'$APP'", guild_id: "'$GUILD'", channel_id: "'$CHANNEL'", version: 1,
+          member: {permissions: "16", user: {id: "'$USER_ID'", username: "mason", global_name: "Mason"}}}')
+    t=$(date +%s)
+    printf '%s%s' "$t" "$body" >"$WORK/signed"
+    local status=()
+    [ -n "${STATUS:-}" ] && status=(-o /dev/null -w '%{http_code}')
+    curl -s "${status[@]}" -H "X-Signature-Timestamp: $t" -H 'content-type: application/json' \
+        -H "X-Signature-Ed25519: ${SIGNATURE:-$(openssl pkeyutl -sign -inkey "$WORK/app.pem" -rawin -in "$WORK/signed" | od -An -tx1 | tr -d ' \n')}" \
+        --data-binary "$body" "$BOT/discord/interactions"
+}
+command() { jq -cn --arg name "$1" --argjson options "${2:-[]}" '{name: "bento", type: 1, options: [{name: $name, type: 1, options: $options}]}'; }
+
+echo "Discord checks the URL…"
+[ "$(SIGNATURE=$(printf '%0128d' 0) STATUS=1 discord 1 '{}')" = 401 ] || fail "a forged PING was not refused"
+[ "$(discord 1 '{}' | jq -c .)" = '{"type":1}' ] || fail "the signed PING got no PONG"
+echo "  a PONG to its signed PING, a refusal otherwise"
+
+echo "/bento subscribe $TEAM_KEY…"
+discord 2 "$(command subscribe "[{\"name\":\"team\",\"type\":3,\"value\":\"$TEAM_KEY\"}]")" | jq -r .data.content \
+    | grep -q "now gets the issues" || fail "the channel was not subscribed"
+KEY=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d '{"title":"Tax table"}' | jq -r .identifier)
+until_ok "[ -n \"\$(seen '.path==\"/channels/$CHANNEL/messages\" and (.body.embeds[0].title | startswith(\"$KEY \"))')\" ]" \
+    "$KEY was not posted in the channel"
+# The stub gives ids in order, from 1322156700000000900.
+AT=$(jq -s "map(.path==\"/channels/$CHANNEL/messages\" and (.body.embeds[0].title | startswith(\"$KEY \"))) | index(true)" \
+    "$WORK/discord.jsonl")
+MESSAGE=$((1322156700000000900 + AT))
+echo "  $KEY posted in the channel"
+
+echo "An issue filed from Discord, as the agent…"
+FORM='{"custom_id":"new:'$TEAM_KEY'","components":[{"type":1,"components":[{"type":4,"custom_id":"title","value":"Filed from Discord"}]}]}'
+FILED=$(discord 5 "$FORM" | jq -r .data.embeds[0].title | cut -d' ' -f1)
+[ "$(bento GET "/workspaces/$WS/issues/$FILED" | jq -r .creator)" = "$AGENT_ID" ] || fail "$FILED was not filed by the agent"
+echo "  $FILED, by the agent"
+
+echo "/bento link, allowed in Bento…"
+LINK=$(discord 2 "$(command link)" | jq -r '.data.components[0].components[0].url')
+CONSENT=$(curl -s -b "$WORK/jar" -o /dev/null -w '%{redirect_url}' "$LINK")
+REQUEST=${CONSENT##*request=}
+[ -n "$REQUEST" ] && [ "$REQUEST" != "$CONSENT" ] || fail "the authorize URL did not lead to the consent page: $CONSENT"
+BACK=$(bento POST "/oauth/requests/$REQUEST/allow" -d "{\"workspace\":\"$WS\",\"scope\":\"write\"}" | jq -r .redirect_to)
+curl -sf "$BACK" | grep -q "now acts as" || fail "the callback did not link the account"
+echo "  linked"
+
+echo "Assign to me, from the message…"
+ISSUE_ID=$(bento GET "/workspaces/$WS/issues/$KEY" | jq -r .id)
+[ "$(discord 3 "{\"custom_id\":\"assign:$ISSUE_ID\",\"component_type\":2}" "{\"id\":\"$MESSAGE\"}" | jq -c .)" = '{"type":6}' ] \
+    || fail "the button was not taken"
+until_ok "[ \"\$(bento GET /workspaces/$WS/issues/$KEY | jq -r .assignee)\" = $ADMIN_ID ]" "$KEY was not assigned to who clicked"
+until_ok "[ -n \"\$(seen '.method==\"PATCH\" and .path==\"/channels/$CHANNEL/messages/$MESSAGE\"')\" ]" \
+    "the message clicked was not edited when Bento's event came back"
+echo "  $KEY assigned as the linked member, and its message edited"
+
+echo "OK: bento-discord registers its commands, answers only what is signed, and acts as its agent and as a member"

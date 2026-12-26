@@ -391,6 +391,13 @@ workspace, into the file storage; it is deleted 7 days later. The format is in [
 an issue from `/bento ENG Fix the login page`. Like `bento-git`, it is a service of its own, on the public API, and
 checks the signatures of both Slack and Bento. To set it up: [docs/slack.md](docs/slack.md).
 
+## Discord: bento-discord
+
+`bento-discord` brings a team's issues into a Discord channel, files, shows and searches issues with `/bento`, and
+moves them with buttons under their messages. A member who links their account acts as themselves, with their rights
+in Bento. A service of its own, on the public API, reached by Discord over signed HTTP interactions (ADR-0030,
+ADR-0031). To set it up: [docs/discord.md](docs/discord.md).
+
 ## Desktop app
 
 Each version tag publishes the app on the [releases page](https://github.com/bento-pm/bento/releases): a `.dmg` for

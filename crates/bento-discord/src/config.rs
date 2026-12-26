@@ -54,6 +54,9 @@ pub struct Discord {
     pub public_key: Secret,
     /// What it writes in Discord with.
     pub bot_token: Secret,
+    /// Discord's REST API: another only to test against a stub.
+    #[serde(default = "api_url")]
+    pub api_url: String,
     /// The servers its commands are registered in.
     #[serde(default, deserialize_with = "list")]
     pub guilds: Vec<String>,
@@ -115,6 +118,10 @@ fn subscriptions() -> std::path::PathBuf {
     "subscriptions.json".into()
 }
 
+fn api_url() -> String {
+    "https://discord.com/api/v10".into()
+}
+
 fn links() -> std::path::PathBuf {
     "links.json".into()
 }
@@ -173,6 +180,7 @@ mod tests {
             ("BENTO_DISCORD__DISCORD__BOT_TOKEN", "token"),
             ("BENTO_DISCORD__DISCORD__GUILDS", "0123,0456"),
             ("BENTO_DISCORD__LISTEN", ""),
+            ("BENTO_DISCORD__REQUIRE_LINK", "true"),
             ("BENTO_SLACK__LISTEN", "not ours"),
         ];
         let config = load("", &env).unwrap();
@@ -181,5 +189,6 @@ mod tests {
             load("", &env.map(|(k, v)| (k, if k.ends_with("GUILDS") { "1234567890123456780" } else { v }))).unwrap();
         assert_eq!(one.discord.guilds, ["1234567890123456780"]);
         assert_eq!((config.listen.as_str(), config.bento.api_key.expose()), ("0.0.0.0:8092", "bento_key"));
+        assert!(config.require_link, "a boolean from the text of a variable, as the chart sets it");
     }
 }

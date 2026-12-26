@@ -80,3 +80,29 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 podAnnotations: {}
+
+# bento-discord, Bento in Discord (#263): off unless turned on. Set up in docs/discord.md.
+discord:
+  enabled: false
+  image:
+    repository: ghcr.io/bento-pm/bento-discord
+    # Empty: the chart's appVersion.
+    tag: ""
+  # A Secret with BENTO_DISCORD__BENTO__API_KEY, BENTO_DISCORD__BENTO__WEBHOOK_SECRET,
+  # BENTO_DISCORD__DISCORD__PUBLIC_KEY and BENTO_DISCORD__DISCORD__BOT_TOKEN.
+  existingSecret: ""
+  applicationId: ""
+  # The Discord servers its commands are registered in.
+  guilds: []
+  # Its own https address, routed to the Service `<release>-discord` port 8092 by your Ingress or Gateway: Discord
+  # sends its interactions there, and Bento sends members back there once they linked. Empty: no account linking.
+  publicUrl: ""
+  requireLink: false
+  # Its subscriptions and the tokens of linked members.
+  persistence:
+    size: 100Mi
+    storageClass: ""
+  env: {}
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
