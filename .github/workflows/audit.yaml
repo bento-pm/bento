@@ -1,0 +1,30 @@
+name: Audit
+
+# `task audit`, on every change and daily: an advisory published after the last commit fails the next morning.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "50 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # cargo deny reads `cargo metadata`.
+      - run: rustup toolchain install
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with: { install_args: "task node pnpm aqua:rustsec/rustsec/cargo-audit aqua:EmbarkStudios/cargo-deny" }
+      - run: task audit

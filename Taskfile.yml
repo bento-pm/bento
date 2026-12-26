@@ -6,6 +6,7 @@ includes:
   rust: { taskfile: .tasks/rust.yaml, flatten: true }
   app: { taskfile: .tasks/app.yaml, flatten: true }
   typescript: { taskfile: .tasks/typescript.yaml, flatten: true }
+  security: { taskfile: .tasks/security.yaml, flatten: true }
 
 dotenv: [ .env ]
 
@@ -37,3 +38,4 @@ tasks:
     desc: "Lint the whole project (run by the pre-commit hook)"
     cmds:
       - task: rust:lint
+      - task: sdk:typescript:lint

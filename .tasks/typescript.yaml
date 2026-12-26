@@ -8,10 +8,16 @@ tasks:
       - pnpm install --frozen-lockfile
       - pnpm run build
 
-  sdk:typescript:test:
-    desc: Type-check and test the TypeScript SDK
+  sdk:typescript:lint:
+    desc: Type-check the TypeScript SDK
     dir: sdk/typescript
     cmds:
       - pnpm install --frozen-lockfile
       - pnpm run typecheck
+
+  sdk:typescript:test:
+    desc: Type-check and test the TypeScript SDK
+    dir: sdk/typescript
+    cmds:
+      - task: sdk:typescript:lint
       - pnpm test
