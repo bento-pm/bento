@@ -25,6 +25,12 @@ impl Subscriptions {
         self.teams.lock().unwrap_or_else(PoisonError::into_inner).get(team).cloned()
     }
 
+    /// The team that goes to `channel`, if one does.
+    pub fn team(&self, channel: &str) -> Option<String> {
+        let teams = self.teams.lock().unwrap_or_else(PoisonError::into_inner);
+        teams.iter().find(|(_, to)| *to == channel).map(|(team, _)| team.clone())
+    }
+
     /// A team goes to one channel: this one, from now on.
     pub fn set(&self, team: &str, channel: &str) -> std::io::Result<()> {
         self.change(|teams| {
