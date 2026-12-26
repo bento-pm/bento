@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use bento_domain::ports::{InstanceStore, Result};
+use bento_domain::ports::{InstanceStore, Result, StoreError};
 
 use crate::{Postgres, error};
 
@@ -38,6 +38,19 @@ impl InstanceStore for Postgres {
         .await
         .map_err(error)
     }
+    async fn ready(&self) -> Result<()> {
+        let applied: Option<i64> = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
+            .fetch_one(&self.0)
+            .await
+            .map_err(error)?;
+        let expected = sqlx::migrate!().iter().map(|m| m.version).max();
+        if applied < expected {
+            return Err(StoreError::Invalid(format!(
+                "migrations applied up to {applied:?}, this version needs {expected:?}"
+            )));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -56,5 +69,15 @@ mod tests {
         pg.save_settings(&map(&[("backend", "s3")])).await.unwrap();
         pg.save_settings(&map(&[])).await.unwrap();
         assert_eq!(pg.settings().await.unwrap(), map(&[("backend", "s3"), ("fs_path", "x")]));
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn ready_once_every_migration_is_applied(pool: PgPool) {
+        let migrations = sqlx::migrate!();
+        migrations.run_to(24, &pool).await.unwrap();
+        let pg = Postgres(pool);
+        assert!(matches!(pg.ready().await, Err(StoreError::Invalid(_))));
+        migrations.run(&pg.0).await.unwrap();
+        pg.ready().await.unwrap();
     }
 }

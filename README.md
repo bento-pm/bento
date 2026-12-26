@@ -61,6 +61,12 @@ An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…)
 Put it behind a TLS reverse proxy for anything outside localhost. The proxy must let WebSockets through
 (`/api/v1/workspaces/*/live`), and either keep the `Host` header or have `PUBLIC_URL` set to the address people type.
 
+`GET /health` answers 204 while the process runs: no database, no sign-in. The image's `HEALTHCHECK` asks it with
+`./bento health`. `GET /ready` answers 200 once Postgres has every migration of this version and the file storage
+takes a file and gives it back, 503 otherwise, with `{"database": "ok", "storage": "failed"}` saying which part
+failed; the server's log says why. Point liveness probes at `/health` and readiness probes or load balancers at
+`/ready` (it can take up to 8 seconds when the storage hangs).
+
 ## API
 
 Bento's client uses the same REST API as everyone. Each server documents it at `/api`, and `openapi.json` describes it.

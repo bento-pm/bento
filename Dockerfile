@@ -43,4 +43,6 @@ RUN install -d -o 10001 /data/uploads
 USER 10001
 ENV PORT=8080 BENTO__SERVER__WEB_DIR=web STORAGE_FS_PATH=/data/uploads
 EXPOSE 8080
+# Liveness only: a database outage must not get every replica restarted. `/ready` is for load balancers.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s CMD ["./bento", "health"]
 CMD ["./bento"]
