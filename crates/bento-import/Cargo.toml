@@ -1,0 +1,20 @@
+[package]
+name = "bento-import"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+description = "Brings the issues of Linear, Jira, GitHub or a CSV file into a Bento team"
+
+[lints]
+workspace = true
+
+[dependencies]
+bento-sdk = { path = "../bento-sdk" }
+chrono.workspace = true
+csv = "1.4"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
