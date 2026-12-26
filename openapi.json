@@ -312,6 +312,96 @@
         ]
       }
     },
+    "/api/v1/admin/sign-up": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Read who may sign up",
+        "operationId": "read_settings",
+        "responses": {
+          "200": {
+            "description": "Who may sign up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignUpSettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an instance admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Change who may sign up",
+        "operationId": "change_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignUpSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignUpSettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an instance admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No email to confirm accounts with, or a domain is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/storage": {
       "get": {
         "tags": [
@@ -1281,6 +1371,110 @@
           },
           "401": {
             "description": "The code was used, is too old, or is not for this secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/sign-ups": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Ask for an account",
+        "description": "Sends a link to the email, which makes the account when opened, within 24 hours. The answer is the same whether\nthe email has an account or not, and comes before the email is sent.",
+        "operationId": "ask",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSignUp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "A link is on its way"
+          },
+          "403": {
+            "description": "Sign-up is closed, or not to this email's domain",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Asked too often",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/sign-ups/{token}": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Confirm an account with the link sent to its email",
+        "description": "Makes the account, which joins the workspaces that let in its email's domain, and signs it in, as the same\nHttpOnly cookie as a sign-in. The link then works no more.",
+        "operationId": "confirm",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "What the link ends with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Made and signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link was used, is too old, or the email has an account by now",
             "content": {
               "application/json": {
                 "schema": {
@@ -13900,6 +14094,10 @@
             },
             "description": "Where people may sign in with an account they have elsewhere."
           },
+          "sign_up": {
+            "type": "boolean",
+            "description": "Whether people may ask for an account without an invitation, maybe for some email domains only."
+          },
           "version": {
             "type": "string",
             "description": "Version of the server, such as `0.1.0`."
@@ -15542,6 +15740,28 @@
         },
         "additionalProperties": false
       },
+      "NewSignUp": {
+        "type": "object",
+        "description": "What someone asks an account with. It works once they open the link sent to the email.",
+        "required": [
+          "name",
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 64 characters."
+          },
+          "password": {
+            "type": "string",
+            "description": "8 to 256 characters."
+          }
+        }
+      },
       "NewWebhook": {
         "type": "object",
         "required": [
@@ -16987,6 +17207,33 @@
           }
         }
       },
+      "SignUpMode": {
+        "type": "string",
+        "description": "Who may ask for an account here without an invitation. Not `closed` only while the server sends email, as the\naccount works once its email is confirmed.",
+        "enum": [
+          "closed",
+          "open",
+          "domains"
+        ]
+      },
+      "SignUpSettings": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Such as `example.com`. Kept with any mode, used with `domains`."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/SignUpMode"
+          }
+        }
+      },
       "Slas": {
         "type": "object",
         "description": "Minutes to finish an issue of each priority. Left out: no deadline.",
@@ -17818,6 +18065,13 @@
           "id": {
             "type": "string"
           },
+          "join_domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who signs up with an email at one of these domains joins it as a member."
+          },
           "last_change": {
             "type": "integer",
             "format": "int64",
@@ -17931,6 +18185,13 @@
           "color": {
             "type": "string",
             "description": "One of `rules::COLORS`; anything else counts as `indigo`."
+          },
+          "join_domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who signs up with an email at one of these domains joins it as a member, such as `example.com`."
           },
           "name": {
             "type": "string",

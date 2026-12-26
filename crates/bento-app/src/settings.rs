@@ -396,6 +396,15 @@ impl Page<'_> {
             .focus_within_ring(1.0, -1.0, t.accent)
             .child(label(self.host(), UI, t.text_tertiary).pl(12.0).pr(2.0))
             .child(url);
+        let domains_help =
+            "Who signs up with an email at one of these domains joins as a member. Split them by commas.";
+        let domains = field(t, "workspace-domains", "Email domains", &form.domains)
+            .w(width)
+            .autofill(Autofill::Off)
+            .placeholder("example.com", t.text_tertiary)
+            .description(domains_help)
+            .on_edit(|s: &mut State| &mut s.workspace.domains)
+            .on_submit(State::save_workspace);
         let logo_help = "PNG, JPEG, WebP or GIF, 512 KB max. Without one, the initials show on the color below.";
         let image = image_field(t, &form.logo, preview, Picture::Logo, "Upload a logo");
         let rows = [
@@ -403,6 +412,7 @@ impl Page<'_> {
             setting(t, "Name", "Shown in the sidebar and the workspace menu.", name, narrow),
             setting(t, "URL", "Lowercase letters, digits and dashes. Used in links.", url, narrow),
             setting(t, "Color", "Behind the initials when there is no logo.", swatches(t, &form.color), narrow),
+            setting(t, "Email domains", domains_help, domains, narrow),
         ];
         let cancel = link(button(t, "Cancel", Tone::Ghost, true), Route::Workspaces);
         let save = if editing.is_some() { "Save changes" } else { "Create workspace" };

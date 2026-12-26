@@ -7,6 +7,10 @@ pub enum Route {
     ForgotPassword,
     /// The link sent by email, with its token: it opens signed out too.
     ResetPassword(String),
+    /// Asks for an account, when the server lets people sign up.
+    SignUp,
+    /// The link sent to confirm the email of a sign-up, with its token.
+    ConfirmSignUp(String),
     /// What the signed-in person is told about, in the current workspace.
     Inbox,
     /// The issues assigned to the signed-in person.
@@ -132,6 +136,8 @@ impl Route {
             ["login"] => Self::Login,
             ["forgot-password"] => Self::ForgotPassword,
             ["reset-password", token] => Self::ResetPassword((*token).to_owned()),
+            ["sign-up"] => Self::SignUp,
+            ["sign-up", token] => Self::ConfirmSignUp((*token).to_owned()),
             ["inbox"] => Self::Inbox,
             ["projects"] => Self::Projects,
             ["initiatives"] => Self::Initiatives,
@@ -250,6 +256,8 @@ impl Route {
             Self::Login => "/login",
             Self::ForgotPassword => "/forgot-password",
             Self::ResetPassword(token) => return format!("/reset-password/{token}"),
+            Self::SignUp => "/sign-up",
+            Self::ConfirmSignUp(token) => return format!("/sign-up/{token}"),
             Self::Inbox => "/inbox",
             Self::Projects => "/projects",
             Self::Initiatives => "/initiatives",
@@ -305,6 +313,8 @@ impl Route {
             Self::Login => "Log in",
             Self::ForgotPassword => "Reset your password",
             Self::ResetPassword(_) => "Choose a new password",
+            Self::SignUp => "Create your account",
+            Self::ConfirmSignUp(_) => "Confirm your account",
             Self::Inbox => "Inbox",
             Self::Projects => "Projects",
             Self::Initiatives | Self::Initiative { .. } => "Initiatives",
@@ -351,6 +361,8 @@ impl Route {
             Self::Login
             | Self::ForgotPassword
             | Self::ResetPassword(_)
+            | Self::SignUp
+            | Self::ConfirmSignUp(_)
             | Self::Inbox
             | Self::Projects
             | Self::Project { .. }
@@ -411,6 +423,8 @@ mod tests {
             Route::Login,
             Route::ForgotPassword,
             Route::ResetPassword("abc123".into()),
+            Route::SignUp,
+            Route::ConfirmSignUp("abc123".into()),
             Route::Inbox,
             Route::Projects,
             Route::Initiatives,

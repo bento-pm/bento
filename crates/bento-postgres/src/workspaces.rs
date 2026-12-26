@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::{Postgres, error, teams};
 
-type WorkspaceRow = (Uuid, String, String, String, bool, i64, Uuid, String, bool, i64, i64);
+type WorkspaceRow = (Uuid, String, String, String, bool, i64, Uuid, String, bool, i64, i64, Vec<String>);
 
 /// A workspace as one of its members sees it: join `workspace_members m` after it.
 macro_rules! workspaces {
@@ -14,17 +14,30 @@ macro_rules! workspaces {
         extract(epoch FROM w.updated_at)::bigint, m.id, m.role, m.create_agents,
         (SELECT count(*) FROM workspace_members x
          WHERE x.workspace_id = w.id AND x.kind = 'user' AND x.deactivated_at IS NULL),
-        w.change_seq
+        w.change_seq, w.join_domains
     FROM workspaces w"
     };
 }
 
 fn workspace(
-    (id, name, url_key, color, has_icon, version, member, role, create_agents, members, last_change): WorkspaceRow,
+    (id, name, url_key, color, has_icon, version, member, role, create_agents, members, last_change, join_domains): WorkspaceRow,
 ) -> Result<Workspace> {
     let role = Role::parse(&role).ok_or_else(|| StoreError::backend(format!("unknown role {role}")))?;
     let (id, member) = (WorkspaceId(id), MemberId(member));
-    Ok(Workspace { id, name, url_key, color, has_icon, version, member, role, create_agents, members, last_change })
+    Ok(Workspace {
+        id,
+        name,
+        url_key,
+        color,
+        has_icon,
+        version,
+        member,
+        role,
+        create_agents,
+        members,
+        last_change,
+        join_domains,
+    })
 }
 
 #[async_trait]
@@ -54,7 +67,8 @@ impl WorkspaceStore for Postgres {
         let mut tx = self.0.begin().await.map_err(error)?;
         let id = WorkspaceId::new();
         let member = sqlx::query_scalar(
-            "WITH w AS (INSERT INTO workspaces (id, name, url_key, color) VALUES ($1, $2, $3, $4) RETURNING id),
+            "WITH w AS (INSERT INTO workspaces (id, name, url_key, color, join_domains) VALUES ($1, $2, $3, $4, $6)
+                        RETURNING id),
                   u AS (UPDATE users SET current_workspace_id = (SELECT id FROM w) WHERE id = $5)
              INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $5, 'owner' FROM w RETURNING id",
         )
@@ -63,6 +77,7 @@ impl WorkspaceStore for Postgres {
         .bind(&details.url_key)
         .bind(&details.color)
         .bind(admin.0)
+        .bind(&details.join_domains)
         .fetch_one(&mut *tx)
         .await
         .map_err(error)?;
@@ -72,14 +87,18 @@ impl WorkspaceStore for Postgres {
     }
 
     async fn update(&self, id: WorkspaceId, details: &WorkspaceDetails) -> Result<()> {
-        sqlx::query("UPDATE workspaces SET name = $1, url_key = $2, color = $3, updated_at = now() WHERE id = $4")
-            .bind(&details.name)
-            .bind(&details.url_key)
-            .bind(&details.color)
-            .bind(id.0)
-            .execute(&self.0)
-            .await
-            .map_err(error)?;
+        sqlx::query(
+            "UPDATE workspaces SET name = $1, url_key = $2, color = $3, join_domains = $5, updated_at = now()
+             WHERE id = $4",
+        )
+        .bind(&details.name)
+        .bind(&details.url_key)
+        .bind(&details.color)
+        .bind(id.0)
+        .bind(&details.join_domains)
+        .execute(&self.0)
+        .await
+        .map_err(error)?;
         Ok(())
     }
 
@@ -157,7 +176,12 @@ mod tests {
     use crate::schema_tests::{first_team, new_user};
 
     fn details(url_key: &str) -> WorkspaceDetails {
-        WorkspaceDetails { name: url_key.to_uppercase(), url_key: url_key.into(), color: "teal".into() }
+        WorkspaceDetails {
+            name: url_key.to_uppercase(),
+            url_key: url_key.into(),
+            color: "teal".into(),
+            join_domains: Vec::new(),
+        }
     }
 
     #[sqlx::test]

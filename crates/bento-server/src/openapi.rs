@@ -10,7 +10,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, flow, identity, inbox, initiatives,
-    issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, teams, views, webhooks,
+    issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, sign_up, teams, views, webhooks,
 };
 
 #[derive(OpenApi)]
@@ -75,6 +75,10 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(mail::ask_reset)
         .service(mail::read_reset)
         .service(mail::unsubscribe)
+        .service(sign_up::read_settings)
+        .service(sign_up::change_settings)
+        .service(sign_up::ask)
+        .service(sign_up::confirm)
         .service(mail::reset)
         .service(identity::read_providers)
         .service(identity::add_provider)
