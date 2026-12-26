@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use bento_api::{Account, CurrentWorkspace, Instance, Workspace};
-use rune::{ColorScheme, Image, ImageCache, Tx, Waker};
+use rune::{ColorScheme, Image, ImageCache, LiveRegion, Tx, Waker};
 use rune_kit::{MenuState, SelectState};
 use serde::de::DeserializeOwned;
 
@@ -41,7 +41,11 @@ pub struct State {
     pub instance: Option<Instance>,
     pub route: Route,
     pub theme: ThemeChoice,
+    /// Whether the keys of one letter, such as C or G, are shortcuts. ⌘K stays one.
+    pub single_keys: bool,
     pub notice: Option<Notice>,
+    /// What a screen reader is to say, given to `Tx::announce` by the next `poll`.
+    pub said: Vec<(String, LiveRegion)>,
     /// A change is on its way to the server: its button waits.
     pub busy: bool,
     pub menu: MenuState,
@@ -99,7 +103,9 @@ impl Default for State {
             instance: None,
             route: preference::current_route(),
             theme: preference::theme(),
+            single_keys: preference::shortcuts(),
             notice: None,
+            said: Vec::new(),
             busy: false,
             menu: MenuState::default(),
             go_to: false,
@@ -496,6 +502,11 @@ impl State {
         );
     }
 
+    pub fn set_single_keys(&mut self, on: bool) {
+        self.single_keys = on;
+        preference::set_shortcuts(on);
+    }
+
     pub fn set_theme(&mut self, theme: ThemeChoice, tx: &mut Tx) {
         self.theme = theme;
         preference::set_theme(theme);
@@ -535,11 +546,20 @@ impl State {
     }
 
     pub fn done(&mut self, message: impl Into<String>) {
-        self.notice = Some(Notice::Done(message.into()));
+        let message = message.into();
+        self.say(message.clone(), LiveRegion::Polite);
+        self.notice = Some(Notice::Done(message));
     }
 
     pub fn fail(&mut self, message: impl Into<String>) {
-        self.notice = Some(Notice::Error(message.into()));
+        let message = message.into();
+        self.say(message.clone(), LiveRegion::Assertive);
+        self.notice = Some(Notice::Error(message));
+    }
+
+    /// Has a screen reader say it, where there is no `Tx` at hand.
+    pub fn say(&mut self, words: String, how: LiveRegion) {
+        self.said.push((words, how));
     }
 }
 
@@ -601,7 +621,16 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.hear_documents(tx);
     s.send_edits(now, tx);
     s.tell_place(now, tx);
-    changed | s.prose.poll(tx)
+    changed |= s.prose.poll(tx);
+    speak(s, tx);
+    changed
+}
+
+/// Says what `State::say` kept.
+pub fn speak(s: &mut State, tx: &mut Tx) {
+    for (words, how) in std::mem::take(&mut s.said) {
+        tx.announce(words, how);
+    }
 }
 
 pub fn on_url_change(s: &mut State, url: &str, tx: &mut Tx) {

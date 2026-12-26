@@ -63,16 +63,32 @@ mod platform {
         window()?.document()?.dyn_into().ok()
     }
 
-    pub fn theme() -> ThemeChoice {
+    fn read(name: &str) -> Option<String> {
         let cookies = document().and_then(|d| d.cookie().ok()).unwrap_or_default();
-        let saved = cookies.split(';').find_map(|c| c.trim().strip_prefix("bento_theme="));
-        saved.map(ThemeChoice::parse).unwrap_or_default()
+        let prefix = format!("bento_{name}=");
+        cookies.split(';').find_map(|c| c.trim().strip_prefix(prefix.as_str()).map(str::to_owned))
+    }
+
+    fn write(name: &str, value: &str) {
+        let cookie = format!("bento_{name}={value}; path=/; max-age=31536000; samesite=lax");
+        // Without cookies nobody is signed in either, so there is nobody to tell.
+        document().and_then(|d| d.set_cookie(&cookie).ok());
+    }
+
+    pub fn theme() -> ThemeChoice {
+        read("theme").map(|id| ThemeChoice::parse(&id)).unwrap_or_default()
     }
 
     pub fn set_theme(theme: ThemeChoice) {
-        let cookie = format!("bento_theme={}; path=/; max-age=31536000; samesite=lax", theme.id());
-        // Without cookies nobody is signed in either, so there is nobody to tell.
-        document().and_then(|d| d.set_cookie(&cookie).ok());
+        write("theme", theme.id());
+    }
+
+    pub fn shortcuts() -> bool {
+        read("shortcuts").is_none_or(|on| on != "off")
+    }
+
+    pub fn set_shortcuts(on: bool) {
+        write("shortcuts", if on { "on" } else { "off" });
     }
 
     /// Where the app is served from, such as `https://bento.example`.
@@ -116,6 +132,16 @@ mod platform {
         }
     }
 
+    pub fn shortcuts() -> bool {
+        prefs().get::<String>("shortcuts").is_none_or(|on| on != "off")
+    }
+
+    pub fn set_shortcuts(on: bool) {
+        if let Err(e) = prefs().set("shortcuts", if on { "on" } else { "off" }) {
+            eprintln!("cannot keep the shortcuts: {e}");
+        }
+    }
+
     pub fn query() -> String {
         String::new()
     }
@@ -143,4 +169,4 @@ pub fn next() -> Option<String> {
     crate::route::query_value(&platform::query(), "next").filter(|next| bento_api::rules::safe_next(next))
 }
 
-pub use platform::{current_route, leave, set_theme, theme};
+pub use platform::{current_route, leave, set_shortcuts, set_theme, shortcuts, theme};

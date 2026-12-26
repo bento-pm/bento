@@ -72,7 +72,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let window = ((width - left - right).max(0.0), (height - top - bottom).max(0.0));
     ui::set_screen(left, top, window.0);
     cx.web_focus();
-    cx.focus_ring(1.0, 2.0, t.accent);
+    cx.focus_ring(2.0, 2.0, t.accent);
     // The hand over all that can be pressed, so it reads as a link; fields keep their caret.
     cx.press_cursor(Cursor::Pointer);
     let mut layer = Vec::new();

@@ -2,7 +2,7 @@
 
 use bento_api::{Account, Workspace, rules};
 use rune::{Autofill, El, HasPopup, ScrollSpec, Tx, col, el, icon, row, spacer, text_input};
-use rune_kit::{ControlSize, Select, SelectAppearance, SelectOption};
+use rune_kit::{ControlSize, Select, SelectAppearance, SelectOption, Switch};
 
 use crate::forms::{EMAIL_FIELDS, ImageChange, ImageField, Picture, STORAGE_FIELDS};
 use crate::icons;
@@ -196,7 +196,17 @@ impl Page<'_> {
         let select = select_look(self.t, select);
         let help = "System follows your operating system.";
         let row = setting(self.t, "Interface theme", help, select, self.narrow());
-        col().child(section(self.t, "Interface", true)).child(card(self.t, [row]))
+        let help = "Single keys such as C, G or ? act anywhere. ⌘K or Ctrl+K opens the command palette either way.";
+        let keys = Switch::new(self.s.single_keys)
+            .key("single-keys")
+            .label("Keyboard shortcuts")
+            .hide_label()
+            .on_toggle(|s: &mut State| s.set_single_keys(!s.single_keys))
+            .build(&self.t.kit)
+            .min_h(24.0)
+            .description(help);
+        let keys = setting(self.t, "Keyboard shortcuts", help, keys, self.narrow());
+        col().child(section(self.t, "Interface", true)).child(card(self.t, [row, keys]))
     }
 
     pub fn select(&self, key: &str, name: &str, options: &[SelectOption], current: &str, locked: bool) -> Select {
