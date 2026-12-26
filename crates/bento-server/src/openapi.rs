@@ -9,8 +9,8 @@ use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
-    self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, flow, identity, inbox, initiatives,
-    issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, teams, views, webhooks,
+    self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, exports, flow, identity, inbox,
+    initiatives, issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, teams, views, webhooks,
 };
 
 #[derive(OpenApi)]
@@ -24,6 +24,7 @@ use crate::api::{
         (name = "api-keys", description = "Keys for programs to call this API with"),
         (name = "oauth", description = "Applications that act as a member over OAuth, and the consent they ask for"),
         (name = "webhooks", description = "Where the events of a workspace are sent"),
+        (name = "exports", description = "Archives of a whole workspace"),
         (name = "agents", description = "Members of a workspace that are programs"),
         (name = "agent-sessions", description = "The runs of agents on issues"),
         (name = "teams", description = "Teams of a workspace, and who is in them"),
@@ -111,6 +112,9 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(oauth::deny_oauth_request)
         .service(oauth::read_oauth_grants)
         .service(oauth::revoke_oauth_grant)
+        .service(exports::read_exports)
+        .service(exports::create_export)
+        .service(exports::download_export)
         .service(webhooks::read_webhooks)
         .service(webhooks::create_webhook)
         .service(webhooks::delete_webhook)

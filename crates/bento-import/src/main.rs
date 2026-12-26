@@ -1,4 +1,5 @@
-//! `bento-import`: brings a backlog from Linear, Jira, GitHub or a CSV file into a Bento team (#241). Like
+//! `bento-import`: brings a backlog from Linear, Jira, GitHub, a CSV file or a Bento export into a Bento team (#241,
+//! #245). Like
 //! `bento-git` (ADR-0021), it is outside the server and writes through the public API as one key. It only says what
 //! it would do, unless given `--apply`; a second run updates what the first made (ADR-0022).
 
@@ -11,15 +12,18 @@ use crate::apply::{Sdk, Summary};
 use crate::source::{Csv, Item};
 
 const USAGE: &str = "\
-Usage: bento-import <source> <from> --team <KEY> [--column <field>=<header>]... [--url <template>] [--apply]
+Usage: bento-import <source> <from> --team <KEY> [--column <field>=<header>]... [--url <template>]
+                    [--from-team <KEY>] [--apply]
 
-  <source> <from>   linear <file.csv>, jira <file.csv>, csv <file.csv>, or github <owner/name>
+  <source> <from>   linear <file.csv>, jira <file.csv>, csv <file.csv>, github <owner/name>,
+                    or bento <export.tar.gz> (an export of a Bento workspace)
   --team KEY        the Bento team the issues go to
   --column f=H      for csv: the header of each field (id and title needed), such as --column title=Name
                     Fields: id, title, description, state, category, priority, labels, estimate, due_date,
                     assignee, url, comments
   --url TEMPLATE    the address of each issue where it comes from, {id} replaced by its id, such as
                     https://acme.atlassian.net/browse/{id}: it becomes a link on the Bento issue
+  --from-team KEY   for bento: the team of the export to read, when it has several; --team's key otherwise
   --apply           write; without it, only print what would be written
 
 Environment: BENTO_URL, BENTO_API_KEY (a key that may write in the team), GITHUB_TOKEN (for github, optional)";
@@ -44,6 +48,7 @@ struct Args {
     source: String,
     from: String,
     team: String,
+    from_team: Option<String>,
     columns: Vec<(String, String)>,
     url: Option<String>,
     apply: bool,
@@ -52,10 +57,12 @@ struct Args {
 fn args(mut args: impl Iterator<Item = String>) -> Result<Args, Failed> {
     let usage = |message: &str| Failed::Usage(message.to_owned());
     let (mut positional, mut team, mut columns, mut url, mut apply) = (Vec::new(), None, Vec::new(), None, false);
+    let mut from_team = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--apply" => apply = true,
             "--team" => team = Some(args.next().ok_or_else(|| usage("--team needs a key"))?),
+            "--from-team" => from_team = Some(args.next().ok_or_else(|| usage("--from-team needs a key"))?),
             "--url" => url = Some(args.next().ok_or_else(|| usage("--url needs a template"))?),
             "--column" => {
                 let pair = args.next().ok_or_else(|| usage("--column needs field=header"))?;
@@ -75,7 +82,10 @@ fn args(mut args: impl Iterator<Item = String>) -> Result<Args, Failed> {
     if !columns.is_empty() && source != "csv" {
         return Err(usage("--column is for csv only"));
     }
-    Ok(Args { source, from, team, columns, url, apply })
+    if from_team.is_some() && source != "bento" {
+        return Err(usage("--from-team is for bento only"));
+    }
+    Ok(Args { source, from, team, from_team, columns, url, apply })
 }
 
 async fn items(args: &Args) -> Result<Vec<Item>, Failed> {
@@ -83,6 +93,10 @@ async fn items(args: &Args) -> Result<Vec<Item>, Failed> {
         "github" => {
             let token = std::env::var("GITHUB_TOKEN").ok().filter(|token| !token.is_empty());
             return Ok(source::github(&args.from, token.as_deref()).await?);
+        }
+        "bento" => {
+            let file = std::fs::File::open(&args.from).map_err(|e| Failed::File(args.from.clone(), e))?;
+            return Ok(source::bento(file, args.from_team.as_deref().unwrap_or(&args.team))?);
         }
         "linear" => Csv::linear(args.url.clone()),
         "jira" => Csv::jira(args.url.clone()),
@@ -147,5 +161,7 @@ mod tests {
         assert!(parse("jira --team eng").is_err(), "no file");
         assert!(parse("jira a.csv --team eng --column id=N").is_err(), "columns are for csv");
         assert!(parse("jira a.csv --team eng --force").is_err());
+        assert_eq!(parse("bento x.tar.gz --team new --from-team eng").unwrap().from_team.as_deref(), Some("eng"));
+        assert!(parse("jira a.csv --team eng --from-team ops").is_err(), "from-team is for bento");
     }
 }

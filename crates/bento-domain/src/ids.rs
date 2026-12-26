@@ -34,6 +34,7 @@ ids!(
     DocId,
     DocumentId,
     EventId,
+    ExportId,
     IdentityProviderId,
     InitiativeId,
     InvitationId,

@@ -762,6 +762,43 @@ pub struct NewAgentSession {
     pub runs_on: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ExportStatus {
+    /// Waiting for the server to start it.
+    Queued,
+    /// Being made.
+    Running,
+    /// Its archive can be downloaded.
+    Done,
+    Failed,
+}
+
+/// What asks for an export: `{}`. A JSON body, so that a form of another site cannot ask for one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewExport {}
+
+/// An archive of the whole workspace (docs/export.md), made in the background. Dates are RFC 3339, in UTC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct WorkspaceExport {
+    pub id: String,
+    pub status: ExportStatus,
+    /// Id of the membership of who asked for it.
+    pub requested_by: String,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+    /// When it is deleted: a few days after it is finished.
+    pub expires_at: Option<String>,
+    /// Of the archive, in bytes, once done.
+    pub size: Option<i64>,
+    /// Why it failed.
+    pub error: Option<String>,
+}
+
 /// Where the events of a workspace are sent, signed with its secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

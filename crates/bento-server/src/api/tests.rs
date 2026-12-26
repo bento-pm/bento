@@ -107,6 +107,7 @@ struct Rows {
     claims: HashMap<bento_domain::AgentSessionId, uuid::Uuid>,
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
+    exports: Vec<bento_domain::Export>,
     recurring: Vec<bento_domain::RecurringTask>,
     /// The followers of a task who follow its every issue.
     every_occurrence: Vec<(bento_domain::RecurringTaskId, MemberId)>,
@@ -1404,6 +1405,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         keys: memory.clone(),
         oauth: memory.clone(),
         webhooks: memory.clone(),
+        exports: memory.clone(),
         agents: memory.clone(),
         sessions: memory.clone(),
         suggestions: memory.clone(),
@@ -1447,7 +1449,8 @@ macro_rules! app {
                 .app_data(Data::new(crate::limits::Limiter::default()))
                 .app_data(Data::new(live::Live::new()))
                 .app_data(Data::new(Some(crate::webhooks::Seal::new(TEST_KEY).unwrap())))
-                .app_data(Data::new(crate::webhooks::Allowed::default())),
+                .app_data(Data::new(crate::webhooks::Allowed::default()))
+                .app_data(Data::new(crate::export::ExportQueue::default())),
         )
         .await
     };
@@ -4696,6 +4699,7 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     assert_eq!(memory.data().runners.len(), 2);
 }
 
+mod exports;
 mod links;
 mod mcp;
 mod mcp_documents;
