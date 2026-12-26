@@ -433,6 +433,12 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
         .collect();
     let has_code = !code.is_empty();
     card = card.children(code);
+    // What it published elsewhere, such as a page on Vitrine.
+    let pages = crate::pages::pages(s)
+        .filter(|link| link.session.as_deref() == Some(session.id.as_str()))
+        .enumerate()
+        .map(|(n, link)| crate::pages::card(s, t, link, format!("agent-page-{}-{n}", session.id)));
+    card = card.children(pages);
     if let Some(url) = session.pull_request.clone().filter(|_| !has_code) {
         let open = small_button(t, "Pull request", Tone::Secondary).key(format!("agent-pr-{}", session.id));
         card = card.child(row().child(open.on_press(move |s: &mut State, tx: &mut Tx| {

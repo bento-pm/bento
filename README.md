@@ -255,6 +255,10 @@ and claim the link shows on the session too. The capture of the page is uploaded
 with the same key: the tool's description says how. The agent must be in the issue's team, as for any write. An
 assistant signed in over OAuth has no key to upload with: it links the page without a capture.
 
+The pages show under **Pages**, on the issue and on the session's card, each with its capture and when it was taken:
+a press opens the page, where its own rights apply. Whoever sees the issue sees the capture, even without access to
+the page, and the capture is as old as its last upload.
+
 ## Forges: bento-git
 
 `bento-git` ties the merge requests of your repositories to Bento issues. It is a service of its own, next to Bento:

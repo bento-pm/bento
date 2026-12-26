@@ -3671,6 +3671,37 @@ fn a_merge_request_shows_its_diff_file_by_file_and_hides_it_from_the_attachments
 }
 
 #[test]
+fn linked_pages_show_with_their_capture_or_as_a_card_and_not_among_the_files() {
+    use bento_api::{CiStatus, LinkKind, LinkProvider};
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    assert!(app.0.find("pages").is_none(), "no page, no section");
+    let page = |url: &str, attachment: Option<&str>| bento_api::ExternalLink {
+        state: None,
+        provider: LinkProvider::Vitrine,
+        attachment: attachment.map(Into::into),
+        attachment_at: attachment.map(|_| "2026-12-25T10:00:00Z".into()),
+        ..forge_link(url, LinkKind::Page, CiStatus::None)
+    };
+    let capture: bento_api::Attachment = serde_json::from_value(serde_json::json!({
+        "id": "f1", "issue": "1", "comment": null, "file_name": "capture.webp", "content_type": "image/webp",
+        "size": 120, "uploaded_by": "u1", "created_at": "2026-12-25T10:00:00Z"
+    }))
+    .unwrap();
+    app.0.update(move |s, _| s.detail.attachments.list = vec![capture]);
+    app.changes(9, vec![Change::Links { issue: "1".into() }]);
+    let pages = vec![page("https://pages.example/p/1", Some("f1")), page("https://pages.example/p/2", None)];
+    app.answer(&format!("GET {ISSUE}/external_links"), Ok(&json(&pages)));
+    // The capture is read through the preview route: a reply that is no image leaves a card.
+    app.answer("GET /api/v1/workspaces/a/attachments/f1/preview", Ok("not an image"));
+    assert!(app.0.find("pages").is_some() && app.0.find("code").is_none(), "pages are not code");
+    assert!(app.0.find("page-0").is_some() && app.0.find("page-1").is_some());
+    app.click("page-1");
+    let opened: Vec<String> = app.0.take_url_requests().iter().map(ToString::to_string).collect();
+    assert_eq!(opened, ["https://pages.example/p/2"], "a press opens the page");
+    assert!(app.0.find("attachment-f1").is_none(), "its capture is not listed among the files");
+}
+
+#[test]
 fn a_diff_reads_file_by_file() {
     let diff = crate::code::parse(
         "diff --git a/old.rs b/new.rs\nsimilarity index 90%\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/x b/x\n",
