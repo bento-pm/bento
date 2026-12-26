@@ -7,6 +7,7 @@ includes:
   app: { taskfile: .tasks/app.yaml, flatten: true }
   typescript: { taskfile: .tasks/typescript.yaml, flatten: true }
   security: { taskfile: .tasks/security.yaml, flatten: true }
+  chart: { taskfile: .tasks/chart.yaml, flatten: true }
 
 dotenv: [ .env ]
 

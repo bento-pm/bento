@@ -8,7 +8,7 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Bytes, Data, Json, Path};
 use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, patch, post, put};
 use bento_api::{
-    Account, Credentials, CurrentWorkspace, DeleteWorkspace, Instance, Problem, Profile, SignInProvider,
+    Account, Credentials, CurrentWorkspace, DeleteWorkspace, Instance, Problem, Profile, Readiness, SignInProvider,
     Storage as StorageBody, StorageChange, StorageSaved, StorageSetting, Workspace, WorkspaceDetails, rules,
 };
 use bento_domain::ports::StoreError;
@@ -164,6 +164,45 @@ pub async fn instance(stores: Data<Stores>, mail: Data<Mail>) -> Answer<Instance
         providers: providers.collect(),
         password_reset: mail.mailer().is_some(),
     }))
+}
+
+/// Whether the process answers
+///
+/// No database and no sign-in: for liveness probes and the image's health check.
+#[utoipa::path(tag = "instance", responses((status = 204, description = "The process answers")), security(()))]
+#[get("/health")]
+pub async fn health() -> HttpResponse {
+    HttpResponse::NoContent().finish()
+}
+
+/// Whether this replica can serve
+///
+/// Postgres answers with every migration applied, and the file storage takes a file and gives it back.
+#[utoipa::path(tag = "instance", responses(
+    (status = 200, description = "Ready", body = Readiness),
+    (status = 503, description = "Not ready: the failed part says `failed`, the server's log says why", body = Readiness),
+), security(()))]
+#[get("/ready")]
+pub async fn readiness(stores: Data<Stores>, files: Data<Storage>) -> HttpResponse {
+    let database = async {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), stores.instance.ready()).await {
+            Ok(answer) => answer.map_err(|e| storage::explain(&e)),
+            Err(_) => Err("No answer within 5 seconds.".to_owned()),
+        }
+    };
+    let store = files.store();
+    let (database, storage) = tokio::join!(database, storage::probe(store.as_ref()));
+    let part = |name: &str, answer: Result<(), String>| match answer {
+        Ok(()) => "ok".to_owned(),
+        Err(e) => {
+            tracing::warn!("not ready, {name}: {e}");
+            "failed".to_owned()
+        }
+    };
+    let body = Readiness { database: part("database", database), storage: part("storage", storage) };
+    let status =
+        if body.database == "ok" && body.storage == "ok" { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    HttpResponse::build(status).json(body)
 }
 
 /// Sign in

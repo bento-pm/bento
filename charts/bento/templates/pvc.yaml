@@ -1,0 +1,16 @@
+{{- if and (eq .Values.storage.backend "fs") (not .Values.storage.persistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "bento.name" . }}
+  labels: {{- include "bento.labels" . | nindent 4 }}
+  # The uploads outlive an uninstall, like the database.
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  accessModes: {{- toYaml .Values.storage.persistence.accessModes | nindent 4 }}
+  {{- with .Values.storage.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests: { storage: {{ .Values.storage.persistence.size }} }
+{{- end }}

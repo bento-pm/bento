@@ -22,6 +22,16 @@ pub struct Instance {
     pub password_reset: bool,
 }
 
+/// Whether a replica can serve: each part is `ok` or `failed`. The cause is in the server's log, not here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Readiness {
+    /// Postgres answers and has every migration of this version.
+    pub database: String,
+    /// The file storage takes a file and gives it back.
+    pub storage: String,
+}
+
 /// Opening `/auth/start/{id}` in a browser signs in with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

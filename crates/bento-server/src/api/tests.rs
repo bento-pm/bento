@@ -1257,6 +1257,12 @@ impl InstanceStore for Memory {
         let attachments = data.attachments.iter().map(|(w, a)| attachment_key(*w, a.id));
         Ok(data.photos.values().map(|i| i.key.clone()).chain(attachments).collect())
     }
+    async fn ready(&self) -> Result<()> {
+        Ok(())
+    }
+    async fn gauges(&self) -> Result<bento_domain::ports::DatabaseGauges> {
+        Ok(bento_domain::ports::DatabaseGauges::default())
+    }
 }
 
 #[async_trait]
@@ -1517,6 +1523,67 @@ async fn signing_in_and_out() {
 
     assert_eq!(ann.send(TestRequest::delete().uri("/api/v1/session")).await.0, 204);
     assert_eq!(ann.send(TestRequest::with_uri("/api/v1/me")).await.0, 401);
+}
+
+#[actix_web::test]
+async fn health_and_readiness_need_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let nobody = Client { app: &app, cookie: Cookie::new("none", "") };
+
+    assert_eq!(nobody.send(TestRequest::with_uri("/health")).await.0, 204);
+    let ready = nobody.send(TestRequest::with_uri("/ready")).await;
+    assert_eq!(ready, (200, json!({ "database": "ok", "storage": "ok" })));
+
+    // The upload folder becomes a file: nothing can be written there any more.
+    let uploads = dir.path().join("one");
+    std::fs::remove_dir_all(&uploads).unwrap();
+    std::fs::write(&uploads, "").unwrap();
+    let ready = nobody.send(TestRequest::with_uri("/ready")).await;
+    assert_eq!(ready, (503, json!({ "database": "ok", "storage": "failed" })));
+    assert_eq!(nobody.send(TestRequest::with_uri("/health")).await.0, 204);
+}
+
+#[actix_web::test]
+async fn metrics_are_off_until_a_token_is_set_then_behind_it() {
+    use crate::metrics::{Token, scrape, track};
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, _) = fixture(dir.path()).await;
+    let off = init_service(App::new().app_data(stores.clone()).app_data(Data::new(Token(None))).service(scrape)).await;
+    let nobody = Client { app: &off, cookie: Cookie::new("none", "") };
+    assert_eq!(nobody.send(TestRequest::with_uri("/metrics")).await.0, 404);
+
+    let on = init_service(
+        App::new()
+            .wrap_fn(track)
+            .app_data(stores.clone())
+            .app_data(Data::new(Token(Some("s3cret".into()))))
+            .service(scrape)
+            .route("/things/{id}", actix_web::web::get().to(actix_web::HttpResponse::NoContent)),
+    )
+    .await;
+    let scraper = Client { app: &on, cookie: Cookie::new("none", "") };
+    assert_eq!(scraper.send(TestRequest::with_uri("/things/ann-s-thing")).await.0, 204);
+    for auth in [None, Some("Bearer wrong"), Some("s3cret")] {
+        let ask =
+            auth.into_iter().fold(TestRequest::with_uri("/metrics"), |r, a| r.insert_header(("Authorization", a)));
+        assert_eq!(scraper.send(ask).await.0, 401, "{auth:?}");
+    }
+    let ask = TestRequest::with_uri("/metrics").insert_header(("Authorization", "Bearer s3cret")).to_request();
+    let answer = on.call(ask).await.unwrap();
+    assert_eq!(answer.status(), 200);
+    let text = String::from_utf8(read_body(answer).await.to_vec()).unwrap();
+    assert!(
+        text.contains(r#"bento_http_request_duration_seconds_count{method="GET",route="/things/{id}",status="204"} 1"#),
+        "{text}"
+    );
+    assert!(!text.contains("ann-s-thing"), "templates, not paths");
+    for line in
+        ["bento_database_up 1", "# TYPE bento_live_connections gauge", "bento_database_connections{state=\"idle\"} 0"]
+    {
+        assert!(text.contains(line), "{line} in {text}");
+    }
 }
 
 #[actix_web::test]

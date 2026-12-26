@@ -1,0 +1,98 @@
+{{- $fs := eq .Values.storage.backend "fs" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bento.name" . }}
+  labels: {{- include "bento.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  {{- if $fs }}
+  # A ReadWriteOnce volume cannot be held by the old pod and the new one at once.
+  strategy: { type: Recreate }
+  {{- end }}
+  selector:
+    matchLabels: {{- include "bento.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "bento.selector" . | nindent 8 }}
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: bento
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: {{ include "bento.databaseSecret" . }}, key: {{ .Values.database.existingSecretKey }} }
+            - { name: PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
+            - { name: STORAGE_BACKEND, value: {{ .Values.storage.backend | quote }} }
+            {{- if not $fs }}
+            {{- with .Values.storage.s3 }}
+            - { name: S3_ENDPOINT, value: {{ .endpoint | quote }} }
+            - { name: S3_REGION, value: {{ .region | quote }} }
+            - { name: S3_BUCKET, value: {{ required "storage.s3.bucket is required" .bucket | quote }} }
+            - { name: S3_DIRECT_DOWNLOADS, value: {{ ternary "on" "off" .directDownloads | quote }} }
+            {{- end }}
+            {{- end }}
+            {{- if include "bento.metricsOn" . }}
+            - name: BENTO__SERVER__METRICS_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ include "bento.metricsSecret" . }}, key: {{ .Values.metrics.existingSecretKey }} }
+            {{- end }}
+            {{- range $name, $value := .Values.env }}
+            - { name: {{ $name }}, value: {{ $value | quote }} }
+            {{- end }}
+          {{- if or .Values.envFrom (and (not $fs) .Values.storage.s3.existingSecret) }}
+          envFrom:
+            {{- if and (not $fs) .Values.storage.s3.existingSecret }}
+            - secretRef: { name: {{ .Values.storage.s3.existingSecret }} }
+            {{- end }}
+            {{- with .Values.envFrom }}{{ toYaml . | nindent 12 }}{{ end }}
+          {{- end }}
+          # /ready checks Postgres and the storage, and the storage check waits up to 8 seconds.
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          # Migrations run at start.
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          {{- if $fs }}
+          volumeMounts:
+            - { name: uploads, mountPath: /data/uploads }
+          {{- end }}
+      {{- if $fs }}
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: {{ .Values.storage.persistence.existingClaim | default (include "bento.name" .) }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

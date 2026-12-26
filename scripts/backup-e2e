@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Back up and restore an instance (#247), as docs/backup.md says: an issue with an attachment, a dump of Postgres and
+# a copy of the uploads, both wiped, both restored, the change log moved forward, and the issue and its file read
+# back. Runs pg_dump and pg_restore from the postgres:17 image, so that they match the server.
+# Needs podman or docker, curl, jq, and DATABASE_URL: a Postgres whose user may create databases.
+set -euo pipefail
+[ -n "${TRACE:-}" ] && set -x
+cd "$(dirname "$0")/.."
+
+BENTO=http://127.0.0.1:8094
+ENGINE=$(command -v podman || command -v docker)
+PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:17-alpine}
+WORK=$(mktemp -d)
+DB_URL="${DATABASE_URL%/*}/bento_backup_e2e"
+
+cleanup() {
+    [ -n "${BENTO_PID:-}" ] && kill "$BENTO_PID" 2>/dev/null
+    if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
+}
+trap cleanup EXIT
+fail() { echo "FAIL: $*" >&2; echo "--- bento" >&2; tail -30 "$WORK/bento.log" >&2 || true; exit 1; }
+until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
+# The Postgres tools at the server's version, on the host's network.
+pg() { "$ENGINE" run --rm -i --network host "$PG_IMAGE" "$@"; }
+start() {
+    BENTO_CONFIG=/nonexistent BENTO__DATABASE__URL=$DB_URL BENTO__SERVER__PORT=8094 BENTO__SERVER__PUBLIC_URL=$BENTO \
+        STORAGE_BACKEND=fs STORAGE_FS_PATH="$WORK/files" ADMIN_PASSWORD=e2e-password-1 \
+        "${CARGO_TARGET_DIR:-target}/debug/bento" >>"$WORK/bento.log" 2>&1 &
+    BENTO_PID=$!
+    until_ok "curl -sf $BENTO/ready" "Bento is not ready"
+    curl -sf -c "$WORK/jar" -H 'content-type: application/json' \
+        -d '{"email":"admin@bento.local","password":"e2e-password-1"}' "$BENTO/api/v1/session" >/dev/null
+}
+stop() { kill "$BENTO_PID"; wait "$BENTO_PID" 2>/dev/null || true; BENTO_PID=; }
+bento() { local method=$1 path=$2; shift 2; curl -sf -b "$WORK/jar" -X "$method" -H 'content-type: application/json' "$BENTO/api/v1$path" "$@"; }
+
+cargo build -q --locked -p bento-server
+pg psql "$DATABASE_URL" -qc "SET client_min_messages = warning" -c "DROP DATABASE IF EXISTS bento_backup_e2e" -c "CREATE DATABASE bento_backup_e2e"
+
+echo "An issue and its attachment…"
+start
+WS=$(bento GET /me | jq -r .current_workspace)
+TEAM=$(bento GET "/workspaces/$WS/teams" | jq -r '.[0].id')
+KEY=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d '{"title":"Saved before the backup"}' | jq -r .identifier)
+head -c 300000 /dev/urandom >"$WORK/upload.bin"
+FILE=$(curl -sf -b "$WORK/jar" -H 'content-type: application/octet-stream' --data-binary "@$WORK/upload.bin" \
+    "$BENTO/api/v1/workspaces/$WS/issues/$KEY/attachments?name=notes.bin" | jq -r .id)
+BEFORE=$(bento GET /me | jq -r '.workspaces[0].last_change')
+
+echo "Back up: the database, then the files…"
+pg pg_dump -Fc "$DB_URL" >"$WORK/bento.dump"
+tar -C "$WORK/files" -cf "$WORK/uploads.tar" .
+# Made after the backup: lost by the restore, and its change number given again.
+bento POST "/workspaces/$WS/teams/$TEAM/issues" -d '{"title":"Made after the backup"}' >/dev/null
+stop
+
+echo "Wipe…"
+pg psql "$DATABASE_URL" -qc "DROP DATABASE bento_backup_e2e" -c "CREATE DATABASE bento_backup_e2e"
+rm -rf "$WORK/files"
+
+echo "Restore: the database, the files, then the change log moved forward…"
+pg pg_restore --no-owner -d "$DB_URL" <"$WORK/bento.dump"
+mkdir "$WORK/files" && tar -C "$WORK/files" -xf "$WORK/uploads.tar"
+pg psql "$DB_URL" -qc "UPDATE workspaces SET change_seq = change_seq + 1000000"
+start
+
+echo "Read back…"
+[ "$(bento GET "/workspaces/$WS/issues/$KEY" | jq -r .title)" = "Saved before the backup" ] || fail "the issue is not back"
+curl -sfL -b "$WORK/jar" -o "$WORK/read.bin" "$BENTO/api/v1/workspaces/$WS/attachments/$FILE" || fail "no attachment"
+cmp -s "$WORK/upload.bin" "$WORK/read.bin" || fail "the attachment is not the one uploaded"
+[ "$(bento GET "/workspaces/$WS/teams/$TEAM/issues" | jq '.issues | map(select(.title == "Made after the backup")) | length')" = 0 ] \
+    || fail "an issue made after the backup is there"
+AFTER=$(bento GET /me | jq -r '.workspaces[0].last_change')
+[ "$AFTER" -gt "$((BEFORE + 1))" ] || fail "the change log did not move forward ($BEFORE, then $AFTER)"
+echo "OK: the issue and its attachment are back, and every open client will load its workspace again"
