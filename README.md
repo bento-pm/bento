@@ -259,6 +259,8 @@ The pages show under **Pages**, on the issue and on the session's card, each wit
 a press opens the page, where its own rights apply. Whoever sees the issue sees the capture, even without access to
 the page, and the capture is as old as its last upload.
 
+To set it up with [Vitrine](https://github.com/qjoly/vitrine), and what to tell the agent: [docs/vitrine.md](docs/vitrine.md).
+
 ## Forges: bento-git
 
 `bento-git` ties the merge requests of your repositories to Bento issues. It is a service of its own, next to Bento:

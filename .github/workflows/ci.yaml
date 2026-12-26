@@ -36,6 +36,8 @@ jobs:
       - run: task test:s3
       # bento-git against a real Forgejo, in a container next to the job's Postgres (#191).
       - run: task test:forge
+      # A page published on a real Vitrine, captured and linked to an issue over MCP (#211).
+      - run: task test:vitrine
 
   sdk-typescript:
     runs-on: ubuntu-24.04
