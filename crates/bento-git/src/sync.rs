@@ -357,7 +357,10 @@ impl Mirror {
                 members = Some(self.bento.members().await?);
             }
             let name = members.iter().flatten().find(|m| m.id == comment.author).map_or("Someone", |m| m.name.as_str());
-            let body = format!("{}\n\n— **{name}** in Bento\n\n<!-- bento:{} -->", comment.body, comment.id);
+            let body = format!(
+                "{}\n\n— **{name}** in Bento. Edit it there: a change made here is undone.\n\n<!-- bento:{} -->",
+                comment.body, comment.id
+            );
             match forge_mirrors().find(|f| from_bento(&f.body) == Some(comment.id.as_str())) {
                 None => self.forge.comment(number, &body).await?,
                 Some(mirror) if !same(&mirror.body, &body) => self.forge.edit_comment(number, mirror.id, &body).await?,
@@ -960,7 +963,9 @@ pub mod tests {
         );
         let forge = both.forge_comments.lock().unwrap().clone();
         assert_eq!(forge.len(), 2);
-        assert!(forge[1].1.body.contains("**Cy** in Bento") && forge[1].1.body.contains("<!-- bento:k1 -->"));
+        assert!(
+            forge[1].1.body.contains("**Cy** in Bento. Edit it there") && forge[1].1.body.contains("<!-- bento:k1 -->")
+        );
     }
 
     #[tokio::test]
