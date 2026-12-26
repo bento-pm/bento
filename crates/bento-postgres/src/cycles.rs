@@ -323,8 +323,8 @@ impl CycleStore for Postgres {
 
 #[cfg(test)]
 mod tests {
-    use bento_domain::ports::{IssueStore, TeamStore};
-    use bento_domain::{IssueChange, IssueRef, NewIssue, StateCategory};
+    use bento_domain::ports::{EventStore, IssueStore, TeamStore};
+    use bento_domain::{History, IssueChange, IssueRef, NewIssue, StateCategory, Tally, Within};
     use chrono::TimeDelta;
     use sqlx::PgPool;
 
@@ -376,6 +376,19 @@ mod tests {
         let done_cycle = IssueStore::read(&pg, ws, &IssueRef::Id(done)).await.unwrap().0.cycle;
         assert_eq!(open_cycle, Some(next));
         assert_eq!(done_cycle, Some(current), "what is done stays where it was done");
+
+        // Its history: both issues, though one left it.
+        let events = pg.issue_history(ws, Within::Cycle(current), None).await.unwrap();
+        let mut subjects: Vec<_> = events.iter().map(|e| e.subject.id).collect();
+        subjects.sort();
+        subjects.dedup();
+        assert_eq!(subjects.len(), 2, "{subjects:?}");
+        let history = History::new(&events, &states);
+        let then = Utc::now().checked_add_signed(TimeDelta::seconds(1)).unwrap();
+        assert_eq!(history.cycle(current, then), Tally { issues: 1, points: 0, done: 1, done_points: 0 });
+        let team_events = pg.issue_history(ws, Within::Team(team), Some(now)).await.unwrap();
+        assert_eq!(team_events.len(), events.len());
+        assert!(pg.issue_history(ws, Within::Team(team), Some(then)).await.unwrap().is_empty(), "none since");
 
         // A cycle of another team, or one that is over, is refused.
         let back = IssueChange { cycle: Some(Some(current)), ..IssueChange::default() };

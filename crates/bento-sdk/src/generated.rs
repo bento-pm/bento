@@ -175,6 +175,17 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read the burn-up of a cycle
+    ///
+    /// - `id`: Id of the workspace
+    /// - `cycle`: Id of the cycle
+    ///
+    /// `GET /api/v1/workspaces/{id}/cycles/{cycle}/burnup`
+    pub async fn read_burnup(&self, id: &str, cycle: &str) -> Result<bento_api::Burnup> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/cycles/{cycle}/burnup", id = segment(id), cycle = segment(cycle)));
+        Self::json(request).await
+    }
+
     /// List the issues of a cycle
     ///
     /// - `id`: Id of the workspace
@@ -1129,6 +1140,39 @@ impl Client {
     /// `PUT /api/v1/workspaces/{id}/teams/{team}/flow`
     pub async fn set_flow(&self, id: &str, team: &str, body: &bento_api::TeamFlow) -> Result<bento_api::TeamFlow> {
         let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/flow", id = segment(id), team = segment(team))).json(body);
+        Self::json(request).await
+    }
+
+    /// Read the issues a team created and closed
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/insights/created-closed`
+    pub async fn read_created_closed(&self, id: &str, team: &str) -> Result<bento_api::CreatedClosed> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/insights/created-closed", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+
+    /// Read the cycle time and lead time of a team
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/insights/cycle-time`
+    pub async fn read_cycle_time(&self, id: &str, team: &str) -> Result<bento_api::CycleTime> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/insights/cycle-time", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+
+    /// Read the velocity of a team
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/insights/velocity`
+    pub async fn read_velocity(&self, id: &str, team: &str) -> Result<bento_api::Velocity> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/insights/velocity", id = segment(id), team = segment(team)));
         Self::json(request).await
     }
 

@@ -38,6 +38,8 @@ pub enum SourceError {
     Row { line: u64, message: String },
     #[error("GitHub: {0}")]
     Github(#[from] reqwest::Error),
+    #[error("the archive: {0}")]
+    Archive(String),
 }
 
 /// The fields a CSV column can be mapped to.
@@ -350,6 +352,153 @@ fn next(link: &str) -> Option<&str> {
     part.split(';').next()?.trim().strip_prefix('<')?.strip_suffix('>')
 }
 
+/// What `bento-import` reads of a Bento export (docs/export.md, format 1).
+mod export {
+    use bento_sdk::types::{Priority, StateCategory};
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    pub struct Manifest {
+        pub format: String,
+        pub version: u32,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Team {
+        pub id: String,
+        pub key: String,
+        pub states: Vec<State>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct State {
+        pub id: String,
+        pub name: String,
+        pub category: StateCategory,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Named {
+        pub id: String,
+        pub name: Option<String>,
+        pub email: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Issue {
+        pub id: String,
+        pub team: String,
+        pub number: u64,
+        pub title: String,
+        #[serde(default)]
+        pub description: Option<String>,
+        pub state: String,
+        pub priority: Priority,
+        pub estimate: Option<u8>,
+        pub due_date: Option<String>,
+        pub assignee: Option<String>,
+        #[serde(default)]
+        pub labels: Vec<String>,
+        pub trashed_at: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Comment {
+        pub issue: String,
+        pub author: String,
+        pub body: String,
+        pub created_at: String,
+    }
+}
+
+/// The issues of one team of a Bento export: the only team in it, or the one whose key is `team`.
+pub fn bento(archive: impl std::io::Read, team: &str) -> Result<Vec<Item>, SourceError> {
+    use std::collections::HashMap;
+    use std::io::Read as _;
+
+    let wrong = |e: &dyn std::fmt::Display| SourceError::Archive(e.to_string());
+    let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    for entry in tar.entries().map_err(|e| wrong(&e))? {
+        let mut entry = entry.map_err(|e| wrong(&e))?;
+        let path = entry.path().map_err(|e| wrong(&e))?.to_string_lossy().into_owned();
+        // Under the archive's own folder; the attachments' files are not read.
+        let Some(name) = path.split_once('/').map(|(_, name)| name).filter(|name| name.ends_with(".json")) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).map_err(|e| wrong(&e))?;
+        files.insert(name.to_owned(), bytes);
+    }
+    fn file<T: serde::de::DeserializeOwned>(files: &HashMap<String, Vec<u8>>, name: &str) -> Result<T, SourceError> {
+        let bytes = files.get(name).ok_or_else(|| SourceError::Archive(format!("no {name}: not a Bento export")))?;
+        serde_json::from_slice(bytes).map_err(|e| SourceError::Archive(format!("{name}: {e}")))
+    }
+    let manifest: export::Manifest = file(&files, "manifest.json")?;
+    if manifest.format != "bento-export" || manifest.version != 1 {
+        return Err(SourceError::Archive(format!(
+            "{} version {}: this importer reads version 1",
+            manifest.format, manifest.version
+        )));
+    }
+    let teams: Vec<export::Team> = file(&files, "teams.json")?;
+    let from = match teams.as_slice() {
+        [only] => only,
+        _ => teams.iter().find(|t| t.key.eq_ignore_ascii_case(team)).ok_or_else(|| {
+            let keys: Vec<&str> = teams.iter().map(|t| t.key.as_str()).collect();
+            SourceError::Archive(format!("no team {team} in it, but {}", keys.join(", ")))
+        })?,
+    };
+    let labels: Vec<export::Named> = file(&files, "labels.json")?;
+    let members: Vec<export::Named> = file(&files, "members.json")?;
+    let comments: Vec<export::Comment> = file(&files, "comments.json")?;
+    let issues: Vec<export::Issue> = file(&files, "issues.json")?;
+    let name =
+        |id: &str| members.iter().find(|m| m.id == id).and_then(|m| m.name.clone()).unwrap_or_else(|| "Someone".into());
+    Ok(issues
+        .into_iter()
+        .filter(|issue| issue.team == from.id && issue.trashed_at.is_none())
+        .map(|issue| {
+            let state = from.states.iter().find(|s| s.id == issue.state);
+            Item {
+                from: ExternalRef {
+                    provider: LinkProvider::Other,
+                    repository: format!("bento:{}", from.key),
+                    number: issue.number,
+                },
+                url: None,
+                title: issue.title,
+                description: issue.description.unwrap_or_default(),
+                state: state.map(|s| s.name.clone()),
+                category: state.map(|s| s.category),
+                priority: issue.priority,
+                labels: issue
+                    .labels
+                    .iter()
+                    .filter_map(|id| labels.iter().find(|l| l.id == *id).and_then(|l| l.name.clone()))
+                    .collect(),
+                estimate: issue.estimate,
+                due_date: issue.due_date,
+                assignee: issue.assignee.and_then(|id| {
+                    members.iter().find(|m| m.id == id).and_then(|m| m.email.clone().or_else(|| m.name.clone()))
+                }),
+                comments: comments
+                    .iter()
+                    .filter(|c| c.issue == issue.id)
+                    .map(|c| {
+                        format!(
+                            "{}\n\n— **{}** in Bento, {}",
+                            c.body,
+                            name(&c.author),
+                            c.created_at.get(..10).unwrap_or_default()
+                        )
+                    })
+                    .collect(),
+            }
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,6 +597,64 @@ mod tests {
         let link = r#"<https://api.github.com/repositories/1/issues?page=2>; rel="next", <https://api.github.com/repositories/1/issues?page=9>; rel="last""#;
         assert_eq!(next(link), Some("https://api.github.com/repositories/1/issues?page=2"));
         assert_eq!(next(r#"<https://api.github.com/x?page=1>; rel="prev""#), None);
+    }
+
+    /// A Bento export of two teams, as the server writes it.
+    fn archive() -> Vec<u8> {
+        let files = [
+            ("manifest.json", r#"{"format": "bento-export", "version": 1, "workspace": {"id": "w"}}"#),
+            (
+                "teams.json",
+                r#"[{"id": "t1", "key": "ENG", "states": [{"id": "s1", "name": "Doing", "category": "started"}]},
+                               {"id": "t2", "key": "OPS", "states": []}]"#,
+            ),
+            ("labels.json", r#"[{"id": "l1", "name": "Bug", "team": null, "group": null}]"#),
+            (
+                "members.json",
+                r#"[{"id": "m1", "name": "Ann", "email": "ann@example.com"}, {"id": "a1", "name": "Bot", "email": null}]"#,
+            ),
+            (
+                "issues.json",
+                r#"[
+                {"id": "i1", "team": "t1", "number": 4, "title": "Ship", "description": "Now", "state": "s1",
+                 "priority": "high", "estimate": 2, "due_date": "2026-12-31", "assignee": "m1", "labels": ["l1"], "trashed_at": null},
+                {"id": "i2", "team": "t1", "number": 5, "title": "Gone", "state": "s1", "priority": "none",
+                 "estimate": null, "due_date": null, "assignee": null, "trashed_at": "2026-12-01T00:00:00Z"},
+                {"id": "i3", "team": "t2", "number": 1, "title": "Other team", "state": "x", "priority": "none",
+                 "estimate": null, "due_date": null, "assignee": null, "trashed_at": null}]"#,
+            ),
+            (
+                "comments.json",
+                r#"[{"id": "c1", "issue": "i1", "author": "a1", "body": "Done?", "created_at": "2026-12-20T10:00:00.000Z"}]"#,
+            ),
+            ("attachments/x/a.bin", "not read"),
+        ];
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        for (path, text) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(text.len() as u64);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, format!("bento-export-2026-12-26/{path}"), text.as_bytes()).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn a_bento_export_is_read_back() {
+        let items = bento(archive().as_slice(), "eng").unwrap();
+        assert_eq!(items.len(), 1, "the trashed one and the other team's are left");
+        let item = &items[0];
+        assert_eq!(item.from, reference("bento", "ENG-4").unwrap());
+        assert_eq!((item.title.as_str(), item.description.as_str()), ("Ship", "Now"));
+        assert_eq!((item.state.as_deref(), item.category), (Some("Doing"), Some(StateCategory::Started)));
+        assert_eq!((item.priority, item.estimate), (Priority::High, Some(2)));
+        assert_eq!(item.labels, ["Bug"]);
+        assert_eq!(item.assignee.as_deref(), Some("ann@example.com"));
+        assert_eq!(item.comments, ["Done?\n\n— **Bot** in Bento, 2026-12-20"]);
+
+        let wrong = bento(archive().as_slice(), "web").unwrap_err().to_string();
+        assert!(wrong.contains("ENG, OPS"), "{wrong}");
+        assert!(bento(&b"not gzip"[..], "eng").is_err());
     }
 
     #[test]

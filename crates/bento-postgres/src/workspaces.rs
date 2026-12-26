@@ -94,6 +94,13 @@ impl WorkspaceStore for Postgres {
         .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
+        let exports: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM workspace_exports WHERE workspace_id = $1 AND status = 'done'")
+                .bind(id.0)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(error)?;
+        keys.extend(exports.into_iter().map(|export| bento_domain::export_key(id, bento_domain::ExportId(export))));
         let icon: Option<String> = sqlx::query_scalar("DELETE FROM workspaces WHERE id = $1 RETURNING icon_key")
             .bind(id.0)
             .fetch_one(&mut *tx)
