@@ -4,12 +4,15 @@
 
 # Discord sends its interactions to https://<this host>/discord/interactions, Bento its webhook to /bento.
 listen = "0.0.0.0:8092"
+# Which team goes to which channel, as `/bento subscribe ENG` sets it in a channel. Keep it on a volume.
+subscriptions = "/var/lib/bento-discord/subscriptions.json"
 
 [bento]
 url = "https://bento.example.com"
 # The key of an agent made for it (Settings → Agents).
 api_key = "env:BENTO_DISCORD_API_KEY"
-# The secret of the Bento webhook (Settings → Webhooks) that sends the events here.
+# The secret of the Bento webhook (Settings → Webhooks) that sends the events here: issue.created, issue.updated,
+# comment.created and agent_session.updated.
 webhook_secret = "env:BENTO_DISCORD_WEBHOOK_SECRET"
 
 [discord]
