@@ -9,10 +9,10 @@ use uuid::Uuid;
 
 use crate::{Postgres, error, members, teams};
 
-type UserRow = (Uuid, String, String, Option<Uuid>, bool, Option<String>, String);
+type UserRow = (Uuid, String, String, Option<Uuid>, bool, Option<String>, String, Option<String>);
 
 /// The accounts `u` of an email that may sign in with a password: not when a provider of theirs turned passwords off.
-const WITH_PASSWORD: &str = "SELECT u.id, u.name, u.password_hash FROM users u
+const WITH_PASSWORD: &str = "SELECT u.id, u.name, u.password_hash, u.language FROM users u
      WHERE u.email = $1 AND u.password_hash IS NOT NULL
        AND (u.is_admin OR NOT EXISTS (
             SELECT 1 FROM linked_identities l JOIN identity_providers p ON p.issuer = l.issuer
@@ -45,9 +45,9 @@ impl AccountStore for Postgres {
     }
 
     async fn credentials(&self, email: &str) -> Result<Option<Credentials>> {
-        let row: Option<(Uuid, String, String)> =
+        let row: Option<(Uuid, String, String, Option<String>)> =
             sqlx::query_as(WITH_PASSWORD).bind(email).fetch_optional(&self.0).await.map_err(error)?;
-        Ok(row.map(|(id, _, password_hash)| Credentials { user: UserId(id), password_hash }))
+        Ok(row.map(|(id, _, password_hash, _)| Credentials { user: UserId(id), password_hash }))
     }
 
     async fn open_session(&self, token_hash: &str, user: UserId, expires_at: DateTime<Utc>) -> Result<()> {
@@ -63,7 +63,8 @@ impl AccountStore for Postgres {
 
     async fn session_user(&self, token_hash: &str) -> Result<Option<User>> {
         let row: Option<UserRow> = sqlx::query_as(
-            "SELECT u.id, u.email, u.name, u.current_workspace_id, u.is_admin, u.avatar_key, u.email_notifications
+            "SELECT u.id, u.email, u.name, u.current_workspace_id, u.is_admin, u.avatar_key, u.email_notifications,
+                    u.language
              FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = $1 AND s.expires_at > now()",
         )
@@ -71,7 +72,7 @@ impl AccountStore for Postgres {
         .fetch_optional(&self.0)
         .await
         .map_err(error)?;
-        Ok(row.map(|(id, email, name, workspace, is_admin, avatar_key, choice)| User {
+        Ok(row.map(|(id, email, name, workspace, is_admin, avatar_key, choice, language)| User {
             id: UserId(id),
             email,
             name,
@@ -79,6 +80,7 @@ impl AccountStore for Postgres {
             is_admin,
             avatar_key,
             email_notifications: EmailNotifications::parse(&choice).unwrap_or_default(),
+            language,
         }))
     }
 
@@ -91,11 +93,11 @@ impl AccountStore for Postgres {
         Ok(())
     }
 
-    async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<String>> {
+    async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<(String, Option<String>)>> {
         let mut tx = self.0.begin().await.map_err(error)?;
-        let found: Option<(Uuid, String, String)> =
+        let found: Option<(Uuid, String, String, Option<String>)> =
             sqlx::query_as(WITH_PASSWORD).bind(email).fetch_optional(&mut *tx).await.map_err(error)?;
-        let Some((user, name, _)) = found else { return Ok(None) };
+        let Some((user, name, _, language)) = found else { return Ok(None) };
         sqlx::query("DELETE FROM password_resets WHERE user_id = $1 OR expires_at < now()")
             .bind(user)
             .execute(&mut *tx)
@@ -110,7 +112,7 @@ impl AccountStore for Postgres {
         .await
         .map_err(error)?;
         tx.commit().await.map_err(error)?;
-        Ok(Some(name))
+        Ok(Some((name, language)))
     }
 
     async fn reset_email(&self, token_hash: &str) -> Result<Option<String>> {
@@ -167,18 +169,20 @@ impl AccountStore for Postgres {
         password_hash: &str,
         token_hash: &str,
         expires_at: DateTime<Utc>,
+        language: Option<&str>,
     ) -> Result<bool> {
         let kept = sqlx::query(
-            "INSERT INTO sign_ups (token_hash, email, name, password_hash, expires_at)
-             SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = $2)
+            "INSERT INTO sign_ups (token_hash, email, name, password_hash, expires_at, language)
+             SELECT $1, $2, $3, $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = $2)
              ON CONFLICT (email) DO UPDATE SET token_hash = excluded.token_hash, name = excluded.name,
-                 password_hash = excluded.password_hash, expires_at = excluded.expires_at",
+                 password_hash = excluded.password_hash, expires_at = excluded.expires_at, language = excluded.language",
         )
         .bind(token_hash)
         .bind(email)
         .bind(name)
         .bind(password_hash)
         .bind(expires_at)
+        .bind(language)
         .execute(&self.0)
         .await
         .map_err(error)?;
@@ -187,8 +191,9 @@ impl AccountStore for Postgres {
 
     async fn confirm_sign_up(&self, token_hash: &str) -> Result<UserId> {
         let mut tx = self.0.begin().await.map_err(error)?;
-        let (email, name, password_hash): (String, String, String) = sqlx::query_as(
-            "DELETE FROM sign_ups WHERE token_hash = $1 AND expires_at > now() RETURNING email, name, password_hash",
+        let (email, name, password_hash, language): (String, String, String, Option<String>) = sqlx::query_as(
+            "DELETE FROM sign_ups WHERE token_hash = $1 AND expires_at > now()
+             RETURNING email, name, password_hash, language",
         )
         .bind(token_hash)
         .fetch_optional(&mut *tx)
@@ -196,12 +201,13 @@ impl AccountStore for Postgres {
         .map_err(error)?
         .ok_or(StoreError::NotFound)?;
         let user: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING
-             RETURNING id",
+            "INSERT INTO users (email, name, password_hash, language) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (email) DO NOTHING RETURNING id",
         )
         .bind(&email)
         .bind(name)
         .bind(password_hash)
+        .bind(language)
         .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
@@ -232,6 +238,16 @@ impl AccountStore for Postgres {
     async fn set_email_notifications(&self, user: UserId, choice: EmailNotifications) -> Result<()> {
         sqlx::query("UPDATE users SET email_notifications = $1 WHERE id = $2")
             .bind(choice.as_str())
+            .bind(user.0)
+            .execute(&self.0)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+
+    async fn set_language(&self, user: UserId, language: Option<&str>) -> Result<()> {
+        sqlx::query("UPDATE users SET language = $1 WHERE id = $2")
+            .bind(language)
             .bind(user.0)
             .execute(&self.0)
             .await
@@ -329,8 +345,8 @@ mod tests {
         let pg = Postgres(pool);
         let ann = new_user(&pg, "ann@b.c").await;
         assert_eq!(pg.ask_reset("who@b.c", "nobody").await.unwrap(), None);
-        assert_eq!(pg.ask_reset("ann@b.c", "first").await.unwrap(), Some("Someone".into()));
-        assert_eq!(pg.ask_reset("ann@b.c", "second").await.unwrap(), Some("Someone".into()));
+        assert_eq!(pg.ask_reset("ann@b.c", "first").await.unwrap(), Some(("Someone".into(), None)));
+        assert_eq!(pg.ask_reset("ann@b.c", "second").await.unwrap(), Some(("Someone".into(), None)));
         assert_eq!(pg.reset_email("first").await.unwrap(), None, "the last link replaces the others");
         assert_eq!(pg.reset_email("second").await.unwrap(), Some("ann@b.c".into()));
         let later = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
@@ -408,19 +424,22 @@ mod tests {
         let acme = WorkspaceStore::create(&pg, &open, &first_team(), owner).await.unwrap();
         let soon = Utc::now().checked_add_signed(TimeDelta::days(1)).unwrap();
 
-        assert!(!pg.ask_sign_up("a@b.c", "Ann", "h", "t0", soon).await.unwrap(), "an account has it");
-        assert!(pg.ask_sign_up("bo@acme.test", "Bo", "h1", "t1", soon).await.unwrap());
-        assert!(pg.ask_sign_up("bo@acme.test", "Bo Li", "h2", "t2", soon).await.unwrap(), "asked again");
+        assert!(!pg.ask_sign_up("a@b.c", "Ann", "h", "t0", soon, None).await.unwrap(), "an account has it");
+        assert!(pg.ask_sign_up("bo@acme.test", "Bo", "h1", "t1", soon, None).await.unwrap());
+        assert!(pg.ask_sign_up("bo@acme.test", "Bo Li", "h2", "t2", soon, Some("fr")).await.unwrap(), "asked again");
         assert!(matches!(pg.confirm_sign_up("t1").await, Err(StoreError::NotFound)), "replaced");
         let bo = pg.confirm_sign_up("t2").await.unwrap();
         assert!(matches!(pg.confirm_sign_up("t2").await, Err(StoreError::NotFound)), "once");
         let credentials = pg.credentials("bo@acme.test").await.unwrap().unwrap();
         assert_eq!((credentials.user, credentials.password_hash.as_str()), (bo, "h2"));
+        let language: Option<String> =
+            sqlx::query_scalar("SELECT language FROM users WHERE id = $1").bind(bo.0).fetch_one(&pg.0).await.unwrap();
+        assert_eq!(language.as_deref(), Some("fr"), "the language it was asked in");
         let theirs: Vec<WorkspaceId> = pg.of(bo).await.unwrap().into_iter().map(|w| w.id).collect();
         assert_eq!(theirs, [acme], "only the workspace of their domain, not {ws:?}");
 
         let past = Utc::now().checked_sub_signed(TimeDelta::minutes(1)).unwrap();
-        assert!(pg.ask_sign_up("cy@b.c", "Cy", "h", "t3", past).await.unwrap());
+        assert!(pg.ask_sign_up("cy@b.c", "Cy", "h", "t3", past, None).await.unwrap());
         assert!(matches!(pg.confirm_sign_up("t3").await, Err(StoreError::NotFound)), "too old");
         assert_eq!(pg.purge_sign_ups(Utc::now()).await.unwrap(), 1);
     }

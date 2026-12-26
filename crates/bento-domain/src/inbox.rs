@@ -119,6 +119,7 @@ pub struct Mailing {
     pub email: String,
     pub name: String,
     pub choice: EmailNotifications,
+    pub language: Option<String>,
     /// Ends the link that stops these emails.
     pub unsubscribe_token: String,
     /// With the URL key of their workspace, the oldest first.

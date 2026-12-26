@@ -41,7 +41,7 @@ impl Pen for Full {
                     return s.go(Route::parse(url), tx);
                 }
                 if tx.open_url(url).is_err() {
-                    s.fail(format!("This link cannot be opened: {url}"));
+                    s.fail(t!("prose.link-unopenable", url = url));
                 }
             })
             .build(&t.kit)

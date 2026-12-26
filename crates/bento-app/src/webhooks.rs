@@ -84,7 +84,7 @@ impl State {
             if ok {
                 s.hooks.made.take_if(|made| made.webhook.id == deleted);
                 s.hooks.open.take_if(|(open, _)| *open == deleted);
-                s.done("Webhook deleted. Nothing more is sent there.");
+                s.done(t!("webhooks.deleted"));
             }
         };
         self.change(request("DELETE", &format!("{path}/{id}"), Body::None), then);
@@ -118,17 +118,14 @@ impl Page<'_> {
     pub fn webhooks(&mut self) -> El {
         let (s, t) = (self.s, self.t);
         let workspace = self.account.current().map_or("", |w| w.name.as_str());
-        let intro = format!(
-            "Bento sends what happens in the workspace {workspace} to these addresses, as signed JSON, and tries again \
-             for an hour when they do not answer. The API reference says what is sent."
-        );
+        let intro = t!("webhooks.intro", workspace = workspace);
         let mut page = col().child(label(intro, UI, t.text_secondary).wrap().mb(24.0));
         if let Some(made) = &s.hooks.made {
             page = page.child(made_card(t, made));
         }
         page = page.child(self.hook_form(s.hooks.made.is_none()));
         let Some(list) = &s.hooks.list else {
-            return page.child(label("Loading the webhooks…", UI, t.text_secondary).mt(24.0).role("status"));
+            return page.child(label(t!("webhooks.loading"), UI, t.text_secondary).mt(24.0).role("status"));
         };
         if list.is_empty() {
             return page;
@@ -142,13 +139,13 @@ impl Page<'_> {
             }
             rows
         });
-        page.child(section(t, "Webhooks", false)).child(card(t, rows.collect::<Vec<_>>()))
+        page.child(section(t, t!("webhooks.webhooks"), false)).child(card(t, rows.collect::<Vec<_>>()))
     }
 
     fn hook_form(&mut self, first: bool) -> El {
         let (s, t, narrow) = (self.s, self.t, self.narrow());
-        let help = "Where to send them, outside of any private network.";
-        let url = field(t, "webhook-url", "URL", &s.hooks.url)
+        let help = t!("webhooks.url-help");
+        let url = field(t, "webhook-url", t!("webhooks.url"), &s.hooks.url)
             .w(self.control_width())
             .max_len(rules::WEBHOOK_URL_MAX)
             .required(true)
@@ -156,20 +153,20 @@ impl Page<'_> {
             .description(help)
             .on_edit(|s: &mut State| &mut s.hooks.url)
             .on_submit(State::create_webhook);
-        let url = setting(t, "URL", help, url, narrow);
-        let help = "Such as issue.created, issue.updated. Leave empty to send them all.";
-        let events = field(t, "webhook-events", "Events", &s.hooks.events)
+        let url = setting(t, t!("webhooks.url"), help, url, narrow);
+        let help = t!("webhooks.events-help");
+        let events = field(t, "webhook-events", t!("webhooks.events"), &s.hooks.events)
             .w(self.control_width())
             .max_len(2000)
             .autofill(Autofill::Off)
             .description(help)
             .on_edit(|s: &mut State| &mut s.hooks.events)
             .on_submit(State::create_webhook);
-        let events = setting(t, "Events", help, events, narrow);
+        let events = setting(t, t!("webhooks.events"), help, events, narrow);
         col()
-            .child(section(t, "New webhook", first))
+            .child(section(t, t!("webhooks.new-webhook"), first))
             .child(card(t, [url, events]))
-            .child(actions().child(self.submit("Create webhook", State::create_webhook)))
+            .child(actions().child(self.submit(t!("webhooks.create-webhook"), State::create_webhook)))
     }
 
     fn hook_row(&self, hook: &Webhook) -> El {
@@ -182,13 +179,17 @@ impl Page<'_> {
             .child(label(details(hook), MINI, t.text_secondary).wrap());
         let shown = self.s.hooks.open.as_ref().is_some_and(|(open, _)| *open == hook.id);
         let id = hook.id.clone();
-        let history = small_button(t, if shown { "Hide deliveries" } else { "Deliveries" }, Tone::Ghost)
-            .key(format!("webhook-deliveries-{}", hook.id))
-            .label(format!("Deliveries to {}", hook.url))
-            .on_press(move |s: &mut State| s.toggle_deliveries(&id));
-        let delete = small_button(t, "Delete", Tone::Ghost)
+        let history = small_button(
+            t,
+            if shown { t!("webhooks.hide-deliveries") } else { t!("webhooks.deliveries") },
+            Tone::Ghost,
+        )
+        .key(format!("webhook-deliveries-{}", hook.id))
+        .label(t!("webhooks.deliveries-to", url = hook.url))
+        .on_press(move |s: &mut State| s.toggle_deliveries(&id));
+        let delete = small_button(t, t!("common.delete"), Tone::Ghost)
             .key(format!("delete-webhook-{}", hook.id))
-            .label(format!("Delete the webhook to {}", hook.url));
+            .label(t!("webhooks.delete-to", url = hook.url));
         let id = hook.id.clone();
         let delete = if self.s.busy {
             delete.disabled(true)
@@ -210,33 +211,33 @@ impl Page<'_> {
 }
 
 fn details(hook: &Webhook) -> String {
-    let events = if hook.events.is_empty() { "All events".to_owned() } else { hook.events.join(", ") };
+    let events = if hook.events.is_empty() { t!("webhooks.all-events").to_owned() } else { hook.events.join(", ") };
     let made = hook.created_at.get(..10).map(day).unwrap_or_default();
-    format!("{events} · Created {made}")
+    t!("webhooks.details", events = events, day = made)
 }
 
 /// `Dec 23, 2026 at 10:14 UTC`.
 pub fn moment(at: &str) -> String {
-    let time = at.get(11..16).map(|time| format!(" at {time} UTC")).unwrap_or_default();
+    let time = at.get(11..16).map(|time| t!("webhooks.at-time", time = time)).unwrap_or_default();
     format!("{}{time}", at.get(..10).map(day).unwrap_or_default())
 }
 
 /// How it went, in words.
 fn outcome(d: &WebhookDelivery) -> String {
-    let tries = if d.attempts == 1 { "1 try".to_owned() } else { format!("{} tries", d.attempts) };
-    let why = d.error.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
+    let attempts = usize::from(d.attempts);
+    let why = d.error.as_deref().map(|e| t!("webhooks.why", error = e)).unwrap_or_default();
     match d.status {
         DeliveryStatus::Delivered => {
             let status = d.response_status.map(|s| format!(" ({s})")).unwrap_or_default();
             let at = d.last_attempt_at.as_deref().map(moment).unwrap_or_default();
-            format!("Delivered{status} {at}")
+            t!("webhooks.delivered", status = status, at = at)
         }
-        DeliveryStatus::Failed => format!("Failed after {tries}{why}"),
-        DeliveryStatus::Pending if d.attempts == 0 => "Waiting to be sent".to_owned(),
+        DeliveryStatus::Failed => tn!("webhooks.failed-after", attempts, why = why),
+        DeliveryStatus::Pending if d.attempts == 0 => t!("webhooks.waiting").to_owned(),
         DeliveryStatus::Pending => {
-            let times = if d.attempts == 1 { "once".to_owned() } else { format!("{} times", d.attempts) };
-            let next = d.next_attempt_at.as_deref().map(|at| format!(", next try {}", moment(at))).unwrap_or_default();
-            format!("Failed {times}{next}{why}")
+            let next =
+                d.next_attempt_at.as_deref().map(|at| t!("webhooks.next-try", at = moment(at))).unwrap_or_default();
+            tn!("webhooks.failed-times", attempts, next = next, why = why)
         }
     }
 }
@@ -244,10 +245,10 @@ fn outcome(d: &WebhookDelivery) -> String {
 fn deliveries(t: &Theme, shown: Option<&[WebhookDelivery]>) -> El {
     let list = col().w_full().px(16.0).pb(12.0).gap(8.0).role("list");
     let Some(shown) = shown else {
-        return list.child(label("Loading the deliveries…", MINI, t.text_secondary).role("status"));
+        return list.child(label(t!("webhooks.loading-deliveries"), MINI, t.text_secondary).role("status"));
     };
     if shown.is_empty() {
-        return list.child(label("Nothing was sent yet.", MINI, t.text_secondary));
+        return list.child(label(t!("webhooks.nothing-sent"), MINI, t.text_secondary));
     }
     shown.iter().fold(list, |list, d| {
         let color = match d.status {
@@ -267,23 +268,25 @@ fn deliveries(t: &Theme, shown: Option<&[WebhookDelivery]>) -> El {
 
 fn made_card(t: &Theme, made: &WebhookCreated) -> El {
     let secret = made.secret.clone();
-    let copy =
-        button(t, "Copy secret", Tone::Primary, true).key("copy-secret").on_press(move |s: &mut State, tx: &mut Tx| {
+    let copy = button(t, t!("webhooks.copy-secret"), Tone::Primary, true).key("copy-secret").on_press(
+        move |s: &mut State, tx: &mut Tx| {
             tx.copy(secret.clone());
-            s.done("Secret copied.");
-        });
-    let done = button(t, "Done", Tone::Ghost, true).key("webhook-done").on_press(|s: &mut State| s.hooks.made = None);
-    let words = "Copy it now: it is not shown again. Check Bento-Signature with it, to know that a delivery comes from \
-                 Bento.";
+            s.done(t!("webhooks.secret-copied"));
+        },
+    );
+    let done = button(t, t!("common.done"), Tone::Ghost, true)
+        .key("webhook-done")
+        .on_press(|s: &mut State| s.hooks.made = None);
+    let words = t!("webhooks.secret-help");
     let body = col()
         .w_full()
         .py(16.0)
         .px(16.0)
         .gap(12.0)
         .child(label(words, UI, t.text_secondary).wrap())
-        .child(locked_field(t, "new-secret", "Signing secret", &made.secret).w_full())
+        .child(locked_field(t, "new-secret", t!("webhooks.signing-secret"), &made.secret).w_full())
         .child(actions().mt(0.0).child(done).child(copy));
-    col().mb(24.0).child(section(t, "The webhook is ready", true)).child(card(t, [body]))
+    col().mb(24.0).child(section(t, t!("webhooks.ready"), true)).child(card(t, [body]))
 }
 
 #[cfg(test)]

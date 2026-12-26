@@ -17,11 +17,13 @@ use crate::ui::{
 
 const PATH: &str = "/api/v1/admin/identity-providers";
 const SIGN_UP: &str = "/api/v1/admin/sign-up";
-const MODES: [(&str, &str, SignUpMode); 3] = [
-    ("closed", "Closed", SignUpMode::Closed),
-    ("open", "Open to anyone", SignUpMode::Open),
-    ("domains", "Some email domains", SignUpMode::Domains),
-];
+fn modes() -> [(&'static str, &'static str, SignUpMode); 3] {
+    [
+        ("closed", t!("providers.closed"), SignUpMode::Closed),
+        ("open", t!("providers.open"), SignUpMode::Open),
+        ("domains", t!("providers.some-domains"), SignUpMode::Domains),
+    ]
+}
 /// What the workspace select names no workspace by.
 const NOWHERE: &str = "none";
 const ROLES: [(&str, Role); 3] = [("member", Role::Member), ("guest", Role::Guest), ("admin", Role::Admin)];
@@ -39,39 +41,30 @@ pub struct Providers {
 struct Form {
     /// The provider being changed; `None`: a new one.
     editing: Option<String>,
-    /// Name, issuer and client ID, as `FIELDS` has them.
+    /// Name, issuer and client ID, as `fields()` has them.
     fields: [TextEdit; 3],
     secret: SecretInput,
-    /// As `OPTIONS` has them.
+    /// As `options()` has them.
     options: [bool; 3],
     workspace: Option<String>,
     role: Option<Role>,
 }
 
-const FIELDS: [(&str, &str, &str); 3] = [
-    ("provider-name", "Name", "Shown on the button: Continue with…"),
-    ("provider-issuer", "Issuer", "The https:// address of the provider. The rest is read from it."),
-    ("provider-client-id", "Client ID", "What the provider calls this Bento."),
-];
+fn fields() -> [(&'static str, &'static str, &'static str); 3] {
+    [
+        ("provider-name", t!("common.name"), t!("providers.name-help")),
+        ("provider-issuer", t!("providers.issuer"), t!("providers.issuer-help")),
+        ("provider-client-id", t!("providers.client-id"), t!("providers.client-id-help")),
+    ]
+}
 
-const OPTIONS: [(&str, &str, &str); 3] = [
-    (
-        "provider-link",
-        "Link accounts by email",
-        "At the first sign-in, take the account with the same email, if the provider verified it. Only turn it on for \
-         a provider you trust with every account here, admins included.",
-    ),
-    (
-        "provider-create",
-        "Create accounts",
-        "Give an account to those who have none. When off, people join with an invitation.",
-    ),
-    (
-        "provider-password-off",
-        "Turn off passwords",
-        "Its accounts can no longer log in with a password. Instance admins keep theirs.",
-    ),
-];
+fn options() -> [(&'static str, &'static str, &'static str); 3] {
+    [
+        ("provider-link", t!("providers.link-accounts"), t!("providers.link-accounts-help")),
+        ("provider-create", t!("providers.create-accounts"), t!("providers.create-accounts-help")),
+        ("provider-password-off", t!("providers.passwords-off"), t!("providers.passwords-off-help")),
+    ]
+}
 
 impl Form {
     fn new(provider: &IdentityProvider) -> Self {
@@ -140,7 +133,7 @@ impl State {
         self.change(request("PUT", SIGN_UP, body), |s, saved: Result<SignUpSettings, Failure>, _| match saved {
             Ok(saved) => {
                 s.got_sign_up(saved);
-                s.done("Sign-up saved.");
+                s.done(t!("providers.sign-up-saved"));
             }
             Err(failure) => s.fail(failure.message),
         });
@@ -162,11 +155,11 @@ impl State {
             Some(id) => ("PUT", format!("{PATH}/{id}")),
             None => ("POST", PATH.to_owned()),
         };
-        self.send_provider(method, &path, Body::json(&details), "The provider answered, and is saved.");
+        self.send_provider(method, &path, Body::json(&details), t!("providers.saved"));
     }
 
     fn remove_provider(&mut self, id: &str) {
-        self.send_provider("DELETE", &format!("{PATH}/{id}"), Body::None, "Provider removed. Its accounts stay.");
+        self.send_provider("DELETE", &format!("{PATH}/{id}"), Body::None, t!("providers.removed"));
     }
 
     /// Every write answers with the providers there are now.
@@ -186,15 +179,14 @@ impl Page<'_> {
     pub fn providers(&mut self) -> El {
         let (s, t) = (self.s, self.t);
         let Some(loaded) = &s.providers.loaded else {
-            return col().child(label("Loading the providers…", UI, t.text_secondary).role("status"));
+            return col().child(label(t!("providers.loading"), UI, t.text_secondary).role("status"));
         };
-        let intro = "Let people log in with an account they have elsewhere, over OpenID Connect: Keycloak, Authentik, \
-                     Google and others.";
+        let intro = t!("providers.intro");
         let sign_up = self.sign_up();
         let mut page = col().child(sign_up).child(label(intro, UI, t.text_secondary).wrap().mt(48.0).mb(24.0));
         if !loaded.providers.is_empty() {
             page = page
-                .child(section(t, "Providers", true))
+                .child(section(t, t!("providers.providers"), true))
                 .child(card(t, loaded.providers.iter().map(|provider| self.provider_row(provider))));
         }
         page.child(self.provider_form(&loaded.redirect_uri, loaded.providers.is_empty()))
@@ -203,22 +195,21 @@ impl Page<'_> {
     /// Who may make an account without an invitation.
     fn sign_up(&mut self) -> El {
         let (s, t, narrow) = (self.s, self.t, self.narrow());
-        let options = MODES.map(|(id, name, _)| SelectOption::new(id, name));
-        let current = MODES.iter().find(|(_, _, mode)| *mode == s.providers.sign_up.mode).map_or("closed", |m| m.0);
+        let options = modes().map(|(id, name, _)| SelectOption::new(id, name));
+        let current = modes().iter().find(|(_, _, mode)| *mode == s.providers.sign_up.mode).map_or("closed", |m| m.0);
         let select = self
-            .select("sign-up-mode", "Sign-up", &options, current, false)
+            .select("sign-up-mode", t!("providers.sign-up"), &options, current, false)
             .on_choose(|s: &mut State, id, _: &mut Tx| {
-                if let Some((_, _, mode)) = MODES.iter().find(|(of, _, _)| *of == id) {
+                if let Some((_, _, mode)) = modes().iter().find(|(of, _, _)| *of == id) {
                     s.providers.sign_up.mode = *mode;
                 }
             })
             .build(&t.kit, self.layer);
-        let help = "Anyone may then ask for an account, which works once they open the link sent to their email. \
-                    Needs email. A new account joins the workspaces that let in its email domain, and no other.";
-        let mut rows = vec![setting(t, "Sign-up", help, select_look(t, select), narrow)];
+        let help = t!("providers.sign-up-help");
+        let mut rows = vec![setting(t, t!("providers.sign-up"), help, select_look(t, select), narrow)];
         if s.providers.sign_up.mode == SignUpMode::Domains {
-            let help = "Only emails at these domains may sign up. Split them by commas.";
-            let domains = field(t, "sign-up-domains", "Email domains", &s.providers.domains)
+            let help = t!("providers.domains-help");
+            let domains = field(t, "sign-up-domains", t!("providers.email-domains"), &s.providers.domains)
                 .w(self.control_width())
                 .required(true)
                 .autofill(Autofill::Off)
@@ -226,11 +217,11 @@ impl Page<'_> {
                 .description(help)
                 .on_edit(|s: &mut State| &mut s.providers.domains)
                 .on_submit(State::save_sign_up);
-            rows.push(setting(t, "Email domains", help, domains, narrow));
+            rows.push(setting(t, t!("providers.email-domains"), help, domains, narrow));
         }
-        let save = button(t, "Save", Tone::Primary, !s.busy).key("sign-up-save");
+        let save = button(t, t!("common.save"), Tone::Primary, !s.busy).key("sign-up-save");
         let save = if s.busy { save } else { save.on_press(State::save_sign_up) };
-        col().child(section(t, "Sign-up", true)).child(card(t, rows)).child(actions().child(save))
+        col().child(section(t, t!("providers.sign-up"), true)).child(card(t, rows)).child(actions().child(save))
     }
 
     fn provider_row(&self, provider: &IdentityProvider) -> El {
@@ -242,12 +233,11 @@ impl Page<'_> {
             .child(label(provider.name.clone(), UI_MEDIUM, t.text).truncate())
             .child(label(provider.issuer.clone(), MINI, t.text_secondary).truncate());
         let (edit, remove) = (provider.id.clone(), provider.id.clone());
-        let button = |name: &str| {
-            small_button(t, name, Tone::Ghost)
-                .key(format!("provider-{}-{}", name.to_lowercase(), provider.id))
-                .label(format!("{name} {}", provider.name))
+        let button = |id: &str, name: &str, spoken: String| {
+            small_button(t, name, Tone::Ghost).key(format!("provider-{id}-{}", provider.id)).label(spoken)
         };
-        let remove = button("Remove").on_press(move |s: &mut State| s.remove_provider(&remove));
+        let remove_button = || button("remove", t!("common.remove"), t!("providers.remove-name", name = provider.name));
+        let remove = remove_button().on_press(move |s: &mut State| s.remove_provider(&remove));
         row()
             .w_full()
             .min_h(60.0)
@@ -255,8 +245,11 @@ impl Page<'_> {
             .gap(8.0)
             .center_y()
             .child(words)
-            .child(button("Edit").on_press(move |s: &mut State, tx: &mut Tx| s.edit_provider(&edit, tx)))
-            .child(if self.s.busy { button("Remove").disabled(true) } else { remove })
+            .child(
+                button("edit", t!("common.edit"), t!("providers.edit-name", name = provider.name))
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.edit_provider(&edit, tx)),
+            )
+            .child(if self.s.busy { remove_button().disabled(true) } else { remove })
     }
 
     fn provider_form(&mut self, redirect_uri: &str, first: bool) -> El {
@@ -267,10 +260,10 @@ impl Page<'_> {
             .py(12.0)
             .px(16.0)
             .gap(4.0)
-            .child(name_and_help(t, "Redirect URI", "Register Bento at the provider with this address."))
+            .child(name_and_help(t, t!("providers.redirect-uri"), t!("providers.redirect-uri-help")))
             .child(label(redirect_uri.to_owned(), CODE, t.text).wrap_anywhere().selectable(true).key("redirect-uri"));
         let mut rows = vec![address];
-        for (at, (key, name, help)) in FIELDS.into_iter().enumerate() {
+        for (at, (key, name, help)) in fields().into_iter().enumerate() {
             let Some(value) = form.fields.get(at) else { continue };
             let field = field(t, key, name, value)
                 .w(self.control_width())
@@ -282,47 +275,47 @@ impl Page<'_> {
             rows.push(setting(t, name, help, field, narrow));
         }
         let (help, dots) = match form.editing {
-            Some(_) => ("Leave empty to keep the current one.", "••••••••••••"),
-            None => ("Stored in the database, and never shown again.", ""),
+            Some(_) => (t!("providers.secret-keep"), "••••••••••••"),
+            None => (t!("providers.secret-stored"), ""),
         };
-        let secret = secret_field(t, "provider-secret", "Client secret", &form.secret)
+        let secret = secret_field(t, "provider-secret", t!("providers.client-secret"), &form.secret)
             .w(self.control_width())
             .placeholder(dots, t.text_tertiary)
             .autofill(Autofill::Off)
             .description(help)
             .on_secret_edit(|s: &mut State| &mut s.providers.form.secret)
             .on_submit(State::save_provider);
-        rows.push(setting(t, "Client secret", help, secret, narrow));
+        rows.push(setting(t, t!("providers.client-secret"), help, secret, narrow));
 
-        let mut options = Vec::new();
-        for (at, (key, name, help)) in OPTIONS.into_iter().enumerate() {
+        let mut choices = Vec::new();
+        for (at, (key, name, help)) in options().into_iter().enumerate() {
             let on = form.options.get(at).copied().unwrap_or_default();
-            options.push(option_row(t, key, name, help, on).on_press(move |s: &mut State| {
+            choices.push(option_row(t, key, name, help, on).on_press(move |s: &mut State| {
                 if let Some(option) = s.providers.form.options.get_mut(at) {
                     *option = !*option;
                 }
             }));
             if key == "provider-create" && on {
-                options.push(self.provider_workspace());
-                options.push(self.provider_role());
+                choices.push(self.provider_workspace());
+                choices.push(self.provider_role());
             }
         }
 
         let form = &s.providers.form;
         let (title, save) = match form.editing {
-            Some(_) => ("Change provider", "Test and save"),
-            None => ("Add a provider", "Test and add"),
+            Some(_) => (t!("providers.change-provider"), t!("providers.test-and-save")),
+            None => (t!("providers.add-provider"), t!("providers.test-and-add")),
         };
         let mut foot = actions();
         if form.editing.is_some() {
-            let cancel = button(t, "Cancel", Tone::Ghost, true).key("provider-cancel");
+            let cancel = button(t, t!("common.cancel"), Tone::Ghost, true).key("provider-cancel");
             foot = foot.child(cancel.on_press(|s: &mut State| s.providers.form = Form::default()));
         }
         col()
             .child(section(t, title, first))
             .child(card(t, rows))
-            .child(section(t, "Accounts", false))
-            .child(card(t, options))
+            .child(section(t, t!("providers.accounts"), false))
+            .child(card(t, choices))
             .child(foot.child(self.submit(save, State::save_provider)))
     }
 
@@ -330,7 +323,7 @@ impl Page<'_> {
     fn provider_workspace(&mut self) -> El {
         let (s, t) = (self.s, self.t);
         let form = &s.providers.form;
-        let mut options = vec![SelectOption::new(NOWHERE, "None")];
+        let mut options = vec![SelectOption::new(NOWHERE, t!("common.none"))];
         let mine = self.account.workspaces.iter().filter(|w| w.is_admin());
         options.extend(mine.map(|w| SelectOption::new(w.id.clone(), w.name.clone())));
         let all = s.providers.loaded.iter().flat_map(|loaded| &loaded.providers);
@@ -342,28 +335,28 @@ impl Page<'_> {
         }
         let current = form.workspace.as_deref().unwrap_or(NOWHERE);
         let select = self
-            .select("provider-workspace", "Workspace of new accounts", &options, current, false)
+            .select("provider-workspace", t!("providers.workspace-of-new"), &options, current, false)
             .on_choose(|s: &mut State, id, _: &mut Tx| {
                 s.providers.form.workspace = Some(id.to_owned()).filter(|id| id != NOWHERE);
             })
             .build(&t.kit, self.layer);
-        let help = "What a new account joins, with its open teams.";
-        setting(t, "Workspace of new accounts", help, select_look(t, select), self.narrow())
+        let help = t!("providers.workspace-of-new-help");
+        setting(t, t!("providers.workspace-of-new"), help, select_look(t, select), self.narrow())
     }
 
     fn provider_role(&mut self) -> El {
         let t = self.t;
         let role = self.s.providers.form.role.unwrap_or(Role::Member);
-        let options = ROLES.map(|(id, role)| SelectOption::new(id, role.name()));
+        let options = ROLES.map(|(id, role)| SelectOption::new(id, crate::members::role_name(role)));
         let current = ROLES.iter().find(|(_, of)| *of == role).map_or("member", |(id, _)| id);
         let select = self
-            .select("provider-role", "Role of new accounts", &options, current, false)
+            .select("provider-role", t!("providers.role-of-new"), &options, current, false)
             .on_choose(|s: &mut State, id, _: &mut Tx| {
                 s.providers.form.role = ROLES.iter().find(|(of, _)| *of == id).map(|(_, role)| *role);
             })
             .build(&t.kit, self.layer);
-        let help = "A guest sees nothing until someone adds them to a team.";
-        setting(t, "Role of new accounts", help, select_look(t, select), self.narrow())
+        let help = t!("providers.role-of-new-help");
+        setting(t, t!("providers.role-of-new"), help, select_look(t, select), self.narrow())
     }
 }
 

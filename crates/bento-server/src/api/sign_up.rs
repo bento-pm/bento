@@ -14,7 +14,7 @@ use chrono::{TimeDelta, Utc};
 use super::{Answer, Refusal, account_body, instance_admin, too_many};
 use crate::limits::{self, Limiter};
 use crate::mail::Mail;
-use crate::{Stores, auth, workspace};
+use crate::{Stores, auth, words, workspace};
 
 const MODE: &str = "sign_up";
 const DOMAINS: &str = "sign_up_domains";
@@ -124,14 +124,16 @@ pub async fn ask(
     })?;
     let token = auth::random_token();
     let expires_at = Utc::now().checked_add_signed(TimeDelta::hours(HOURS)).unwrap_or_else(Utc::now);
+    let language = words::known(typed.language.as_deref());
     actix_web::rt::spawn(async move {
-        let (subject, text) =
-            match stores.accounts.ask_sign_up(&email, &name, &hash, &auth::sha256(&token), expires_at).await {
-                Ok(true) => ("Confirm your Bento account", confirm_message(&name, &link(&token))),
-                Ok(false) => ("Your Bento account", taken_message(&name)),
-                Err(e) => return tracing::error!(error = ?e, "cannot keep a sign-up"),
-            };
-        if let Err(e) = mailer.send(&email, subject, &text, None).await {
+        let token_hash = auth::sha256(&token);
+        let kept = stores.accounts.ask_sign_up(&email, &name, &hash, &token_hash, expires_at, language);
+        let (subject, text) = match kept.await {
+            Ok(true) => ("sign-up.subject", confirm_message(language, &name, &link(&token))),
+            Ok(false) => ("sign-up.taken-subject", taken_message(language, &name)),
+            Err(e) => return tracing::error!(error = ?e, "cannot keep a sign-up"),
+        };
+        if let Err(e) = mailer.send(&email, &words::text(language, subject, &[]), &text, None).await {
             tracing::error!(error = ?e, "cannot send the email of a sign-up");
         }
     });
@@ -163,21 +165,14 @@ fn link(token: &str) -> String {
     format!("{}/sign-up/{token}", workspace::public_url().trim_end_matches('/'))
 }
 
-fn confirm_message(name: &str, link: &str) -> String {
-    format!(
-        "Hi {name},\n\n\
-         To finish making your Bento account, open this link within {HOURS} hours:\n\n{link}\n\n\
-         If it was not you, ignore this email: no account is made.\n"
-    )
+fn confirm_message(language: Option<&str>, name: &str, link: &str) -> String {
+    let hi = words::text(language, "hi", &[("name", &name)]);
+    format!("{hi}\n\n{}\n", words::text(language, "sign-up.text", &[("hours", &HOURS), ("link", &link)]))
 }
 
-fn taken_message(name: &str) -> String {
+fn taken_message(language: Option<&str>, name: &str) -> String {
     let base = workspace::public_url();
     let base = base.trim_end_matches('/');
-    format!(
-        "Hi,\n\n\
-         Someone tried to make a Bento account with this email, as {name}, but you already have one. Log in at \
-         {base}/login, or choose a new password at {base}/forgot-password.\n\n\
-         If it was not you, ignore this email: nothing changed.\n"
-    )
+    let hi = words::text(language, "hi-nobody", &[]);
+    format!("{hi}\n\n{}\n", words::text(language, "sign-up.taken-text", &[("name", &name), ("base", &base)]))
 }

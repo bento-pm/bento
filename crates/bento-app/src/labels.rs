@@ -13,7 +13,19 @@ use crate::ui::{Tone, button, card, field, label, section, select_look, small_bu
 /// What the scope select names the workspace by.
 const SHARED: &str = "shared";
 /// Said for `rules::LABEL_COLORS`, in the same order.
-const COLOR_NAMES: [&str; 9] = ["Gray", "Indigo", "Teal", "Green", "Yellow", "Orange", "Red", "Rose", "Purple"];
+fn color_names() -> [&'static str; 9] {
+    [
+        t!("labels.color-gray"),
+        t!("labels.color-indigo"),
+        t!("labels.color-teal"),
+        t!("labels.color-green"),
+        t!("labels.color-yellow"),
+        t!("labels.color-orange"),
+        t!("labels.color-red"),
+        t!("labels.color-rose"),
+        t!("labels.color-purple"),
+    ]
+}
 /// What a group select names no group by.
 const NO_GROUP: &str = "none";
 
@@ -119,7 +131,7 @@ impl State {
         let admin = self.account().and_then(|account| account.current()).is_some_and(|w| w.is_admin());
         let mut scopes = Vec::new();
         if admin {
-            scopes.push((SHARED.to_owned(), "Whole workspace".to_owned()));
+            scopes.push((SHARED.to_owned(), t!("labels.whole-workspace").to_owned()));
         }
         scopes.extend(self.own_teams().map(|team| (team.id.clone(), team.name.clone())));
         scopes
@@ -202,7 +214,7 @@ impl State {
                 request("POST", &format!("{workspace}/labels"), Body::json(&new))
             }
         };
-        let done = if form.editing.is_some() { "Label saved." } else { "Label created." };
+        let done = if form.editing.is_some() { t!("labels.label-saved") } else { t!("labels.label-created") };
         self.change(request, move |s, saved: Result<Label, Failure>, _| match saved {
             Ok(_) => {
                 s.done(done);
@@ -230,7 +242,7 @@ impl State {
         };
         self.change(request, |s, saved: Result<LabelGroup, Failure>, _| match saved {
             Ok(_) => {
-                s.done("Group saved.");
+                s.done(t!("labels.group-saved"));
                 s.open_labels();
             }
             Err(failure) => s.fail(failure.message),
@@ -261,7 +273,7 @@ impl Page<'_> {
         if let Some(error) = &book.error {
             page = page.child(label(error.clone(), UI, t.danger_text).wrap().role("alert").mb(16.0));
         }
-        let mut scopes: Vec<(Option<String>, String)> = vec![(None, "Whole workspace".to_owned())];
+        let mut scopes: Vec<(Option<String>, String)> = vec![(None, t!("labels.whole-workspace").to_owned())];
         scopes.extend(s.teams.list.iter().flatten().map(|team| (Some(team.id.clone()), team.name.clone())));
         for (at, (team, name)) in scopes.iter().enumerate() {
             let mine = |of: &Option<String>| of == team;
@@ -279,10 +291,10 @@ impl Page<'_> {
                 page.child(section(t, name, at == 0 && book.error.is_none())).child(card(t, rows.collect::<Vec<_>>()));
         }
         if book.list.is_empty() && book.groups.is_empty() {
-            page = page.child(label("No labels yet.", UI, t.text_secondary).key("no-labels"));
+            page = page.child(label(t!("labels.no-labels"), UI, t.text_secondary).key("no-labels"));
         }
         if s.label_scopes().is_empty() {
-            let words = "Join a team to make labels for it. The admins of the workspace make the shared ones.";
+            let words = t!("labels.join-a-team");
             return page.child(label(words, UI, t.text_secondary).wrap().mt(24.0));
         }
         page.child(self.label_form()).child(self.group_form())
@@ -301,7 +313,7 @@ impl Page<'_> {
             .child(dot(&label_.color))
             .child(label(label_.name.clone(), UI_MEDIUM, t.text).truncate());
         if let Some(group) = group {
-            line = line.child(label(format!("in {group}"), MINI, t.text_secondary).truncate());
+            line = line.child(label(t!("labels.in-group", group = group), MINI, t.text_secondary).truncate());
         }
         line = line.child(spacer());
         if !may {
@@ -309,24 +321,25 @@ impl Page<'_> {
         }
         let (edit, delete) = (label_.id.clone(), label_.id.clone());
         line.child(
-            small_button(t, "Edit", Tone::Ghost)
+            small_button(t, t!("common.edit"), Tone::Ghost)
                 .key(format!("label-edit-{}", label_.id))
-                .label(format!("Edit {}", label_.name))
+                .label(t!("labels.edit-of", name = label_.name))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.edit_label(&edit, tx)),
         )
         .child(
-            small_button(t, "Delete", Tone::Ghost)
+            small_button(t, t!("common.delete"), Tone::Ghost)
                 .key(format!("label-delete-{}", label_.id))
-                .label(format!("Delete {}", label_.name))
-                .on_press(move |s: &mut State| s.delete_label_or_group(format!("labels/{delete}"), "Label deleted.")),
+                .label(t!("labels.delete-of", name = label_.name))
+                .on_press(move |s: &mut State| {
+                    s.delete_label_or_group(format!("labels/{delete}"), t!("labels.label-deleted"))
+                }),
         )
     }
 
     fn group_row(&self, group: &LabelGroup, may: bool) -> El {
         let t = self.t;
         let count = self.s.labels.list.iter().filter(|label| label.group.as_ref() == Some(&group.id)).count();
-        let words =
-            if count == 1 { "1 label, one per issue".to_owned() } else { format!("{count} labels, one per issue") };
+        let words = tn!("labels.group-count", count);
         let mut line = row()
             .key(format!("group-{}", group.id))
             .w_full()
@@ -342,17 +355,17 @@ impl Page<'_> {
         }
         let (edit, delete) = (group.id.clone(), group.id.clone());
         line = line.child(
-            small_button(t, "Rename", Tone::Ghost)
+            small_button(t, t!("common.rename"), Tone::Ghost)
                 .key(format!("group-edit-{}", group.id))
-                .label(format!("Rename {}", group.name))
+                .label(t!("labels.rename-of", name = group.name))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.edit_group(&edit, tx)),
         );
         line.child(
-            small_button(t, "Delete", Tone::Ghost)
+            small_button(t, t!("common.delete"), Tone::Ghost)
                 .key(format!("group-delete-{}", group.id))
-                .label(format!("Delete {}", group.name))
+                .label(t!("labels.delete-of", name = group.name))
                 .on_press(move |s: &mut State| {
-                    s.delete_label_or_group(format!("label-groups/{delete}"), "Group deleted.")
+                    s.delete_label_or_group(format!("label-groups/{delete}"), t!("labels.group-deleted"))
                 }),
         )
     }
@@ -360,21 +373,21 @@ impl Page<'_> {
     fn label_form(&mut self) -> El {
         let (s, t, width) = (self.s, self.t, self.control_width());
         let form = &s.labels.label;
-        let name = field(t, "label-name", "Name", &form.name)
+        let name = field(t, "label-name", t!("common.name"), &form.name)
             .w(width)
             .max_len(64)
             .autofill(Autofill::Off)
             .on_edit(|s: &mut State| &mut s.labels.label.name)
             .on_submit(State::save_label);
-        let colors = rules::LABEL_COLORS.iter().zip(COLOR_NAMES).map(|(hex, name)| SelectOption::new(*hex, name));
+        let colors = rules::LABEL_COLORS.iter().zip(color_names()).map(|(hex, name)| SelectOption::new(*hex, name));
         let colors: Vec<SelectOption> = colors.collect();
         let color = self
-            .select("label-color", "Color", &colors, &form.color, false)
+            .select("label-color", t!("labels.color"), &colors, &form.color, false)
             .on_choose(|s: &mut State, hex: &str, _: &mut Tx| s.labels.label.color = hex.to_owned());
         let mut rows = vec![
-            crate::ui::setting(t, "Name", "", name, self.narrow()),
+            crate::ui::setting(t, t!("common.name"), "", name, self.narrow()),
             crate::ui::setting_with(
-                row().gap(8.0).center_y().child(dot(&form.color)).child(label("Color", UI_MEDIUM, t.text)),
+                row().gap(8.0).center_y().child(dot(&form.color)).child(label(t!("labels.color"), UI_MEDIUM, t.text)),
                 select_look(t, color.build(&t.kit, self.layer)),
                 self.narrow(),
             ),
@@ -382,15 +395,21 @@ impl Page<'_> {
         // A label stays where it was made.
         if form.editing.is_none() {
             let scope = self
-                .select("label-scope", "Belongs to", &s.scope_options(), &s.scope_or_first(&form.scope), false)
+                .select(
+                    "label-scope",
+                    t!("labels.belongs-to"),
+                    &s.scope_options(),
+                    &s.scope_or_first(&form.scope),
+                    false,
+                )
                 .on_choose(|s: &mut State, scope: &str, _: &mut Tx| {
                     s.labels.label.scope = scope.to_owned();
                     s.labels.label.group = NO_GROUP.to_owned();
                 });
-            let help = "The whole workspace, or one team and its issues.";
+            let help = t!("labels.scope-help");
             rows.push(crate::ui::setting(
                 t,
-                "Belongs to",
+                t!("labels.belongs-to"),
                 help,
                 select_look(t, scope.build(&t.kit, self.layer)),
                 self.narrow(),
@@ -398,44 +417,57 @@ impl Page<'_> {
         }
         let chosen = if form.editing.is_some() { form.scope.clone() } else { s.scope_or_first(&form.scope) };
         let scope = Some(chosen.as_str()).filter(|scope| *scope != SHARED);
-        let mut groups = vec![SelectOption::new(NO_GROUP, "No group")];
+        let mut groups = vec![SelectOption::new(NO_GROUP, t!("labels.no-group"))];
         let fitting = s.labels.groups.iter().filter(|group| group.team.as_deref() == scope);
         groups.extend(fitting.map(|group| SelectOption::new(group.id.clone(), group.name.clone())));
         let group = self
-            .select("label-group", "Group", &groups, &form.group, false)
+            .select("label-group", t!("labels.group"), &groups, &form.group, false)
             .on_choose(|s: &mut State, group: &str, _: &mut Tx| s.labels.label.group = group.to_owned());
-        let help = "An issue holds one label of a group at most.";
-        rows.push(crate::ui::setting(t, "Group", help, select_look(t, group.build(&t.kit, self.layer)), self.narrow()));
+        let help = t!("labels.group-help");
+        rows.push(crate::ui::setting(
+            t,
+            t!("labels.group"),
+            help,
+            select_look(t, group.build(&t.kit, self.layer)),
+            self.narrow(),
+        ));
         let editing = form.editing.is_some();
         let mut buttons = actions();
         if editing {
-            let cancel = button(t, "Cancel", Tone::Ghost, true).key("label-cancel");
+            let cancel = button(t, t!("common.cancel"), Tone::Ghost, true).key("label-cancel");
             buttons = buttons.child(cancel.on_press(|s: &mut State| s.open_labels()));
         }
-        let save = if editing { "Save label" } else { "Create label" };
+        let save = if editing { t!("labels.save-label") } else { t!("labels.create-label") };
         let save = button(t, save, Tone::Primary, !s.busy).key("label-save");
         let save = if s.busy { save } else { save.on_press(State::save_label) };
-        let title = if editing { "Edit label" } else { "New label" };
+        let title = if editing { t!("labels.edit-label") } else { t!("labels.new-label") };
         col().child(section(t, title, false)).child(card(t, rows)).child(buttons.child(save))
     }
 
     fn group_form(&mut self) -> El {
         let (s, t, width) = (self.s, self.t, self.control_width());
         let form = &s.labels.group;
-        let name = field(t, "group-name", "Group name", &form.name)
+        let name = field(t, "group-name", t!("labels.group-name"), &form.name)
             .w(width)
             .max_len(64)
             .autofill(Autofill::Off)
             .on_edit(|s: &mut State| &mut s.labels.group.name)
             .on_submit(State::save_group);
-        let mut rows = vec![crate::ui::setting(t, "Name", "Such as Type, or Size.", name, self.narrow())];
+        let mut rows =
+            vec![crate::ui::setting(t, t!("common.name"), t!("labels.group-name-help"), name, self.narrow())];
         if form.editing.is_none() {
             let scope = self
-                .select("group-scope", "Group belongs to", &s.scope_options(), &s.scope_or_first(&form.scope), false)
+                .select(
+                    "group-scope",
+                    t!("labels.group-belongs-to"),
+                    &s.scope_options(),
+                    &s.scope_or_first(&form.scope),
+                    false,
+                )
                 .on_choose(|s: &mut State, scope: &str, _: &mut Tx| s.labels.group.scope = scope.to_owned());
             rows.push(crate::ui::setting(
                 t,
-                "Belongs to",
+                t!("labels.belongs-to"),
                 "",
                 select_look(t, scope.build(&t.kit, self.layer)),
                 self.narrow(),
@@ -444,14 +476,19 @@ impl Page<'_> {
         let editing = form.editing.is_some();
         let mut buttons = actions();
         if editing {
-            let cancel = button(t, "Cancel", Tone::Ghost, true).key("group-cancel");
+            let cancel = button(t, t!("common.cancel"), Tone::Ghost, true).key("group-cancel");
             buttons = buttons.child(cancel.on_press(|s: &mut State| s.open_labels()));
         }
-        let save =
-            button(t, if editing { "Rename group" } else { "Create group" }, Tone::Primary, !s.busy).key("group-save");
+        let save = button(
+            t,
+            if editing { t!("labels.rename-group") } else { t!("labels.create-group") },
+            Tone::Primary,
+            !s.busy,
+        )
+        .key("group-save");
         let save = if s.busy { save } else { save.on_press(State::save_group) };
         col()
-            .child(section(t, if editing { "Rename group" } else { "New group" }, false))
+            .child(section(t, if editing { t!("labels.rename-group") } else { t!("labels.new-group") }, false))
             .child(card(t, rows))
             .child(buttons.child(save))
     }

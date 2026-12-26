@@ -13,7 +13,7 @@ use crate::comments::{self, Thread};
 use crate::compose::{NOBODY, PRIORITIES, estimate};
 use crate::cycles::Cycles;
 use crate::icons;
-use crate::issues::{Issues, priority_name};
+use crate::issues::{Issues, priority_key, priority_name};
 use crate::labels::{self, LabelBook};
 use crate::list::{day, priority_icon, state_icon};
 use crate::occurrences::task_name;
@@ -263,7 +263,7 @@ impl State {
         // The item the menu opens on, as `opens_on` gives it.
         let first = match key {
             "s" => format!("issue-state-{}", issue.state),
-            "p" => format!("issue-priority-{}", priority_name(issue.priority).to_lowercase().replace(' ', "-")),
+            "p" => format!("issue-priority-{}", priority_key(issue.priority)),
             "a" => format!("issue-assignee-{}", issue.assignee.as_deref().unwrap_or(NOBODY)),
             "l" => self
                 .labels
@@ -394,7 +394,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     let Some(issue) = s.detail.issue() else {
         let body = match s.issues.error.as_ref().or(s.teams.error.as_ref()) {
             Some(error) => failed(t, error, State::retry_issues),
-            None => col().child(label("Loading the issue…", UI, t.text_secondary).role("status")),
+            None => col().child(label(t!("issue.loading"), UI, t.text_secondary).role("status")),
         };
         return col().child(body.key(PAGE).grow(1.0).center().gap(GAP).px(PADDING));
     };
@@ -411,7 +411,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         content = content.child(failed(t, error, State::retry_issues).key("issue-error").items_start().gap(8.0));
     }
     if issue.trashed_at.is_some() {
-        content = content.child(label("This issue is in the trash.", UI, t.text_secondary).key("trashed"));
+        content = content.child(label(t!("issue.in-trash"), UI, t.text_secondary).key("trashed"));
     }
     content = content
         .children(crate::links::parent(s, t, editable))
@@ -419,8 +419,11 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         .children(crate::assist::view(s, t, editable));
     if !wide {
         // No room beside the text: the properties go above it.
-        let lines =
-            col().key("properties").role("group").label("Properties").children(properties.take().unwrap_or_default());
+        let lines = col()
+            .key("properties")
+            .role("group")
+            .label(t!("issue.properties"))
+            .children(properties.take().unwrap_or_default());
         content = content.child(lines);
     }
     let content = content
@@ -464,8 +467,8 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
             .pt(14.0)
             .gap(2.0)
             .role("group")
-            .label("Properties")
-            .child(label("Properties", MINI_MEDIUM, t.text_secondary).px(8.0).pb(6.0).a11y_hidden())
+            .label(t!("issue.properties"))
+            .child(label(t!("issue.properties"), MINI_MEDIUM, t.text_secondary).px(8.0).pb(6.0).a11y_hidden())
             .children(properties.unwrap_or_default());
         body = body.child(el().w(HAIRLINE).h_full().fill(t.border)).child(aside);
     }
@@ -478,7 +481,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
 
 fn failed(t: &Theme, error: &str, retry: fn(&mut State, &mut Tx)) -> El {
     let words = label(error.to_owned(), UI, t.danger_text).wrap().role("alert");
-    col().child(words).child(small_button(t, "Try again", Tone::Secondary).key("retry").on_press(retry))
+    col().child(words).child(small_button(t, t!("issue.try-again"), Tone::Secondary).key("retry").on_press(retry))
 }
 
 /// The address of a page, as it is shared.
@@ -503,7 +506,7 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
     }
     let name = label(issue.identifier.clone(), UI_MEDIUM, t.text).role("heading").level(1);
     let others = s.documents.get(&issue.id).map(viewers).unwrap_or_default();
-    let others = people(s, t, "issue-viewers", &others, "here too", !narrow);
+    let others = people(s, t, "issue-viewers", &others, t!("issue.here-too"), !narrow);
     header = header.child(name).child(el().grow(1.0)).children(others);
     let button =
         |glyph, name: &str, key: &str| icon_button(t, glyph, name).key(key.to_owned()).hover_fill(t.tertiary_hover);
@@ -516,43 +519,52 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
         let after = after.and_then(|issue| s.issue_route(issue));
         header = header
             .child(label(format!("{at} / {of}"), MINI, t.text_secondary).key("issue-place").mr(4.0))
-            .child(arrow(&icons::CHEVRON_UP, "Previous issue", "issue-previous", before).help("Previous issue  K"))
-            .child(arrow(&icons::CHEVRON_DOWN, "Next issue", "issue-next", after).help("Next issue  J"));
+            .child(
+                arrow(&icons::CHEVRON_UP, t!("issue.previous"), "issue-previous", before)
+                    .help(t!("issue.previous-help")),
+            )
+            .child(arrow(&icons::CHEVRON_DOWN, t!("issue.next"), "issue-next", after).help(t!("issue.next-help")));
     }
     let here = s.issue_route(issue).map(|route| address(s, &route)).unwrap_or_default();
     let copy = here.clone();
-    header = header.child(button(&icons::LINK, "Copy link", "issue-copy-link").on_press(
+    header = header.child(button(&icons::LINK, t!("issue.copy-link"), "issue-copy-link").on_press(
         move |s: &mut State, tx: &mut Tx| {
             tx.copy(copy.clone());
-            s.done("Link copied.");
+            s.done(t!("issue.link-copied"));
         },
     ));
     let identifier = issue.identifier.clone();
     let mut more = Menu::new("issue-more")
-        .label("Issue actions")
+        .label(t!("issue.actions"))
         .gutter(4.0)
         .min_width(200.0)
         .open_state(&s.detail.more_menu, |s: &mut State| &mut s.detail.more_menu)
-        .item(MenuItem::new("Copy ID").key("issue-copy-id").on_select_tx(move |s: &mut State, tx: &mut Tx| {
-            tx.copy(identifier.clone());
-            s.done("ID copied.");
-        }))
-        .item(MenuItem::new("Copy link").key("issue-more-copy-link").on_select_tx(
+        .item(MenuItem::new(t!("issue.copy-id")).key("issue-copy-id").on_select_tx(
+            move |s: &mut State, tx: &mut Tx| {
+                tx.copy(identifier.clone());
+                s.done(t!("issue.id-copied"));
+            },
+        ))
+        .item(MenuItem::new(t!("issue.copy-link")).key("issue-more-copy-link").on_select_tx(
             move |s: &mut State, tx: &mut Tx| {
                 tx.copy(here.clone());
-                s.done("Link copied.");
+                s.done(t!("issue.link-copied"));
             },
         ));
     if let Some(on) = s.detail.subscribed {
-        let (name, key) = if on { ("Unsubscribe", "issue-unsubscribe") } else { ("Subscribe", "issue-subscribe") };
+        let (name, key) = if on {
+            (t!("issue.unsubscribe"), "issue-unsubscribe")
+        } else {
+            (t!("issue.subscribe"), "issue-subscribe")
+        };
         let item = MenuItem::new(name).key(key).icon(&icons::INBOX);
         more = more.separator().item(item.on_select(move |s: &mut State| s.subscribe(!on)));
     }
     if editable {
-        let trash = MenuItem::new("Move to trash").key("issue-trash").icon(&icons::TRASH).danger(true);
+        let trash = MenuItem::new(t!("issue.move-to-trash")).key("issue-trash").icon(&icons::TRASH).danger(true);
         more = more.separator().item(trash.on_select(|s: &mut State| s.trash_issue()));
     }
-    header.child(more.trigger(button(&icons::MORE, "Issue actions", "issue-more-button")).build(&t.kit, layer))
+    header.child(more.trigger(button(&icons::MORE, t!("issue.actions"), "issue-more-button")).build(&t.kit, layer))
 }
 
 /// The error of a field of the page, if it has one.
@@ -573,7 +585,7 @@ fn title(s: &State, t: &Theme, issue: &Issue, editable: bool) -> El {
     }
     let input = text_input(&s.detail.title, TITLE)
         .key("issue-title")
-        .label("Title")
+        .label(t!("issue.title"))
         .required(true)
         .w_full()
         .py(4.0)
@@ -614,14 +626,14 @@ fn property(t: &Theme, mark: El, value: impl Into<String>, set: bool) -> El {
 /// A property which opens its menu. Out of sight of the icon, "Ada" does not say what it is of the issue.
 fn choice(t: &Theme, what: &str, mark: El, value: impl Into<String>, set: bool) -> El {
     let value = value.into();
-    let name = format!("{what}: {value}");
+    let name = t!("issue.property", what = what, value = value);
     property(t, mark, value, set).label(name)
 }
 
 /// Their photo, or the agent mark for a member that is a program.
 fn person_mark(s: &State, t: &Theme, person: &TeamPerson) -> El {
     if person.user.is_none() {
-        return glyph(t, &icons::AGENT).label("Agent");
+        return glyph(t, &icons::AGENT).label(t!("issue.agent"));
     }
     small_photo(&person.name, person.avatar.as_deref().and_then(|path| s.images.get(path)))
 }
@@ -652,8 +664,10 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let priority = (priority_icon(t, issue.priority), priority_name(issue.priority), issue.priority != Priority::None);
     let held: Vec<&bento_api::Label> = issue.labels.iter().filter_map(|id| s.labels.get(id)).collect();
     if !editable {
-        let due = issue.due_date.as_deref().map_or_else(|| "No due date".to_owned(), day);
-        let estimate = issue.estimate.map_or_else(|| "No estimate".to_owned(), |estimate| format!("{estimate} points"));
+        let due = issue.due_date.as_deref().map_or_else(|| t!("issue.no-due-date").to_owned(), day);
+        let estimate = issue
+            .estimate
+            .map_or_else(|| t!("issue.no-estimate").to_owned(), |estimate| tn!("issue.points", usize::from(estimate)));
         return vec![
             property(t, state_mark, state_name, true).key("issue-state").hover_fill(rune::Color::TRANSPARENT),
             property(t, priority.0, priority.1, priority.2).key("issue-priority"),
@@ -671,28 +685,32 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     }
     let change = |change: IssueChange| move |s: &mut State| s.save(&change);
 
-    let states = menu("issue-state", "Status", format!("issue-state-{}", issue.state), &page.state_menu, |s| {
-        &mut s.detail.state_menu
-    });
+    let states =
+        menu("issue-state", t!("common.status"), format!("issue-state-{}", issue.state), &page.state_menu, |s| {
+            &mut s.detail.state_menu
+        });
     let states = s.issues.states_of(&issue.team).iter().fold(states, |menu, state| {
         let item = MenuItem::new(state.name.clone()).key(format!("issue-state-{}", state.id));
         let item = item.lead(state_icon(state.category, &state.color)).checked(state.id == issue.state);
         menu.item(item.on_select(change(IssueChange { state: Some(state.id.clone()), ..IssueChange::default() })))
     });
 
-    let key = |p: Priority| format!("issue-priority-{}", priority_name(p).to_lowercase().replace(' ', "-"));
-    let priorities =
-        menu("issue-priority", "Priority", key(issue.priority), &page.priority_menu, |s| &mut s.detail.priority_menu);
+    let key = |p: Priority| format!("issue-priority-{}", priority_key(p));
+    let priorities = menu("issue-priority", t!("common.priority"), key(issue.priority), &page.priority_menu, |s| {
+        &mut s.detail.priority_menu
+    });
     let priorities = PRIORITIES.into_iter().fold(priorities, |menu, p| {
         let item = MenuItem::new(priority_name(p)).key(key(p)).lead(priority_icon(t, p)).checked(p == issue.priority);
         menu.item(item.on_select(change(IssueChange { priority: Some(p), ..IssueChange::default() })))
     });
 
     let current = issue.assignee.as_deref().unwrap_or(NOBODY);
-    let people = menu("issue-assignee", "Assignee", format!("issue-assignee-{current}"), &page.assignee_menu, |s| {
-        &mut s.detail.assignee_menu
-    });
-    let nobody = MenuItem::new("No assignee").key(format!("issue-assignee-{NOBODY}")).lead(glyph(t, &icons::NOBODY));
+    let people =
+        menu("issue-assignee", t!("common.assignee"), format!("issue-assignee-{current}"), &page.assignee_menu, |s| {
+            &mut s.detail.assignee_menu
+        });
+    let nobody =
+        MenuItem::new(t!("issue.no-assignee")).key(format!("issue-assignee-{NOBODY}")).lead(glyph(t, &icons::NOBODY));
     let nobody = nobody.checked(issue.assignee.is_none());
     let people = people.item(nobody.on_select(change(IssueChange { assignee: Some(None), ..IssueChange::default() })));
     // The agent it has stays, so the menu says who it is.
@@ -707,8 +725,9 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         )
     });
 
-    let teams =
-        menu("issue-move", "Team", format!("issue-move-{}", issue.team), &page.team_menu, |s| &mut s.detail.team_menu);
+    let teams = menu("issue-move", t!("common.team"), format!("issue-move-{}", issue.team), &page.team_menu, |s| {
+        &mut s.detail.team_menu
+    });
     let teams = s.own_teams().fold(teams, |menu, team| {
         let item = MenuItem::new(team.name.clone()).key(format!("issue-move-{}", team.id)).lead(team_mark());
         let item = item.checked(team.id == issue.team);
@@ -726,7 +745,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
             .autofill(Autofill::Off)
             .color(t.text)
             .caret_color(t.text)
-            .placeholder("None", t.text_secondary)
+            .placeholder(t!("common.none"), t.text_secondary)
             .on_submit(move |s: &mut State, _: &mut Tx| s.save_field(field))
             .on_focus_change(move |s: &mut State, on, _: &mut Tx| {
                 if !on {
@@ -747,21 +766,19 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
                 .child(label(name, UI, t.text_secondary).a11y_hidden()),
         )
     };
-    let (due, due_row) = typed(&icons::CALENDAR, "issue-due-date", "Due date", &page.due_date, IssueField::DueDate);
-    let due = due
-        .max_len(10)
-        .description("Year, month and day, such as 2026-12-31.")
-        .on_edit(|s: &mut State| &mut s.detail.due_date);
+    let (due, due_row) =
+        typed(&icons::CALENDAR, "issue-due-date", t!("issue.due-date"), &page.due_date, IssueField::DueDate);
+    let due = due.max_len(10).description(t!("issue.due-date-help")).on_edit(|s: &mut State| &mut s.detail.due_date);
     let (due, due_error) = checked(t, due, "issue-due-date", field_error(s, IssueField::DueDate));
     let (estimate, estimate_row) =
-        typed(&icons::ESTIMATE, "issue-estimate", "Estimate", &page.estimate, IssueField::Estimate);
+        typed(&icons::ESTIMATE, "issue-estimate", t!("issue.estimate"), &page.estimate, IssueField::Estimate);
     let estimate = estimate.max_len(3).on_edit(|s: &mut State| &mut s.detail.estimate);
     let (estimate, estimate_error) = checked(t, estimate, "issue-estimate", field_error(s, IssueField::Estimate));
     let error_line = |error: Option<El>| error.map(|error| error.px(8.0));
     let label_key = |id: &str| format!("issue-labels-{id}");
     let first =
         s.labels.for_team(&issue.team).next().map_or_else(|| "issue-labels-none".to_owned(), |l| label_key(&l.id));
-    let choices = menu("issue-labels-menu", "Labels", first, &page.label_menu, |s| &mut s.detail.label_menu);
+    let choices = menu("issue-labels-menu", t!("common.labels"), first, &page.label_menu, |s| &mut s.detail.label_menu);
     let choices = s.labels.for_team(&issue.team).fold(choices, |menu, label_| {
         let id = label_.id.clone();
         let dot = row().size(16.0, 16.0).center().child(labels::dot(&label_.color));
@@ -777,15 +794,22 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
             s.save(&IssueChange { labels: Some(labels), ..IssueChange::default() });
         }))
     });
-    let trigger = property(t, glyph(t, &icons::LABEL), if held.is_empty() { "Add label" } else { "Labels" }, false);
+    let trigger = property(
+        t,
+        glyph(t, &icons::LABEL),
+        if held.is_empty() { t!("issue.add-label") } else { t!("common.labels") },
+        false,
+    );
     let labels = col().w_full().gap(4.0).child(choices.trigger(trigger.key("issue-label-add")).build(&t.kit, layer));
     let labels =
         if held.is_empty() { labels } else { labels.child(labels_line(t, &held, Some(&issue.labels)).px(8.0)) };
     vec![
-        states.trigger(choice(t, "Status", state_mark, state_name, true)).build(&t.kit, layer),
-        priorities.trigger(choice(t, "Priority", priority.0, priority.1, priority.2)).build(&t.kit, layer),
-        people.trigger(choice(t, "Assignee", assignee_mark, assignee, issue.assignee.is_some())).build(&t.kit, layer),
-        teams.trigger(choice(t, "Team", team_mark(), team_name, true)).build(&t.kit, layer),
+        states.trigger(choice(t, t!("common.status"), state_mark, state_name, true)).build(&t.kit, layer),
+        priorities.trigger(choice(t, t!("common.priority"), priority.0, priority.1, priority.2)).build(&t.kit, layer),
+        people
+            .trigger(choice(t, t!("common.assignee"), assignee_mark, assignee, issue.assignee.is_some()))
+            .build(&t.kit, layer),
+        teams.trigger(choice(t, t!("common.team"), team_mark(), team_name, true)).build(&t.kit, layer),
         due_row.focus_within_ring(1.0, -1.0, t.accent).child(due),
     ]
     .into_iter()
@@ -804,8 +828,8 @@ fn cycle_shown(s: &State, t: &Theme, issue: &Issue) -> (El, String, bool) {
     let cycle = issue.cycle.as_deref().and_then(|id| s.cycles.get(id));
     match cycle {
         Some(cycle) => (crate::cycles::mark(t, cycle.state), cycle.title(), true),
-        None if issue.cycle.is_some() => (glyph(t, &icons::CYCLE), "A cycle".to_owned(), true),
-        None => (glyph(t, &icons::CYCLE), "Add to cycle".to_owned(), false),
+        None if issue.cycle.is_some() => (glyph(t, &icons::CYCLE), t!("issue.a-cycle").to_owned(), true),
+        None => (glyph(t, &icons::CYCLE), t!("issue.add-to-cycle").to_owned(), false),
     }
 }
 
@@ -822,9 +846,9 @@ fn open_cycle(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
         "{} · {}",
         crate::cycles::dates(cycle),
         match cycle.state {
-            bento_api::CycleState::Past => "Completed".to_owned(),
+            bento_api::CycleState::Past => t!("issue.cycle-completed").to_owned(),
             bento_api::CycleState::Current => crate::cycles::days_left(cycle.days_left),
-            bento_api::CycleState::Upcoming => "Upcoming".to_owned(),
+            bento_api::CycleState::Upcoming => t!("issue.cycle-upcoming").to_owned(),
         }
     );
     let line = row()
@@ -834,7 +858,7 @@ fn open_cycle(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
         .gap(4.0)
         .center_y()
         .radius(radius::CONTROL)
-        .label(format!("Open {}", cycle.title()))
+        .label(t!("issue.open-cycle", name = cycle.title()))
         .hover_fill(t.tertiary_hover)
         .focus_ring(1.0, -1.0, t.accent)
         .child(label(words, MINI, t.text_secondary))
@@ -861,16 +885,16 @@ fn cycle_menu(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Vec<E
     let change = |change: IssueChange| move |s: &mut State| s.save(&change);
     let current = issue.cycle.as_deref().unwrap_or(NOBODY);
     let team = issue.team.clone();
-    let menu = menu("issue-cycle", "Cycle", format!("issue-cycle-{current}"), &s.detail.cycle_menu, |s| {
+    let menu = menu("issue-cycle", t!("issue.cycle"), format!("issue-cycle-{current}"), &s.detail.cycle_menu, |s| {
         &mut s.detail.cycle_menu
     })
     .on_toggle(move |s: &mut State| s.know_cycles(&team));
-    let none = MenuItem::new("No cycle").key(format!("issue-cycle-{NOBODY}")).lead(glyph(t, &icons::CYCLE));
+    let none = MenuItem::new(t!("issue.no-cycle")).key(format!("issue-cycle-{NOBODY}")).lead(glyph(t, &icons::CYCLE));
     let none = none.checked(issue.cycle.is_none());
     let menu = menu.item(none.on_select(change(IssueChange { cycle: Some(None), ..IssueChange::default() })));
     let menu = s.cycles.open_of(&issue.team).fold(menu, |menu, cycle| {
         let words = match cycle.state {
-            bento_api::CycleState::Current => format!("{}  ·  current", cycle.title()),
+            bento_api::CycleState::Current => t!("issue.cycle-current", name = cycle.title()),
             _ => format!("{}  ·  {}", cycle.title(), crate::cycles::dates(cycle)),
         };
         let item = MenuItem::new(words)
@@ -880,7 +904,8 @@ fn cycle_menu(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Vec<E
         menu.item(item.on_select(change(IssueChange { cycle: Some(Some(cycle.id.clone())), ..IssueChange::default() })))
     });
     let (mark, name, set) = cycle_shown(s, t, issue);
-    let mut lines = vec![menu.trigger(choice(t, "Cycle", mark, name, set).key("issue-cycle")).build(&t.kit, layer)];
+    let mut lines =
+        vec![menu.trigger(choice(t, t!("issue.cycle"), mark, name, set).key("issue-cycle")).build(&t.kit, layer)];
     lines.extend(open_cycle(s, t, issue));
     lines
 }
@@ -888,14 +913,14 @@ fn cycle_menu(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Vec<E
 fn project_mark(s: &State, t: &Theme, issue: &Issue) -> (El, String, bool) {
     match issue.project.as_deref().and_then(|id| s.projects.get(id)) {
         Some(project) => (crate::projects::mark(&project.color, 16.0), project.name.clone(), true),
-        None if issue.project.is_some() => (glyph(t, &icons::PROJECTS), "A project".to_owned(), true),
-        None => (glyph(t, &icons::PROJECTS), "Add to project".to_owned(), false),
+        None if issue.project.is_some() => (glyph(t, &icons::PROJECTS), t!("issue.a-project").to_owned(), true),
+        None => (glyph(t, &icons::PROJECTS), t!("issue.add-to-project").to_owned(), false),
     }
 }
 
 fn milestone_name(s: &State, issue: &Issue) -> Option<String> {
     let id = issue.milestone.as_deref()?;
-    Some(s.projects.milestone(id).map_or_else(|| "A milestone".to_owned(), |m| m.name.clone()))
+    Some(s.projects.milestone(id).map_or_else(|| t!("issue.a-milestone").to_owned(), |m| m.name.clone()))
 }
 
 /// A way to its project's page, under the property.
@@ -908,10 +933,10 @@ fn open_project(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
         .gap(4.0)
         .center_y()
         .radius(radius::CONTROL)
-        .label("Open project")
+        .label(t!("issue.open-project"))
         .hover_fill(t.tertiary_hover)
         .focus_ring(1.0, -1.0, t.accent)
-        .child(label("Open project", MINI, t.text_secondary))
+        .child(label(t!("issue.open-project"), MINI, t.text_secondary))
         .child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.text_secondary).a11y_hidden());
     Some(link(line, route))
 }
@@ -920,8 +945,9 @@ fn open_project(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
 fn project_lines(s: &State, t: &Theme, issue: &Issue) -> Vec<El> {
     let (mark, name, set) = project_mark(s, t, issue);
     let still = |line: El| line.hover_fill(rune::Color::TRANSPARENT);
-    let mut lines =
-        vec![still(property(t, mark, if set { name } else { "No project".into() }, set).key("issue-project"))];
+    let mut lines = vec![still(
+        property(t, mark, if set { name } else { t!("issue.no-project").into() }, set).key("issue-project"),
+    )];
     lines.extend(open_project(s, t, issue));
     if let Some(milestone) = milestone_name(s, issue) {
         lines.push(still(property(t, glyph(t, &icons::MILESTONE), milestone, true).key("issue-milestone")));
@@ -933,11 +959,13 @@ fn project_menus(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Ve
     let page = &s.detail;
     let change = |change: IssueChange| move |s: &mut State| s.save(&change);
     let current = issue.project.as_deref().unwrap_or(NOBODY);
-    let projects = menu("issue-project", "Project", format!("issue-project-{current}"), &page.project_menu, |s| {
-        &mut s.detail.project_menu
-    })
-    .on_toggle(State::know_projects);
-    let none = MenuItem::new("No project").key(format!("issue-project-{NOBODY}")).lead(glyph(t, &icons::PROJECTS));
+    let projects =
+        menu("issue-project", t!("common.project"), format!("issue-project-{current}"), &page.project_menu, |s| {
+            &mut s.detail.project_menu
+        })
+        .on_toggle(State::know_projects);
+    let none =
+        MenuItem::new(t!("issue.no-project")).key(format!("issue-project-{NOBODY}")).lead(glyph(t, &icons::PROJECTS));
     let none = none.checked(issue.project.is_none());
     let projects = projects.item(none.on_select(change(IssueChange { project: Some(None), ..IssueChange::default() })));
     let projects = s.projects.list.iter().flatten().fold(projects, |menu, project| {
@@ -949,16 +977,22 @@ fn project_menus(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Ve
         menu.item(item.on_select(change(to)))
     });
     let (mark, name, set) = project_mark(s, t, issue);
-    let mut lines =
-        vec![projects.trigger(choice(t, "Project", mark, name, set).key("issue-project")).build(&t.kit, layer)];
+    let mut lines = vec![
+        projects.trigger(choice(t, t!("common.project"), mark, name, set).key("issue-project")).build(&t.kit, layer),
+    ];
     lines.extend(open_project(s, t, issue));
     let Some(project) = issue.project.as_deref() else { return lines };
     let current = issue.milestone.as_deref().unwrap_or(NOBODY);
-    let milestones =
-        menu("issue-milestone", "Milestone", format!("issue-milestone-{current}"), &page.milestone_menu, |s| {
-            &mut s.detail.milestone_menu
-        });
-    let none = MenuItem::new("No milestone").key(format!("issue-milestone-{NOBODY}")).lead(glyph(t, &icons::MILESTONE));
+    let milestones = menu(
+        "issue-milestone",
+        t!("issue.milestone"),
+        format!("issue-milestone-{current}"),
+        &page.milestone_menu,
+        |s| &mut s.detail.milestone_menu,
+    );
+    let none = MenuItem::new(t!("issue.no-milestone"))
+        .key(format!("issue-milestone-{NOBODY}"))
+        .lead(glyph(t, &icons::MILESTONE));
     let none = none.checked(issue.milestone.is_none());
     let milestones =
         milestones.item(none.on_select(change(IssueChange { milestone: Some(None), ..IssueChange::default() })));
@@ -972,9 +1006,9 @@ fn project_menus(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Ve
     let name = milestone_name(s, issue);
     let trigger = choice(
         t,
-        "Milestone",
+        t!("issue.milestone"),
         glyph(t, &icons::MILESTONE),
-        name.clone().unwrap_or("Add to milestone".into()),
+        name.clone().unwrap_or(t!("issue.add-to-milestone").into()),
         name.is_some(),
     );
     lines.push(milestones.trigger(trigger.key("issue-milestone")).build(&t.kit, layer));
@@ -983,9 +1017,9 @@ fn project_menus(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Ve
 
 /// The labels of an issue. With what it holds, each one is a button that takes it off.
 fn labels_line(t: &Theme, held: &[&bento_api::Label], removable: Option<&[String]>) -> El {
-    let mut line = row().w_full().flex_wrap().gap(6.0).role("list").label("Labels");
+    let mut line = row().w_full().flex_wrap().gap(6.0).role("list").label(t!("common.labels"));
     if held.is_empty() {
-        return property(t, glyph(t, &icons::LABEL), "No labels", false).hover_fill(rune::Color::TRANSPARENT);
+        return property(t, glyph(t, &icons::LABEL), t!("issue.no-labels"), false).hover_fill(rune::Color::TRANSPARENT);
     }
     for label_ in held {
         let chip = labels::chip(t, label_).role("listitem");
@@ -997,7 +1031,7 @@ fn labels_line(t: &Theme, held: &[&bento_api::Label], removable: Option<&[String
         let chip = chip
             .key(format!("issue-label-{}", label_.id))
             .role("button")
-            .label(format!("Remove label {}", label_.name))
+            .label(t!("issue.remove-label", name = label_.name))
             .h(24.0)
             .focusable(true)
             .hover_border(t.border_solid_hover)
@@ -1039,7 +1073,7 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
                     None => label(who.clone(), MINI_MEDIUM, t.text),
                 })
                 .child(
-                    label(format!("{words} · {}", moment(&activity.at)), MINI, t.text_secondary)
+                    label(t!("issue.activity-line", words = words, at = moment(&activity.at)), MINI, t.text_secondary)
                         .wrap()
                         .grow(1.0)
                         .min_w(0.0),
@@ -1056,12 +1090,12 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
     // Every issue has at least its creation: its line is kept until it comes, so the comment box does not jump.
     let waiting = s.detail.activity.is_empty() && s.detail.activity_error.is_none();
     let waiting = waiting.then(|| el().key("activity-waiting").h(18.0).a11y_hidden());
-    let heading = label("Activity", SECTION, t.title).role("heading").level(2);
+    let heading = label(t!("issue.activity"), SECTION, t.title).role("heading").level(2);
     let lines = col()
         .key("comments")
         .gap(16.0)
         .role("list")
-        .label("Activity")
+        .label(t!("issue.activity"))
         .children(waiting)
         .children(entries.into_iter().map(|(_, line)| line));
     let section = col().key("activity").mt(24.0).gap(16.0).child(heading).child(lines);
@@ -1081,7 +1115,7 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
 /// `2026-12-31T08:05:00.000Z` → `Dec 31, 2026, 08:05 UTC`.
 pub fn moment(at: &str) -> String {
     match (at.get(..10), at.get(11..16)) {
-        (Some(date), Some(time)) => format!("{}, {time} UTC", day(date)),
+        (Some(date), Some(time)) => t!("issue.moment", day = day(date), time = time),
         _ => at.to_owned(),
     }
 }
@@ -1103,9 +1137,9 @@ fn sentences(
     activity: &Activity,
 ) -> Vec<String> {
     match activity.action {
-        Action::Created => vec!["created the issue".to_owned()],
-        Action::Trashed => vec!["moved the issue to the trash".to_owned()],
-        Action::Restored => vec!["took the issue out of the trash".to_owned()],
+        Action::Created => vec![t!("issue.did-create").to_owned()],
+        Action::Trashed => vec![t!("issue.did-trash").to_owned()],
+        Action::Restored => vec![t!("issue.did-restore").to_owned()],
         Action::Updated => activity
             .changes
             .iter()
@@ -1122,69 +1156,69 @@ fn sentence(list: &Issues, projects: &Projects, cycles: &Cycles, change: &FieldC
         // The identifier tells it.
         IssueField::Team => return None,
         IssueField::Identifier => {
-            return Some(format!("moved the issue from {} to {}", change.before.as_ref()?, change.after.as_ref()?));
+            return Some(t!("issue.did-move", before = change.before.as_ref()?, after = change.after.as_ref()?));
         }
-        IssueField::Description => return Some("changed the description".to_owned()),
+        IssueField::Description => return Some(t!("issue.did-describe").to_owned()),
         IssueField::Attachments => {
             return match (&change.before, &change.after) {
-                (_, Some(name)) => Some(format!("attached {name}")),
-                (Some(name), None) => Some(format!("deleted the attachment {name}")),
+                (_, Some(name)) => Some(t!("issue.did-attach", name = name)),
+                (Some(name), None) => Some(t!("issue.did-delete-attachment", name = name)),
                 (None, None) => None,
             };
         }
         IssueField::Labels => return None,
         IssueField::Triage => {
             return Some(
-                if change.after.as_deref() == Some("true") {
-                    "put the issue back in triage"
-                } else {
-                    "took the issue in from triage"
-                }
-                .to_owned(),
+                if change.after.as_deref() == Some("true") { t!("issue.did-triage") } else { t!("issue.did-accept") }
+                    .to_owned(),
             );
         }
-        IssueField::Parent => "parent",
+        IssueField::Parent => t!("issue.field-parent"),
         IssueField::Blocks
         | IssueField::BlockedBy
         | IssueField::Relates
         | IssueField::Duplicates
         | IssueField::DuplicatedBy => return related(change),
-        IssueField::Title => "title",
-        IssueField::State => "status",
-        IssueField::Priority => "priority",
-        IssueField::Estimate => "estimate",
-        IssueField::DueDate => "due date",
-        IssueField::Assignee => "assignee",
-        IssueField::Project => "project",
-        IssueField::Milestone => "milestone",
-        IssueField::Cycle => "cycle",
+        IssueField::Title => t!("issue.field-title"),
+        IssueField::State => t!("issue.field-status"),
+        IssueField::Priority => t!("issue.field-priority"),
+        IssueField::Estimate => t!("issue.field-estimate"),
+        IssueField::DueDate => t!("issue.field-due-date"),
+        IssueField::Assignee => t!("issue.field-assignee"),
+        IssueField::Project => t!("issue.field-project"),
+        IssueField::Milestone => t!("issue.field-milestone"),
+        IssueField::Cycle => t!("issue.field-cycle"),
     };
     let shown = |value: &Option<String>| {
         let value = value.as_deref()?;
         match change.field {
-            IssueField::Title => Some(format!("“{value}”")),
-            IssueField::State => Some(list.state_name(value).unwrap_or("another status").to_owned()),
+            IssueField::Title => Some(t!("issue.quoted", value = value)),
+            IssueField::State => Some(list.state_name(value).unwrap_or(t!("issue.another-status")).to_owned()),
             IssueField::Priority => PRIORITIES
                 .into_iter()
                 .filter(|priority| *priority != Priority::None)
-                .find(|priority| priority_name(*priority).eq_ignore_ascii_case(value))
+                .find(|priority| priority_key(*priority).eq_ignore_ascii_case(value))
                 .map(|priority| priority_name(priority).to_owned()),
             IssueField::DueDate => Some(day(value)),
             IssueField::Assignee => Some(list.person_name(Some(value))),
-            IssueField::Project => Some(projects.get(value).map_or("a deleted project".to_owned(), |p| p.name.clone())),
-            IssueField::Milestone => {
-                Some(projects.milestone(value).map_or("another milestone".to_owned(), |m| format!("“{}”", m.name)))
+            IssueField::Project => {
+                Some(projects.get(value).map_or(t!("issue.deleted-project").to_owned(), |p| p.name.clone()))
             }
-            IssueField::Cycle => Some(cycles.get(value).map_or("another cycle".to_owned(), Cycle::title)),
+            IssueField::Milestone => Some(
+                projects
+                    .milestone(value)
+                    .map_or(t!("issue.another-milestone").to_owned(), |m| t!("issue.quoted", value = m.name)),
+            ),
+            IssueField::Cycle => Some(cycles.get(value).map_or(t!("issue.another-cycle").to_owned(), Cycle::title)),
             _ => Some(value.to_owned()),
         }
     };
     match (shown(&change.before), shown(&change.after)) {
         // Moving takes the state of the same name in the other team.
         (before, after) if before == after => None,
-        (Some(before), Some(after)) => Some(format!("changed the {name} from {before} to {after}")),
-        (None, Some(after)) => Some(format!("set the {name} to {after}")),
-        (_, None) => Some(format!("removed the {name}")),
+        (Some(before), Some(after)) => Some(t!("issue.did-change", field = name, before = before, after = after)),
+        (None, Some(after)) => Some(t!("issue.did-set", field = name, after = after)),
+        (_, None) => Some(t!("issue.did-remove", field = name)),
     }
 }
 
@@ -1199,8 +1233,8 @@ fn related(change: &FieldChange) -> Option<String> {
     };
     let kind = crate::links::phrase(kind);
     match (&change.before, &change.after) {
-        (_, Some(other)) => Some(format!("marked it as {kind} {other}")),
-        (Some(other), None) => Some(format!("unmarked it as {kind} {other}")),
+        (_, Some(other)) => Some(t!("issue.did-relate", kind = kind, other = other)),
+        (Some(other), None) => Some(t!("issue.did-unrelate", kind = kind, other = other)),
         (None, None) => None,
     }
 }
@@ -1211,10 +1245,13 @@ fn labeled(book: &LabelBook, change: &FieldChange) -> Vec<String> {
         value.as_deref().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default()
     };
     let (before, after) = (ids(&change.before), ids(&change.after));
-    let name =
-        |id: &String| book.get(id).map_or_else(|| "a deleted label".to_owned(), |label| format!("“{}”", label.name));
-    let added = after.iter().filter(|id| !before.contains(id)).map(|id| format!("added the label {}", name(id)));
-    let removed = before.iter().filter(|id| !after.contains(id)).map(|id| format!("removed the label {}", name(id)));
+    let name = |id: &String| {
+        book.get(id)
+            .map_or_else(|| t!("issue.deleted-label").to_owned(), |label| t!("issue.quoted", value = label.name))
+    };
+    let added = after.iter().filter(|id| !before.contains(id)).map(|id| t!("issue.did-add-label", name = name(id)));
+    let removed =
+        before.iter().filter(|id| !after.contains(id)).map(|id| t!("issue.did-remove-label", name = name(id)));
     added.chain(removed).collect()
 }
 

@@ -24,9 +24,9 @@ impl ThemeChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::System => "System",
-            Self::Light => "Light",
-            Self::Dark => "Dark",
+            Self::System => t!("preference.theme-system"),
+            Self::Light => t!("preference.theme-light"),
+            Self::Dark => t!("preference.theme-dark"),
         }
     }
 

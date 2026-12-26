@@ -49,7 +49,12 @@ pub struct Initiatives {
 }
 
 fn status_name(status: InitiativeStatus) -> &'static str {
-    status.name()
+    match status {
+        InitiativeStatus::Planned => t!("initiatives.status-planned"),
+        InitiativeStatus::Active => t!("initiatives.status-active"),
+        InitiativeStatus::Completed => t!("initiatives.status-completed"),
+        InitiativeStatus::Canceled => t!("initiatives.status-canceled"),
+    }
 }
 
 impl State {
@@ -182,7 +187,7 @@ impl State {
 
     fn create_initiative(&mut self) {
         let Some(path) = self.initiatives_path() else { return };
-        let new = NewInitiative { name: "Untitled initiative".into(), ..NewInitiative::default() };
+        let new = NewInitiative { name: t!("initiatives.untitled-initiative").into(), ..NewInitiative::default() };
         self.change(request("POST", &path, Body::json(&new)), |s, made: Result<Initiative, Failure>, tx| match made {
             Ok(made) => {
                 s.load_initiatives();
@@ -244,7 +249,7 @@ impl State {
             Ok(_) => {
                 s.load_initiatives();
                 s.go(Route::Initiatives, tx);
-                s.done("Initiative deleted. Its projects and docs stay.");
+                s.done(t!("initiatives.initiative-deleted"));
             }
             Err(failure) => s.fail(failure.message),
         });
@@ -302,7 +307,7 @@ impl State {
     /// A new doc, of a project or an initiative or of neither, opened at once.
     pub fn create_doc(&mut self, project: Option<String>, initiative: Option<String>) {
         let Some(path) = self.docs_path() else { return };
-        let new = NewDoc { title: "Untitled".into(), project, initiative, content: String::new() };
+        let new = NewDoc { title: t!("initiatives.untitled-doc").into(), project, initiative, content: String::new() };
         self.change(request("POST", &path, Body::json(&new)), |s, made: Result<Doc, Failure>, tx| match made {
             Ok(made) => {
                 s.load_docs();
@@ -351,7 +356,7 @@ impl State {
             Ok(_) => {
                 s.load_docs();
                 s.go(Route::Docs, tx);
-                s.done("Doc deleted.");
+                s.done(t!("initiatives.doc-deleted"));
             }
             Err(failure) => s.fail(failure.message),
         });
@@ -440,20 +445,20 @@ pub fn list(s: &State, t: &Theme) -> El {
     };
     let body = match &page.list {
         _ if page.error.is_some() => failed(t, page.error.as_deref().unwrap_or_default(), |s, _| s.load_initiatives()),
-        None => loading(t, "Loading the initiatives…"),
+        None => loading(t, t!("initiatives.loading-initiatives")),
         Some(list) if list.is_empty() => empty_state(
             t,
             &icons::INITIATIVE,
-            "No initiatives yet",
-            "An initiative is a goal that several projects serve, with an owner and a target date.",
-            create("initiatives-empty-new", "Create initiative"),
+            t!("initiatives.no-initiatives"),
+            t!("initiatives.no-initiatives-help"),
+            create("initiatives-empty-new", t!("initiatives.create-initiative")),
         ),
         Some(list) => list_of(
             "initiatives-list",
-            "Initiatives",
+            t!("initiatives.initiatives"),
             list.iter().map(|initiative| {
                 let count = initiative.projects.len();
-                let projects = format!("{count} project{}", if count == 1 { "" } else { "s" });
+                let projects = tn!("initiatives.projects", count);
                 let target = initiative.target_date.as_deref().map(short_day).unwrap_or_default();
                 let mut line = row_line(t)
                     .child(icon(&icons::INITIATIVE, 16.0).color(t.text_secondary).a11y_hidden())
@@ -469,14 +474,21 @@ pub fn list(s: &State, t: &Theme) -> El {
                 let line = line.child(percent(t, initiative.progress));
                 let mut words = format!("{}, {}", initiative.name, status_name(initiative.status));
                 if !target.is_empty() {
-                    words = format!("{words}, target {target}");
+                    words = t!("initiatives.row-target", words = words, target = target);
                 }
-                let words = format!("{words}, {projects}, {}% done", initiative.progress.percent());
+                let words =
+                    t!("initiatives.row", words = words, projects = projects, percent = initiative.progress.percent());
                 linked(line, format!("initiative-{}", initiative.id), words, s.initiative_route(&initiative.id))
             }),
         ),
     };
-    page_frame(s, t, "initiatives", header(t, "Initiatives", create("initiatives-new", "New initiative")), body)
+    page_frame(
+        s,
+        t,
+        "initiatives",
+        header(t, t!("initiatives.initiatives"), create("initiatives-new", t!("initiatives.new-initiative"))),
+        body,
+    )
 }
 
 /// What a doc belongs to, in words.
@@ -505,9 +517,14 @@ fn doc_rows<'a>(s: &'a State, t: &'a Theme, docs: impl Iterator<Item = &'a Doc> 
         let line = line.child(label(changed.clone(), MINI, t.text_secondary).w(72.0));
         let mut words = doc.title.clone();
         if !parent.is_empty() {
-            words = format!("{words}, in {parent}");
+            words = t!("initiatives.doc-row-parent", words = words, parent = parent);
         }
-        linked(line, format!("doc-{}", doc.id), format!("{words}, changed {changed}"), s.doc_route(&doc.id))
+        linked(
+            line,
+            format!("doc-{}", doc.id),
+            t!("initiatives.doc-row", words = words, changed = changed),
+            s.doc_route(&doc.id),
+        )
     })
 }
 
@@ -523,18 +540,17 @@ pub fn docs(s: &State, t: &Theme) -> El {
         _ if page.docs_error.is_some() => {
             failed(t, page.docs_error.as_deref().unwrap_or_default(), |s, _| s.load_docs())
         }
-        None => loading(t, "Loading the docs…"),
+        None => loading(t, t!("initiatives.loading-docs")),
         Some(list) if list.is_empty() => empty_state(
             t,
             &icons::DOC,
-            "No docs yet",
-            "A doc is a page the whole workspace writes together: a plan, a guide, notes. One may belong to a project \
-             or an initiative.",
-            create("docs-empty-new", "Create doc"),
+            t!("initiatives.no-docs"),
+            t!("initiatives.no-docs-help"),
+            create("docs-empty-new", t!("initiatives.create-doc")),
         ),
-        Some(list) => list_of("docs-list", "Docs", doc_rows(s, t, list.iter())),
+        Some(list) => list_of("docs-list", t!("initiatives.docs"), doc_rows(s, t, list.iter())),
     };
-    page_frame(s, t, "docs", header(t, "Docs", create("docs-new", "New doc")), body)
+    page_frame(s, t, "docs", header(t, t!("initiatives.docs"), create("docs-new", t!("initiatives.new-doc"))), body)
 }
 
 /// The docs of a project or an initiative, under its description, with a button for a new one.
@@ -544,16 +560,16 @@ pub fn docs_of(s: &State, t: &Theme, project: Option<&str>, initiative: Option<&
             || (initiative.is_some() && doc.initiative.as_deref() == initiative)
     });
     let rows: Vec<El> = doc_rows(s, t, mine).collect();
-    let mut head = row().w_full().center_y().child(section_title(t, "Docs")).child(spacer());
+    let mut head = row().w_full().center_y().child(section_title(t, t!("initiatives.docs"))).child(spacer());
     if s.may_write() {
         let (project, initiative) = (project.map(str::to_owned), initiative.map(str::to_owned));
-        let new = small_button(t, "New doc", Tone::Secondary).key("docs-of-new");
+        let new = small_button(t, t!("initiatives.new-doc"), Tone::Secondary).key("docs-of-new");
         head = head.child(new.on_press(move |s: &mut State| s.create_doc(project.clone(), initiative.clone())));
     }
     let body = if rows.is_empty() {
-        label("No docs yet.", UI, t.text_tertiary).key("docs-of-none")
+        label(t!("initiatives.no-docs-short"), UI, t.text_tertiary).key("docs-of-none")
     } else {
-        col().key("docs-of-list").role("list").label("Docs").children(rows)
+        col().key("docs-of-list").role("list").label(t!("initiatives.docs")).children(rows)
     };
     col().key("docs-of").w_full().gap(8.0).child(head).child(body)
 }
@@ -580,14 +596,14 @@ fn name_input(t: &Theme, value: &TextEdit, key: &str, name: &str, save: fn(&mut 
 /// Deletes on the second press.
 fn delete_button(s: &State, t: &Theme, key: &str, then: fn(&mut State)) -> El {
     if s.initiatives.deleting {
-        let sure = small_button(t, "Delete for good", Tone::Danger).key(format!("{key}-sure"));
-        let keep = small_button(t, "Keep", Tone::Ghost).key(format!("{key}-keep"));
+        let sure = small_button(t, t!("initiatives.delete-for-good"), Tone::Danger).key(format!("{key}-sure"));
+        let keep = small_button(t, t!("initiatives.keep"), Tone::Ghost).key(format!("{key}-keep"));
         row()
             .gap(6.0)
             .child(keep.on_press(|s: &mut State| s.initiatives.deleting = false))
             .child(sure.on_press(move |s: &mut State| then(s)))
     } else {
-        let delete = small_button(t, "Delete…", Tone::Ghost).key(key.to_owned());
+        let delete = small_button(t, t!("initiatives.delete"), Tone::Ghost).key(key.to_owned());
         row().child(delete.on_press(|s: &mut State| s.initiatives.deleting = true))
     }
 }
@@ -605,7 +621,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) -> El
                     s.open_initiative(&id);
                 }
             }),
-            None => loading(t, "Loading the initiative…"),
+            None => loading(t, t!("initiatives.loading-initiative")),
         };
         return col().key("initiative-page").h_full().child(body);
     };
@@ -616,7 +632,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) -> El
         .px(16.0)
         .gap(8.0)
         .center_y()
-        .child(crumb(t, "Initiatives", Route::Initiatives, "initiative-crumb"))
+        .child(crumb(t, t!("initiatives.initiatives"), Route::Initiatives, "initiative-crumb"))
         .child(crate::ui::chevron(t))
         .child(label(initiative.name.clone(), UI_MEDIUM, t.text).truncate())
         .child(spacer());
@@ -629,18 +645,24 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) -> El
         content = content.child(notice(t, message).mb(0.0));
     }
     content = content.child(if editable {
-        name_input(t, &s.initiatives.name, "initiative-name", "Initiative name", State::save_initiative_name)
-            .on_edit(|s: &mut State| &mut s.initiatives.name)
+        name_input(
+            t,
+            &s.initiatives.name,
+            "initiative-name",
+            t!("initiatives.initiative-name"),
+            State::save_initiative_name,
+        )
+        .on_edit(|s: &mut State| &mut s.initiatives.name)
     } else {
         label(initiative.name.clone(), TITLE, t.title).wrap().key("initiative-name").role("heading").level(2)
     });
     content = content.child(properties(s, t, initiative, editable, layer));
     let progress = initiative.progress;
-    let summary = format!(
-        "{}% of the issues of its projects done: {} of {}.",
-        progress.percent(),
-        progress.completed,
-        progress.issues
+    let summary = t!(
+        "initiatives.progress",
+        percent = progress.percent(),
+        completed = progress.completed,
+        issues = progress.issues
     );
     content = content.child(
         row().key("initiative-progress").gap(12.0).center_y().child(bar(t, progress, 160.0)).child(label(
@@ -652,7 +674,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) -> El
     let name = format!("{INITIATIVE}{}", initiative.id);
     let text = initiative.description.as_deref().unwrap_or_default();
     content = content
-        .child(section_title(t, "Description"))
+        .child(section_title(t, t!("common.description")))
         .child(blocks::view(s, t, &name, text, editable))
         .child(projects_of(s, t, initiative))
         .child(docs_of(s, t, None, Some(&initiative.id)));
@@ -671,18 +693,25 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) -> El
 
 fn properties(s: &State, t: &Theme, initiative: &Initiative, editable: bool, layer: &mut Vec<El>) -> El {
     let owner = person_name(s, initiative.owner.as_deref());
-    let owner_chip =
-        chip(t, lead_photo(s, initiative.owner.as_deref()), owner.clone().unwrap_or("Owner".into()), owner.is_some());
+    let owner_chip = chip(
+        t,
+        lead_photo(s, initiative.owner.as_deref()),
+        owner.clone().unwrap_or(t!("common.owner").into()),
+        owner.is_some(),
+    );
     let status_chip = chip(
         t,
         icon(&icons::INITIATIVE, 14.0).color(t.text_secondary).a11y_hidden(),
         status_name(initiative.status),
         true,
     );
-    let group = row().key("initiative-properties").role("group").label("Properties").gap(6.0).flex_wrap();
+    let group =
+        row().key("initiative-properties").role("group").label(t!("initiatives.properties")).gap(6.0).flex_wrap();
     if !editable {
-        let target =
-            initiative.target_date.as_deref().map_or("No target date".into(), |d| format!("Target {}", short_day(d)));
+        let target = initiative
+            .target_date
+            .as_deref()
+            .map_or(t!("initiatives.no-target-date").into(), |d| t!("initiatives.target", day = short_day(d)));
         let date = chip(
             t,
             icon(&icons::CALENDAR, 14.0).color(t.text_secondary).a11y_hidden(),
@@ -692,24 +721,24 @@ fn properties(s: &State, t: &Theme, initiative: &Initiative, editable: bool, lay
         return group.child(status_chip).child(owner_chip).child(date);
     }
     let mut status = Menu::new("initiative-status-menu")
-        .label("Status")
+        .label(t!("common.status"))
         .gutter(4.0)
         .min_width(180.0)
         .open_state(&s.initiatives.status_menu, |s: &mut State| &mut s.initiatives.status_menu);
     for choice in InitiativeStatus::ALL {
         let item =
-            MenuItem::new(status_name(choice)).key(format!("initiative-status-{}", status_name(choice).to_lowercase()));
+            MenuItem::new(status_name(choice)).key(format!("initiative-status-{}", choice.name().to_lowercase()));
         status = status.item(item.on_select(move |s: &mut State| {
             s.save_initiative(&InitiativeChange { status: Some(choice), ..InitiativeChange::default() });
         }));
     }
     let status = status.trigger(status_chip.key("initiative-status-button")).build(&t.kit, layer);
     let mut owners = Menu::new("initiative-owner-menu")
-        .label("Owner")
+        .label(t!("common.owner"))
         .gutter(4.0)
         .min_width(200.0)
         .open_state(&s.initiatives.owner_menu, |s: &mut State| &mut s.initiatives.owner_menu)
-        .item(MenuItem::new("No owner").key("initiative-owner-none").on_select(|s: &mut State| {
+        .item(MenuItem::new(t!("initiatives.no-owner")).key("initiative-owner-none").on_select(|s: &mut State| {
             s.save_initiative(&InitiativeChange { owner: Some(None), ..InitiativeChange::default() });
         }));
     for person in s.issues.people().into_iter().filter(|person| person.user.is_some()) {
@@ -720,16 +749,22 @@ fn properties(s: &State, t: &Theme, initiative: &Initiative, editable: bool, lay
         }));
     }
     let owners = owners.trigger(owner_chip.key("initiative-owner-button")).build(&t.kit, layer);
-    let target = crate::projects::typed_chip(t, "initiative-target", "Target date", &s.initiatives.target, |input| {
-        input
-            .on_edit(|s: &mut State| &mut s.initiatives.target)
-            .on_submit(|s: &mut State, _: &mut Tx| s.save_initiative_target())
-            .on_focus_change(|s: &mut State, on, _: &mut Tx| {
-                if !on {
-                    s.save_initiative_target();
-                }
-            })
-    });
+    let target = crate::projects::typed_chip(
+        t,
+        "initiative-target",
+        t!("initiatives.target-date"),
+        &s.initiatives.target,
+        |input| {
+            input
+                .on_edit(|s: &mut State| &mut s.initiatives.target)
+                .on_submit(|s: &mut State, _: &mut Tx| s.save_initiative_target())
+                .on_focus_change(|s: &mut State, on, _: &mut Tx| {
+                    if !on {
+                        s.save_initiative_target();
+                    }
+                })
+        },
+    );
     group.child(status).child(owners).child(target)
 }
 
@@ -744,18 +779,21 @@ fn projects_of(s: &State, t: &Theme, initiative: &Initiative) -> El {
                 .child(crate::projects::mark(&project.color, 16.0))
                 .child(label(project.name.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0))
                 .child(percent(t, project.progress));
-            let words = format!("{}, {}% done", project.name, project.progress.percent());
+            let words = t!("initiatives.project-row", name = project.name, percent = project.progress.percent());
             linked(line, format!("initiative-project-{}", project.id), words, s.project_route(&project.id, false))
         })
         .collect();
     let body = if rows.is_empty() {
-        label("No projects yet. Pick this initiative on a project's page.", UI, t.text_tertiary)
-            .wrap()
-            .key("initiative-projects-none")
+        label(t!("initiatives.no-projects"), UI, t.text_tertiary).wrap().key("initiative-projects-none")
     } else {
-        col().key("initiative-projects-list").role("list").label("Projects").children(rows)
+        col().key("initiative-projects-list").role("list").label(t!("initiatives.projects-title")).children(rows)
     };
-    col().key("initiative-projects").w_full().gap(8.0).child(section_title(t, "Projects")).child(body)
+    col()
+        .key("initiative-projects")
+        .w_full()
+        .gap(8.0)
+        .child(section_title(t, t!("initiatives.projects-title")))
+        .child(body)
 }
 
 /// The page of a doc: its title, what it belongs to, and its text.
@@ -767,7 +805,7 @@ pub fn doc(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) -> El 
                     s.open_doc(&id);
                 }
             }),
-            None => loading(t, "Loading the doc…"),
+            None => loading(t, t!("initiatives.loading-doc")),
         };
         return col().key("doc-page").h_full().child(body);
     };
@@ -778,7 +816,7 @@ pub fn doc(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) -> El 
         .px(16.0)
         .gap(8.0)
         .center_y()
-        .child(crumb(t, "Docs", Route::Docs, "doc-crumb"))
+        .child(crumb(t, t!("initiatives.docs"), Route::Docs, "doc-crumb"))
         .child(crate::ui::chevron(t))
         .child(label(doc.title.clone(), UI_MEDIUM, t.text).truncate())
         .child(spacer());
@@ -791,7 +829,7 @@ pub fn doc(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) -> El 
         content = content.child(notice(t, message).mb(0.0));
     }
     content = content.child(if editable {
-        name_input(t, &s.initiatives.title, "doc-title", "Title", State::save_doc_title)
+        name_input(t, &s.initiatives.title, "doc-title", t!("initiatives.title"), State::save_doc_title)
             .on_edit(|s: &mut State| &mut s.initiatives.title)
     } else {
         label(doc.title.clone(), TITLE, t.title).wrap().key("doc-title").role("heading").level(2)
@@ -821,18 +859,18 @@ fn parent_chip(s: &State, t: &Theme, doc: &Doc, editable: bool, layer: &mut Vec<
         (None, Some(_)) => &icons::INITIATIVE,
         (None, None) => &icons::WORKSPACE,
     };
-    let words = if parent.is_empty() { "Whole workspace".to_owned() } else { parent };
+    let words = if parent.is_empty() { t!("initiatives.whole-workspace").to_owned() } else { parent };
     let mark = icon(glyph, 14.0).color(t.text_secondary).a11y_hidden();
     let chip = chip(t, mark, words, doc.project.is_some() || doc.initiative.is_some());
     if !editable {
         return row().key("doc-parent").child(chip);
     }
     let mut menu = Menu::new("doc-parent-menu")
-        .label("Belongs to")
+        .label(t!("initiatives.belongs-to"))
         .gutter(4.0)
         .min_width(220.0)
         .open_state(&s.initiatives.parent_menu, |s: &mut State| &mut s.initiatives.parent_menu)
-        .item(MenuItem::new("Whole workspace").key("doc-parent-none").on_select(|s: &mut State| {
+        .item(MenuItem::new(t!("initiatives.whole-workspace")).key("doc-parent-none").on_select(|s: &mut State| {
             s.save_doc(&DocChange { project: Some(None), initiative: Some(None), ..DocChange::default() });
         }));
     for initiative in s.initiatives.list.iter().flatten() {
@@ -855,19 +893,21 @@ fn parent_chip(s: &State, t: &Theme, doc: &Doc, editable: bool, layer: &mut Vec<
 /// The chip of the project page that puts it in an initiative.
 pub fn project_chip(s: &State, t: &Theme, project: &Project, editable: bool, layer: &mut Vec<El>) -> El {
     let current = project.initiative.as_ref().and_then(|id| s.initiatives.list.iter().flatten().find(|i| i.id == *id));
-    let words = current.map_or_else(|| "Initiative".to_owned(), |i| i.name.clone());
+    let words = current.map_or_else(|| t!("initiatives.initiative").to_owned(), |i| i.name.clone());
     let chip = chip(t, icon(&icons::INITIATIVE, 14.0).color(t.text_secondary).a11y_hidden(), words, current.is_some());
     if !editable {
         return chip.key("project-initiative");
     }
     let mut menu = Menu::new("project-initiative-menu")
-        .label("Initiative")
+        .label(t!("initiatives.initiative"))
         .gutter(4.0)
         .min_width(220.0)
         .open_state(&s.initiatives.project_menu, |s: &mut State| &mut s.initiatives.project_menu)
-        .item(MenuItem::new("No initiative").key("project-initiative-none").on_select(|s: &mut State| {
-            s.set_project_initiative(None);
-        }));
+        .item(MenuItem::new(t!("initiatives.no-initiative")).key("project-initiative-none").on_select(
+            |s: &mut State| {
+                s.set_project_initiative(None);
+            },
+        ));
     for initiative in s.initiatives.list.iter().flatten() {
         let id = initiative.id.clone();
         let item = MenuItem::new(initiative.name.clone()).key(format!("project-initiative-{id}"));

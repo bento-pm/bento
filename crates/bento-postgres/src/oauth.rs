@@ -239,7 +239,7 @@ impl OAuthStore for Postgres {
                  UPDATE oauth_grants a SET last_used_at = now() FROM g
                  WHERE a.id = g.id AND (a.last_used_at IS NULL OR a.last_used_at < now() - interval '1 minute'))
              SELECT g.member_id, coalesce(u.name, g.name), u.id, u.email, u.current_workspace_id, u.is_admin,
-                    u.avatar_key, u.email_notifications, g.workspace_id, 'write' = ANY(g.scopes)
+                    u.avatar_key, u.email_notifications, u.language, g.workspace_id, 'write' = ANY(g.scopes)
              FROM g LEFT JOIN users u ON u.id = g.user_id",
         )
         .bind(access_hash)

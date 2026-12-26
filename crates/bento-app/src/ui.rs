@@ -325,7 +325,7 @@ pub fn nav_section(t: &Theme, name: &str) -> El {
 /// The window around a screen: the sidebar in the chrome, the content in an inset panel.
 pub fn frame(s: &State, t: &Theme, window: (f32, f32), sidebar: El, main: El, layer: &mut Vec<El>) -> El {
     let narrow = window.0 <= crate::theme::NARROW;
-    let sidebar = sidebar.gap(1.0).pt(8.0).px(8.0).pb(12.0).role("navigation").label("Sidebar");
+    let sidebar = sidebar.gap(1.0).pt(8.0).px(8.0).pb(12.0).role("navigation").label(t!("ui.sidebar"));
     if window.0 <= crate::theme::COMPACT {
         return phone_frame(s, t, window, sidebar, main, layer);
     }
@@ -360,13 +360,15 @@ fn phone_frame(s: &State, t: &Theme, window: (f32, f32), sidebar: El, main: El, 
                 .child(scrim),
         );
     }
-    let open = icon_button(t, &icons::MENU, "Open the menu")
+    let open = icon_button(t, &icons::MENU, t!("ui.open-menu"))
         .key("drawer-open")
         .size(40.0, 40.0)
         .hover_fill(t.tertiary_hover)
         .on_press(|s: &mut State| s.drawer = true);
-    let offline =
-        s.client.offline().then(|| label("Offline", MINI_MEDIUM, t.text_secondary).key("offline").role("status"));
+    let offline = s
+        .client
+        .offline()
+        .then(|| label(t!("ui.offline"), MINI_MEDIUM, t.text_secondary).key("offline").role("status"));
     let bar = row().key("compact-bar").h(44.0).px(4.0).center_y().fill(t.chrome).child(open).children(offline);
     let main = main.grow(1.0).min_h(0.0).w_full().fill(t.base).role("main");
     col().w_full().h_full().child(bar).child(el().w_full().h(HAIRLINE).fill(t.border).a11y_hidden()).child(main)

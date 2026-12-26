@@ -50,7 +50,7 @@ pub fn card(s: &State, t: &Theme, link: &ExternalLink, key: String) -> El {
     let image = capture(s, link).and_then(|path| s.images.get(&path));
     let mut facts = vec![provider(link)];
     if let Some(at) = link.attachment_at.as_deref().filter(|_| image.is_some()) {
-        facts.push(format!("Captured {}", crate::issue::moment(at)));
+        facts.push(t!("pages.captured", moment = crate::issue::moment(at)));
     }
     let text = col()
         .gap(2.0)
@@ -75,7 +75,7 @@ pub fn card(s: &State, t: &Theme, link: &ExternalLink, key: String) -> El {
         .child(text)
         .on_press(move |s: &mut State, tx: &mut Tx| {
             if tx.open_url(&url).is_err() {
-                s.fail("The page could not be opened.");
+                s.fail(t!("pages.unopenable"));
             }
         })
 }
@@ -95,7 +95,7 @@ pub fn view(s: &State, t: &Theme) -> Option<El> {
     if cards.is_empty() {
         return None;
     }
-    let heading = label("Pages", SECTION, t.title).role("heading").level(2);
-    let list = col().gap(2.0).role("list").label("Pages").children(cards);
+    let heading = label(t!("pages.pages"), SECTION, t.title).role("heading").level(2);
+    let list = col().gap(2.0).role("list").label(t!("pages.pages")).children(cards);
     Some(col().key("pages").w_full().gap(8.0).child(heading).child(list))
 }

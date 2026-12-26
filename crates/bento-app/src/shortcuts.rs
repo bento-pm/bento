@@ -7,33 +7,35 @@ use crate::theme::{HAIRLINE, MINI_MEDIUM, SECTION, Theme, UI, radius};
 use crate::ui::{Tone, button, label};
 
 /// What each key does, in the order they are shown.
-const SHORTCUTS: &[(&str, &str)] = &[
-    ("⌘ K", "Open the command palette"),
-    ("/", "Search"),
-    ("C", "Create an issue"),
-    ("G then I", "Go to Inbox"),
-    ("G then P", "Go to Projects"),
-    ("G then C", "Go to cycles"),
-    ("G then S", "Go to settings"),
-    ("J / K", "Next or previous issue"),
-    ("X", "Check the issue"),
-    ("Enter", "Open the issue"),
-    ("S", "Change the status"),
-    ("P", "Change the priority"),
-    ("A", "Change the assignee"),
-    ("L", "Change the labels, on an issue"),
-    ("Alt ← / →", "Move a card on the board"),
-    ("Esc", "Close, or uncheck the issues"),
-    ("?", "Show these shortcuts"),
-];
+fn shortcuts() -> [(&'static str, &'static str); 17] {
+    [
+        ("⌘ K", t!("shortcuts.open-palette")),
+        ("/", t!("shortcuts.search")),
+        ("C", t!("shortcuts.create-issue")),
+        (t!("shortcuts.keys-go-inbox"), t!("shortcuts.go-inbox")),
+        (t!("shortcuts.keys-go-projects"), t!("shortcuts.go-projects")),
+        (t!("shortcuts.keys-go-cycles"), t!("shortcuts.go-cycles")),
+        (t!("shortcuts.keys-go-settings"), t!("shortcuts.go-settings")),
+        ("J / K", t!("shortcuts.next-previous")),
+        ("X", t!("shortcuts.check")),
+        ("Enter", t!("shortcuts.open")),
+        ("S", t!("shortcuts.change-status")),
+        ("P", t!("shortcuts.change-priority")),
+        ("A", t!("shortcuts.change-assignee")),
+        ("L", t!("shortcuts.change-labels")),
+        ("Alt ← / →", t!("shortcuts.move-card")),
+        ("Esc", t!("shortcuts.close")),
+        ("?", t!("shortcuts.show")),
+    ]
+}
 
 pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     if !s.shortcuts {
         return;
     }
-    let lines = SHORTCUTS.iter().map(|(keys, what)| {
+    let lines = shortcuts().into_iter().map(|(keys, what)| {
         let chip = row().px(6.0).h(22.0).center_y().radius(radius::SMALL).fill(t.control).child(label(
-            *keys,
+            keys,
             MINI_MEDIUM,
             t.text,
         ));
@@ -42,12 +44,13 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
             .gap(12.0)
             .center_y()
             .role("listitem")
-            .label(format!("{keys}: {what}"))
-            .child(label(*what, UI, t.text_secondary).grow(1.0).min_w(0.0))
+            .label(t!("shortcuts.line", keys = keys, what = what))
+            .child(label(what, UI, t.text_secondary).grow(1.0).min_w(0.0))
             .child(chip.a11y_hidden())
     });
-    let close =
-        button(t, "Close", Tone::Secondary, true).key("shortcuts-close").on_press(|s: &mut State| s.shortcuts = false);
+    let close = button(t, t!("common.close"), Tone::Secondary, true)
+        .key("shortcuts-close")
+        .on_press(|s: &mut State| s.shortcuts = false);
     let top = (window.1 * 0.1).clamp(16.0, 96.0);
     let panel = col()
         .key("shortcuts")
@@ -57,14 +60,14 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")
-        .label("Keyboard shortcuts")
+        .label(t!("shortcuts.title"))
         .modal(true, |s: &mut State| s.shortcuts = false)
         .child(
             row()
                 .h(52.0)
                 .px(16.0)
                 .center_y()
-                .child(label("Keyboard shortcuts", SECTION, t.title).role("heading").level(2).grow(1.0))
+                .child(label(t!("shortcuts.title"), SECTION, t.title).role("heading").level(2).grow(1.0))
                 .child(close),
         )
         .child(el().w_full().h(HAIRLINE).fill(t.border).a11y_hidden())

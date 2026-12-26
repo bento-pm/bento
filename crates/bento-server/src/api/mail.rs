@@ -13,7 +13,7 @@ use bento_domain::ports::StoreError;
 use super::{Answer, Refusal, account_body, instance_admin, too_many};
 use crate::limits::{self, Limiter};
 use crate::mail::{self, FIELDS, Mail, PASSWORD};
-use crate::{Stores, auth, workspace};
+use crate::{Stores, auth, words, workspace};
 
 pub const NO_EMAIL: &str = "This server cannot send email. Ask your admin to reset your password.";
 pub const LINK_GONE: &str = "This link has expired or was already used. Ask for a new one from the login screen.";
@@ -84,13 +84,9 @@ pub async fn change_email(
     Ok(Json(body(&mail).await))
 }
 
-fn message(name: &str, email: &str, link: &str) -> String {
-    format!(
-        "Hi {name},\n\n\
-         Someone asked to reset the password of your Bento account, {email}. To choose a new one, open this link \
-         within 30 minutes:\n\n{link}\n\n\
-         If it was not you, ignore this email: your password stays as it is.\n"
-    )
+fn message(language: Option<&str>, name: &str, email: &str, link: &str) -> String {
+    let hi = words::text(language, "hi", &[("name", &name)]);
+    format!("{hi}\n\n{}\n", words::text(language, "reset.text", &[("email", &email), ("link", &link)]))
 }
 
 /// Where a link to choose a new password opens.
@@ -126,9 +122,11 @@ pub async fn ask_reset(
     let token = auth::random_token();
     actix_web::rt::spawn(async move {
         match stores.accounts.ask_reset(&email, &auth::sha256(&token)).await {
-            Ok(Some(name)) => {
-                let text = message(&name, &email, &reset_link(&token));
-                if let Err(e) = mailer.send(&email, "Reset your Bento password", &text, None).await {
+            Ok(Some((name, language))) => {
+                let language = words::known(language.as_deref());
+                let text = message(language, &name, &email, &reset_link(&token));
+                let subject = words::text(language, "reset.subject", &[]);
+                if let Err(e) = mailer.send(&email, &subject, &text, None).await {
                     tracing::error!(error = ?e, "cannot send the email of a password reset");
                 }
             }

@@ -42,12 +42,12 @@ pub struct Sessions {
 
 pub fn status_name(status: SessionStatus) -> &'static str {
     match status {
-        SessionStatus::Pending => "Waiting for a runner",
-        SessionStatus::Running => "Running",
-        SessionStatus::Waiting => "Needs you",
-        SessionStatus::Succeeded => "Done",
-        SessionStatus::Failed => "Failed",
-        SessionStatus::Canceled => "Canceled",
+        SessionStatus::Pending => t!("sessions.status-pending"),
+        SessionStatus::Running => t!("sessions.status-running"),
+        SessionStatus::Waiting => t!("sessions.status-waiting"),
+        SessionStatus::Succeeded => t!("sessions.status-succeeded"),
+        SessionStatus::Failed => t!("sessions.status-failed"),
+        SessionStatus::Canceled => t!("sessions.status-canceled"),
     }
 }
 
@@ -71,10 +71,10 @@ pub fn usage(session: &AgentSession) -> Option<String> {
     }
     let cost = match session.cost_micros {
         0 => String::new(),
-        micros if micros < 10_000 => " · under $0.01".to_owned(),
+        micros if micros < 10_000 => format!(" · {}", t!("sessions.under-cent")),
         micros => format!(" · ${:.2}", micros as f64 / 1_000_000.0),
     };
-    Some(format!("{grouped} tokens{cost}"))
+    Some(format!("{}{cost}", t!("sessions.tokens", tokens = grouped)))
 }
 
 #[cfg(test)]
@@ -207,7 +207,7 @@ impl State {
             match list {
                 Ok(list) => {
                     s.detail.sessions.list = list;
-                    s.done("Agent launched. A runner takes it next.");
+                    s.done(t!("sessions.launched"));
                 }
                 Err(failure) => s.fail(failure.message),
             }
@@ -251,7 +251,7 @@ impl State {
             match list {
                 Ok(list) => {
                     s.detail.sessions.list = list;
-                    s.done(if on { "Invited to answer." } else { "No longer invited to answer." });
+                    s.done(if on { t!("sessions.invited-on") } else { t!("sessions.invited-off") });
                 }
                 Err(failure) => s.fail(failure.message),
             }
@@ -275,7 +275,7 @@ impl State {
                 Ok(list) => {
                     s.detail.sessions.list = list;
                     s.detail.sessions.replies.remove(&id);
-                    s.done("Answer sent. The agent gets it next.");
+                    s.done(t!("sessions.answer-sent"));
                 }
                 Err(failure) => s.fail(failure.message),
             }
@@ -293,7 +293,7 @@ impl State {
             match list {
                 Ok(list) => {
                     s.detail.sessions.list = list;
-                    s.done("Run canceled.");
+                    s.done(t!("sessions.run-canceled"));
                 }
                 Err(failure) => s.fail(failure.message),
             }
@@ -308,7 +308,7 @@ fn launcher(s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
         return None;
     }
     let mut menu = Menu::new("agent-launch")
-        .label("Launch an agent")
+        .label(t!("sessions.launch-an-agent"))
         .gutter(4.0)
         .min_width(240.0)
         .open_state(&s.detail.sessions.launch_menu, |s: &mut State| &mut s.detail.sessions.launch_menu);
@@ -319,23 +319,27 @@ fn launcher(s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
             menu = menu.separator();
         }
         let id = agent.id.clone();
-        let item = MenuItem::new(format!("{} on any runner", agent.name)).key(format!("agent-launch-{}", agent.id));
+        let item =
+            MenuItem::new(t!("sessions.on-any-runner", agent = agent.name)).key(format!("agent-launch-{}", agent.id));
         menu = menu.item(item.icon(&icons::AGENT).on_select(move |s: &mut State| s.launch_agent(id.clone(), vec![])));
         let shown =
             runners.iter().filter(|runner| runner.agent == agent.id && (runner.online || s.detail.sessions.offline));
         for runner in shown {
             let (id, name) = (agent.id.clone(), runner.name.clone());
-            let off = if runner.online { "" } else { " (offline)" };
-            let item = MenuItem::new(format!("{} on {}{off}", agent.name, runner.name))
-                .key(format!("agent-launch-{}-{}", agent.id, runner.name));
+            let words = if runner.online {
+                t!("sessions.on-runner", agent = agent.name, runner = runner.name)
+            } else {
+                t!("sessions.on-runner-offline", agent = agent.name, runner = runner.name)
+            };
+            let item = MenuItem::new(words).key(format!("agent-launch-{}-{}", agent.id, runner.name));
             menu = menu.item(item.on_select(move |s: &mut State| s.launch_agent(id.clone(), vec![name.clone()])));
         }
     }
     if offline > 0 {
         let (name, on) = if s.detail.sessions.offline {
-            ("Hide offline machines".to_owned(), false)
+            (t!("sessions.hide-offline").to_owned(), false)
         } else {
-            (format!("Show offline machines ({offline})"), true)
+            (t!("sessions.show-offline", offline = offline), true)
         };
         let item = MenuItem::new(name).key("agent-launch-offline");
         menu = menu.separator().item(item.on_select(move |s: &mut State| {
@@ -344,14 +348,17 @@ fn launcher(s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
             s.detail.sessions.launch_menu.open();
         }));
     }
-    Some(menu.trigger(small_button(t, "Launch", Tone::Secondary).key("agent-launch-button")).build(&t.kit, layer))
+    Some(
+        menu.trigger(small_button(t, t!("sessions.launch"), Tone::Secondary).key("agent-launch-button"))
+            .build(&t.kit, layer),
+    )
 }
 
 fn step(t: &Theme, entry: &SessionLogEntry) -> El {
     let what = match (entry.kind.as_str(), &entry.text, &entry.tool) {
         ("status", Some(status), _) => {
             let status = serde_json::from_value(serde_json::Value::String(status.clone()));
-            status.map_or_else(|_| "Moved".to_owned(), |status| format!("→ {}", status_name(status)))
+            status.map_or_else(|_| t!("sessions.moved").to_owned(), |status| format!("→ {}", status_name(status)))
         }
         (_, Some(text), Some(tool)) => format!("{tool}: {text}"),
         (_, None, Some(tool)) => tool.clone(),
@@ -378,27 +385,27 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
         .child(label(agent, UI_MEDIUM, t.text))
         .child(pill(t, status_name(session.status)).key(format!("agent-status-{}", session.id)));
     let place = match (&session.runner, session.runs_on.as_slice()) {
-        (Some(runner), _) => format!("on {runner} · {}", moment(&session.created_at)),
+        (Some(runner), _) => t!("sessions.place-runner", runner = runner, moment = moment(&session.created_at)),
         (None, []) => moment(&session.created_at),
-        (None, labels) => format!("for {} · {}", labels.join(", "), moment(&session.created_at)),
+        (None, labels) => t!("sessions.place-labels", labels = labels.join(", "), moment = moment(&session.created_at)),
     };
     head = head.child(label(place, MINI, t.text_secondary).grow(1.0).min_w(0.0));
     if let Some(url) = session.external_url.clone() {
-        let open = small_button(t, "Open", Tone::Secondary).key(format!("agent-open-{}", session.id));
+        let open = small_button(t, t!("sessions.open"), Tone::Secondary).key(format!("agent-open-{}", session.id));
         head = head.child(open.on_press(move |s: &mut State, tx: &mut Tx| {
             if tx.open_url(&url).is_err() {
-                s.fail("The run could not be opened.");
+                s.fail(t!("sessions.open-failed"));
             }
         }));
     }
     if s.may_cancel(session) && is_open(session.status) {
         let id = session.id.clone();
-        let cancel = small_button(t, "Cancel", Tone::Secondary).key(format!("agent-cancel-{}", session.id));
+        let cancel = small_button(t, t!("common.cancel"), Tone::Secondary).key(format!("agent-cancel-{}", session.id));
         head = head.child(cancel.on_press(move |s: &mut State, _: &mut Tx| s.cancel_session(&id)));
     }
     let shown = sessions.shown.contains(&session.id);
     let id = session.id.clone();
-    let toggle = small_button(t, if shown { "Hide steps" } else { "Steps" }, Tone::Secondary)
+    let toggle = small_button(t, if shown { t!("sessions.hide-steps") } else { t!("sessions.steps") }, Tone::Secondary)
         .key(format!("agent-steps-{}", session.id));
     head = head.child(toggle.on_press(move |s: &mut State, _: &mut Tx| s.show_steps(&id, !shown)));
 
@@ -417,8 +424,10 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
     if let Some(summary) = &session.summary {
         card = card.child(label(summary.clone(), UI, t.text).wrap());
     }
-    let made: Vec<String> =
-        [session.branch.as_ref().map(|b| format!("Branch {b}")), usage(session)].into_iter().flatten().collect();
+    let made: Vec<String> = [session.branch.as_ref().map(|b| t!("sessions.branch", branch = b)), usage(session)]
+        .into_iter()
+        .flatten()
+        .collect();
     if !made.is_empty() {
         card = card.child(label(made.join(" · "), MINI, t.text_secondary));
     }
@@ -440,10 +449,11 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
         .map(|(n, link)| crate::pages::card(s, t, link, format!("agent-page-{}-{n}", session.id)));
     card = card.children(pages);
     if let Some(url) = session.pull_request.clone().filter(|_| !has_code) {
-        let open = small_button(t, "Pull request", Tone::Secondary).key(format!("agent-pr-{}", session.id));
+        let open =
+            small_button(t, t!("sessions.pull-request"), Tone::Secondary).key(format!("agent-pr-{}", session.id));
         card = card.child(row().child(open.on_press(move |s: &mut State, tx: &mut Tx| {
             if tx.open_url(&url).is_err() {
-                s.fail("The pull request could not be opened.");
+                s.fail(t!("sessions.pull-request-failed"));
             }
         })));
     }
@@ -461,14 +471,16 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
             .map(|(_, entry)| entry)
             .collect();
         let lines = kept.iter().map(|entry| step(t, entry));
-        let mut steps = col().key(format!("agent-log-{}", session.id)).gap(4.0).role("list").label("Steps");
+        let mut steps =
+            col().key(format!("agent-log-{}", session.id)).gap(4.0).role("list").label(t!("sessions.steps"));
         if sessions.earlier.get(&session.id).is_some_and(Option::is_some) {
             let id = session.id.clone();
-            let more = small_button(t, "Earlier steps", Tone::Secondary).key(format!("agent-earlier-{}", session.id));
+            let more = small_button(t, t!("sessions.earlier-steps"), Tone::Secondary)
+                .key(format!("agent-earlier-{}", session.id));
             steps = steps.child(row().child(more.on_press(move |s: &mut State, _: &mut Tx| s.load_earlier(&id))));
         }
         let steps = if log.is_empty() {
-            steps.child(label("Nothing yet.", MINI, t.text_secondary))
+            steps.child(label(t!("sessions.nothing-yet"), MINI, t.text_secondary))
         } else {
             steps.children(lines)
         };
@@ -480,10 +492,10 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
 /// What a waiting run waits for, and the answer: its choices, or a field; once answered, the answer until the agent
 /// takes it up. Its owner and the admins see who else may answer, and invite more.
 fn waiting(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El {
-    let what = session.waiting_for.as_deref().unwrap_or("An answer");
-    let part = col().gap(8.0).child(label(format!("Waiting for: {what}"), UI, t.text).wrap());
+    let what = session.waiting_for.as_deref().unwrap_or(t!("sessions.an-answer"));
+    let part = col().gap(8.0).child(label(t!("sessions.waiting-for", what = what), UI, t.text).wrap());
     if let Some(answer) = &session.answer {
-        let sent = format!("Answered “{answer}”: the agent gets it next.");
+        let sent = t!("sessions.answered", answer = answer);
         return part.child(label(sent, MINI, t.text_secondary).key(format!("agent-answered-{}", session.id)).wrap());
     }
     let part = if s.may_answer(session) { part.child(answers(s, t, session)) } else { part };
@@ -494,22 +506,22 @@ fn answers(s: &State, t: &Theme, session: &AgentSession) -> El {
     if session.choices.is_empty() {
         let id = session.id.clone();
         let typed = s.detail.sessions.replies.get(&session.id).cloned().unwrap_or_default();
-        let reply = field(t, &format!("agent-reply-{}", session.id), "Answer the agent", &typed)
-            .placeholder("Your answer", t.text_tertiary)
+        let reply = field(t, &format!("agent-reply-{}", session.id), t!("sessions.answer-the-agent"), &typed)
+            .placeholder(t!("sessions.your-answer"), t.text_tertiary)
             .grow(1.0)
             .min_w(0.0)
             .on_edit(move |s: &mut State| s.detail.sessions.replies.entry(id.clone()).or_default());
         let id = session.id.clone();
         let reply = reply.on_submit(move |s: &mut State, _: &mut Tx| s.send_reply(&id));
         let id = session.id.clone();
-        let send = small_button(t, "Send", Tone::Primary).key(format!("agent-send-{}", session.id));
+        let send = small_button(t, t!("sessions.send"), Tone::Primary).key(format!("agent-send-{}", session.id));
         return row()
             .gap(8.0)
             .center_y()
             .child(reply)
             .child(send.on_press(move |s: &mut State, _: &mut Tx| s.send_reply(&id)));
     }
-    let mut choices = row().gap(8.0).wrap().role("group").label("Answers");
+    let mut choices = row().gap(8.0).wrap().role("group").label(t!("sessions.answers"));
     for (at, choice) in session.choices.iter().enumerate() {
         let (id, answer) = (session.id.clone(), choice.clone());
         let tone = if at == 0 { Tone::Primary } else { Tone::Secondary };
@@ -521,16 +533,16 @@ fn answers(s: &State, t: &Theme, session: &AgentSession) -> El {
 
 /// Who else may answer, each to take off, and the members of the team to invite.
 fn invited(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El {
-    let mut line = row().gap(8.0).wrap().center_y().role("group").label("Invited to answer");
+    let mut line = row().gap(8.0).wrap().center_y().role("group").label(t!("sessions.invited-to-answer"));
     if !session.invited.is_empty() {
-        line = line.child(label("Invited to answer:", MINI, t.text_secondary));
+        line = line.child(label(t!("sessions.invited-to-answer-colon"), MINI, t.text_secondary));
     }
     for member in &session.invited {
         let name = s.issues.person_name(Some(member));
         let (id, gone) = (session.id.clone(), member.clone());
         let chip = small_button(t, &format!("{name} ×"), Tone::Secondary)
             .key(format!("agent-uninvite-{}-{member}", session.id))
-            .label(format!("Stop letting {name} answer"));
+            .label(t!("sessions.stop-letting", name = name));
         line = line.child(chip.on_press(move |s: &mut State, _: &mut Tx| s.invite(&id, gone.clone(), false)));
     }
     let candidates: Vec<_> = s
@@ -544,7 +556,7 @@ fn invited(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) ->
     let id = session.id.clone();
     let open = s.detail.sessions.invite_menus.get(&session.id).cloned().unwrap_or_default();
     let mut menu = Menu::new(format!("agent-invite-{}", session.id))
-        .label("Invite to answer")
+        .label(t!("sessions.invite-to-answer"))
         .gutter(4.0)
         .min_width(200.0)
         .open_state(&open, move |s: &mut State| s.detail.sessions.invite_menus.entry(id.clone()).or_default());
@@ -553,8 +565,8 @@ fn invited(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) ->
         let item = MenuItem::new(person.name.clone()).key(format!("agent-invite-{}-{}", session.id, person.id));
         menu = menu.item(item.on_select(move |s: &mut State| s.invite(&id, member.clone(), true)));
     }
-    let trigger =
-        small_button(t, "Invite to answer", Tone::Secondary).key(format!("agent-invite-button-{}", session.id));
+    let trigger = small_button(t, t!("sessions.invite-to-answer"), Tone::Secondary)
+        .key(format!("agent-invite-button-{}", session.id));
     line.child(menu.trigger(trigger).build(&t.kit, layer))
 }
 
@@ -575,17 +587,17 @@ pub fn view(s: &State, t: &Theme, editable: bool, layer: &mut Vec<El>) -> Option
     let heading = row()
         .gap(8.0)
         .center_y()
-        .child(label("Agents", SECTION, t.title).role("heading").level(2).grow(1.0))
+        .child(label(t!("sessions.agents"), SECTION, t.title).role("heading").level(2).grow(1.0))
         .children(launcher);
     let mut section = col().key("agent-sessions").mt(24.0).gap(12.0).child(heading);
     if let Some(error) = &sessions.error {
         section = section.child(label(error.clone(), UI, t.danger_text).wrap().role("alert"));
     }
     if sessions.list.is_empty() {
-        let none = label("No agent ran on this issue. Assign it to one, or launch one.", UI, t.text_secondary);
+        let none = label(t!("sessions.none"), UI, t.text_secondary);
         return Some(section.child(none.wrap()));
     }
-    let list = col().gap(8.0).role("list").label("Agent runs");
+    let list = col().gap(8.0).role("list").label(t!("sessions.agent-runs"));
     let cards: Vec<El> = sessions.list.iter().map(|session| card(s, t, session, layer)).collect();
     Some(section.child(list.children(cards)))
 }

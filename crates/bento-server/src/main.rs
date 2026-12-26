@@ -17,6 +17,7 @@ mod reference;
 mod storage;
 mod suggest;
 mod webhooks;
+mod words;
 #[rustfmt::skip]
 mod workspace;
 

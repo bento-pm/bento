@@ -63,12 +63,21 @@ fn role_of(id: &str) -> Role {
     Role::ALL.into_iter().find(|role| role_id(*role) == id).unwrap_or(Role::Member)
 }
 
+pub(crate) fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Owner => t!("common.owner"),
+        Role::Admin => t!("common.admin"),
+        Role::Member => t!("common.member"),
+        Role::Guest => t!("common.guest"),
+    }
+}
+
 fn role_help(role: Role) -> &'static str {
     match role {
-        Role::Owner => "Everything, including deleting the workspace.",
-        Role::Admin => "Settings, invitations and roles.",
-        Role::Member => "All the open teams.",
-        Role::Guest => "Only the teams chosen below.",
+        Role::Owner => t!("members.role-owner-help"),
+        Role::Admin => t!("members.role-admin-help"),
+        Role::Member => t!("members.role-member-help"),
+        Role::Guest => t!("members.role-guest-help"),
     }
 }
 
@@ -134,7 +143,7 @@ impl State {
             let ok = saved.is_ok();
             s.got_members(saved);
             if ok {
-                s.done(if on { "They may make agents now." } else { "They no longer make agents." });
+                s.done(if on { t!("members.agents-on") } else { t!("members.agents-off") });
             }
         };
         self.change(request("PUT", &format!("{path}/{member}/permissions"), body), then);
@@ -146,7 +155,7 @@ impl State {
             let ok = saved.is_ok();
             s.got_members(saved);
             if ok {
-                s.done(format!("{name} was removed from the workspace."));
+                s.done(t!("members.removed", name = name));
             }
         };
         self.change(request("DELETE", &format!("{path}/{member}"), Body::None), then);
@@ -158,7 +167,7 @@ impl State {
             Ok(account) => {
                 s.set_account(account);
                 s.go(Route::Workspaces, tx);
-                s.done("You left the workspace.");
+                s.done(t!("members.left"));
             }
             Err(failure) => s.fail(failure.message),
         });
@@ -176,7 +185,7 @@ impl State {
         let error = if !rules::valid_email(&email) {
             Some(rules::EMAIL_INVALID)
         } else if form.role == Role::Guest && form.teams.is_empty() {
-            Some("A guest needs a team to work in.")
+            Some(t!("members.guest-needs-team"))
         } else {
             None
         };
@@ -206,7 +215,7 @@ impl State {
         self.change(request, |s, saved: Result<Vec<Invitation>, Failure>, _| match saved {
             Ok(list) => {
                 s.members.invitations = list;
-                s.done("Invitation revoked.");
+                s.done(t!("members.revoked"));
             }
             Err(failure) => s.fail(failure.message),
         });
@@ -274,7 +283,7 @@ impl State {
             s.busy = false;
             let account = reply.and_then(|body| {
                 serde_json::from_slice::<Account>(&body)
-                    .map_err(|_| Failure { status: 0, message: "Something went wrong, try again.".to_owned() })
+                    .map_err(|_| Failure { status: 0, message: t!("members.went-wrong").to_owned() })
             });
             match account {
                 Ok(account) if new => {
@@ -298,13 +307,13 @@ impl Page<'_> {
     pub fn members(&mut self) -> El {
         let t = self.t;
         let Some(list) = self.s.members.list.clone() else {
-            return label("Loading the members…", UI, t.text_secondary).role("status");
+            return label(t!("members.loading"), UI, t.text_secondary).role("status");
         };
         let rows: Vec<El> = list.iter().map(|member| self.member_row(member)).collect();
         let mut page = col().child(card(t, rows));
         if !self.s.members.invitations.is_empty() {
             let rows = self.s.members.invitations.iter().map(|invitation| self.invitation_row(invitation));
-            page = page.child(section(t, "Pending invitations", false)).child(card(t, rows));
+            page = page.child(section(t, t!("members.pending"), false)).child(card(t, rows));
         }
         if let Some(form) = &self.s.members.dialog {
             let dialog = self.invite_dialog(form);
@@ -323,8 +332,8 @@ impl Page<'_> {
             .radius(radius::CONTROL)
             .has_popup(HasPopup::Dialog)
             .child(icon(&icons::PLUS, 16.0).color(t.accent_text))
-            .child(label("Invite people", UI_MEDIUM, t.accent_text))
-            .label("Invite people")
+            .child(label(t!("members.invite-people"), UI_MEDIUM, t.accent_text))
+            .label(t!("members.invite-people"))
             .on_press(State::open_invite)
     }
 
@@ -333,7 +342,7 @@ impl Page<'_> {
         let Some(me) = self.account.current() else { return el() };
         let is_me = member.user == self.account.id;
         let image = member.avatar.as_deref().and_then(|path| self.s.images.get(path));
-        let name = if is_me { format!("{} (you)", member.name) } else { member.name.clone() };
+        let name = if is_me { t!("members.you", name = member.name) } else { member.name.clone() };
         let words = col()
             .grow(1.0)
             .min_w(0.0)
@@ -354,12 +363,13 @@ impl Page<'_> {
         let may_change = me.is_admin() && (member.role != Role::Owner || me.is_owner());
         if may_change {
             let roles = Role::ALL.into_iter().filter(|role| *role != Role::Owner || me.is_owner());
-            let options: Vec<SelectOption> = roles.map(|role| SelectOption::new(role_id(role), role.name())).collect();
+            let options: Vec<SelectOption> =
+                roles.map(|role| SelectOption::new(role_id(role), role_name(role))).collect();
             let id = member.id.clone();
             let select = self
                 .select(
                     &format!("role-{}", member.id),
-                    &format!("Role of {}", member.name),
+                    &t!("members.role-of", name = member.name),
                     &options,
                     role_id(member.role),
                     busy,
@@ -369,7 +379,7 @@ impl Page<'_> {
                 .build(&t.kit, self.layer);
             line = line.child(select_look(t, select));
         } else {
-            line = line.child(pill(t, member.role.name()));
+            line = line.child(pill(t, role_name(member.role)));
         }
         // Admins and owners always may; for the others, the admins say.
         if me.is_admin() && matches!(member.role, Role::Member | Role::Guest) {
@@ -384,10 +394,10 @@ impl Page<'_> {
                 .hover_fill(t.translucent)
                 .role("checkbox")
                 .checked(on)
-                .label(format!("{} makes agents", member.name))
+                .label(t!("members.makes-agents-of", name = member.name))
                 .disabled(busy)
                 .child(tick(t, on))
-                .child(label("Makes agents", UI, t.text));
+                .child(label(t!("members.makes-agents"), UI, t.text));
             line = line.child(if busy {
                 toggle
             } else {
@@ -395,11 +405,11 @@ impl Page<'_> {
             });
         }
         let action = if is_me {
-            Some(small_button(t, "Leave", Tone::Ghost).key("leave").on_press(State::leave_workspace))
+            Some(small_button(t, t!("members.leave"), Tone::Ghost).key("leave").on_press(State::leave_workspace))
         } else if may_change {
             let (id, who) = (member.id.clone(), member.name.clone());
-            let remove = small_button(t, "Remove", Tone::Ghost).key(format!("remove-{}", member.id));
-            Some(remove.label(format!("Remove {}", member.name)).on_press(move |s: &mut State| {
+            let remove = small_button(t, t!("common.remove"), Tone::Ghost).key(format!("remove-{}", member.id));
+            Some(remove.label(t!("members.remove-of", name = member.name)).on_press(move |s: &mut State| {
                 s.remove_member(id.clone(), who.clone());
             }))
         } else {
@@ -414,17 +424,26 @@ impl Page<'_> {
     fn invitation_row(&self, invitation: &Invitation) -> El {
         let t = self.t;
         let expires = invitation.expires_at.get(..10).unwrap_or_default();
-        let by = invitation.invited_by.as_ref().map_or(String::new(), |name| format!("Invited by {name} · "));
         let words = col()
             .grow(1.0)
             .min_w(0.0)
             .gap(2.0)
             .child(label(invitation.email.clone(), UI_MEDIUM, t.text).truncate())
-            .child(label(format!("{by}Expires {expires}"), UI, t.text_secondary).truncate());
+            .child(
+                label(
+                    match &invitation.invited_by {
+                        Some(name) => t!("members.invited-by-expires", name = name, expires = expires),
+                        None => t!("members.expires", expires = expires),
+                    },
+                    UI,
+                    t.text_secondary,
+                )
+                .truncate(),
+            );
         let id = invitation.id.clone();
-        let revoke = small_button(t, "Revoke", Tone::Ghost)
+        let revoke = small_button(t, t!("members.revoke"), Tone::Ghost)
             .key(format!("revoke-{}", invitation.id))
-            .label(format!("Revoke the invitation of {}", invitation.email));
+            .label(t!("members.revoke-of", email = invitation.email));
         let revoke = if self.s.busy {
             revoke.disabled(true)
         } else {
@@ -440,7 +459,7 @@ impl Page<'_> {
             .center_y()
             .child(el().size(28.0, 28.0).radius(14.0).border(HAIRLINE, t.border_solid).border_dash(2.0, 2.0))
             .child(words)
-            .child(pill(t, invitation.role.name()))
+            .child(pill(t, role_name(invitation.role)))
             .child(revoke)
     }
 
@@ -455,30 +474,27 @@ impl Page<'_> {
             .fill(t.raised)
             .border(HAIRLINE, t.border_solid)
             .role("dialog")
-            .label("Invite people")
+            .label(t!("members.invite-people"))
             .modal(true, close)
             .focus_return("invite")
-            .child(label("Invite people", SECTION, t.title).role("heading").level(2));
+            .child(label(t!("members.invite-people"), SECTION, t.title).role("heading").level(2));
         if let Some(link) = &form.link {
             let copy = link.clone();
-            let copy = button(t, "Copy link", Tone::Primary, true).key("copy-link").autofocus().on_press(
+            let copy = button(t, t!("members.copy-link"), Tone::Primary, true).key("copy-link").autofocus().on_press(
                 move |s: &mut State, tx: &mut Tx| {
                     tx.copy(copy.clone());
-                    s.done("Link copied.");
+                    s.done(t!("members.link-copied"));
                 },
             );
-            let words = format!(
-                "Send this link to {}. It works for 7 days, for their email only, and is not shown again.",
-                form.email.text.trim()
-            );
-            let done = button(t, "Done", Tone::Ghost, true).key("invite-done").on_press(close);
+            let words = t!("members.send-link", email = form.email.text.trim());
+            let done = button(t, t!("common.done"), Tone::Ghost, true).key("invite-done").on_press(close);
             return panel
                 .child(label(words, UI, t.text_secondary).wrap())
-                .child(locked_field(t, "invite-link", "Invitation link", link).w_full())
+                .child(locked_field(t, "invite-link", t!("members.invitation-link"), link).w_full())
                 .child(actions().mt(0.0).child(done).child(copy))
                 .into_dialog(t, self.window);
         }
-        let email = field(t, "invite-email", "Email", &form.email)
+        let email = field(t, "invite-email", t!("common.email"), &form.email)
             .w_full()
             .required(true)
             .autofill(Autofill::Off)
@@ -499,8 +515,8 @@ impl Page<'_> {
                 .hover_border(if chosen { t.accent } else { t.border_solid_hover })
                 .role("radio")
                 .checked(chosen)
-                .label(format!("{}: {}", role.name(), role_help(role)))
-                .child(label(role.name(), UI_MEDIUM, t.text))
+                .label(t!("members.role-choice", role = role_name(role), help = role_help(role)))
+                .child(label(role_name(role), UI_MEDIUM, t.text))
                 .child(label(role_help(role), MINI, t.text_secondary).wrap());
             choice.on_press(move |s: &mut State| {
                 if let Some(form) = &mut s.members.dialog {
@@ -508,7 +524,7 @@ impl Page<'_> {
                 }
             })
         });
-        let roles = row().gap(8.0).role("radiogroup").label("Role").focus_group().children(roles);
+        let roles = row().gap(8.0).role("radiogroup").label(t!("members.role")).focus_group().children(roles);
         panel = panel.child(email).child(roles);
         if form.role == Role::Guest {
             let teams = self.s.teams.list.iter().flatten().map(|team| {
@@ -537,14 +553,14 @@ impl Page<'_> {
                         }
                     })
             });
-            let teams = col().role("group").label("Teams").children(teams);
-            panel = panel.child(label("Teams they join", UI_MEDIUM, t.text)).child(teams);
+            let teams = col().role("group").label(t!("members.teams")).children(teams);
+            panel = panel.child(label(t!("members.teams-they-join"), UI_MEDIUM, t.text)).child(teams);
         }
         if let Some(error) = &form.error {
             panel = panel.child(label(error.clone(), UI, t.danger_text).wrap().role("alert"));
         }
-        let cancel = button(t, "Cancel", Tone::Ghost, true).on_press(close);
-        let send = button(t, "Invite", Tone::Primary, !self.s.busy).key("send-invite");
+        let cancel = button(t, t!("common.cancel"), Tone::Ghost, true).on_press(close);
+        let send = button(t, t!("members.invite"), Tone::Primary, !self.s.busy).key("send-invite");
         let send = if self.s.busy { send } else { send.on_press(State::send_invite) };
         panel.child(actions().mt(0.0).child(cancel).child(send)).into_dialog(t, self.window)
     }
@@ -579,19 +595,21 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
     let heading = |words: String| label(words, LARGE, t.text).role("heading").level(1).self_center().mt(16.0);
     let words = |words: String| label(words, UI, t.text_secondary).wrap().align(Align::Center);
     let preview = match &page.preview {
-        None => return center(t, card.child(words("Opening the invitation…".to_owned()).role("status"))),
+        None => return center(t, card.child(words(t!("members.opening").to_owned()).role("status"))),
         Some(Err(problem)) => {
-            let home = link(button(t, "Go to Bento", Tone::Secondary, true).self_center(), Route::Issues);
-            let card = card.child(heading("This link does not work".to_owned())).child(words(problem.clone()));
+            let home = link(button(t, t!("members.go-to-bento"), Tone::Secondary, true).self_center(), Route::Issues);
+            let card = card.child(heading(t!("members.link-broken").to_owned())).child(words(problem.clone()));
             return center(t, card.child(home));
         }
         Some(Ok(preview)) => preview,
     };
-    let by = preview.invited_by.as_ref().map_or_else(|| "You were".to_owned(), |name| format!("{name} has"));
-    let role = preview.role.name().to_lowercase();
-    card = card
-        .child(heading(format!("Join {}", preview.workspace_name)))
-        .child(words(format!("{by} invited you to join as {role}.")));
+    let role = role_name(preview.role).to_lowercase();
+    card = card.child(heading(t!("members.join", workspace = preview.workspace_name))).child(words(
+        match &preview.invited_by {
+            Some(name) => t!("members.invited-by", name = name, role = role),
+            None => t!("members.invited", role = role),
+        },
+    ));
     if let Some(error) = &page.error {
         let alert = label(error.clone(), UI, t.danger_text).wrap().align(Align::Center);
         card = card.child(alert.key("invite-error").role("alert").live_region(LiveRegion::Assertive));
@@ -608,30 +626,35 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
     };
     if let Some(account) = s.account() {
         if account.email != preview.email {
-            let card = card.child(words(format!(
-                "It was sent to {}, and you are logged in as {}. Log out, then open the link again.",
-                preview.email, account.email
-            )));
-            let out = button(t, "Log out", Tone::Secondary, true).self_center().on_press(State::log_out);
+            let card = card.child(words(t!("members.other-account", email = preview.email, account = account.email)));
+            let out = button(t, t!("members.log-out"), Tone::Secondary, true).self_center().on_press(State::log_out);
             return center(t, card.child(out));
         }
-        return center(t, card.child(submit(&format!("Join {}", preview.workspace_name), State::accept_invitation)));
+        return center(
+            t,
+            card.child(submit(&t!("members.join", workspace = preview.workspace_name), State::accept_invitation)),
+        );
     }
-    let email = locked_field(t, "invite-email", "Email", &preview.email).w_full().h(44.0).px(18.0).radius(radius::PILL);
-    card = card.child(labelled(t, "Email", email));
+    let email = locked_field(t, "invite-email", t!("common.email"), &preview.email)
+        .w_full()
+        .h(44.0)
+        .px(18.0)
+        .radius(radius::PILL);
+    card = card.child(labelled(t, t!("common.email"), email));
     if !preview.has_account {
         let name = rune::text_input(&page.name, UI).on_edit(|s: &mut State| &mut s.members.page.name);
-        let name = pill_field(t, name, "invite-name", "Full name", "Full name").autofill(Autofill::Name);
-        card = card.child(labelled(t, "Full name", name.on_submit(State::join_signed_out)));
+        let name = pill_field(t, name, "invite-name", t!("members.full-name"), t!("members.full-name"))
+            .autofill(Autofill::Name);
+        card = card.child(labelled(t, t!("members.full-name"), name.on_submit(State::join_signed_out)));
     }
     let password = rune::secret_input(&page.password, UI).on_secret_edit(|s: &mut State| &mut s.members.page.password);
     let (placeholder, fill, go) = if preview.has_account {
-        ("Password", Autofill::CurrentPassword, "Log in and join")
+        (t!("common.password"), Autofill::CurrentPassword, t!("members.log-in-and-join"))
     } else {
-        ("Choose a password, 8 characters or more", Autofill::NewPassword, "Create account and join")
+        (t!("members.choose-password"), Autofill::NewPassword, t!("members.create-and-join"))
     };
-    let password = pill_field(t, password, "invite-password", "Password", placeholder).autofill(fill);
-    let password = labelled(t, "Password", password.on_submit(State::join_signed_out));
+    let password = pill_field(t, password, "invite-password", t!("common.password"), placeholder).autofill(fill);
+    let password = labelled(t, t!("common.password"), password.on_submit(State::join_signed_out));
     center(t, card.child(password).child(submit(go, State::join_signed_out)))
 }
 

@@ -262,7 +262,7 @@ impl State {
             _ => {}
         }
         if lost {
-            self.fail("The last changes to the description could not be saved.");
+            self.fail(t!("documents.save-failed"));
         }
     }
 }

@@ -1,0 +1,23 @@
+{
+  "hi": "Hi {{name}},",
+  "hi-nobody": "Hi,",
+  "reset.subject": "Reset your Bento password",
+  "reset.text": "Someone asked to reset the password of your Bento account, {{email}}. To choose a new one, open this link within 30 minutes:\n\n{{link}}\n\nIf it was not you, ignore this email: your password stays as it is.",
+  "sign-up.subject": "Confirm your Bento account",
+  "sign-up.text": "To finish making your Bento account, open this link within {{hours}} hours:\n\n{{link}}\n\nIf it was not you, ignore this email: no account is made.",
+  "sign-up.taken-subject": "Your Bento account",
+  "sign-up.taken-text": "Someone tried to make a Bento account with this email, as {{name}}, but you already have one. Log in at {{base}}/login, or choose a new password at {{base}}/forgot-password.\n\nIf it was not you, ignore this email: nothing changed.",
+  "digest.subject.one": "{{count}} new notification in Bento",
+  "digest.subject.other": "{{count}} new notifications in Bento",
+  "an-issue": "an issue",
+  "assigned": "{{who}} assigned {{what}} to you",
+  "commented": "{{who}} commented on {{what}}: {{first}}",
+  "state-changed": "{{who}} moved {{what}} from {{from}} to {{to}}",
+  "auto-closed": "{{what}} was closed by itself: its run had nothing to do",
+  "answer-wanted": "{{who}} waits for your answer on {{what}}",
+  "sla-near": "The deadline of {{what}} is near",
+  "sla-missed": "The deadline of {{what}} was missed",
+  "footer.all": "You get an email for each notification of what you have not read in Bento. To change it, open {{link}}",
+  "footer.hourly": "You get an email an hour at most of what you have not read in Bento. To change it, open {{link}}",
+  "footer.daily": "You get an email a day at most of what you have not read in Bento. To change it, open {{link}}"
+}

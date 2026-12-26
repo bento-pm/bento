@@ -20,8 +20,13 @@ use crate::webhooks::moment;
 
 const NOBODY: &str = "nobody";
 /// How one follows a task: not at all, its auto-closes only, or each issue it creates too.
-const FOLLOWS: [(&str, &str); 3] =
-    [("none", "Not following"), ("closes", "Auto-closes only"), ("every", "Every occurrence")];
+fn follows() -> [(&'static str, &'static str); 3] {
+    [
+        ("none", t!("recurring.not-following")),
+        ("closes", t!("recurring.auto-closes-only")),
+        ("every", t!("recurring.every-occurrence")),
+    ]
+}
 const PRIORITIES: [Priority; 5] = [Priority::None, Priority::Urgent, Priority::High, Priority::Medium, Priority::Low];
 
 #[derive(Default)]
@@ -111,7 +116,6 @@ impl Form {
 
 /// A short description of the common crons, such as `Every Monday at 09:00`; `None` for the others.
 pub fn schedule_words(cron: &str) -> Option<String> {
-    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     let fields: Vec<&str> = cron.split_whitespace().collect();
     let [minute, hour, day, month, weekday] = fields.as_slice() else { return None };
     let number = |text: &str, max: u32| text.parse::<u32>().ok().filter(|n| *n <= max);
@@ -121,43 +125,51 @@ pub fn schedule_words(cron: &str) -> Option<String> {
     if let Some(every) = minute.strip_prefix("*/").and_then(|n| number(n, 59))
         && [*hour, *day, *weekday] == ["*", "*", "*"]
     {
-        return Some(format!("Every {every} minutes"));
+        return Some(tn!("recurring.every-minutes", usize::try_from(every).unwrap_or(usize::MAX)));
     }
     let minute = number(minute, 59)?;
     if *hour == "*" && [*day, *weekday] == ["*", "*"] {
-        return Some(format!("Every hour at :{minute:02}"));
+        return Some(t!("recurring.every-hour", minute = format!("{minute:02}")));
     }
-    let at = format!("at {:02}:{minute:02}", number(hour, 23)?);
+    let time = format!("{:02}:{minute:02}", number(hour, 23)?);
     match (*day, *weekday) {
-        ("*", "*") => Some(format!("Every day {at}")),
-        ("*", "1-5") => Some(format!("Every weekday {at}")),
+        ("*", "*") => Some(t!("recurring.every-day", time = time)),
+        ("*", "1-5") => Some(t!("recurring.every-weekday", time = time)),
         ("*", weekday) => {
-            let name = DAYS.get(usize::try_from(number(weekday, 7)? % 7).ok()?)?;
-            Some(format!("Every {name} {at}"))
+            let day = match number(weekday, 7)? % 7 {
+                0 => t!("recurring.sunday"),
+                1 => t!("recurring.monday"),
+                2 => t!("recurring.tuesday"),
+                3 => t!("recurring.wednesday"),
+                4 => t!("recurring.thursday"),
+                5 => t!("recurring.friday"),
+                _ => t!("recurring.saturday"),
+            };
+            Some(t!("recurring.every-weekday-named", day = day, time = time))
         }
-        (day, "*") => Some(format!("Monthly on day {} {at}", number(day, 31).filter(|d| *d > 0)?)),
+        (day, "*") => Some(t!("recurring.monthly", day = number(day, 31).filter(|d| *d > 0)?, time = time)),
         _ => None,
     }
 }
 
 /// `Every Monday at 09:00, Europe/Paris`, or the cron when there are no words for it.
 fn schedule_line(schedule: &Schedule) -> String {
-    let words = schedule_words(&schedule.cron).unwrap_or_else(|| format!("Cron {}", schedule.cron));
+    let words = schedule_words(&schedule.cron).unwrap_or_else(|| t!("recurring.cron-line", cron = schedule.cron));
     format!("{words}, {}", schedule.time_zone)
 }
 
 fn person_name(people: &[TeamPerson], id: &str) -> String {
-    people.iter().find(|p| p.id == id).map_or_else(|| "someone".to_owned(), |p| p.name.clone())
+    people.iter().find(|p| p.id == id).map_or_else(|| t!("recurring.someone").to_owned(), |p| p.name.clone())
 }
 
 /// The line under its name: when it runs, next, and for whom.
 fn details(task: &RecurringTask, people: &[TeamPerson]) -> String {
     let mut details = vec![schedule_line(&task.schedule)];
     if let Some(next) = &task.next_run_at {
-        details.push(format!("Next run {}", moment(next)));
+        details.push(t!("recurring.next-run", moment = moment(next)));
     }
     if let Some(assignee) = &task.template.assignee {
-        details.push(format!("Assigned to {}", person_name(people, assignee)));
+        details.push(t!("recurring.assigned-to", name = person_name(people, assignee)));
     }
     details.join(" · ")
 }
@@ -165,17 +177,19 @@ fn details(task: &RecurringTask, people: &[TeamPerson]) -> String {
 /// `Created ENG-12 and ENG-13, skipped 1 project with an open issue.`
 fn run_summary(run: &RecurringTaskRun) -> String {
     let named = |issues: &[RunIssue]| {
-        issues.iter().map(|i| i.identifier.clone().unwrap_or_else(|| "an issue".into())).collect::<Vec<_>>()
+        issues
+            .iter()
+            .map(|i| i.identifier.clone().unwrap_or_else(|| t!("recurring.an-issue").into()))
+            .collect::<Vec<_>>()
     };
     let created = match named(&run.created).as_slice() {
-        [] => "Created no issue".to_owned(),
-        [one] => format!("Created {one}"),
-        [rest @ .., last] => format!("Created {} and {last}", rest.join(", ")),
+        [] => t!("recurring.created-none").to_owned(),
+        [one] => t!("recurring.created-one", issue = one),
+        [rest @ .., last] => t!("recurring.created-many", issues = rest.join(", "), last = last),
     };
     match run.skipped.len() {
-        0 => format!("{created}."),
-        1 => format!("{created}, skipped 1 project whose last issue is still open."),
-        n => format!("{created}, skipped {n} projects whose last issue is still open."),
+        0 => t!("recurring.run-summary", created = created),
+        n => tn!("recurring.run-summary-skipped", n, created = created),
     }
 }
 
@@ -248,7 +262,7 @@ impl State {
         });
     }
 
-    /// They follow it for themselves, as one of `FOLLOWS` says.
+    /// They follow it for themselves, as one of `follows()` says.
     pub(crate) fn follow_task(&mut self, id: &str, how: &str) {
         let (Some(path), Some(me)) =
             (self.recurring_path(), self.account().and_then(|a| a.current()).map(|w| w.member.clone()))
@@ -275,9 +289,9 @@ impl State {
                         }
                     }
                     s.done(match (got.subscribed, got.occurrences) {
-                        (false, _) => "You no longer follow this task.",
-                        (true, false) => "You hear when one of its issues closes by itself.",
-                        (true, true) => "You follow every issue it creates, from the next one.",
+                        (false, _) => t!("recurring.unfollowed"),
+                        (true, false) => t!("recurring.followed-closes"),
+                        (true, true) => t!("recurring.followed-every"),
                     });
                 }
                 Err(failure) => s.fail(failure.message),
@@ -346,7 +360,7 @@ impl State {
                     }
                     list.sort_by(|a, b| a.name.cmp(&b.name));
                     s.recurring.form = None;
-                    s.done("Recurring task saved.");
+                    s.done(t!("recurring.saved"));
                 }
                 // Said next to the schedule.
                 Err(failure) if failure.status == 422 && is_about_schedule(&failure.message) => {
@@ -369,7 +383,7 @@ impl State {
             }
             match saved {
                 Ok(saved) => {
-                    s.done(if saved.paused { "Paused: it runs no more." } else { "Resumed: it runs from now on." });
+                    s.done(if saved.paused { t!("recurring.paused-done") } else { t!("recurring.resumed-done") });
                     let task = s.recurring.list.iter_mut().flatten().find(|task| task.id == saved.id);
                     if let Some(task) = task {
                         *task = saved;
@@ -399,7 +413,7 @@ impl State {
             if ok {
                 s.recurring.history.take_if(|(open, _)| *open == deleted);
                 s.recurring.form.take_if(|form| form.editing.as_ref() == Some(&deleted));
-                s.done("Recurring task deleted. The issues it made stay.");
+                s.done(t!("recurring.deleted"));
             }
         };
         self.change(request("DELETE", &format!("{path}/{id}"), Body::None), then);
@@ -486,33 +500,29 @@ impl Page<'_> {
         let (s, t) = (self.s, self.t);
         let Route::RecurringTasks(team_id) = &s.route else { return col() };
         let Some(team) = s.teams.list.iter().flatten().find(|team| team.id == *team_id) else {
-            return col().child(label("Loading the team…", UI, t.text_secondary).role("status"));
+            return col().child(label(t!("recurring.loading-team"), UI, t.text_secondary).role("status"));
         };
         let workspace = self.account.current();
         let may_change =
             workspace.is_some_and(|w| !w.is_guest()) && (team.joined || workspace.is_some_and(|w| w.is_admin()));
-        let intro = format!(
-            "Issues that come back on a schedule in the projects of {}: one per project each time, unless the last \
-             one there is still open. Assigned to an agent, each one opens a session.",
-            team.name
-        );
+        let intro = t!("recurring.intro", team = team.name);
         let mut page = col().child(label(intro, UI, t.text_secondary).wrap().mb(24.0));
         if may_change {
             if s.recurring.form.is_some() {
                 page = page.child(self.task_form(team_id));
             } else {
-                let new = button(t, "New recurring task", Tone::Primary, true)
+                let new = button(t, t!("recurring.new"), Tone::Primary, true)
                     .key("new-task")
                     .on_press(|s: &mut State, tx: &mut Tx| s.new_task(tx));
                 page = page.child(row().child(new));
             }
         }
         let Some(list) = &s.recurring.list else {
-            return page.child(label("Loading the recurring tasks…", UI, t.text_secondary).mt(24.0).role("status"));
+            return page.child(label(t!("recurring.loading"), UI, t.text_secondary).mt(24.0).role("status"));
         };
-        page = page.child(section(t, "Recurring tasks", false));
+        page = page.child(section(t, t!("recurring.recurring-tasks"), false));
         if list.is_empty() {
-            return page.child(label("This team has no recurring task yet.", UI, t.text_secondary).key("no-tasks"));
+            return page.child(label(t!("recurring.none-yet"), UI, t.text_secondary).key("no-tasks"));
         }
         let mut rows = Vec::new();
         for task in list {
@@ -535,7 +545,7 @@ impl Page<'_> {
         let details = details(task, &s.recurring.people);
         let mut name = row().gap(8.0).center_y().child(label(task.name.clone(), UI_MEDIUM, t.text).truncate());
         if task.paused {
-            name = name.child(pill(t, "Paused"));
+            name = name.child(pill(t, t!("recurring.paused")));
         }
         let words =
             col().grow(1.0).min_w(0.0).gap(2.0).child(name).child(label(details, MINI, t.text_secondary).wrap());
@@ -550,42 +560,52 @@ impl Page<'_> {
             .child(words);
         let shown = s.recurring.history.as_ref().is_some_and(|(open, _)| *open == task.id);
         let id = task.id.clone();
-        let word = if shown { "Hide runs" } else { "Runs" };
+        let (word, runs_label) = if shown {
+            (t!("recurring.hide-runs"), t!("recurring.hide-runs-of", name = task.name))
+        } else {
+            (t!("recurring.runs"), t!("recurring.runs-of", name = task.name))
+        };
         let history = small_button(t, word, Tone::Ghost)
             .key(format!("task-runs-{id}"))
-            .label(format!("{word} of {}", task.name))
+            .label(runs_label)
             .on_press(move |s: &mut State| s.toggle_runs(&id));
         let line = line.child(self.follow(task)).child(history);
         if !may_change {
             return line;
         }
         let action = |word: &str, key: &str| {
-            small_button(t, word, Tone::Ghost).key(format!("{key}-{}", task.id)).label(format!("{word} {}", task.name))
+            small_button(t, word, Tone::Ghost).key(format!("{key}-{}", task.id)).label(t!(
+                "recurring.action-label",
+                action = word,
+                name = task.name
+            ))
         };
         if s.recurring.deleting.as_deref() == Some(task.id.as_str()) {
-            let cancel = small_button(t, "Cancel", Tone::Ghost)
+            let cancel = small_button(t, t!("common.cancel"), Tone::Ghost)
                 .key(format!("cancel-delete-task-{}", task.id))
                 .on_press(|s: &mut State| s.recurring.deleting = None);
             let id = task.id.clone();
-            let confirm = small_button(t, "Delete", Tone::Danger)
+            let confirm = small_button(t, t!("common.delete"), Tone::Danger)
                 .key(format!("confirm-delete-task-{id}"))
-                .label(format!("Delete {}: its issues stay", task.name));
+                .label(t!("recurring.delete-label", name = task.name));
             let confirm = pressable(confirm, s.busy, move |b| b.on_press(move |s: &mut State| s.delete_task(&id)));
             return line.child(cancel).child(confirm);
         }
         let (run, pause, edit, delete) = (task.id.clone(), task.id.clone(), task.id.clone(), task.id.clone());
         let paused = !task.paused;
         let busy = s.busy;
-        line.child(pressable(action("Run now", "run-task"), busy, move |b| {
+        line.child(pressable(action(t!("recurring.run-now"), "run-task"), busy, move |b| {
             b.on_press(move |s: &mut State| s.run_task(&run))
         }))
-        .child(pressable(action(if task.paused { "Resume" } else { "Pause" }, "pause-task"), busy, move |b| {
-            b.on_press(move |s: &mut State| s.set_paused(&pause, paused))
-        }))
-        .child(pressable(action("Edit", "edit-task"), busy, move |b| {
+        .child(pressable(
+            action(if task.paused { t!("recurring.resume") } else { t!("recurring.pause") }, "pause-task"),
+            busy,
+            move |b| b.on_press(move |s: &mut State| s.set_paused(&pause, paused)),
+        ))
+        .child(pressable(action(t!("common.edit"), "edit-task"), busy, move |b| {
             b.on_press(move |s: &mut State, tx: &mut Tx| s.edit_task(&edit, tx))
         }))
-        .child(pressable(action("Delete", "delete-task"), busy, move |b| {
+        .child(pressable(action(t!("common.delete"), "delete-task"), busy, move |b| {
             b.on_press(move |s: &mut State, tx: &mut Tx| s.ask_to_delete_task(&delete, tx))
         }))
     }
@@ -599,10 +619,16 @@ impl Page<'_> {
             (true, Some(true)) => "every",
             (true, _) => "closes",
         };
-        let options = FOLLOWS.map(|(id, name)| SelectOption::new(id, name));
+        let options = follows().map(|(id, name)| SelectOption::new(id, name));
         let id = task.id.clone();
         let select = self
-            .select(&format!("task-follow-{}", task.id), &format!("Follow {}", task.name), &options, current, s.busy)
+            .select(
+                &format!("task-follow-{}", task.id),
+                &t!("recurring.follow-label", name = task.name),
+                &options,
+                current,
+                s.busy,
+            )
             .width(170.0)
             .on_choose(move |s: &mut State, how, _: &mut Tx| s.follow_task(&id, how))
             .build(&t.kit, self.layer);
@@ -610,26 +636,27 @@ impl Page<'_> {
     }
 
     fn project_name(&self, id: &str) -> String {
-        self.s.projects.get(id).map_or_else(|| "A project".to_owned(), |project| project.name.clone())
+        self.s.projects.get(id).map_or_else(|| t!("recurring.a-project").to_owned(), |project| project.name.clone())
     }
 
     fn runs(&self, shown: Option<&[RecurringTaskRun]>) -> El {
         let t = self.t;
-        let list = col().w_full().px(16.0).pb(12.0).gap(10.0).role("list").label("Runs");
+        let list = col().w_full().px(16.0).pb(12.0).gap(10.0).role("list").label(t!("recurring.runs"));
         let Some(shown) = shown else {
-            return list.child(label("Loading the runs…", MINI, t.text_secondary).role("status"));
+            return list.child(label(t!("recurring.loading-runs"), MINI, t.text_secondary).role("status"));
         };
         if shown.is_empty() {
-            return list.child(label("It has not run yet.", MINI, t.text_secondary));
+            return list.child(label(t!("recurring.not-run-yet"), MINI, t.text_secondary));
         }
         let workspace = self.account.current().map(|w| w.url_key.clone());
         shown.iter().enumerate().fold(list, |list, (at, run)| {
             let why = match run.trigger {
-                RunTrigger::Schedule => "On schedule".to_owned(),
+                RunTrigger::Schedule => t!("recurring.on-schedule").to_owned(),
                 RunTrigger::RunNow => {
-                    format!(
-                        "Run now by {}",
-                        run.by.as_deref().map_or_else(|| "someone".into(), |m| self.person_name(m))
+                    t!(
+                        "recurring.run-now-by",
+                        name =
+                            run.by.as_deref().map_or_else(|| t!("recurring.someone").into(), |m| self.person_name(m))
                     )
                 }
             };
@@ -655,12 +682,12 @@ impl Page<'_> {
                 });
             }
             for issue in &run.skipped {
-                let open = issue.identifier.as_deref().unwrap_or("its last issue");
-                let words = format!("Skipped {}: {open} is still open", self.project_name(&issue.project));
+                let open = issue.identifier.as_deref().unwrap_or(t!("recurring.its-last-issue"));
+                let words = t!("recurring.skipped", project = self.project_name(&issue.project), issue = open);
                 item = item.child(label(words, MINI, t.text_secondary).wrap());
             }
             if run.created.is_empty() && run.skipped.is_empty() {
-                item = item.child(label("No project to run in.", MINI, t.text_secondary));
+                item = item.child(label(t!("recurring.no-project"), MINI, t.text_secondary));
             }
             list.child(item)
         })
@@ -672,68 +699,71 @@ impl Page<'_> {
         let edit = |key: &str, name: &str, value: &TextEdit| {
             field(t, key, name, value).w(width).autofill(Autofill::Off).on_submit(State::save_task)
         };
-        let help = "Shown in this list only.";
-        let name = edit("task-name", "Name", &form.name)
+        let help = t!("recurring.name-help");
+        let name = edit("task-name", t!("common.name"), &form.name)
             .max_len(255)
             .required(true)
             .description(help)
             .on_edit_opt(|s: &mut State| s.recurring.form.as_mut().map(|f| &mut f.name));
-        let name = setting(t, "Name", help, name, narrow);
-        let help = "The title of each issue.";
-        let title = edit("task-title", "Issue title", &form.title)
+        let name = setting(t, t!("common.name"), help, name, narrow);
+        let help = t!("recurring.title-help");
+        let title = edit("task-title", t!("recurring.issue-title"), &form.title)
             .max_len(255)
             .required(true)
             .description(help)
             .on_edit_opt(|s: &mut State| s.recurring.form.as_mut().map(|f| &mut f.title));
-        let title = setting(t, "Issue title", help, title, narrow);
-        let help = "In Markdown.";
-        let description = area_field(t, "task-description", "Issue description", &form.description)
+        let title = setting(t, t!("recurring.issue-title"), help, title, narrow);
+        let help = t!("recurring.description-help");
+        let description = area_field(t, "task-description", t!("recurring.issue-description"), &form.description)
             .w(width)
             .max_len(40_000)
             .description(help)
             .on_edit_opt(|s: &mut State| s.recurring.form.as_mut().map(|f| &mut f.description));
-        let description = setting(t, "Issue description", help, description, narrow);
+        let description = setting(t, t!("recurring.issue-description"), help, description, narrow);
 
         let options = PRIORITIES.map(|p| SelectOption::new(priority_id(p), priority_name(p)));
         let priority = self
-            .select("task-priority", "Priority", &options, priority_id(form.priority), false)
+            .select("task-priority", t!("common.priority"), &options, priority_id(form.priority), false)
             .on_choose(|s: &mut State, id, _: &mut Tx| {
                 if let Some(form) = &mut s.recurring.form {
                     form.priority = PRIORITIES.into_iter().find(|p| priority_id(*p) == id).unwrap_or_default();
                 }
             })
             .build(&t.kit, self.layer);
-        let priority = setting(t, "Priority", "", select_look(t, priority), narrow);
+        let priority = setting(t, t!("common.priority"), "", select_look(t, priority), narrow);
 
-        let mut people = vec![SelectOption::new(NOBODY, "Nobody")];
+        let mut people = vec![SelectOption::new(NOBODY, t!("common.nobody"))];
         people.extend(s.recurring.people.iter().map(|p| SelectOption::new(p.id.clone(), p.name.clone())));
-        let help = "A member of the team. An agent opens a session on each issue.";
+        let help = t!("recurring.assignee-help");
         let assignee = self
-            .select("task-assignee", "Assignee", &people, form.assignee.as_deref().unwrap_or(NOBODY), false)
+            .select("task-assignee", t!("common.assignee"), &people, form.assignee.as_deref().unwrap_or(NOBODY), false)
             .on_choose(|s: &mut State, id, _: &mut Tx| {
                 if let Some(form) = &mut s.recurring.form {
                     form.assignee = Some(id.to_owned()).filter(|id| id != NOBODY);
                 }
             })
             .build(&t.kit, self.layer);
-        let assignee = setting(t, "Assignee", help, select_look(t, assignee), narrow);
+        let assignee = setting(t, t!("common.assignee"), help, select_look(t, assignee), narrow);
 
         let issue = [name, title, description, priority, assignee];
         col()
-            .child(section(t, if form.editing.is_some() { "Change the task" } else { "New recurring task" }, true))
+            .child(section(t, if form.editing.is_some() { t!("recurring.change") } else { t!("recurring.new") }, true))
             .child(card(t, issue))
-            .child(section(t, "Projects", false))
+            .child(section(t, t!("recurring.projects"), false))
             .child(card(t, [self.task_projects(team, form)]))
-            .child(section(t, "Schedule", false))
+            .child(section(t, t!("recurring.schedule"), false))
             .child(card(t, self.task_schedule(form)))
             .child(
                 actions()
                     .child(
-                        button(t, "Cancel", Tone::Ghost, true)
+                        button(t, t!("common.cancel"), Tone::Ghost, true)
                             .key("task-cancel")
                             .on_press(|s: &mut State| s.recurring.form = None),
                     )
-                    .child(self.submit(if form.editing.is_some() { "Save" } else { "Create task" }, State::save_task)),
+                    .child(self.submit(
+                        if form.editing.is_some() { t!("common.save") } else { t!("recurring.create") },
+                        State::save_task,
+                    )),
             )
     }
 
@@ -754,23 +784,19 @@ impl Page<'_> {
                 .child(tick(t, on))
                 .child(label(name, UI, t.text))
         };
-        let all = check(
-            "task-all-projects".into(),
-            "All projects, those it joins later too".into(),
-            form.projects.is_empty(),
-        )
-        .on_press(|s: &mut State| {
-            if let Some(form) = &mut s.recurring.form {
-                form.projects.clear();
-            }
-        });
+        let all = check("task-all-projects".into(), t!("recurring.all-projects").into(), form.projects.is_empty())
+            .on_press(|s: &mut State| {
+                if let Some(form) = &mut s.recurring.form {
+                    form.projects.clear();
+                }
+            });
         let projects = self.s.projects.list.iter().flatten().filter(|p| p.teams.iter().any(|of| of == team));
         let picked = projects.map(|project| {
             let id = project.id.clone();
             check(format!("task-project-{id}"), project.name.clone(), form.projects.contains(&id))
                 .on_press(move |s: &mut State| s.toggle_task_project(&id))
         });
-        col().w_full().py(8.0).px(8.0).role("group").label("Projects").child(all).children(picked)
+        col().w_full().py(8.0).px(8.0).role("group").label(t!("recurring.projects")).child(all).children(picked)
     }
 
     fn task_schedule(&self, form: &Form) -> [El; 3] {
@@ -786,19 +812,19 @@ impl Page<'_> {
                 .on_input_change(|s: &mut State, _: &mut Tx| s.preview_schedule())
                 .on_submit(State::save_task)
         };
-        let help = "5 fields: minute, hour, day of the month, month, day of the week. 0 9 * * 1 is Mondays at 9:00.";
-        let cron = typed("task-cron", "Cron", &form.cron)
+        let help = t!("recurring.cron-help");
+        let cron = typed("task-cron", t!("recurring.cron"), &form.cron)
             .description(help)
             .on_edit_opt(|s: &mut State| s.recurring.form.as_mut().map(|f| &mut f.cron));
-        let cron = setting(t, "Cron", help, cron, narrow);
-        let help = "An IANA name, such as Europe/Paris or UTC.";
-        let zone = typed("task-time-zone", "Time zone", &form.time_zone)
+        let cron = setting(t, t!("recurring.cron"), help, cron, narrow);
+        let help = t!("recurring.time-zone-help");
+        let zone = typed("task-time-zone", t!("recurring.time-zone"), &form.time_zone)
             .description(help)
             .on_edit_opt(|s: &mut State| s.recurring.form.as_mut().map(|f| &mut f.time_zone));
-        let zone = setting(t, "Time zone", help, zone, narrow);
+        let zone = setting(t, t!("recurring.time-zone"), help, zone, narrow);
         let words = schedule_words(form.cron.text.trim());
         let preview = match &form.preview {
-            None => col().child(label("Reading the schedule…", UI, t.text_secondary).role("status")),
+            None => col().child(label(t!("recurring.reading-schedule"), UI, t.text_secondary).role("status")),
             Some(Err(why)) => {
                 col().child(label(why.clone(), UI, t.danger_text).wrap().role("alert").key("task-schedule-error"))
             }
@@ -807,8 +833,8 @@ impl Page<'_> {
                 col()
                     .gap(4.0)
                     .key("task-next-runs")
-                    .child(label(words.unwrap_or_else(|| "Next runs".into()), UI_MEDIUM, t.text))
-                    .child(col().gap(2.0).role("list").label("Next runs").children(runs))
+                    .child(label(words.unwrap_or_else(|| t!("recurring.next-runs").into()), UI_MEDIUM, t.text))
+                    .child(col().gap(2.0).role("list").label(t!("recurring.next-runs")).children(runs))
             }
         };
         let preview = col().w_full().py(12.0).px(16.0).live_region(LiveRegion::Polite).child(preview);
@@ -818,8 +844,10 @@ impl Page<'_> {
 
 /// `Created ENG-12 Bump the dependencies`.
 fn words_of(issue: &RunIssue) -> String {
-    let identifier = issue.identifier.as_deref().unwrap_or("an issue since moved or deleted");
-    format!("Created {identifier} {}", issue.title.as_deref().unwrap_or_default()).trim_end().to_owned()
+    let identifier = issue.identifier.as_deref().unwrap_or(t!("recurring.issue-gone"));
+    t!("recurring.created-issue", identifier = identifier, title = issue.title.as_deref().unwrap_or_default())
+        .trim_end()
+        .to_owned()
 }
 
 /// A button waits while a change is on its way.

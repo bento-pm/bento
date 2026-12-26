@@ -45,13 +45,15 @@ pub enum GroupBy {
 }
 
 impl GroupBy {
-    pub const ALL: [(Self, &'static str); 5] = [
-        (Self::State, "Status"),
-        (Self::Priority, "Priority"),
-        (Self::Assignee, "Assignee"),
-        (Self::Ci, "CI"),
-        (Self::Nothing, "No grouping"),
-    ];
+    pub fn all() -> [(Self, &'static str); 5] {
+        [
+            (Self::State, t!("common.status")),
+            (Self::Priority, t!("common.priority")),
+            (Self::Assignee, t!("common.assignee")),
+            (Self::Ci, t!("issues.ci")),
+            (Self::Nothing, t!("issues.no-grouping")),
+        ]
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,12 +66,14 @@ pub enum SortBy {
 }
 
 impl SortBy {
-    pub const ALL: [(Self, &'static str); 4] = [
-        (Self::Priority, "Priority"),
-        (Self::Created, "Last created"),
-        (Self::Updated, "Last updated"),
-        (Self::DueDate, "Due date"),
-    ];
+    pub fn all() -> [(Self, &'static str); 4] {
+        [
+            (Self::Priority, t!("common.priority")),
+            (Self::Created, t!("issues.last-created")),
+            (Self::Updated, t!("issues.last-updated")),
+            (Self::DueDate, t!("issues.due-date")),
+        ]
+    }
 }
 
 /// The tabs of a team's list.
@@ -85,8 +89,14 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [(Self, &'static str); 4] =
-        [(Self::All, "All issues"), (Self::Active, "Active"), (Self::Backlog, "Backlog"), (Self::Triage, "Triage")];
+    pub fn all() -> [(Self, &'static str); 4] {
+        [
+            (Self::All, t!("issues.all-issues")),
+            (Self::Active, t!("issues.active")),
+            (Self::Backlog, t!("issues.backlog")),
+            (Self::Triage, t!("issues.triage")),
+        ]
+    }
 
     fn shows(self, category: StateCategory) -> bool {
         match self {
@@ -110,15 +120,17 @@ pub enum Column {
 }
 
 impl Column {
-    pub const ALL: [(Self, &'static str); 7] = [
-        (Self::Id, "ID"),
-        (Self::Status, "Status"),
-        (Self::Priority, "Priority"),
-        (Self::Assignee, "Assignee"),
-        (Self::DueDate, "Due date"),
-        (Self::Labels, "Labels"),
-        (Self::Created, "Created"),
-    ];
+    pub fn all() -> [(Self, &'static str); 7] {
+        [
+            (Self::Id, t!("issues.id")),
+            (Self::Status, t!("common.status")),
+            (Self::Priority, t!("common.priority")),
+            (Self::Assignee, t!("common.assignee")),
+            (Self::DueDate, t!("issues.due-date")),
+            (Self::Labels, t!("common.labels")),
+            (Self::Created, t!("issues.created")),
+        ]
+    }
 }
 
 /// What an issue has that groups and filters tell apart.
@@ -174,12 +186,12 @@ fn ci_rank(status: bento_api::CiStatus) -> usize {
 pub fn ci_name(status: bento_api::CiStatus) -> &'static str {
     use bento_api::CiStatus;
     match status {
-        CiStatus::None => "No CI",
-        CiStatus::Pending => "CI pending",
-        CiStatus::Running => "CI running",
-        CiStatus::Success => "CI passed",
-        CiStatus::Failure => "CI failed",
-        CiStatus::Canceled => "CI canceled",
+        CiStatus::None => t!("issues.ci-none"),
+        CiStatus::Pending => t!("issues.ci-pending"),
+        CiStatus::Running => t!("issues.ci-running"),
+        CiStatus::Success => t!("issues.ci-passed"),
+        CiStatus::Failure => t!("issues.ci-failed"),
+        CiStatus::Canceled => t!("issues.ci-canceled"),
     }
 }
 
@@ -195,11 +207,22 @@ fn priority_rank(priority: Priority) -> usize {
 
 pub fn priority_name(priority: Priority) -> &'static str {
     match priority {
-        Priority::Urgent => "Urgent",
-        Priority::High => "High",
-        Priority::Medium => "Medium",
-        Priority::Low => "Low",
-        Priority::None => "No priority",
+        Priority::Urgent => t!("issues.urgent"),
+        Priority::High => t!("issues.high"),
+        Priority::Medium => t!("issues.medium"),
+        Priority::Low => t!("issues.low"),
+        Priority::None => t!("issues.no-priority"),
+    }
+}
+
+/// The name of a priority in keys and on the wire, whatever the language.
+pub fn priority_key(priority: Priority) -> &'static str {
+    match priority {
+        Priority::Urgent => "urgent",
+        Priority::High => "high",
+        Priority::Medium => "medium",
+        Priority::Low => "low",
+        Priority::None => "no-priority",
     }
 }
 
@@ -423,8 +446,8 @@ impl Issues {
     }
 
     pub fn person_name(&self, member: Option<&str>) -> String {
-        let Some(member) = member else { return "No assignee".to_owned() };
-        self.person(member).map_or_else(|| "Someone who left".to_owned(), |person| person.name.clone())
+        let Some(member) = member else { return t!("issues.no-assignee").to_owned() };
+        self.person(member).map_or_else(|| t!("issues.someone-who-left").to_owned(), |person| person.name.clone())
     }
 
     /// Everyone of the workspace, by name.
@@ -1109,7 +1132,7 @@ impl State {
 
     /// The server refused `change`: what it changed is put back, and they are told why.
     pub fn refused(&mut self, id: &str, before: Option<&Issue>, change: &IssueChange, failure: Failure, tx: &mut Tx) {
-        self.fail(format!("Not saved: {}", failure.message));
+        self.fail(t!("issues.not-saved", message = failure.message));
         let Some(back) = before.map(|before| undo(before, change)) else { return };
         if let Some(open) = self.detail.issue().filter(|open| open.id == id) {
             let shown = applied(open, &back);

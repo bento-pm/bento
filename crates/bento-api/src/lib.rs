@@ -160,6 +160,9 @@ pub struct Account {
     /// How often what lands in their inbox is sent to them by email. `none` for an agent.
     #[serde(default)]
     pub email_notifications: EmailNotifications,
+    /// The language of the app and of their emails, by id (`en`, `fr`). None follows their system.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// How often what lands in someone's inbox is sent to them by email, when the server sends email. Nothing already
@@ -298,13 +301,20 @@ pub struct NewSignUp {
     pub email: String,
     /// 8 to 256 characters.
     pub password: String,
+    /// The language the emails, and then the account, speak, by id. English when left out or unknown.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// What the signed-in person chose for themselves. What is left out stays as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Preferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub email_notifications: Option<EmailNotifications>,
+    /// A language by id, or an empty one to follow the system again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

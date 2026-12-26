@@ -155,9 +155,9 @@ fn checked_copy(key: &str, signature: &str, from: &mut impl std::io::Read, to: &
         }
         file.sync_all()
     })();
-    let result = copied.map_err(|e| e.to_string()).and_then(|()| {
-        check.finalize().map_err(|_| "The download does not match its signature: it was not opened.".to_owned())
-    });
+    let result = copied
+        .map_err(|e| e.to_string())
+        .and_then(|()| check.finalize().map_err(|_| t!("update.bad-signature").to_owned()));
     if result.is_err() {
         drop(std::fs::remove_file(to));
     }
@@ -200,12 +200,12 @@ pub enum Installed {
 /// Downloads the package and checks its signature. Blocks.
 pub fn download(update: &Update) -> Result<Installed, String> {
     let (Some((package, signature)), Some(key)) = (&update.package, key()) else {
-        return Err("No signed package for this system.".to_owned());
+        return Err(t!("update.no-package").to_owned());
     };
     let get = |url: &str| AGENT.get(url).call().map_err(|e| e.to_string());
     let signature = get(&signature.browser_download_url)?.body_mut().read_to_string().map_err(|e| e.to_string())?;
     // Never a path from the release: only the last part of its name.
-    let name = std::path::Path::new(&package.name).file_name().ok_or("The package has no name.")?;
+    let name = std::path::Path::new(&package.name).file_name().ok_or(t!("update.no-name"))?;
     let swap = appimage();
     let to = match &swap {
         // Next to it, so that the rename cannot cross file systems.

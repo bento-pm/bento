@@ -151,7 +151,7 @@ impl State {
         let canceled =
             self.issues.states_of(&issue.team).iter().find(|state| state.category == StateCategory::Canceled);
         let Some(canceled) = canceled.map(|state| state.id.clone()) else {
-            return self.fail("This team has no canceled state to decline into.");
+            return self.fail(t!("assist.no-canceled-state"));
         };
         self.save(&IssueChange { triage: Some(false), state: Some(canceled), ..IssueChange::default() });
     }
@@ -177,22 +177,18 @@ pub fn view(s: &State, t: &Theme, editable: bool) -> Option<El> {
     let issue = s.detail.issue()?;
     let mut parts = Vec::new();
     if issue.triage {
-        let words = "Waiting in triage: someone outside the team filed it. Accept it to work on it.";
+        let words = t!("assist.triage");
         let mut line = row().gap(8.0).center_y().child(label(words, UI, t.text).wrap().grow(1.0).min_w(0.0));
         if editable {
-            line = line.child(button(t, "Accept", "triage-accept", Tone::Primary, State::accept)).child(button(
-                t,
-                "Decline",
-                "triage-decline",
-                Tone::Secondary,
-                State::decline,
-            ));
+            line = line
+                .child(button(t, t!("assist.accept"), "triage-accept", Tone::Primary, State::accept))
+                .child(button(t, t!("assist.decline"), "triage-decline", Tone::Secondary, State::decline));
         }
         parts.push(panel(t, "triage").role("status").child(line));
     }
     let open = issue.completed_at.is_none() && issue.canceled_at.is_none();
     if let Some(due) = issue.sla_due_at.as_deref().filter(|_| open) {
-        let words = format!("Deadline for its priority: {}", moment(due));
+        let words = t!("assist.sla-due", moment = moment(due));
         parts.push(label(words, MINI, t.text_secondary).key("sla-due"));
     }
     parts.extend(suggestion(s, t, editable));
@@ -206,22 +202,21 @@ fn suggestion(s: &State, t: &Theme, editable: bool) -> Option<El> {
         if !(editable && assist.on()) {
             return None;
         }
-        return Some(row().key("ai").child(button(t, "Ask AI to sort it", "ai-ask", Tone::Secondary, State::ask_ai)));
+        return Some(row().key("ai").child(button(t, t!("assist.ask-ai"), "ai-ask", Tone::Secondary, State::ask_ai)));
     };
-    let heading = label("AI suggestion", SECTION, t.title).role("heading").level(2);
+    let heading = label(t!("assist.ai-suggestion"), SECTION, t.title).role("heading").level(2);
     let mut box_ = panel(t, "ai").child(heading);
     let mut actions = row().key("ai-actions").gap(8.0);
     match found.status {
         SuggestionStatus::Pending => {
-            let who =
-                if found.via == AiMode::Agent { "The agent is reading it…" } else { "The model is reading it…" };
+            let who = if found.via == AiMode::Agent { t!("assist.agent-reading") } else { t!("assist.model-reading") };
             box_ = box_.child(label(who, UI, t.text_secondary).role("status"));
         }
         SuggestionStatus::Failed => {
-            let why = found.error.clone().unwrap_or_else(|| "The agent's session ended without an answer.".into());
-            box_ = box_.child(label(format!("No suggestion: {why}"), UI, t.danger_text).wrap().role("alert"));
+            let why = found.error.clone().unwrap_or_else(|| t!("assist.session-ended").into());
+            box_ = box_.child(label(t!("assist.no-suggestion", why = why), UI, t.danger_text).wrap().role("alert"));
             if editable {
-                actions = actions.child(button(t, "Ask again", "ai-again", Tone::Secondary, State::ask_ai));
+                actions = actions.child(button(t, t!("assist.ask-again"), "ai-again", Tone::Secondary, State::ask_ai));
             }
         }
         SuggestionStatus::Ready => {
@@ -230,12 +225,13 @@ fn suggestion(s: &State, t: &Theme, editable: bool) -> Option<El> {
                 || !found.labels.is_empty()
                 || found.assignee.is_some();
             if editable && takes {
-                actions = actions.child(button(t, "Apply", "ai-apply", Tone::Primary, State::apply_suggestion));
+                actions =
+                    actions.child(button(t, t!("assist.apply"), "ai-apply", Tone::Primary, State::apply_suggestion));
             }
         }
     }
     if editable && found.status != SuggestionStatus::Pending {
-        actions = actions.child(button(t, "Dismiss", "ai-dismiss", Tone::Ghost, State::dismiss_suggestion));
+        actions = actions.child(button(t, t!("assist.dismiss"), "ai-dismiss", Tone::Ghost, State::dismiss_suggestion));
     }
     Some(box_.child(actions))
 }
@@ -248,39 +244,39 @@ fn answer(s: &State, t: &Theme, found: &Suggestion, editable: bool) -> Vec<El> {
     }
     let mut properties = Vec::new();
     if let Some(priority) = found.priority.filter(|priority| *priority != Priority::None) {
-        properties.push(format!("priority {}", priority_name(priority).to_lowercase()));
+        properties.push(t!("assist.suggest-priority", priority = priority_name(priority).to_lowercase()));
     }
     let names: Vec<String> =
         found.labels.iter().filter_map(|id| s.labels.get(id)).map(|label| label.name.clone()).collect();
     if !names.is_empty() {
-        properties.push(format!("labels {}", names.join(", ")));
+        properties.push(t!("assist.suggest-labels", labels = names.join(", ")));
     }
     if let Some(assignee) = &found.assignee {
-        properties.push(format!("assignee {}", s.issues.person_name(Some(assignee))));
+        properties.push(t!("assist.suggest-assignee", name = s.issues.person_name(Some(assignee))));
     }
     if !properties.is_empty() {
-        let words = format!("Suggests {}.", properties.join(", "));
+        let words = t!("assist.suggests", properties = properties.join(", "));
         lines.push(label(words, UI, t.text_secondary).wrap().key("ai-properties"));
     }
     for (at, id) in found.duplicates.iter().enumerate() {
-        let name = s
-            .issues
-            .known_one(id)
-            .map_or_else(|| "another issue".to_owned(), |other| format!("{} {}", other.identifier, other.title));
-        let mut line = row()
-            .key(format!("ai-duplicate-{at}"))
-            .gap(8.0)
-            .center_y()
-            .child(label(format!("May duplicate {name}"), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0));
+        let name = s.issues.known_one(id).map_or_else(
+            || t!("assist.another-issue").to_owned(),
+            |other| format!("{} {}", other.identifier, other.title),
+        );
+        let mut line =
+            row().key(format!("ai-duplicate-{at}")).gap(8.0).center_y().child(
+                label(t!("assist.may-duplicate", name = name), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0),
+            );
         if editable {
             let of = id.clone();
-            let mark = small_button(t, "Mark as duplicate", Tone::Secondary).key(format!("ai-mark-duplicate-{at}"));
+            let mark =
+                small_button(t, t!("assist.mark-duplicate"), Tone::Secondary).key(format!("ai-mark-duplicate-{at}"));
             line = line.child(mark.on_press(move |s: &mut State| s.mark_duplicate(of.clone())));
         }
         lines.push(line);
     }
     if lines.is_empty() {
-        lines.push(label("Nothing to suggest.", UI, t.text_secondary));
+        lines.push(label(t!("assist.nothing"), UI, t.text_secondary));
     }
     lines
 }

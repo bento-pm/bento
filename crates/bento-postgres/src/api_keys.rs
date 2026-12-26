@@ -23,6 +23,7 @@ pub(crate) type BearerRow = (
     Option<bool>,
     Option<String>,
     Option<String>,
+    Option<String>,
     Uuid,
     bool,
 );
@@ -119,7 +120,7 @@ impl ApiKeyStore for Postgres {
                  UPDATE api_keys a SET last_used_at = now() FROM k
                  WHERE a.id = k.id AND (a.last_used_at IS NULL OR a.last_used_at < now() - interval '1 minute'))
              SELECT k.member_id, coalesce(u.name, k.name), u.id, u.email, u.current_workspace_id, u.is_admin,
-                    u.avatar_key, u.email_notifications, k.workspace_id, 'write' = ANY(k.scopes)
+                    u.avatar_key, u.email_notifications, u.language, k.workspace_id, 'write' = ANY(k.scopes)
              FROM k LEFT JOIN users u ON u.id = k.user_id",
         )
         .bind(token_hash)
@@ -132,7 +133,7 @@ impl ApiKeyStore for Postgres {
 
 /// The member a key or a token acts as, with their account when they have one.
 pub(crate) fn bearer(
-    (member, name, user, email, current, is_admin, avatar_key, choice, workspace, writes): BearerRow,
+    (member, name, user, email, current, is_admin, avatar_key, choice, language, workspace, writes): BearerRow,
 ) -> KeyBearer {
     KeyBearer {
         member: MemberId(member),
@@ -144,6 +145,7 @@ pub(crate) fn bearer(
             is_admin: is_admin.unwrap_or(false),
             avatar_key,
             email_notifications: choice.as_deref().and_then(EmailNotifications::parse).unwrap_or_default(),
+            language,
         }),
         name,
         workspace: WorkspaceId(workspace),

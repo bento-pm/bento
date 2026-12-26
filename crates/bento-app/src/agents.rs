@@ -14,14 +14,17 @@ use crate::state::{State, request};
 use crate::theme::{MINI, Theme, UI, UI_MEDIUM};
 use crate::ui::{Tone, button, card, field, label, locked_field, section, select_look, setting, small_button};
 
-const LEAVES: [(&str, OnOwnerLeave, &str); 2] = [
-    ("transfer", OnOwnerLeave::Transfer, "It passes to the workspace"),
-    ("deactivate", OnOwnerLeave::Deactivate, "It is deactivated"),
+/// Its message, looked up when shown.
+type Words = fn() -> &'static str;
+
+const LEAVES: [(&str, OnOwnerLeave, Words); 2] = [
+    ("transfer", OnOwnerLeave::Transfer, || t!("agents.leave-transfer")),
+    ("deactivate", OnOwnerLeave::Deactivate, || t!("agents.leave-deactivate")),
 ];
 
-const MODES: [(&str, LaunchMode, &str); 2] = [
-    ("headless", LaunchMode::Headless, "Headless: a runner goes on alone"),
-    ("interactive", LaunchMode::Interactive, "Interactive: a person drives it in an ADE"),
+const MODES: [(&str, LaunchMode, Words); 2] = [
+    ("headless", LaunchMode::Headless, || t!("agents.mode-headless-help")),
+    ("interactive", LaunchMode::Interactive, || t!("agents.mode-interactive-help")),
 ];
 
 pub struct Agents {
@@ -65,8 +68,8 @@ fn parse_settings(text: &str) -> Option<Map<String, Value>> {
 
 fn mode_name(mode: LaunchMode) -> &'static str {
     match mode {
-        LaunchMode::Headless => "Headless",
-        LaunchMode::Interactive => "Interactive",
+        LaunchMode::Headless => t!("agents.mode-headless"),
+        LaunchMode::Interactive => t!("agents.mode-interactive"),
     }
 }
 
@@ -90,7 +93,7 @@ impl State {
 
     fn name_of(&self, member: &str) -> String {
         let person = self.agents.people.iter().find(|m| m.id == member);
-        person.map_or_else(|| "Someone".to_owned(), |m| m.name.clone())
+        person.map_or_else(|| t!("agents.someone").to_owned(), |m| m.name.clone())
     }
 
     fn got_agents(&mut self, list: Result<Vec<Agent>, Failure>) {
@@ -133,7 +136,7 @@ impl State {
                 if let Some(list) = &mut s.agents.list {
                     list.iter_mut().filter(|a| a.id == saved.id).for_each(|a| *a = saved.clone());
                 }
-                s.done(if on { "Granted." } else { "Grant taken back." });
+                s.done(if on { t!("agents.granted") } else { t!("agents.grant-taken-back") });
             }
             Err(failure) => s.fail(failure.message),
         };
@@ -168,7 +171,7 @@ impl State {
                         list.iter_mut().filter(|a| a.id == saved.id).for_each(|a| *a = saved.clone());
                     }
                     s.stop_editing();
-                    s.done("Agent saved.");
+                    s.done(t!("agents.saved"));
                 }
                 Ok(_) => {}
                 Err(failure) => s.fail(failure.message),
@@ -216,7 +219,7 @@ impl State {
                 if s.agents.editing.as_ref() == Some(&gone) {
                     s.stop_editing();
                 }
-                s.done("Agent deactivated. Its key no longer works.");
+                s.done(t!("agents.deactivated"));
             }
         };
         self.change(request("DELETE", &format!("{path}/{id}"), Body::None), then);
@@ -226,16 +229,14 @@ impl State {
 impl Page<'_> {
     pub fn agents(&mut self) -> El {
         let (s, t) = (self.s, self.t);
-        let intro = "An agent is a member that is a program. Add it to a team to assign it that team's issues: a \
-                     runner works for it with its key, and what it writes shows under its name. Only its owner, the \
-                     admins, and those it is granted to start it.";
+        let intro = t!("agents.intro");
         let mut page = col().child(label(intro, UI, t.text_secondary).wrap().mb(24.0));
         if let Some(made) = &s.agents.made {
             page = page.child(made_card(t, made));
         }
         page = page.child(self.agent_form(s.agents.made.is_none()));
         let Some(list) = &s.agents.list else {
-            return page.child(label("Loading the agents…", UI, t.text_secondary).mt(24.0).role("status"));
+            return page.child(label(t!("agents.loading"), UI, t.text_secondary).mt(24.0).role("status"));
         };
         if let Some(agent) = s.agents.editing.as_ref().and_then(|id| list.iter().find(|a| &a.id == id)) {
             page = page.child(self.grants(agent));
@@ -247,7 +248,7 @@ impl Page<'_> {
         if shown.is_empty() {
             return page;
         }
-        let title = if admin { "Agents" } else { "My agents" };
+        let title = if admin { t!("agents.agents") } else { t!("agents.my-agents") };
         page.child(section(t, title, false)).child(card(t, shown.into_iter().map(|agent| self.agent_row(agent))))
     }
 
@@ -261,9 +262,9 @@ impl Page<'_> {
             .map(|(at, grant)| {
                 let name = grantee_name(s, grant);
                 let taken = grant.clone();
-                let remove = small_button(t, "Remove", Tone::Ghost)
+                let remove = small_button(t, t!("common.remove"), Tone::Ghost)
                     .key(format!("agent-ungrant-{at}"))
-                    .label(format!("Remove the grant to {name}"))
+                    .label(t!("agents.remove-grant", name = name))
                     .disabled(busy)
                     .on_press(move |s: &mut State| s.grant(taken.clone(), false));
                 row()
@@ -279,11 +280,11 @@ impl Page<'_> {
             })
             .collect();
         if rows.is_empty() {
-            let none = "No one else: only its owner and the admins start it.";
+            let none = t!("agents.no-grant-help");
             rows.push(label(none, UI, t.text_secondary).wrap().py(12.0).px(16.0));
         }
         let mut menu = Menu::new("agent-grant-menu")
-            .label("Grant to")
+            .label(t!("agents.grant-to"))
             .gutter(4.0)
             .min_width(220.0)
             .open_state(&s.agents.grant_menu, |s: &mut State| &mut s.agents.grant_menu);
@@ -300,22 +301,22 @@ impl Page<'_> {
             let item = MenuItem::new(grantee_name(s, &grant)).key(key);
             menu = menu.item(item.on_select(move |s: &mut State| s.grant(grant.clone(), true)));
         }
-        let trigger = small_button(t, "Grant to…", Tone::Secondary).key("agent-grant-button").disabled(busy);
+        let trigger =
+            small_button(t, t!("agents.grant-to-more"), Tone::Secondary).key("agent-grant-button").disabled(busy);
         let add = row().w_full().py(10.0).px(16.0).child(menu.trigger(trigger).build(&t.kit, self.layer));
         rows.push(add);
-        let help = "A grant lets them start its sessions, by hand or by assigning it an issue. What its key reads is \
-                    its teams.";
+        let help = t!("agents.grants-help");
         col()
             .key("agent-grants")
-            .child(section(t, "Who may start it", false))
+            .child(section(t, t!("agents.who-may-start"), false))
             .child(label(help, UI, t.text_secondary).wrap().mb(8.0))
             .child(card(t, rows))
     }
 
     fn agent_form(&mut self, first: bool) -> El {
         let (s, t, narrow) = (self.s, self.t, self.narrow());
-        let help = "How people see it, and pick it as an assignee.";
-        let name = field(t, "agent-name", "Name", &s.agents.name)
+        let help = t!("agents.name-help");
+        let name = field(t, "agent-name", t!("common.name"), &s.agents.name)
             .w(self.control_width())
             .max_len(64)
             .required(true)
@@ -323,56 +324,58 @@ impl Page<'_> {
             .description(help)
             .on_edit(|s: &mut State| &mut s.agents.name)
             .on_submit(State::save_agent);
-        let name = setting(t, "Name", help, name, narrow);
+        let name = setting(t, t!("common.name"), help, name, narrow);
 
-        let options = MODES.map(|(id, _, name)| SelectOption::new(id, name));
+        let options = MODES.map(|(id, _, name)| SelectOption::new(id, name()));
         let current = MODES.iter().find(|(_, of, _)| *of == s.agents.mode).map_or("headless", |(id, _, _)| id);
         let mode = self
-            .select("agent-mode", "Mode", &options, current, false)
+            .select("agent-mode", t!("agents.mode"), &options, current, false)
             .on_choose(|s: &mut State, id, _: &mut Tx| {
                 s.agents.mode =
                     MODES.iter().find(|(of, _, _)| *of == id).map_or(LaunchMode::Headless, |(_, mode, _)| *mode);
             })
             .build(&t.kit, self.layer);
-        let help = "Which kind of runner takes its sessions.";
-        let mode = setting(t, "Mode", help, select_look(t, mode), narrow);
+        let help = t!("agents.mode-help");
+        let mode = setting(t, t!("agents.mode"), help, select_look(t, mode), narrow);
 
-        let help = r#"JSON handed to its runners, such as {"runs_on": ["linux"]}. runs_on picks the machines."#;
-        let settings = field(t, "agent-settings", "Runner settings", &s.agents.settings)
+        let help = t!("agents.settings-help");
+        let settings = field(t, "agent-settings", t!("agents.runner-settings"), &s.agents.settings)
             .w(self.control_width())
             .max_len(rules::AGENT_SETTINGS_MAX)
             .autofill(Autofill::Off)
             .description(help)
             .on_edit(|s: &mut State| &mut s.agents.settings)
             .on_submit(State::save_agent);
-        let settings = setting(t, "Runner settings", help, settings, narrow);
+        let settings = setting(t, t!("agents.runner-settings"), help, settings, narrow);
 
-        let options = LEAVES.map(|(id, _, name)| SelectOption::new(id, name));
+        let options = LEAVES.map(|(id, _, name)| SelectOption::new(id, name()));
         let current =
             LEAVES.iter().find(|(_, of, _)| *of == s.agents.on_owner_leave).map_or("transfer", |(id, _, _)| id);
         let leave = self
-            .select("agent-leave", "When its owner leaves", &options, current, false)
+            .select("agent-leave", t!("agents.owner-leaves"), &options, current, false)
             .on_choose(|s: &mut State, id, _: &mut Tx| {
                 s.agents.on_owner_leave =
                     LEAVES.iter().find(|(of, _, _)| *of == id).map_or(OnOwnerLeave::Transfer, |(_, leave, _)| *leave);
             })
             .build(&t.kit, self.layer);
-        let help =
-            "Passed to the workspace, its admins manage it; deactivated, its key stops and its runs are canceled.";
-        let leave = setting(t, "When its owner leaves", help, select_look(t, leave), narrow);
+        let help = t!("agents.owner-leaves-help");
+        let leave = setting(t, t!("agents.owner-leaves"), help, select_look(t, leave), narrow);
 
         let editing = s.agents.editing.is_some();
         let mut buttons = actions();
         if editing {
-            let cancel =
-                button(t, "Cancel", Tone::Ghost, true).key("agent-cancel").on_press(|s: &mut State| s.stop_editing());
+            let cancel = button(t, t!("common.cancel"), Tone::Ghost, true)
+                .key("agent-cancel")
+                .on_press(|s: &mut State| s.stop_editing());
             buttons = buttons.child(cancel);
         }
         col()
             .key("agent-form")
-            .child(section(t, if editing { "Change the agent" } else { "New agent" }, first))
+            .child(section(t, if editing { t!("agents.change-agent") } else { t!("agents.new-agent") }, first))
             .child(card(t, [name, mode, settings, leave]))
-            .child(buttons.child(self.submit(if editing { "Save" } else { "Create agent" }, State::save_agent)))
+            .child(buttons.child(
+                self.submit(if editing { t!("common.save") } else { t!("agents.create-agent") }, State::save_agent),
+            ))
     }
 
     fn agent_row(&self, agent: &Agent) -> El {
@@ -385,18 +388,17 @@ impl Page<'_> {
             .child(label(details(agent), MINI, t.text_secondary).wrap())
             .child(label(owner_line(self.s, agent), MINI, t.text_secondary).wrap());
         let busy = self.s.busy;
-        let button = |name: &str, key: &str, what: &str| {
-            small_button(t, name, Tone::Ghost)
-                .key(format!("{key}-{}", agent.id))
-                .label(format!("{what} {}", agent.name))
-                .disabled(busy)
+        let button = |name: &str, key: &str, what: String| {
+            small_button(t, name, Tone::Ghost).key(format!("{key}-{}", agent.id)).label(what).disabled(busy)
         };
         let shown = agent.clone();
-        let edit = button("Edit", "edit-agent", "Edit").on_press(move |s: &mut State| s.edit_agent(&shown));
+        let edit = button(t!("common.edit"), "edit-agent", t!("agents.edit-of", name = agent.name))
+            .on_press(move |s: &mut State| s.edit_agent(&shown));
         let id = agent.id.clone();
-        let key = button("New key", "agent-key", "New key for").on_press(move |s: &mut State| s.replace_agent_key(&id));
+        let key = button(t!("agents.new-key"), "agent-key", t!("agents.new-key-for", name = agent.name))
+            .on_press(move |s: &mut State| s.replace_agent_key(&id));
         let id = agent.id.clone();
-        let off = button("Deactivate", "deactivate-agent", "Deactivate")
+        let off = button(t!("agents.deactivate"), "deactivate-agent", t!("agents.deactivate-of", name = agent.name))
             .on_press(move |s: &mut State| s.deactivate_agent(&id));
         row()
             .key(format!("agent-{}", agent.id))
@@ -423,20 +425,24 @@ fn grantee_name(s: &State, grant: &AgentGrant) -> String {
             .iter()
             .flatten()
             .find(|t| &t.id == team)
-            .map_or_else(|| "A team".to_owned(), |team| format!("Team {}", team.name)),
-        (None, None) => "The whole workspace".to_owned(),
+            .map_or_else(|| t!("agents.a-team").to_owned(), |team| t!("agents.team", name = team.name)),
+        (None, None) => t!("agents.whole-workspace").to_owned(),
     }
 }
 
 /// `Owned by Bob · Started by its owner, the admins and 2 more`.
 fn owner_line(s: &State, agent: &Agent) -> String {
-    let owner =
-        agent.owner.as_deref().map_or_else(|| "The workspace's".to_owned(), |o| format!("Owned by {}", s.name_of(o)));
+    let owner = agent
+        .owner
+        .as_deref()
+        .map_or_else(|| t!("agents.workspace-owned").to_owned(), |o| t!("agents.owned-by", name = s.name_of(o)));
     let starts = match agent.grants.as_slice() {
-        [] => "no grant".to_owned(),
-        grants if grants.iter().any(|g| g.member.is_none() && g.team.is_none()) => "granted to everyone".to_owned(),
-        [one] => format!("granted to {}", grantee_name(s, one)),
-        grants => format!("granted to {} teams or people", grants.len()),
+        [] => t!("agents.no-grant").to_owned(),
+        grants if grants.iter().any(|g| g.member.is_none() && g.team.is_none()) => {
+            t!("agents.granted-everyone").to_owned()
+        }
+        [one] => t!("agents.granted-one", name = grantee_name(s, one)),
+        grants => tn!("agents.granted-many", grants.len()),
     };
     format!("{owner} · {starts}")
 }
@@ -451,36 +457,39 @@ fn details(agent: &Agent) -> String {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let runs_on = if labels.is_empty() { "Runs anywhere".to_owned() } else { format!("Runs on {}", labels.join(", ")) };
+    let runs_on = if labels.is_empty() {
+        t!("agents.runs-anywhere").to_owned()
+    } else {
+        t!("agents.runs-on", labels = labels.join(", "))
+    };
     let made = agent.created_at.get(..10).map(day).unwrap_or_default();
-    format!("{} · {runs_on} · Created {made}", mode_name(agent.mode))
+    format!("{} · {runs_on} · {}", mode_name(agent.mode), t!("agents.created", day = made))
 }
 
 fn made_card(t: &Theme, made: &AgentKey) -> El {
     let token = made.token.clone();
-    let copy =
-        button(t, "Copy key", Tone::Primary, true).key("copy-agent-key").on_press(move |s: &mut State, tx: &mut Tx| {
+    let copy = button(t, t!("agents.copy-key"), Tone::Primary, true).key("copy-agent-key").on_press(
+        move |s: &mut State, tx: &mut Tx| {
             tx.copy(token.clone());
-            s.done("Key copied.");
-        });
-    let done =
-        button(t, "Done", Tone::Ghost, true).key("agent-key-done").on_press(|s: &mut State| s.agents.made = None);
-    let words = format!(
-        "Copy it now: it is not shown again. Give it to the runners of {}: they call Bento with it, as the agent.",
-        made.agent.name
+            s.done(t!("agents.key-copied"));
+        },
     );
+    let done = button(t, t!("common.done"), Tone::Ghost, true)
+        .key("agent-key-done")
+        .on_press(|s: &mut State| s.agents.made = None);
+    let words = t!("agents.key-made", name = made.agent.name);
     let body = col()
         .w_full()
         .py(16.0)
         .px(16.0)
         .gap(12.0)
         .child(label(words, UI, t.text_secondary).wrap())
-        .child(locked_field(t, "new-agent-key", "Key", &made.token).w_full())
+        .child(locked_field(t, "new-agent-key", t!("agents.key"), &made.token).w_full())
         .child(actions().mt(0.0).child(done).child(copy));
     col()
         .key("agent-made")
         .mb(24.0)
-        .child(section(t, &format!("The key of {}", made.agent.name), true))
+        .child(section(t, &t!("agents.key-of", name = made.agent.name), true))
         .child(card(t, [body]))
 }
 

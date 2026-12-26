@@ -55,22 +55,13 @@ impl State {
     }
 }
 
-fn role_name(role: Role) -> &'static str {
-    match role {
-        Role::Owner => "Owner",
-        Role::Admin => "Admin",
-        Role::Member => "Member",
-        Role::Guest => "Guest",
-    }
-}
-
 /// Their photo and name, which of their issues, then their role and teams.
 pub fn header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
     let Route::Person { workspace, member, tab } = &s.route else { return None };
     let person = s.issues.person(member);
     let name = s.issues.person_name(Some(member));
     let image = person.and_then(|person| s.images.get(person.avatar.as_deref()?));
-    let tabs = PersonTab::ALL.into_iter().map(|(each, words)| {
+    let tabs = PersonTab::all().into_iter().map(|(each, words)| {
         let active = each == *tab;
         let ink = if active { t.title } else { t.text_secondary };
         let chip = row().h(28.0).px(10.0).center_y().radius(14.0).label(words).child(label(words, MINI_MEDIUM, ink));
@@ -82,7 +73,7 @@ pub fn header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
         let to = Route::Person { workspace: workspace.clone(), member: member.clone(), tab: each };
         link(chip.key(format!("person-{}", each.role())), to)
     });
-    let role = s.person.role.map(role_name);
+    let role = s.person.role.map(crate::members::role_name);
     let about: Vec<&str> = role.into_iter().chain(s.person.teams.iter().map(String::as_str)).collect();
     let mut header = row()
         .h(44.0)
@@ -91,7 +82,15 @@ pub fn header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
         .center_y()
         .child(small_photo(&name, image).a11y_hidden())
         .child(label(name.clone(), UI_MEDIUM, t.text).truncate().min_w(24.0).role("heading").level(1))
-        .child(row().gap(4.0).role("navigation").label(format!("Issues of {name}")).children(tabs).shrink().clip_x())
+        .child(
+            row()
+                .gap(4.0)
+                .role("navigation")
+                .label(t!("people.issues-of", name = name))
+                .children(tabs)
+                .shrink()
+                .clip_x(),
+        )
         .child(spacer());
     if !narrow && !about.is_empty() {
         header = header.child(label(about.join(" · "), MINI, t.text_secondary).key("person-about").truncate().shrink());

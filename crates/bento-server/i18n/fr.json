@@ -1,0 +1,23 @@
+{
+  "hi": "Bonjour {{name}},",
+  "hi-nobody": "Bonjour,",
+  "reset.subject": "Choisir un nouveau mot de passe Bento",
+  "reset.text": "Quelqu’un a demandé à changer le mot de passe de votre compte Bento, {{email}}. Pour en choisir un nouveau, ouvrez ce lien dans les 30 minutes :\n\n{{link}}\n\nSi ce n’était pas vous, ignorez cet e-mail : votre mot de passe ne change pas.",
+  "sign-up.subject": "Confirmez votre compte Bento",
+  "sign-up.text": "Pour finir de créer votre compte Bento, ouvrez ce lien dans les {{hours}} heures :\n\n{{link}}\n\nSi ce n’était pas vous, ignorez cet e-mail : aucun compte n’est créé.",
+  "sign-up.taken-subject": "Votre compte Bento",
+  "sign-up.taken-text": "Quelqu’un a voulu créer un compte Bento avec cet e-mail, au nom de {{name}}, mais vous en avez déjà un. Connectez-vous sur {{base}}/login, ou choisissez un nouveau mot de passe sur {{base}}/forgot-password.\n\nSi ce n’était pas vous, ignorez cet e-mail : rien n’a changé.",
+  "digest.subject.one": "{{count}} nouvelle notification dans Bento",
+  "digest.subject.other": "{{count}} nouvelles notifications dans Bento",
+  "an-issue": "un ticket",
+  "assigned": "{{who}} vous a assigné {{what}}",
+  "commented": "{{who}} a commenté {{what}} : {{first}}",
+  "state-changed": "{{who}} a passé {{what}} de {{from}} à {{to}}",
+  "auto-closed": "{{what}} s’est fermé tout seul : son exécution n’avait rien à faire",
+  "answer-wanted": "{{who}} attend votre réponse sur {{what}}",
+  "sla-near": "L’échéance de {{what}} approche",
+  "sla-missed": "L’échéance de {{what}} est dépassée",
+  "footer.all": "Vous recevez un e-mail pour chaque notification non lue dans Bento. Pour changer cela, ouvrez {{link}}",
+  "footer.hourly": "Vous recevez au plus un e-mail par heure de ce que vous n’avez pas lu dans Bento. Pour changer cela, ouvrez {{link}}",
+  "footer.daily": "Vous recevez au plus un e-mail par jour de ce que vous n’avez pas lu dans Bento. Pour changer cela, ouvrez {{link}}"
+}

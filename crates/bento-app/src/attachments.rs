@@ -29,9 +29,9 @@ pub struct Attachments {
 pub fn size(bytes: u64) -> String {
     const KB: u64 = 1024;
     match bytes {
-        0..KB => format!("{bytes} B"),
-        KB..1_048_576 => format!("{} KB", bytes.div_ceil(KB)),
-        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+        0..KB => t!("attachments.bytes", size = bytes),
+        KB..1_048_576 => t!("attachments.kilobytes", size = bytes.div_ceil(KB)),
+        _ => t!("attachments.megabytes", size = format!("{:.1}", bytes as f64 / 1_048_576.0)),
     }
 }
 
@@ -75,7 +75,7 @@ impl State {
             move |s: &mut Self, picked: FileHandlesResult, _| match picked {
                 Ok(Some(files)) => then(s, files),
                 Ok(None) => {}
-                Err(e) => s.fail(format!("The file could not be opened: {e}")),
+                Err(e) => s.fail(t!("attachments.open-failed", error = e)),
             },
         );
     }
@@ -93,7 +93,7 @@ impl State {
         let Some(issue) = self.detail.issue().map(|issue| issue.id.clone()) else { return };
         for file in files {
             if file.size().is_some_and(|size| size > READ_MAX) {
-                self.fail(format!("{} is too big: a file must be 1 GB or smaller.", file.name()));
+                self.fail(t!("attachments.too-big", name = file.name()));
                 continue;
             }
             let (name, issue, comment) = (file.name().to_owned(), issue.clone(), comment.clone());
@@ -113,7 +113,7 @@ impl State {
             Ok(data) => data,
             Err(e) => {
                 self.detail.attachments.sending = self.detail.attachments.sending.saturating_sub(1);
-                return self.fail(format!("The file could not be read: {e}"));
+                return self.fail(t!("attachments.read-failed", error = e));
             }
         };
         let Some(workspace) = self.workspace_path() else { return };
@@ -150,7 +150,8 @@ impl State {
     fn save_attachment(&mut self, file: &Attachment, tx: &mut Tx) {
         let Some(workspace) = self.workspace_path() else { return };
         let path = format!("{workspace}/attachments/{}", file.id);
-        let mut options = FileDialogOptions::new().add_to_recent(false).message(format!("Save {}", file.file_name));
+        let mut options =
+            FileDialogOptions::new().add_to_recent(false).message(t!("attachments.save", name = file.file_name));
         if let Some((_, extension)) = file.file_name.rsplit_once('.') {
             options = options.filter(extension.to_uppercase(), &[extension]);
         }
@@ -158,7 +159,7 @@ impl State {
             let to = match picked {
                 Ok(Some(to)) => to,
                 Ok(None) => return,
-                Err(e) => return s.fail(format!("The file could not be saved: {e}")),
+                Err(e) => return s.fail(t!("attachments.save-failed", error = e)),
             };
             s.client.download(path, to, |s, done, _| {
                 if let Err(failure) = done {
@@ -194,8 +195,8 @@ pub fn files<'a>(
             .py(if thumbnail.is_some() { 4.0 } else { 0.0 })
             .hover_fill(t.tertiary_hover)
             .key(format!("attachment-{}", file.id))
-            .label(format!("Download {}, {}", file.file_name, size(file.size)))
-            .help(format!("Added by {who}"))
+            .label(t!("attachments.download", name = file.file_name, size = size(file.size)))
+            .help(t!("attachments.added-by", who = who))
             .children(thumbnail)
             .child(label(file.file_name.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0))
             .child(label(size(file.size), MINI, t.text_secondary));
@@ -209,7 +210,7 @@ pub fn files<'a>(
         let mut line = row().gap(4.0).center_y().role("listitem").child(name);
         if editable {
             let id = file.id.clone();
-            let off = icon_button(t, &icons::CLOSE, &format!("Delete {}", file.file_name))
+            let off = icon_button(t, &icons::CLOSE, &t!("attachments.delete", name = file.file_name))
                 .key(format!("delete-attachment-{}", file.id))
                 .hover_fill(t.tertiary_hover)
                 .on_press(move |s: &mut State| s.delete_attachment(id.clone()));
@@ -217,7 +218,7 @@ pub fn files<'a>(
         }
         line
     });
-    col().key(key.to_owned()).gap(2.0).role("list").label("Attachments").children(lines)
+    col().key(key.to_owned()).gap(2.0).role("list").label(t!("attachments.attachments")).children(lines)
 }
 
 /// The files added to the issue itself. Dropping files anywhere on the page adds them here.
@@ -227,20 +228,25 @@ pub fn view(s: &State, t: &Theme, editable: bool) -> El {
     let held =
         |file: &Attachment| s.detail.code.list.iter().any(|link| link.attachment.as_deref() == Some(file.id.as_str()));
     let own: Vec<&Attachment> = page.list.iter().filter(|file| file.comment.is_none() && !held(file)).collect();
-    let mut heading = row().gap(8.0).center_y().child(label("Attachments", SECTION, t.title).role("heading").level(2));
+    let mut heading = row()
+        .gap(8.0)
+        .center_y()
+        .child(label(t!("attachments.attachments"), SECTION, t.title).role("heading").level(2));
     if !own.is_empty() {
         heading = heading.child(label(own.len().to_string(), MINI, t.text_secondary));
     }
     if page.sending > 0 {
-        heading = heading.child(label("Sending…", MINI, t.text_secondary).live_region(rune::LiveRegion::Polite));
+        heading = heading
+            .child(label(t!("attachments.sending"), MINI, t.text_secondary).live_region(rune::LiveRegion::Polite));
     }
     if editable {
-        let attach = icon_button(t, &icons::PLUS, "Attach files").key("attach-file").hover_fill(t.tertiary_hover);
+        let attach =
+            icon_button(t, &icons::PLUS, t!("attachments.attach")).key("attach-file").hover_fill(t.tertiary_hover);
         heading = heading.child(el().grow(1.0)).child(attach.on_press(State::pick_attachments));
     }
     let mut section = col().w_full().gap(8.0).child(heading);
     if page.dropping {
-        let hint = label("Drop to attach", UI_MEDIUM, t.text_secondary).live_region(rune::LiveRegion::Polite);
+        let hint = label(t!("attachments.drop"), UI_MEDIUM, t.text_secondary).live_region(rune::LiveRegion::Polite);
         section = section.child(
             row()
                 .key("attachments-drop")
@@ -257,7 +263,7 @@ pub fn view(s: &State, t: &Theme, editable: bool) -> El {
 /// The files held for the comment being written, each with a button to take it back.
 pub fn held(s: &State, t: &Theme) -> El {
     let chips = s.detail.attachments.held.iter().enumerate().map(|(n, file)| {
-        let off = icon_button(t, &icons::CLOSE, &format!("Remove {}", file.name()))
+        let off = icon_button(t, &icons::CLOSE, &t!("attachments.remove", name = file.name()))
             .size(24.0, 24.0)
             .key(format!("held-off-{n}"))
             .on_press(move |s: &mut State| {
@@ -276,7 +282,7 @@ pub fn held(s: &State, t: &Theme) -> El {
             .child(label(file.name().to_owned(), MINI, t.text).truncate().max_w(200.0))
             .child(off)
     });
-    row().key("comment-files").gap(6.0).flex_wrap().role("list").label("Files to send with the comment").children(chips)
+    row().key("comment-files").gap(6.0).flex_wrap().role("list").label(t!("attachments.held")).children(chips)
 }
 
 #[cfg(test)]

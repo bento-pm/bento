@@ -42,6 +42,7 @@ fn account(is_admin: bool) -> Account {
         workspaces: vec![workspace("a", Role::Admin), workspace("b", Role::Member)],
         current_workspace: Some("a".into()),
         email_notifications: bento_api::EmailNotifications::Hourly,
+        language: None,
     }
 }
 
@@ -337,6 +338,38 @@ fn the_email_notifications_are_kept_on_the_server() {
     assert_eq!(sent, r#"{"email_notifications":"daily"}"#);
     assert_eq!(app.0.state.account().unwrap().email_notifications, EmailNotifications::Daily);
     assert!(matches!(&app.0.state.notice, Some(Notice::Done(m)) if m.contains("saved")));
+}
+
+#[test]
+fn the_language_is_kept_on_the_server_and_system_follows_it_again() {
+    let mut app = App::signed_in(Route::Preferences, account(false));
+    app.0.update(|s, _| s.set_language("fr"));
+    let french = Account { language: Some("fr".into()), ..account(false) };
+    assert_eq!(app.answer("PATCH /api/v1/me/preferences", Ok(&json(&french))), r#"{"language":"fr"}"#);
+    assert_eq!(app.0.state.account().unwrap().language.as_deref(), Some("fr"));
+    app.0.update(|s, _| s.set_language(""));
+    assert_eq!(app.answer("PATCH /api/v1/me/preferences", Ok(&json(&account(false)))), r#"{"language":""}"#);
+}
+
+#[test]
+fn every_language_has_every_message_with_its_placeholders() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let read = |text: &str| -> BTreeMap<String, String> { serde_json::from_str(text).unwrap() };
+    let english = read(include_str!("../i18n/app/en.json"));
+    let french = read(include_str!("../i18n/app/fr.json"));
+    let holes = |message: &str| -> BTreeSet<String> {
+        message.split("{{").skip(1).filter_map(|rest| rest.split_once("}}")).map(|(name, _)| name.to_owned()).collect()
+    };
+    let missing: Vec<&String> = english.keys().filter(|key| !french.contains_key(*key)).collect();
+    assert!(missing.is_empty(), "French lacks {missing:?}");
+    let extra: Vec<&String> = french.keys().filter(|key| !english.contains_key(*key)).collect();
+    assert!(extra.is_empty(), "French has what English does not: {extra:?}");
+    for (key, message) in &english {
+        assert_eq!(holes(message), holes(&french[key]), "the placeholders of {key}");
+    }
+    let fr = crate::i18n::I18N.find_locale("fr").unwrap();
+    const KEY: rune_i18n::Key = rune_i18n::Key::named(crate::i18n::KEYS, "settings.language");
+    assert_eq!(crate::i18n::I18N.text_in(fr, KEY), "Langue");
 }
 
 #[test]
@@ -2478,7 +2511,7 @@ fn a_sign_up_sends_a_link_and_the_link_signs_in() {
     app.frame();
     app.click("create-account");
     let sent = app.answer("POST /api/v1/sign-ups", Ok(""));
-    assert_eq!(sent, r#"{"name":"Ada","email":"ada@bento.local","password":"long enough"}"#);
+    assert_eq!(sent, r#"{"name":"Ada","email":"ada@bento.local","password":"long enough","language":"en"}"#);
     assert!(app.0.find("sent").is_some() && app.0.find("email").is_none());
 
     let mut app = App::open(Route::ConfirmSignUp("tok".into()));

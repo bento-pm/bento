@@ -100,8 +100,8 @@ fn card(s: &State, t: &Theme, issue: &Issue, column: &str) -> El {
         .border(1.0, t.border)
         .hover_border(t.border_solid_hover)
         .focus_ring(1.0, 0.0, t.accent)
-        .label(format!("{} {}, in {column}{ci}", issue.identifier, issue.title))
-        .help("Alt and the left or right arrow move it to the next column")
+        .label(t!("board.card", identifier = issue.identifier, title = issue.title, column = column, ci = ci))
+        .help(t!("board.card-help"))
         .child(top)
         .child(title)
         .child(bottom)
@@ -131,7 +131,7 @@ pub fn view(s: &State, t: &Theme) -> El {
     let mut board =
         row().key("board").grow(1.0).min_h(0.0).w_full().gap(12.0).px(12.0).py(12.0).items_start().scroll_x();
     for (of, cards) in columns(s) {
-        let name = of.as_ref().map_or_else(|| "All issues".to_owned(), |of| list.name_of(of));
+        let name = of.as_ref().map_or_else(|| t!("board.all-issues").to_owned(), |of| list.name_of(of));
         let key = of.as_ref().map_or_else(|| "all".to_owned(), Trait::key);
         let mut head = row().h(32.0).px(4.0).gap(8.0).center_y();
         if let Some(of) = &of {
@@ -156,7 +156,7 @@ pub fn view(s: &State, t: &Theme) -> El {
             .radius(10.0)
             .fill(if hovered { t.tertiary_hover } else { t.sub })
             .role("list")
-            .label(format!("{name}, {} issues", cards.len()))
+            .label(tn!("board.column", cards.len(), name = name))
             .child(head)
             .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(lines));
         if let Some(of) = of {

@@ -187,19 +187,19 @@ pub fn badge(t: &Theme, status: CiStatus) -> Option<El> {
 
 fn kind_name(kind: LinkKind) -> &'static str {
     match kind {
-        LinkKind::MergeRequest => "Merge request",
-        LinkKind::Issue => "Issue",
-        LinkKind::Pipeline => "Pipeline",
-        LinkKind::Page => "Page",
+        LinkKind::MergeRequest => t!("code.merge-request"),
+        LinkKind::Issue => t!("code.issue"),
+        LinkKind::Pipeline => t!("code.pipeline"),
+        LinkKind::Page => t!("code.page"),
     }
 }
 
 fn state_name(state: LinkState) -> &'static str {
     match state {
-        LinkState::Open => "Open",
-        LinkState::Draft => "Draft",
-        LinkState::Merged => "Merged",
-        LinkState::Closed => "Closed",
+        LinkState::Open => t!("code.open"),
+        LinkState::Draft => t!("code.draft"),
+        LinkState::Merged => t!("code.merged"),
+        LinkState::Closed => t!("code.closed"),
     }
 }
 
@@ -209,7 +209,7 @@ pub fn line(s: &State, t: &Theme, link: &ExternalLink, key: String) -> El {
     let Some(attachment) = &link.attachment else { return link_row(t, link, key) };
     let open = s.detail.code.changes.as_ref().filter(|open| open.url == link.url);
     let url = link.url.clone();
-    let toggle = small_button(t, "Changes", Tone::Ghost)
+    let toggle = small_button(t, t!("code.changes"), Tone::Ghost)
         .key(format!("{key}-changes"))
         .expanded(open.is_some())
         .on_press(move |s: &mut State| s.toggle_changes(&url));
@@ -229,26 +229,26 @@ fn changes(s: &State, t: &Theme, open: &Changes, commit: Option<&str>, key: &str
     let panel = col().key(format!("{key}-diff")).w_full().gap(2.0).pl(8.0);
     let Some(diff) = &open.diff else {
         return panel
-            .child(label("Loading the changes…", MINI, t.text_secondary).live_region(rune::LiveRegion::Polite));
+            .child(label(t!("code.loading-changes"), MINI, t.text_secondary).live_region(rune::LiveRegion::Polite));
     };
     let (added, removed) =
         diff.files.iter().fold((0usize, 0usize), |(a, r), f| (a.saturating_add(f.added), r.saturating_add(f.removed)));
-    let files = if diff.files.len() == 1 { "1 file".to_owned() } else { format!("{} files", diff.files.len()) };
+    let files = tn!("code.files", diff.files.len());
     let mut facts = vec![files];
     if !diff.too_large {
         facts.push(format!("+{added} −{removed}"));
     }
     if let Some(sha) = commit {
-        facts.insert(0, format!("At {}", sha.get(..7).unwrap_or(sha)));
+        facts.insert(0, t!("code.at-commit", sha = sha.get(..7).unwrap_or(sha)));
     }
     let mut panel = panel.child(label(facts.join(" · "), MINI, t.text_secondary));
     if diff.too_large {
-        panel = panel.child(label("Too large to show here: open it on the forge.", MINI, t.text_secondary).wrap());
+        panel = panel.child(label(t!("code.too-large"), MINI, t.text_secondary).wrap());
     }
     for (n, file) in diff.files.iter().enumerate() {
         let unfolded = open.open.contains(&n);
         let counts = match (file.binary, diff.too_large) {
-            (true, _) => "Binary".to_owned(),
+            (true, _) => t!("code.binary").to_owned(),
             (false, true) => String::new(),
             (false, false) => format!("+{} −{}", file.added, file.removed),
         };
@@ -306,7 +306,7 @@ fn link_row(t: &Theme, link: &ExternalLink, key: String) -> El {
         .children(badge(t, link.ci_status))
         .on_press(move |s: &mut State, tx: &mut Tx| {
             if tx.open_url(&url).is_err() {
-                s.fail("The link could not be opened.");
+                s.fail(t!("code.open-failed"));
             }
         })
 }
@@ -318,7 +318,7 @@ pub fn view(s: &State, t: &Theme) -> Option<El> {
     if lines.is_empty() {
         return None;
     }
-    let heading = label("Code", SECTION, t.title).role("heading").level(2);
-    let list = col().gap(2.0).role("list").label("Code").children(lines);
+    let heading = label(t!("code.code"), SECTION, t.title).role("heading").level(2);
+    let list = col().gap(2.0).role("list").label(t!("code.code")).children(lines);
     Some(col().key("code").w_full().gap(8.0).child(heading).child(list))
 }

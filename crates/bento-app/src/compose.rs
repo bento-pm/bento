@@ -6,7 +6,7 @@ use rune_kit::{Menu, MenuItem, MenuState, Switch};
 
 use crate::client::{Body, Failure};
 use crate::icons;
-use crate::issues::{Trait, priority_name};
+use crate::issues::{Trait, priority_key, priority_name};
 use crate::list::{priority_icon, state_icon};
 use crate::route::Route;
 use crate::state::{State, request};
@@ -84,7 +84,7 @@ impl Compose {
 /// An estimate as it is typed; nothing typed is no estimate.
 pub fn estimate(text: &str) -> Result<Option<u8>, &'static str> {
     let text = Some(text.trim()).filter(|text| !text.is_empty());
-    text.map(str::parse).transpose().map_err(|_| "The estimate must be a whole number from 0 to 255.")
+    text.map(str::parse).transpose().map_err(|_| t!("compose.estimate-invalid"))
 }
 
 impl State {
@@ -208,7 +208,7 @@ impl State {
                     } else {
                         s.compose = Compose::default();
                     }
-                    s.done(format!("{} created.", issue.identifier));
+                    s.done(t!("compose.created", id = issue.identifier));
                     s.add_issue(issue);
                     if let Some(route) = open {
                         s.go(route, tx);
@@ -224,8 +224,11 @@ impl State {
 }
 
 pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
-    let heading =
-        s.compose.parent.as_ref().map_or_else(|| "New issue".to_owned(), |p| format!("New sub-issue of {}", p.1));
+    let heading = s
+        .compose
+        .parent
+        .as_ref()
+        .map_or_else(|| t!("compose.new-issue").to_owned(), |p| t!("compose.new-sub-issue", parent = p.1));
     let form = &s.compose;
     if !form.open {
         return;
@@ -246,8 +249,8 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .child(label(heading, MINI, t.text_secondary).role("heading").level(2))
         .child(spacer())
         .child(
-            icon_button(t, &icons::CLOSE, "Close")
-                .help("Close  Esc")
+            icon_button(t, &icons::CLOSE, t!("common.close"))
+                .help(t!("compose.close-help"))
                 .key("compose-close")
                 .hover_fill(t.tertiary_hover)
                 .on_press(|s: &mut State| s.compose.open = false),
@@ -256,7 +259,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     let title = text_input(&form.title, LARGE)
         .single_line()
         .key(TITLE)
-        .label("Issue title")
+        .label(t!("compose.issue-title"))
         .w_full()
         .max_len(255)
         .required(true)
@@ -264,25 +267,29 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .autofocus()
         .color(t.title)
         .caret_color(t.text)
-        .placeholder("Issue title", t.text_tertiary)
+        .placeholder(t!("compose.issue-title"), t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.compose.title)
         .on_submit(State::create_issue);
     let title = match form.error.as_deref().filter(|error| *error == rules::TITLE_INVALID) {
         Some(error) => title.invalid(true).description(error),
         None => title,
     };
-    let title = col().w_full().gap(2.0).child(label("Title", MINI_MEDIUM, t.text_secondary).a11y_hidden()).child(title);
+    let title = col()
+        .w_full()
+        .gap(2.0)
+        .child(label(t!("compose.title"), MINI_MEDIUM, t.text_secondary).a11y_hidden())
+        .child(title);
     let description = text_input(&form.description, BODY)
         .return_inserts_newline(true)
         .indent_with_tab(false)
         .wrap_anywhere()
         .key("compose-description")
-        .label("Description")
+        .label(t!("common.description"))
         .w_full()
         .min_h(132.0)
         .color(t.text)
         .caret_color(t.text)
-        .placeholder("Add description…", t.text_tertiary)
+        .placeholder(t!("compose.add-description"), t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.compose.description)
         .on_submit(State::create_issue);
     let writing = col()
@@ -297,15 +304,24 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         priority_menu(s, t).trigger(priority_chip(s, t)).build(&t.kit, &mut menus),
         assignee_menu(s, t).trigger(assignee_chip(s, t)).build(&t.kit, &mut menus),
         project_menu(s, t).trigger(project_chip(s, t)).build(&t.kit, &mut menus),
-        typed_chip(t, &icons::ESTIMATE, "compose-estimate", "Estimate", &form.estimate, 3, 52.0, |input| {
+        typed_chip(t, &icons::ESTIMATE, "compose-estimate", t!("compose.estimate"), &form.estimate, 3, 52.0, |input| {
             input.on_edit(|s: &mut State| &mut s.compose.estimate).on_submit(State::create_issue)
         }),
-        typed_chip(t, &icons::CALENDAR, "compose-due-date", "Due date", &form.due_date, 10, 62.0, |input| {
-            input
-                .description("Year, month and day, such as 2026-12-31.")
-                .on_edit(|s: &mut State| &mut s.compose.due_date)
-                .on_submit(State::create_issue)
-        }),
+        typed_chip(
+            t,
+            &icons::CALENDAR,
+            "compose-due-date",
+            t!("compose.due-date"),
+            &form.due_date,
+            10,
+            62.0,
+            |input| {
+                input
+                    .description(t!("compose.due-date-help"))
+                    .on_edit(|s: &mut State| &mut s.compose.due_date)
+                    .on_submit(State::create_issue)
+            },
+        ),
     ];
     let mut chips = chips.into_iter();
     let per_line = if window.0 <= NARROW { 3 } else { 6 };
@@ -316,15 +332,20 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
 
     let more = Switch::new(form.more)
         .key("compose-more")
-        .label("Create more")
+        .label(t!("compose.create-more"))
         .web()
         .flat()
         .track_on_color(t.accent)
         .on_toggle(|s: &mut State| s.compose.more = !s.compose.more)
         .build(&t.kit)
         .min_h(24.0);
-    let create = button(t, if form.sending { "Creating…" } else { "Create issue" }, Tone::Primary, !form.sending)
-        .key("compose-create");
+    let create = button(
+        t,
+        if form.sending { t!("compose.creating") } else { t!("compose.create-issue") },
+        Tone::Primary,
+        !form.sending,
+    )
+    .key("compose-create");
     let create = if form.sending { create } else { create.on_press(State::create_issue) };
     let mut footer = row().key("compose-actions").min_h(52.0).py(8.0).px(16.0).gap(12.0).center_y();
     if let Some(error) = &form.error {
@@ -332,7 +353,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
             footer.child(label(error.clone(), MINI, t.danger_text).wrap().shrink().key("compose-error").role("alert"));
     } else if !form.is_blank() && !form.sending {
         // Closing keeps the draft; this throws it away.
-        let discard = small_button(t, "Discard", Tone::Ghost).key("compose-cancel");
+        let discard = small_button(t, t!("compose.discard"), Tone::Ghost).key("compose-cancel");
         footer = footer.child(discard.on_press(|s: &mut State| s.compose = Compose::default()));
     }
     let footer = footer.child(spacer()).child(more).child(create);
@@ -344,7 +365,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")
-        .label("New issue")
+        .label(t!("compose.new-issue"))
         // A press outside would hide a long text by accident: Escape and the close button keep the draft.
         .modal(false, |s: &mut State| s.compose.open = false)
         .on_key(|s: &mut State, event: &KeyEvent, tx: &mut Tx| {
@@ -449,7 +470,7 @@ fn team_chip(s: &State, t: &Theme) -> El {
 fn team_menu(s: &State) -> Menu {
     let form = &s.compose;
     let current = format!("compose-team-{}", form.team);
-    let menu = menu("compose-team", "Team", current, &form.team_menu, |s| &mut s.compose.team_menu);
+    let menu = menu("compose-team", t!("common.team"), current, &form.team_menu, |s| &mut s.compose.team_menu);
     s.own_teams()
         .fold(menu, |menu, team| {
             let id = team.id.clone();
@@ -473,14 +494,16 @@ fn chosen_state(s: &State) -> Option<&bento_api::WorkflowState> {
 fn state_chip(s: &State, t: &Theme) -> El {
     match chosen_state(s) {
         Some(state) => chip(t, state_icon(state.category, &state.color), state.name.clone(), true),
-        None => chip(t, icon(&icons::STATE_BACKLOG, 16.0).color(t.text_secondary).a11y_hidden(), "Status", false),
+        None => {
+            chip(t, icon(&icons::STATE_BACKLOG, 16.0).color(t.text_secondary).a11y_hidden(), t!("common.status"), false)
+        }
     }
 }
 
 fn state_menu(s: &State) -> Menu {
     let form = &s.compose;
     let chosen = chosen_state(s).map(|state| state.id.clone()).unwrap_or_default();
-    let menu = menu("compose-state", "Status", format!("compose-state-{chosen}"), &form.state_menu, |s| {
+    let menu = menu("compose-state", t!("common.status"), format!("compose-state-{chosen}"), &form.state_menu, |s| {
         &mut s.compose.state_menu
     });
     s.issues.states_of(&form.team).iter().fold(menu, |menu, state| {
@@ -495,15 +518,16 @@ fn state_menu(s: &State) -> Menu {
 
 fn priority_chip(s: &State, t: &Theme) -> El {
     let priority = s.compose.priority;
-    let name = if priority == Priority::None { "Priority" } else { priority_name(priority) };
+    let name = if priority == Priority::None { t!("common.priority") } else { priority_name(priority) };
     chip(t, priority_icon(t, priority), name, priority != Priority::None)
 }
 
 fn priority_menu(s: &State, t: &Theme) -> Menu {
     let form = &s.compose;
-    let key = |p: Priority| format!("compose-priority-{}", priority_name(p).to_lowercase().replace(' ', "-"));
-    let menu =
-        menu("compose-priority", "Priority", key(form.priority), &form.priority_menu, |s| &mut s.compose.priority_menu);
+    let key = |p: Priority| format!("compose-priority-{}", priority_key(p));
+    let menu = menu("compose-priority", t!("common.priority"), key(form.priority), &form.priority_menu, |s| {
+        &mut s.compose.priority_menu
+    });
     PRIORITIES.into_iter().fold(menu, |menu, priority| {
         let item = MenuItem::new(priority_name(priority))
             .key(key(priority))
@@ -521,17 +545,21 @@ fn assignee_chip(s: &State, t: &Theme) -> El {
     let form = &s.compose;
     match form.assignee.as_deref().and_then(|id| form.people.iter().find(|person| person.id == id)) {
         Some(person) => chip(t, person_photo(s, person), person.name.clone(), true),
-        None => chip(t, icon(&icons::NOBODY, 16.0).color(t.text_secondary).a11y_hidden(), "Assignee", false),
+        None => chip(t, icon(&icons::NOBODY, 16.0).color(t.text_secondary).a11y_hidden(), t!("common.assignee"), false),
     }
 }
 
 fn assignee_menu(s: &State, t: &Theme) -> Menu {
     let form = &s.compose;
     let current = form.assignee.as_deref().unwrap_or(NOBODY);
-    let menu = menu("compose-assignee", "Assignee", format!("compose-assignee-{current}"), &form.assignee_menu, |s| {
-        &mut s.compose.assignee_menu
-    });
-    let nobody = MenuItem::new("No assignee")
+    let menu = menu(
+        "compose-assignee",
+        t!("common.assignee"),
+        format!("compose-assignee-{current}"),
+        &form.assignee_menu,
+        |s| &mut s.compose.assignee_menu,
+    );
+    let nobody = MenuItem::new(t!("compose.no-assignee"))
         .key(format!("compose-assignee-{NOBODY}"))
         .lead(icon(&icons::NOBODY, 16.0).color(t.text_secondary).a11y_hidden())
         .checked(form.assignee.is_none());
@@ -549,18 +577,21 @@ fn assignee_menu(s: &State, t: &Theme) -> Menu {
 fn project_chip(s: &State, t: &Theme) -> El {
     match s.compose.project.as_deref().and_then(|id| s.projects.get(id)) {
         Some(project) => chip(t, crate::projects::mark(&project.color, 16.0), project.name.clone(), true),
-        None => chip(t, icon(&icons::PROJECTS, 16.0).color(t.text_secondary).a11y_hidden(), "Project", false),
+        None => {
+            chip(t, icon(&icons::PROJECTS, 16.0).color(t.text_secondary).a11y_hidden(), t!("common.project"), false)
+        }
     }
 }
 
 fn project_menu(s: &State, t: &Theme) -> Menu {
     let form = &s.compose;
     let current = form.project.as_deref().unwrap_or(NOBODY);
-    let menu = menu("compose-project", "Project", format!("compose-project-{current}"), &form.project_menu, |s| {
-        &mut s.compose.project_menu
-    })
-    .on_toggle(State::know_projects);
-    let none = MenuItem::new("No project")
+    let menu =
+        menu("compose-project", t!("common.project"), format!("compose-project-{current}"), &form.project_menu, |s| {
+            &mut s.compose.project_menu
+        })
+        .on_toggle(State::know_projects);
+    let none = MenuItem::new(t!("compose.no-project"))
         .key(format!("compose-project-{NOBODY}"))
         .lead(icon(&icons::PROJECTS, 16.0).color(t.text_secondary).a11y_hidden())
         .checked(form.project.is_none());

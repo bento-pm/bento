@@ -20,7 +20,6 @@ use crate::ui::{Tone, button, chevron, empty_state, icon_button, label, link, no
 
 pub const LIST: &str = "cycles-list";
 const NAME: &str = "cycle-name";
-const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 #[derive(Default)]
 pub struct Cycles {
@@ -68,14 +67,17 @@ pub fn dates(cycle: &Cycle) -> String {
 }
 
 pub fn days_left(n: u32) -> String {
-    if n == 1 { "Last day".to_owned() } else { format!("{n} days left") }
+    if n == 1 {
+        t!("cycles.last-day").to_owned()
+    } else {
+        tn!("cycles.days-left", usize::try_from(n).unwrap_or(usize::MAX))
+    }
 }
 
 fn weeks(n: u8) -> String {
     match n {
-        0 => "No cooldown".to_owned(),
-        1 => "1 week".to_owned(),
-        n => format!("{n} weeks"),
+        0 => t!("cycles.no-cooldown").to_owned(),
+        n => tn!("cycles.weeks", usize::from(n)),
     }
 }
 
@@ -105,7 +107,7 @@ fn bar(t: &Theme, cycle: &Cycle, width: f32) -> El {
 }
 
 fn scope(n: u32) -> String {
-    if n == 1 { "1 issue".to_owned() } else { format!("{n} issues") }
+    tn!("cycles.issues", usize::try_from(n).unwrap_or(usize::MAX))
 }
 
 impl State {
@@ -241,7 +243,7 @@ impl State {
         self.change(sent, move |s, saved: Result<TeamCycles, Failure>, tx| match saved {
             Ok(read) => {
                 s.cycles.settings = None;
-                s.done(if on { "Cycles saved." } else { "Cycles turned off. Past cycles stay." });
+                s.done(if on { t!("cycles.saved") } else { t!("cycles.turned-off") });
                 s.take_cycles(&team, read, tx);
             }
             Err(failure) => {
@@ -260,12 +262,13 @@ fn line(t: &Theme, key: &str) -> El {
 
 fn failed(t: &Theme, error: &str) -> El {
     let words = label(error.to_owned(), UI, t.danger_text).wrap().role("alert");
-    let again =
-        small_button(t, "Try again", Tone::Secondary).key("cycles-retry").on_press(|s: &mut State, _: &mut Tx| {
+    let again = small_button(t, t!("cycles.try-again"), Tone::Secondary).key("cycles-retry").on_press(
+        |s: &mut State, _: &mut Tx| {
             if let Some(team) = s.cycles_team().map(|team| team.id.clone()) {
                 s.load_cycles(&team);
             }
-        });
+        },
+    );
     col().grow(1.0).center().gap(12.0).px(16.0).child(words).child(again)
 }
 
@@ -281,9 +284,9 @@ fn crumbs(s: &State, t: &Theme, team: &Team, here: bool) -> El {
         None => team_name,
     };
     let cycles = if here {
-        label("Cycles", UI_MEDIUM, t.text).role("heading").level(1)
+        label(t!("cycles.cycles"), UI_MEDIUM, t.text).role("heading").level(1)
     } else {
-        let cycles = label("Cycles", UI_MEDIUM, t.text_secondary).key("cycles-crumb").py(2.5);
+        let cycles = label(t!("cycles.cycles"), UI_MEDIUM, t.text_secondary).key("cycles-crumb").py(2.5);
         match s.cycles_route(team) {
             Some(to) => link(cycles, to),
             None => cycles,
@@ -295,7 +298,11 @@ fn crumbs(s: &State, t: &Theme, team: &Team, here: bool) -> El {
 /// The list of a team's cycles.
 pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     let Some(team) = s.cycles_team() else {
-        return col().key("cycles").grow(1.0).center().child(label("Loading…", UI, t.text_secondary).role("status"));
+        return col()
+            .key("cycles")
+            .grow(1.0)
+            .center()
+            .child(label(t!("common.loading"), UI, t.text_secondary).role("status"));
     };
     let mut header = row()
         .key("cycles-header")
@@ -308,8 +315,8 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     let known = s.cycles.of(&team.id);
     let planner = s.may_plan_cycles(team);
     if planner && known.is_some_and(|known| known.settings.is_some()) {
-        let settings = icon_button(t, &icons::SETTINGS, "Cycle settings").hover_fill(t.tertiary_hover);
-        let settings = settings.key("cycles-settings").help("Cycle settings").has_popup(HasPopup::Dialog);
+        let settings = icon_button(t, &icons::SETTINGS, t!("cycles.settings")).hover_fill(t.tertiary_hover);
+        let settings = settings.key("cycles-settings").help(t!("cycles.settings")).has_popup(HasPopup::Dialog);
         header = header.child(settings.on_press(State::open_cycle_settings));
     }
     let mut view = col().key("cycles").child(header).child(line(t, "cycles-line"));
@@ -318,7 +325,7 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     }
     let enable = || {
         planner.then(|| {
-            small_button(t, "Enable cycles", Tone::Primary)
+            small_button(t, t!("cycles.enable"), Tone::Primary)
                 .key("cycles-enable")
                 .has_popup(HasPopup::Dialog)
                 .on_press(State::open_cycle_settings)
@@ -326,15 +333,10 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     };
     let body = match known {
         _ if s.cycles.error.is_some() => failed(t, s.cycles.error.as_deref().unwrap_or_default()),
-        None => col().grow(1.0).center().child(label("Loading the cycles…", UI, t.text_secondary).role("status")),
-        Some(known) if known.cycles.is_empty() => empty_state(
-            t,
-            &icons::CYCLE,
-            "Cycles are off for this team",
-            "Cycles are weeks the team works in, one after the other. When one ends, what is not done moves to the \
-             next one.",
-            enable(),
-        ),
+        None => col().grow(1.0).center().child(label(t!("cycles.loading"), UI, t.text_secondary).role("status")),
+        Some(known) if known.cycles.is_empty() => {
+            empty_state(t, &icons::CYCLE, t!("cycles.off-title"), t!("cycles.off-text"), enable())
+        }
         Some(known) => {
             let mut sections = col().key(LIST).w_full().max_w(960.0).px(24.0).py(24.0).gap(8.0);
             if known.settings.is_none() {
@@ -348,7 +350,7 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
                     .center_y()
                     .fill(t.shade_hover)
                     .border(HAIRLINE, t.border_solid)
-                    .child(label("Cycles are off. Past cycles stay here.", UI, t.text_secondary).grow(1.0).wrap());
+                    .child(label(t!("cycles.off-banner"), UI, t.text_secondary).grow(1.0).wrap());
                 sections = sections.child(match enable() {
                     Some(enable) => off.child(enable),
                     None => off,
@@ -356,16 +358,18 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
             }
             let of = |state| known.cycles.iter().filter(move |cycle| cycle.state == state);
             if let Some(current) = of(CycleState::Current).next() {
-                sections = sections.child(section(t, "Current", true)).child(current_card(s, t, current, narrow));
+                sections =
+                    sections.child(section(t, t!("cycles.current"), true)).child(current_card(s, t, current, narrow));
             }
             let upcoming: Vec<&Cycle> = of(CycleState::Upcoming).collect();
             if !upcoming.is_empty() {
-                sections = sections.child(section(t, "Upcoming", false)).child(rows(s, t, &upcoming, narrow));
+                sections =
+                    sections.child(section(t, t!("cycles.upcoming"), false)).child(rows(s, t, &upcoming, narrow));
             }
             let mut past: Vec<&Cycle> = of(CycleState::Past).collect();
             past.reverse();
             if !past.is_empty() {
-                sections = sections.child(section(t, "Past", false)).child(rows(s, t, &past, narrow));
+                sections = sections.child(section(t, t!("cycles.past"), false)).child(rows(s, t, &past, narrow));
             }
             col().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).items_center().child(sections)
         }
@@ -388,9 +392,9 @@ fn counts(t: &Theme, cycle: &Cycle) -> El {
     };
     row()
         .gap(32.0)
-        .child(figure("Scope", p.issues, None))
-        .child(figure("Started", p.started, Some(hue::STARTED)))
-        .child(figure("Completed", p.completed, Some(hue::DONE)))
+        .child(figure(t!("cycles.scope"), p.issues, None))
+        .child(figure(t!("cycles.started"), p.started, Some(hue::STARTED)))
+        .child(figure(t!("cycles.completed"), p.completed, Some(hue::DONE)))
 }
 
 /// The cycle that runs, larger: how far it is and how long it has left.
@@ -405,7 +409,7 @@ fn current_card(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         .child(spacer())
         .child(pill(t, &days_left(cycle.days_left), Color::srgb(hue::STARTED)).key("cycle-days-left"));
     let progress = row().gap(12.0).center_y().child(bar(t, cycle, if narrow { 160.0 } else { 360.0 })).child(label(
-        format!("{percent}% done"),
+        t!("cycles.percent-done", percent = percent),
         MINI.features("'tnum' 1"),
         t.text_secondary,
     ));
@@ -423,14 +427,15 @@ fn current_card(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         .child(progress)
         .child(counts(t, cycle));
     let p = cycle.progress;
-    let words = format!(
-        "{}, {}, {}, {percent}% done, Scope {}, Started {}, Completed {}",
-        cycle.title(),
-        dates(cycle),
-        days_left(cycle.days_left),
-        p.issues,
-        p.started,
-        p.completed
+    let words = t!(
+        "cycles.current-label",
+        title = cycle.title(),
+        dates = dates(cycle),
+        left = days_left(cycle.days_left),
+        percent = percent,
+        scope = p.issues,
+        started = p.started,
+        completed = p.completed,
     );
     match s.cycle_route(cycle) {
         Some(to) => link(card.label(words), to),
@@ -459,7 +464,7 @@ fn rows(s: &State, t: &Theme, cycles: &[&Cycle], narrow: bool) -> El {
 fn cycle_row(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
     let percent = cycle.progress.percent();
     let mut name = row().grow(1.0).min_w(0.0).gap(10.0).center_y().child(mark(t, cycle.state)).child(label(
-        format!("Cycle {}", cycle.number),
+        t!("cycles.cycle-number", number = cycle.number),
         UI_MEDIUM,
         t.text,
     ));
@@ -475,7 +480,11 @@ fn cycle_row(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         .child(name)
         .child(label(dates(cycle), MINI, t.text_secondary).truncate().w(if narrow { 150.0 } else { 180.0 }));
     if !narrow {
-        let moved = if cycle.moved > 0 { format!("{} moved", cycle.moved) } else { String::new() };
+        let moved = if cycle.moved > 0 {
+            tn!("cycles.moved", usize::try_from(cycle.moved).unwrap_or(usize::MAX))
+        } else {
+            String::new()
+        };
         line = line
             .child(label(moved, MINI, t.text_tertiary).w(72.0).key(format!("cycle-moved-{}", cycle.number)))
             .child(label(scope(cycle.progress.issues), MINI.features("'tnum' 1"), t.text_secondary).w(64.0));
@@ -485,10 +494,19 @@ fn cycle_row(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         MINI.features("'tnum' 1"),
         t.text_secondary,
     )));
-    let mut words = format!("{}, {}, {}, {percent}% done", cycle.title(), dates(cycle), scope(cycle.progress.issues));
-    if cycle.moved > 0 && !narrow {
-        words = format!("{words}, {} moved", cycle.moved);
-    }
+    let (title, dates, scope) = (cycle.title(), dates(cycle), scope(cycle.progress.issues));
+    let words = if cycle.moved > 0 && !narrow {
+        tn!(
+            "cycles.row-label-moved",
+            usize::try_from(cycle.moved).unwrap_or(usize::MAX),
+            title = title,
+            dates = dates,
+            scope = scope,
+            percent = percent
+        )
+    } else {
+        t!("cycles.row-label", title = title, dates = dates, scope = scope, percent = percent)
+    };
     let line = line.key(format!("cycle-{}", cycle.id)).label(words);
     match s.cycle_route(cycle) {
         Some(to) => link(line, to),
@@ -501,13 +519,14 @@ pub fn issues_header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
     let team = s.cycles_team()?;
     let cycle = s.open_cycle()?;
     // As wide as what it shows, give or take: an input does not grow with its text.
-    let shown = s.cycles.name.text.chars().count().max(format!("Cycle {}", cycle.number).len());
+    let shown =
+        s.cycles.name.text.chars().count().max(t!("cycles.cycle-number", number = cycle.number).chars().count());
     let width = (shown as f32 * 7.4 + 16.0).clamp(80.0, 320.0);
     let title = if s.may_name_cycles() {
         text_input(&s.cycles.name, UI_MEDIUM)
             .single_line()
             .key(NAME)
-            .label("Cycle name")
+            .label(t!("cycles.cycle-name"))
             .w(width)
             .h(28.0)
             .px(6.0)
@@ -517,7 +536,7 @@ pub fn issues_header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
             .autofill(Autofill::Off)
             .color(t.text)
             .caret_color(t.text)
-            .placeholder(format!("Cycle {}", cycle.number), t.text)
+            .placeholder(t!("cycles.cycle-number", number = cycle.number), t.text)
             .on_edit(|s: &mut State| &mut s.cycles.name)
             .on_submit(|s: &mut State, _: &mut Tx| s.rename_cycle())
             .on_focus_change(|s: &mut State, on, _: &mut Tx| {
@@ -544,11 +563,15 @@ pub fn issues_header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
     header = header.child(spacer());
     match cycle.state {
         CycleState::Current => header = header.child(pill(t, &days_left(cycle.days_left), Color::srgb(hue::STARTED))),
-        CycleState::Upcoming => header = header.child(pill(t, "Upcoming", t.text_secondary)),
+        CycleState::Upcoming => header = header.child(pill(t, t!("cycles.upcoming"), t.text_secondary)),
         CycleState::Past if cycle.moved > 0 => {
-            header = header.child(pill(t, &format!("{} moved to the next cycle", cycle.moved), Color::srgb(hue::DONE)))
+            header = header.child(pill(
+                t,
+                &tn!("cycles.moved-on", usize::try_from(cycle.moved).unwrap_or(usize::MAX)),
+                Color::srgb(hue::DONE),
+            ))
         }
-        CycleState::Past => header = header.child(pill(t, "Completed", Color::srgb(hue::DONE))),
+        CycleState::Past => header = header.child(pill(t, t!("cycles.completed"), Color::srgb(hue::DONE))),
     }
     let percent = cycle.progress.percent();
     let progress = row().gap(8.0).center_y().child(bar(t, cycle, 64.0)).child(label(
@@ -556,7 +579,7 @@ pub fn issues_header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
         MINI.features("'tnum' 1"),
         t.text_secondary,
     ));
-    Some(header.child(progress.label(format!("{percent}% done"))))
+    Some(header.child(progress.label(t!("cycles.percent-done", percent = percent))))
 }
 
 fn choice_menu(
@@ -597,7 +620,17 @@ struct Pick {
 }
 
 fn day_name(n: u8) -> String {
-    DAYS.get(usize::from(n)).copied().unwrap_or_default().to_owned()
+    let name = match n {
+        0 => t!("cycles.monday"),
+        1 => t!("cycles.tuesday"),
+        2 => t!("cycles.wednesday"),
+        3 => t!("cycles.thursday"),
+        4 => t!("cycles.friday"),
+        5 => t!("cycles.saturday"),
+        6 => t!("cycles.sunday"),
+        _ => "",
+    };
+    name.to_owned()
 }
 
 fn pick(t: &Theme, p: &Pick, current: u8, shown: &MenuState, menus: &mut Vec<El>) -> El {
@@ -623,7 +656,7 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
         t,
         &Pick {
             key: "cycles-weeks",
-            name: "Duration",
+            name: t!("cycles.duration"),
             values: &[1, 2, 3, 4, 5, 6, 7, 8],
             field: |set| &mut set.weeks,
             state: |s| &mut s.cycles.weeks_menu,
@@ -637,7 +670,7 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
         t,
         &Pick {
             key: "cycles-cooldown",
-            name: "Cooldown",
+            name: t!("cycles.cooldown"),
             values: &[0, 1, 2, 3, 4],
             field: |set| &mut set.cooldown,
             state: |s| &mut s.cycles.cooldown_menu,
@@ -651,7 +684,7 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
         t,
         &Pick {
             key: "cycles-day",
-            name: "Starts on",
+            name: t!("cycles.starts-on"),
             values: &[0, 1, 2, 3, 4, 5, 6],
             field: |set| &mut set.start_day,
             state: |s| &mut s.cycles.day_menu,
@@ -665,7 +698,7 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
         t,
         &Pick {
             key: "cycles-upcoming",
-            name: "Upcoming cycles",
+            name: t!("cycles.upcoming-cycles"),
             values: &[1, 2, 3, 4, 5, 6, 7, 8],
             field: |set| &mut set.upcoming,
             state: |s| &mut s.cycles.upcoming_menu,
@@ -698,11 +731,11 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
         .pl(20.0)
         .pr(10.0)
         .center_y()
-        .child(label(format!("Cycles of {}", team.name), MINI, t.text_secondary).role("heading").level(2))
+        .child(label(t!("cycles.cycles-of", team = team.name), MINI, t.text_secondary).role("heading").level(2))
         .child(spacer())
         .child(
-            icon_button(t, &icons::CLOSE, "Close")
-                .help("Close  Esc")
+            icon_button(t, &icons::CLOSE, t!("common.close"))
+                .help(t!("cycles.close-esc"))
                 .key("cycles-settings-close")
                 .hover_fill(t.tertiary_hover)
                 .on_press(close),
@@ -710,30 +743,21 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
     let fields = col()
         .px(20.0)
         .pb(8.0)
-        .child(
-            label(
-                "Cycles follow one another from the day they start. When one ends, its unfinished issues move to \
-                 the next one.",
-                UI,
-                t.text_secondary,
-            )
-            .wrap()
-            .mb(8.0),
-        )
-        .child(setting("Duration", "How long each cycle lasts.", weeks_menu))
-        .child(setting("Cooldown", "Weeks off between two cycles.", cooldown_menu))
-        .child(setting("Starts on", "The first day of each cycle, at midnight UTC.", day_menu))
-        .child(setting("Upcoming cycles", "How many are planned ahead.", upcoming_menu));
+        .child(label(t!("cycles.settings-intro"), UI, t.text_secondary).wrap().mb(8.0))
+        .child(setting(t!("cycles.duration"), t!("cycles.duration-help"), weeks_menu))
+        .child(setting(t!("cycles.cooldown"), t!("cycles.cooldown-help"), cooldown_menu))
+        .child(setting(t!("cycles.starts-on"), t!("cycles.starts-on-help"), day_menu))
+        .child(setting(t!("cycles.upcoming-cycles"), t!("cycles.upcoming-cycles-help"), upcoming_menu));
     let save_words = match (form.sending, form.on) {
-        (true, _) => "Saving…",
-        (false, true) => "Save",
-        (false, false) => "Enable cycles",
+        (true, _) => t!("cycles.saving"),
+        (false, true) => t!("common.save"),
+        (false, false) => t!("cycles.enable"),
     };
     let save = button(t, save_words, Tone::Primary, !form.sending).key("cycles-settings-save");
     let save = if form.sending { save } else { save.on_press(|s: &mut State| s.save_cycle_settings(true)) };
     let mut footer = row().min_h(52.0).py(8.0).px(16.0).gap(12.0).center_y();
     if form.on {
-        let off = small_button(t, "Turn off cycles", Tone::Ghost)
+        let off = small_button(t, t!("cycles.turn-off"), Tone::Ghost)
             .key("cycles-settings-off")
             .on_press(|s: &mut State| s.save_cycle_settings(false));
         footer = footer.child(off);
@@ -743,7 +767,7 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
             label(error.clone(), MINI, t.danger_text).wrap().shrink().key("cycles-settings-error").role("alert"),
         );
     }
-    let cancel = small_button(t, "Cancel", Tone::Ghost).key("cycles-settings-cancel").on_press(close);
+    let cancel = small_button(t, t!("common.cancel"), Tone::Ghost).key("cycles-settings-cancel").on_press(close);
     let footer = footer.child(spacer()).child(cancel).child(save);
     let panel = col()
         .w(520.0)
@@ -751,7 +775,7 @@ fn settings_dialog(s: &State, t: &Theme, team: &Team, layer: &mut Vec<El>) {
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")
-        .label("Cycle settings")
+        .label(t!("cycles.settings"))
         .modal(false, close)
         .focus_return(if form.on { "cycles-settings" } else { "cycles-enable" })
         .on_key(|s: &mut State, event: &KeyEvent, _: &mut Tx| {

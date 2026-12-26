@@ -105,7 +105,7 @@ impl State {
                 let Some(team) = self.listed_team() else { return };
                 // Any recurring task: the team's Maintenance view, shared when they may (#155).
                 let maintenance = self.issues.task_wanted == Some(None);
-                let name = if maintenance { TextEdit::new("Maintenance") } else { TextEdit::default() };
+                let name = if maintenance { TextEdit::new(t!("views.maintenance")) } else { TextEdit::default() };
                 let shared = maintenance && self.may_share(&team.id);
                 ViewForm { team: team.id.clone(), name, shared, ..ViewForm::default() }
             }
@@ -143,7 +143,7 @@ impl State {
                     s.go(to, tx);
                     tx.focus_when_shown(crate::list::LIST, false);
                 }
-                s.done("View saved.");
+                s.done(t!("views.saved"));
             }
             Err(failure) => {
                 if let Some(form) = &mut s.views.form {
@@ -163,9 +163,9 @@ impl State {
             |s, saved: Result<SavedView, Failure>, _| match saved {
                 Ok(view) => {
                     s.put_view(view);
-                    s.done("View saved.");
+                    s.done(t!("views.saved"));
                 }
-                Err(failure) => s.fail(format!("Not saved: {}", failure.message)),
+                Err(failure) => s.fail(t!("views.not-saved", error = failure.message)),
             },
         );
         // The button goes once it is saved.
@@ -185,9 +185,9 @@ impl State {
                 Ok(left) => {
                     s.views.list = Some(left);
                     s.go(to.unwrap_or(Route::Issues), tx);
-                    s.done("View deleted.");
+                    s.done(t!("views.deleted"));
                 }
-                Err(failure) => s.fail(format!("Not deleted: {}", failure.message)),
+                Err(failure) => s.fail(t!("views.not-deleted", error = failure.message)),
             },
         );
         tx.focus_when_shown(crate::list::LIST, false);
@@ -207,10 +207,12 @@ pub fn sidebar_items(s: &State, t: &Theme, team: &Team, workspace: &str) -> Vec<
     views
         .map(|view| {
             let to = Route::View { workspace: workspace.to_owned(), id: view.id.clone() };
-            let whose = if view.shared { "shared" } else { "personal" };
             let item = nav_item(t, nav_icon(&icons::VIEWS), &view.name, s.route == to).pl(26.0);
-            let item =
-                item.key(format!("view-{}", view.id)).label(format!("{}, {whose} view of {}", view.name, team.name));
+            let item = item.key(format!("view-{}", view.id)).label(if view.shared {
+                t!("views.shared-view", name = view.name, team = team.name)
+            } else {
+                t!("views.personal-view", name = view.name, team = team.name)
+            });
             link(item, to)
         })
         .collect()
@@ -219,29 +221,31 @@ pub fn sidebar_items(s: &State, t: &Theme, team: &Team, workspace: &str) -> Vec<
 /// Beside the name of the open view: whom it is for, and what may be done with it.
 pub fn header(s: &State, t: &Theme, header: El, layer: &mut Vec<El>) -> El {
     let Some(view) = s.open_view() else { return header };
-    let header = header.child(pill(t, if view.shared { "Shared" } else { "Personal" }).key("view-whose"));
+    let header =
+        header.child(pill(t, if view.shared { t!("views.shared") } else { t!("views.personal") }).key("view-whose"));
     if !s.may_edit_view(view) {
         return header;
     }
     let more = Menu::new("view-more")
-        .label("View actions")
+        .label(t!("views.actions"))
         .gutter(4.0)
         .min_width(200.0)
         .open_state(&s.views.menu, |s: &mut State| &mut s.views.menu)
         .item(
-            MenuItem::new("Rename view…")
+            MenuItem::new(t!("views.rename-view-menu"))
                 .key("view-rename")
                 .on_select_tx(|s: &mut State, tx: &mut Tx| s.open_view_form(true, tx)),
         )
         .separator()
         .item(
-            MenuItem::new("Delete view…")
+            MenuItem::new(t!("views.delete-view-menu"))
                 .key("view-delete")
                 .icon(&icons::TRASH)
                 .danger(true)
                 .on_select(|s: &mut State| s.views.deleting = true),
         );
-    let trigger = icon_button(t, &icons::MORE, "View actions").key("view-more-button").hover_fill(t.tertiary_hover);
+    let trigger =
+        icon_button(t, &icons::MORE, t!("views.actions")).key("view-more-button").hover_fill(t.tertiary_hover);
     header.child(more.trigger(trigger).build(&t.kit, layer))
 }
 
@@ -267,8 +271,8 @@ fn overlay(t: &Theme, key: &str, panel: El, window: (f32, f32)) -> El {
 
 fn form_dialog(s: &State, t: &Theme, form: &ViewForm, window: (f32, f32)) -> El {
     let close = |s: &mut State| s.views.form = None;
-    let title = if form.editing.is_some() { "Rename view" } else { "Save view" };
-    let name = field(t, "view-name", "Name", &form.name)
+    let title = if form.editing.is_some() { t!("views.rename-view") } else { t!("views.save-view") };
+    let name = field(t, "view-name", t!("common.name"), &form.name)
         .w_full()
         .max_len(64)
         .required(true)
@@ -278,16 +282,12 @@ fn form_dialog(s: &State, t: &Theme, form: &ViewForm, window: (f32, f32)) -> El 
         .on_submit(State::save_view_form);
     let team = s.teams.list.iter().flatten().find(|team| team.id == form.team).map_or("", |team| team.name.as_str());
     let may_share = s.may_share(&form.team);
-    let help = if may_share {
-        format!("Everyone who sees {team} sees it. Otherwise it is yours alone.")
-    } else {
-        format!("Only the members of {team} share views with it.")
-    };
+    let help = if may_share { t!("views.share-help", team = team) } else { t!("views.no-share-help", team = team) };
     let mut body = col().gap(12.0).child(name);
     if may_share {
         let share = Switch::new(form.shared)
             .key("view-shared")
-            .label(format!("Share with {team}"))
+            .label(t!("views.share-with", team = team))
             .web()
             .flat()
             .track_on_color(t.accent)
@@ -306,8 +306,8 @@ fn form_dialog(s: &State, t: &Theme, form: &ViewForm, window: (f32, f32)) -> El 
     if let Some(error) = &form.error {
         body = body.child(label(error.clone(), MINI, t.danger_text).wrap().key("view-error").role("alert"));
     }
-    let cancel = button(t, "Cancel", Tone::Ghost, true).key("view-cancel").on_press(close);
-    let save = button(t, "Save", Tone::Primary, !s.busy).key("view-save");
+    let cancel = button(t, t!("common.cancel"), Tone::Ghost, true).key("view-cancel").on_press(close);
+    let save = button(t, t!("common.save"), Tone::Primary, !s.busy).key("view-save");
     let save = if s.busy { save } else { save.on_press(State::save_view_form) };
     let panel = col()
         .w(420.0_f32.min(window.0 - 32.0))
@@ -327,14 +327,10 @@ fn form_dialog(s: &State, t: &Theme, form: &ViewForm, window: (f32, f32)) -> El 
 
 fn delete_dialog(s: &State, t: &Theme, view: &SavedView, window: (f32, f32)) -> El {
     let close = |s: &mut State| s.views.deleting = false;
-    let title = format!("Delete {}?", view.name);
-    let words = if view.shared {
-        "Nobody in the team will see it any more. Its issues stay as they are."
-    } else {
-        "Its issues stay as they are."
-    };
-    let cancel = button(t, "Cancel", Tone::Ghost, true).key("view-cancel-delete").on_press(close);
-    let delete = button(t, "Delete view", Tone::Danger, !s.busy).key("view-confirm-delete");
+    let title = t!("views.delete-title", name = view.name);
+    let words = if view.shared { t!("views.delete-shared") } else { t!("views.delete-personal") };
+    let cancel = button(t, t!("common.cancel"), Tone::Ghost, true).key("view-cancel-delete").on_press(close);
+    let delete = button(t, t!("views.delete-view"), Tone::Danger, !s.busy).key("view-confirm-delete");
     let delete = delete.on_press(|s: &mut State, tx: &mut Tx| s.delete_view(tx));
     let panel = col()
         .w(420.0_f32.min(window.0 - 32.0))

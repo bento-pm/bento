@@ -59,7 +59,7 @@ pub trait AccountStore: Send + Sync {
     async fn close_session(&self, token_hash: &str) -> Result<()>;
     /// Keeps, for 30 minutes, a link to choose a new password, in place of the ones asked before. Returns the name of
     /// the account. `None`, and nothing kept, when no account that may sign in with a password has this email.
-    async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<String>>;
+    async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<(String, Option<String>)>>;
     /// The email of the account a link is for. `None` too when it was used or is too old.
     async fn reset_email(&self, token_hash: &str) -> Result<Option<String>>;
     /// Sets the password and closes every session of the account: the link works once. `NotFound`: unknown, used or
@@ -75,6 +75,7 @@ pub trait AccountStore: Send + Sync {
         password_hash: &str,
         token_hash: &str,
         expires_at: DateTime<Utc>,
+        language: Option<&str>,
     ) -> Result<bool>;
     /// Makes the account of a sign-up, which then works no more, and puts it in the workspaces that let in the domain
     /// of its email. `NotFound`: unknown, used, too old, or an account has the email by now.
@@ -82,6 +83,8 @@ pub trait AccountStore: Send + Sync {
     /// Those that expired before `before`. Returns how many were deleted.
     async fn purge_sign_ups(&self, before: DateTime<Utc>) -> Result<u64>;
     async fn set_email_notifications(&self, user: UserId, choice: EmailNotifications) -> Result<()>;
+    /// None follows the system again.
+    async fn set_language(&self, user: UserId, language: Option<&str>) -> Result<()>;
     /// Turns the emails of notifications off for the account whose links end with `token`. `NotFound`: no account.
     async fn unsubscribe(&self, token: &str) -> Result<()>;
     /// Returns the key of the photo it replaces.

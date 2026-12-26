@@ -941,6 +941,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "A language this server does not know",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -12932,6 +12942,13 @@
             "type": "boolean",
             "description": "Manages instance-wide settings such as file storage."
           },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language of the app and of their emails, by id (`en`, `fr`). None follows their system."
+          },
           "name": {
             "type": "string"
           },
@@ -16359,6 +16376,13 @@
           "email": {
             "type": "string"
           },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language the emails, and then the account, speak, by id. English when left out or unknown."
+          },
           "name": {
             "type": "string",
             "description": "1 to 64 characters."
@@ -16675,6 +16699,13 @@
                 "type": "null"
               }
             ]
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A language by id, or an empty one to follow the system again."
           }
         }
       },

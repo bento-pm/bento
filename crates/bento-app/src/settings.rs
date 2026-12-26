@@ -59,15 +59,15 @@ impl Page<'_> {
             Route::Ai => self.ai_settings(),
             Route::Agents => self.agents(),
             Route::RecurringTasks(_) => self.recurring_tasks(),
-            Route::NotFound => col().child(label("There is nothing at this address.", UI, self.t.text_secondary)),
+            Route::NotFound => col().child(label(t!("settings.nothing-here"), UI, self.t.text_secondary)),
             _ => self.preferences(),
         };
         let (t, route) = (self.t, &self.s.route);
         let heading = label(route.title(), TITLE, t.title).role("heading").level(1);
         let mut head = row().center_y().gap(16.0).mb(32.0).child(heading).child(spacer());
         let create = match route {
-            Route::Workspaces => Some(("Create workspace", Route::NewWorkspace)),
-            Route::Teams => Some(("Create team", Route::NewTeam)),
+            Route::Workspaces => Some((t!("settings.create-workspace"), Route::NewWorkspace)),
+            Route::Teams => Some((t!("settings.create-team"), Route::NewTeam)),
             _ => None,
         };
         if *route == Route::Members && self.account.current().is_some_and(Workspace::is_admin) {
@@ -100,9 +100,9 @@ impl Page<'_> {
             .child(content.child(body));
         let mut main = col().child(scroll);
         let up = match route {
-            Route::NewWorkspace | Route::Workspace(_) => Some(("Workspaces", Route::Workspaces)),
-            Route::NewTeam | Route::Team(_) => Some(("Teams", Route::Teams)),
-            Route::RecurringTasks(id) => Some(("Team", Route::Team(id.clone()))),
+            Route::NewWorkspace | Route::Workspace(_) => Some((t!("settings.workspaces"), Route::Workspaces)),
+            Route::NewTeam | Route::Team(_) => Some((t!("settings.teams"), Route::Teams)),
+            Route::RecurringTasks(id) => Some((t!("common.team"), Route::Team(id.clone()))),
             _ => None,
         };
         if let Some((name, to)) = up {
@@ -133,56 +133,72 @@ impl Page<'_> {
             .radius(radius::CONTROL)
             .hover_group()
             .hover_fill(t.translucent)
-            .label("Back to app")
+            .label(t!("settings.back-to-app"))
             .child(icon(&icons::BACK, 16.0).color(t.text_secondary).group_color(t.text))
-            .child(label("Back to app", UI, t.text_secondary).group_color(t.text));
+            .child(label(t!("settings.back-to-app"), UI, t.text_secondary).group_color(t.text));
         let in_workspaces = matches!(route, Route::Workspaces | Route::NewWorkspace);
         let mut sidebar = col()
             .child(link(back, Route::Issues))
-            .child(nav_section(t, "Account"))
-            .child(item(&icons::PROFILE, "Profile", Route::Profile, *route == Route::Profile))
-            .child(item(&icons::PREFERENCES, "Preferences", Route::Preferences, *route == Route::Preferences))
-            .child(item(&icons::WORKSPACES, "Workspaces", Route::Workspaces, in_workspaces));
+            .child(nav_section(t, t!("settings.account")))
+            .child(item(&icons::PROFILE, t!("settings.profile"), Route::Profile, *route == Route::Profile))
+            .child(item(
+                &icons::PREFERENCES,
+                t!("settings.preferences"),
+                Route::Preferences,
+                *route == Route::Preferences,
+            ))
+            .child(item(&icons::WORKSPACES, t!("settings.workspaces"), Route::Workspaces, in_workspaces));
         if let Some(current) = self.account.current().filter(|w| w.is_admin()) {
             let to = Route::Workspace(current.id.clone());
             let active = matches!(route, Route::Workspace(_));
-            sidebar =
-                sidebar.child(nav_section(t, "Administration")).child(item(&icons::WORKSPACE, "Workspace", to, active));
+            sidebar = sidebar.child(nav_section(t, t!("settings.administration"))).child(item(
+                &icons::WORKSPACE,
+                t!("settings.workspace"),
+                to,
+                active,
+            ));
         }
         if self.account.current().is_some() {
             let active = matches!(route, Route::Teams | Route::NewTeam | Route::Team(_) | Route::RecurringTasks(_));
-            let labels = item(&icons::LABEL, "Labels", Route::Labels, *route == Route::Labels);
+            let labels = item(&icons::LABEL, t!("common.labels"), Route::Labels, *route == Route::Labels);
             sidebar = sidebar
-                .child(nav_section(t, "Workspace"))
-                .child(item(&icons::TEAMS, "Teams", Route::Teams, active))
+                .child(nav_section(t, t!("settings.workspace")))
+                .child(item(&icons::TEAMS, t!("settings.teams"), Route::Teams, active))
                 .child(labels);
         }
         if self.account.current().is_some_and(|w| !w.is_guest()) {
             let active = *route == Route::Members;
-            sidebar = sidebar.child(item(&icons::PROFILE, "Members", Route::Members, active));
+            sidebar = sidebar.child(item(&icons::PROFILE, t!("common.members"), Route::Members, active));
         }
         if self.account.current().is_some() {
-            sidebar = sidebar.child(item(&icons::API, "API keys", Route::ApiKeys, *route == Route::ApiKeys));
+            sidebar =
+                sidebar.child(item(&icons::API, t!("settings.api-keys"), Route::ApiKeys, *route == Route::ApiKeys));
             let active = *route == Route::ConnectedApps;
-            sidebar = sidebar.child(item(&icons::LINK, "Connected apps", Route::ConnectedApps, active));
+            sidebar = sidebar.child(item(&icons::LINK, t!("settings.connected-apps"), Route::ConnectedApps, active));
         }
         if self.account.current().is_some_and(Workspace::is_admin) {
-            sidebar = sidebar.child(item(&icons::WEBHOOK, "Webhooks", Route::Webhooks, *route == Route::Webhooks));
-            sidebar = sidebar.child(item(&icons::AGENT, "AI", Route::Ai, *route == Route::Ai));
+            sidebar = sidebar.child(item(
+                &icons::WEBHOOK,
+                t!("settings.webhooks"),
+                Route::Webhooks,
+                *route == Route::Webhooks,
+            ));
+            sidebar = sidebar.child(item(&icons::AGENT, t!("settings.ai"), Route::Ai, *route == Route::Ai));
         }
         if self.account.current().is_some_and(Workspace::makes_agents) {
-            sidebar = sidebar.child(item(&icons::AGENT, "Agents", Route::Agents, *route == Route::Agents));
+            sidebar = sidebar.child(item(&icons::AGENT, t!("settings.agents"), Route::Agents, *route == Route::Agents));
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;
-            sidebar = sidebar.child(nav_section(t, "Instance")).child(item(
+            sidebar = sidebar.child(nav_section(t, t!("settings.instance"))).child(item(
                 &icons::STORAGE,
-                "Storage",
+                t!("settings.storage"),
                 Route::Storage,
                 active,
             ));
-            sidebar = sidebar.child(item(&icons::EMAIL, "Email", Route::Email, *route == Route::Email));
-            sidebar = sidebar.child(item(&icons::SIGN_IN, "Sign-in", Route::SignIn, *route == Route::SignIn));
+            sidebar = sidebar.child(item(&icons::EMAIL, t!("common.email"), Route::Email, *route == Route::Email));
+            sidebar =
+                sidebar.child(item(&icons::SIGN_IN, t!("settings.sign-in"), Route::SignIn, *route == Route::SignIn));
         }
         sidebar
     }
@@ -190,32 +206,33 @@ impl Page<'_> {
     fn preferences(&mut self) -> El {
         let options = ThemeChoice::ALL.map(|theme| SelectOption::new(theme.id(), theme.label()));
         let select = self
-            .select("theme", "Interface theme", &options, self.s.theme.id(), false)
+            .select("theme", t!("settings.interface-theme"), &options, self.s.theme.id(), false)
             .on_choose(|s: &mut State, id, tx| s.set_theme(ThemeChoice::parse(id), tx))
             .build(&self.t.kit, self.layer);
         let select = select_look(self.t, select);
-        let help = "System follows your operating system.";
-        let row = setting(self.t, "Interface theme", help, select, self.narrow());
-        let help = "Single keys such as C, G or ? act anywhere. ⌘K or Ctrl+K opens the command palette either way.";
+        let help = t!("settings.theme-help");
+        let row = setting(self.t, t!("settings.interface-theme"), help, select, self.narrow());
+        let help = t!("settings.shortcuts-help");
         let keys = Switch::new(self.s.single_keys)
             .key("single-keys")
-            .label("Keyboard shortcuts")
+            .label(t!("settings.keyboard-shortcuts"))
             .hide_label()
             .on_toggle(|s: &mut State| s.set_single_keys(!s.single_keys))
             .build(&self.t.kit)
             .min_h(24.0)
             .description(help);
-        let keys = setting(self.t, "Keyboard shortcuts", help, keys, self.narrow());
+        let keys = setting(self.t, t!("settings.keyboard-shortcuts"), help, keys, self.narrow());
         let email = self.email_notifications();
+        let language = self.language();
         col()
-            .child(section(self.t, "Interface", true))
-            .child(card(self.t, [row, keys]))
-            .child(section(self.t, "Notifications", false))
+            .child(section(self.t, t!("settings.interface"), true))
+            .child(card(self.t, [language, row, keys]))
+            .child(section(self.t, t!("settings.notifications"), false))
             .child(card(self.t, [email]))
     }
 
     fn email_notifications(&mut self) -> El {
-        let name = "Email notifications";
+        let name = t!("settings.email-notifications");
         let options = EmailNotifications::ALL.map(|choice| SelectOption::new(choice_id(choice), choice_label(choice)));
         let current = choice_id(self.account.email_notifications);
         let select = self
@@ -226,8 +243,20 @@ impl Page<'_> {
                 }
             })
             .build(&self.t.kit, self.layer);
-        let help = "What lands in your inbox and stays unread, when this server sends email. Each email can stop them.";
+        let help = t!("settings.email-notifications-help");
         setting(self.t, name, help, select_look(self.t, select), self.narrow())
+    }
+
+    fn language(&mut self) -> El {
+        let name = t!("settings.language");
+        let mut options = vec![SelectOption::new("system", t!("settings.language-system"))];
+        options.extend(crate::i18n::languages().map(|(id, label)| SelectOption::new(id, label)));
+        let current = self.account.language.as_deref().unwrap_or("system");
+        let select = self
+            .select("language", name, &options, current, false)
+            .on_choose(|s: &mut State, id, _| s.set_language(if id == "system" { "" } else { id }))
+            .build(&self.t.kit, self.layer);
+        setting(self.t, name, t!("settings.language-help"), select_look(self.t, select), self.narrow())
     }
 
     pub fn select(&self, key: &str, name: &str, options: &[SelectOption], current: &str, locked: bool) -> Select {
@@ -247,27 +276,27 @@ impl Page<'_> {
     fn profile(&self) -> El {
         let (t, form) = (self.t, &self.s.profile);
         let preview = photo(&form.name.text, self.image(&form.photo));
-        let name = field(t, "name", "Full name", &form.name)
+        let name = field(t, "name", t!("settings.full-name"), &form.name)
             .w(self.control_width())
             .max_len(64)
             .required(true)
             .autofill(Autofill::Name)
-            .description("Shown on issues, comments and mentions.")
+            .description(t!("settings.full-name-help"))
             .on_edit(|s: &mut State| &mut s.profile.name)
             .on_submit(State::save_profile);
-        let email = locked_field(t, "email", "Email", &self.account.email).w(self.control_width());
-        let help = "PNG, JPEG, WebP or GIF, 512 KB max.";
-        let image = image_field(t, &form.photo, preview, Picture::Photo, "Upload a profile photo");
+        let email = locked_field(t, "email", t!("common.email"), &self.account.email).w(self.control_width());
+        let help = t!("settings.photo-help");
+        let image = image_field(t, &form.photo, preview, Picture::Photo, t!("settings.upload-photo"));
         let narrow = self.narrow();
         let rows = [
-            setting(t, "Profile photo", help, image, narrow),
-            setting(t, "Email", "Used to log in. Ask an admin to change it.", email, narrow),
-            setting(t, "Full name", "Shown on issues, comments and mentions.", name, narrow),
+            setting(t, t!("settings.profile-photo"), help, image, narrow),
+            setting(t, t!("common.email"), t!("settings.email-help"), email, narrow),
+            setting(t, t!("settings.full-name"), t!("settings.full-name-help"), name, narrow),
         ];
         col()
-            .child(section(t, "Account", true))
+            .child(section(t, t!("settings.account"), true))
             .child(card(t, rows))
-            .child(actions().child(self.submit("Save changes", State::save_profile)))
+            .child(actions().child(self.submit(t!("settings.save-changes"), State::save_profile)))
     }
 
     fn image<'b>(&'b self, field: &'b ImageField) -> Option<&'b rune::Image> {
@@ -291,7 +320,7 @@ impl Page<'_> {
     fn workspaces(&self) -> El {
         let t = self.t;
         if self.account.workspaces.is_empty() {
-            let create = button(t, "Create workspace", Tone::Primary, true).mt(12.0);
+            let create = button(t, t!("settings.create-workspace"), Tone::Primary, true).mt(12.0);
             return col()
                 .items_center()
                 .gap(4.0)
@@ -300,8 +329,8 @@ impl Page<'_> {
                 .radius(10.0)
                 .border(HAIRLINE, t.border_solid)
                 .border_dash(3.0, 3.0)
-                .child(label("You are not in any workspace yet", UI_MEDIUM, t.text))
-                .child(label("Create one to start tracking issues with your team.", UI, t.text_secondary))
+                .child(label(t!("settings.no-workspace"), UI_MEDIUM, t.text))
+                .child(label(t!("settings.no-workspace-help"), UI, t.text_secondary))
                 .child(link(create, Route::NewWorkspace));
         }
         card(t, self.account.workspaces.iter().map(|workspace| self.workspace_row(workspace)))
@@ -313,7 +342,7 @@ impl Page<'_> {
         let is_current = self.account.current_workspace.as_ref() == Some(&workspace.id);
         let mut name = row().center_y().gap(6.0);
         if is_current {
-            name = name.child(el().size(6.0, 6.0).radius(3.0).fill(t.accent).help("Current workspace"));
+            name = name.child(el().size(6.0, 6.0).radius(3.0).fill(t.accent).help(t!("settings.current-workspace")));
         }
         let address = format!("{}{}", self.host(), workspace.url_key);
         let words = col()
@@ -322,11 +351,8 @@ impl Page<'_> {
             .gap(2.0)
             .child(name.child(label(workspace.name.clone(), UI_MEDIUM, t.text).truncate()))
             .child(label(address, UI, t.text_secondary).truncate());
-        let members = match workspace.members {
-            1 => "1 member".to_owned(),
-            n => format!("{n} members"),
-        };
-        let role = workspace.role.name();
+        let members = tn!("settings.members-count", usize::try_from(workspace.members).unwrap_or(usize::MAX));
+        let role = crate::members::role_name(workspace.role);
         let mut line = row()
             .key(format!("workspace-{}", workspace.id))
             .w_full()
@@ -344,12 +370,12 @@ impl Page<'_> {
         if !workspace.is_admin() {
             return line;
         }
-        let current = if is_current { ", current workspace" } else { "" };
-        let line = line
-            .child(chevron(t))
-            .hover_fill(t.sub.alpha(0.6))
-            .focus_ring(1.0, -1.0, t.accent)
-            .label(format!("{}{current}, {members}, {role}", workspace.name));
+        let spoken = if is_current {
+            t!("settings.workspace-row-current", name = workspace.name, members = members, role = role)
+        } else {
+            t!("settings.workspace-row", name = workspace.name, members = members, role = role)
+        };
+        let line = line.child(chevron(t)).hover_fill(t.sub.alpha(0.6)).focus_ring(1.0, -1.0, t.accent).label(spoken);
         link(line, Route::Workspace(workspace.id.clone()))
     }
 
@@ -358,19 +384,19 @@ impl Page<'_> {
         let width = self.control_width();
         let editing = self.s.edited_workspace();
         let preview = logo(&form.name.text, &form.color, self.image(&form.logo), LogoSize::Settings);
-        let name = field(t, "workspace-name", "Name", &form.name)
+        let name = field(t, "workspace-name", t!("common.name"), &form.name)
             .w(width)
             .max_len(64)
             .required(true)
             .autofill(Autofill::Organization)
-            .description("Shown in the sidebar and the workspace menu.")
+            .description(t!("settings.workspace-name-help"))
             .on_edit(|s: &mut State| &mut s.workspace.name)
             .on_input_change(|s: &mut State, _: &mut Tx| s.workspace.name_changed())
             .on_submit(State::save_workspace);
         let url = text_input(&form.url_key, UI)
             .single_line()
             .key("workspace-url")
-            .label("URL")
+            .label(t!("settings.url"))
             .grow(1.0)
             .min_w(0.0)
             .h(32.0)
@@ -381,7 +407,7 @@ impl Page<'_> {
             .no_focus_ring()
             .max_len(32)
             .autofill(Autofill::Off)
-            .description("Lowercase letters, digits and dashes. Used in links.")
+            .description(t!("settings.url-help"))
             .on_edit(|s: &mut State| &mut s.workspace.url_key)
             .on_input_change(|s: &mut State, _: &mut Tx| s.workspace.url_changed())
             .on_submit(State::save_workspace);
@@ -396,64 +422,62 @@ impl Page<'_> {
             .focus_within_ring(1.0, -1.0, t.accent)
             .child(label(self.host(), UI, t.text_tertiary).pl(12.0).pr(2.0))
             .child(url);
-        let domains_help =
-            "Who signs up with an email at one of these domains joins as a member. Split them by commas.";
-        let domains = field(t, "workspace-domains", "Email domains", &form.domains)
+        let domains_help = t!("settings.domains-help");
+        let domains = field(t, "workspace-domains", t!("settings.email-domains"), &form.domains)
             .w(width)
             .autofill(Autofill::Off)
             .placeholder("example.com", t.text_tertiary)
             .description(domains_help)
             .on_edit(|s: &mut State| &mut s.workspace.domains)
             .on_submit(State::save_workspace);
-        let logo_help = "PNG, JPEG, WebP or GIF, 512 KB max. Without one, the initials show on the color below.";
-        let image = image_field(t, &form.logo, preview, Picture::Logo, "Upload a logo");
+        let logo_help = t!("settings.logo-help");
+        let image = image_field(t, &form.logo, preview, Picture::Logo, t!("settings.upload-logo"));
         let rows = [
-            setting(t, "Logo", logo_help, image, narrow),
-            setting(t, "Name", "Shown in the sidebar and the workspace menu.", name, narrow),
-            setting(t, "URL", "Lowercase letters, digits and dashes. Used in links.", url, narrow),
-            setting(t, "Color", "Behind the initials when there is no logo.", swatches(t, &form.color), narrow),
-            setting(t, "Email domains", domains_help, domains, narrow),
+            setting(t, t!("settings.logo"), logo_help, image, narrow),
+            setting(t, t!("common.name"), t!("settings.workspace-name-help"), name, narrow),
+            setting(t, t!("settings.url"), t!("settings.url-help"), url, narrow),
+            setting(t, t!("settings.color"), t!("settings.color-help"), swatches(t, &form.color), narrow),
+            setting(t, t!("settings.email-domains"), domains_help, domains, narrow),
         ];
-        let cancel = link(button(t, "Cancel", Tone::Ghost, true), Route::Workspaces);
-        let save = if editing.is_some() { "Save changes" } else { "Create workspace" };
+        let cancel = link(button(t, t!("common.cancel"), Tone::Ghost, true), Route::Workspaces);
+        let save = if editing.is_some() { t!("settings.save-changes") } else { t!("settings.create-workspace") };
         let page = col()
-            .child(section(t, "General", true))
+            .child(section(t, t!("settings.general"), true))
             .child(card(t, rows))
             .child(actions().child(cancel).child(self.submit(save, State::save_workspace)))
             .children(self.exports());
         // Only an owner deletes it.
         let Some(workspace) = editing.filter(|w| w.is_owner()) else { return page };
-        let mut words = name_and_help(
-            t,
-            "Delete workspace",
-            "Removes the workspace and every membership in it. This cannot be undone.",
-        );
+        let mut words = name_and_help(t, t!("settings.delete-workspace"), t!("settings.delete-workspace-help"));
         if let Some(message) = &form.not_deleted {
             words = words.child(label(message.clone(), UI, t.danger_text).wrap().role("alert"));
         }
-        let delete =
-            button(t, "Delete workspace…", Tone::Danger, !self.s.busy).key("delete").has_popup(HasPopup::Dialog);
+        let delete = button(t, t!("settings.delete-workspace-ellipsis"), Tone::Danger, !self.s.busy)
+            .key("delete")
+            .has_popup(HasPopup::Dialog);
         let delete = if self.s.busy { delete } else { delete.on_press(State::ask_to_delete) };
         if form.deleting {
             let dialog = self.delete_dialog(workspace);
             self.layer.push(dialog);
         }
-        page.child(section(t, "Danger zone", false)).child(card(t, [setting_with(words, delete, narrow)]))
+        page.child(section(t, t!("settings.danger-zone"), false)).child(card(t, [setting_with(words, delete, narrow)]))
     }
 
     /// Deleting asks for the name of the workspace.
     fn delete_dialog(&self, workspace: &Workspace) -> El {
         let (t, name) = (self.t, &workspace.name);
-        let confirm = field(t, "confirm", "Workspace name", &self.s.workspace.confirm)
+        let confirm = field(t, "confirm", t!("settings.workspace-name"), &self.s.workspace.confirm)
             .w_full()
             .required(true)
             .autofill(Autofill::Off)
             .autofocus()
             .on_edit(|s: &mut State| &mut s.workspace.confirm)
             .on_submit(State::delete_workspace);
-        let cancel = button(t, "Cancel", Tone::Ghost, true).on_press(|s: &mut State| s.workspace.deleting = false);
-        let delete =
-            button(t, "Delete workspace", Tone::Danger, true).key("confirm-delete").on_press(State::delete_workspace);
+        let cancel =
+            button(t, t!("common.cancel"), Tone::Ghost, true).on_press(|s: &mut State| s.workspace.deleting = false);
+        let delete = button(t, t!("settings.delete-workspace"), Tone::Danger, true)
+            .key("confirm-delete")
+            .on_press(State::delete_workspace);
         let panel = col()
             .w(440.0_f32.min(self.window.0 - 32.0))
             .padding(20.0)
@@ -461,15 +485,16 @@ impl Page<'_> {
             .fill(t.raised)
             .border(HAIRLINE, t.border_solid)
             .role("dialog")
-            .label(format!("Delete {name}?"))
+            .label(t!("settings.delete-name", name = name))
             .modal(true, |s: &mut State| s.workspace.deleting = false)
             .focus_return("delete")
-            .child(label(format!("Delete {name}?"), crate::theme::SECTION, t.title).role("heading").level(2).mb(8.0))
             .child(
-                label(format!("Type {name} to confirm. Everyone loses access to it."), UI, t.text_secondary)
-                    .wrap()
-                    .mb(16.0),
+                label(t!("settings.delete-name", name = name), crate::theme::SECTION, t.title)
+                    .role("heading")
+                    .level(2)
+                    .mb(8.0),
             )
+            .child(label(t!("settings.type-to-confirm", name = name), UI, t.text_secondary).wrap().mb(16.0))
             .child(confirm)
             .child(actions().mt(16.0).child(cancel).child(delete));
         el().key("delete-dialog")
@@ -483,11 +508,11 @@ impl Page<'_> {
     fn storage(&mut self) -> El {
         let (t, form, narrow) = (self.t, &self.s.storage, self.narrow());
         let Some(storage) = &form.loaded else {
-            return col().child(label("Testing the storage…", UI, t.text_secondary).role("status"));
+            return col().child(label(t!("settings.testing-storage"), UI, t.text_secondary).role("status"));
         };
         let (dot, status, detail) = match &storage.error {
-            None => (t.success, "Connected", storage.description.clone()),
-            Some(error) => (t.danger, "Not reachable", format!("{} · {error}", storage.description)),
+            None => (t.success, t!("settings.connected"), storage.description.clone()),
+            Some(error) => (t.danger, t!("settings.not-reachable"), format!("{} · {error}", storage.description)),
         };
         let status = col()
             .gap(2.0)
@@ -499,24 +524,18 @@ impl Page<'_> {
                     .child(label(status, UI_MEDIUM, t.text)),
             )
             .child(label(detail, UI, t.text_secondary).wrap());
-        let files = match storage.files {
-            1 => "1 file".to_owned(),
-            n => format!("{n} files"),
-        };
+        let files = tn!("settings.files-count", usize::try_from(storage.files).unwrap_or(usize::MAX));
         let files = label(if narrow { String::new() } else { files }, MINI, t.text_secondary);
 
-        let options = [SelectOption::new("fs", "Local disk"), SelectOption::new("s3", "S3-compatible")];
+        let options =
+            [SelectOption::new("fs", t!("settings.local-disk")), SelectOption::new("s3", t!("settings.s3-compatible"))];
         let locked = form.set_by("backend");
         let select = self
-            .select("backend", "Where uploads are kept", &options, &form.backend, locked.is_some())
+            .select("backend", t!("settings.backend-name"), &options, &form.backend, locked.is_some())
             .on_choose(|s: &mut State, id, _: &mut Tx| id.clone_into(&mut s.storage.backend))
             .build(&t.kit, self.layer);
         let select = select_look(t, select);
-        let mut words = name_and_help(
-            t,
-            "Where uploads are kept",
-            "Profile photos, workspace logos and attachments. Switching copies existing files.",
-        );
+        let mut words = name_and_help(t, t!("settings.backend-name"), t!("settings.backend-help"));
         if let Some(variable) = locked {
             words = words.child(set_by(t, variable));
         }
@@ -524,19 +543,19 @@ impl Page<'_> {
             let mut rows: Vec<El> = (1..=4).filter_map(|at| self.storage_field(at)).collect();
             rows.push(self.storage_secret());
             rows.push(self.storage_downloads());
-            ("S3-compatible bucket", rows)
+            (t!("settings.s3-bucket"), rows)
         } else {
-            ("Local disk", self.storage_field(0).into_iter().collect())
+            (t!("settings.local-disk"), self.storage_field(0).into_iter().collect())
         };
         col()
             .child(card(t, [setting_with(status, files, false)]))
-            .child(section(t, "Backend", false))
+            .child(section(t, t!("settings.backend"), false))
             .child(card(t, [setting_with(words, select, narrow)]))
             .child(section(t, heading, false))
             .child(card(t, rows))
-            .child(section(t, "Attachments", false))
+            .child(section(t, t!("settings.attachments"), false))
             .child(card(t, self.storage_field(5)))
-            .child(actions().child(self.submit("Test and save", State::save_storage)))
+            .child(actions().child(self.submit(t!("settings.test-and-save"), State::save_storage)))
     }
 
     fn storage_field(&self, at: usize) -> Option<El> {
@@ -544,12 +563,12 @@ impl Page<'_> {
         let key = STORAGE_FIELDS.get(at)?;
         let value = form.fields.get(at)?;
         let (name, help) = match *key {
-            "fs_path" => ("Folder", "Relative to where Bento runs. In Docker, keep it on a volume."),
-            "s3_endpoint" => ("Endpoint", "Leave empty for AWS. Silo, MinIO, Garage, R2: their URL."),
-            "s3_region" => ("Region", "us-east-1 suits most S3-compatible services."),
-            "s3_bucket" => ("Bucket", "Must exist already."),
-            "attachment_max_mb" => ("Size limit, in MB", "The biggest file someone may attach, from 1 to 1024."),
-            _ => ("Access key ID", ""),
+            "fs_path" => (t!("settings.folder"), t!("settings.folder-help")),
+            "s3_endpoint" => (t!("settings.endpoint"), t!("settings.endpoint-help")),
+            "s3_region" => (t!("settings.region"), t!("settings.region-help")),
+            "s3_bucket" => (t!("settings.bucket"), t!("settings.bucket-help")),
+            "attachment_max_mb" => (t!("settings.size-limit"), t!("settings.size-limit-help")),
+            _ => (t!("settings.access-key-id"), ""),
         };
         if let Some(variable) = form.set_by(key) {
             let field = locked_field(t, key, name, &value.text).w(self.control_width());
@@ -568,9 +587,11 @@ impl Page<'_> {
     fn storage_downloads(&mut self) -> El {
         let (t, form) = (self.t, &self.s.storage);
         let key = "s3_direct_downloads";
-        let (name, help) =
-            ("Attachment downloads", "Straight from the bucket: people's browsers must reach its endpoint.");
-        let options = [SelectOption::new("off", "Through Bento"), SelectOption::new("on", "Straight from the bucket")];
+        let (name, help) = (t!("settings.downloads"), t!("settings.downloads-help"));
+        let options = [
+            SelectOption::new("off", t!("settings.through-bento")),
+            SelectOption::new("on", t!("settings.from-bucket")),
+        ];
         let locked = form.set_by(key);
         let select = self
             .select(key, name, &options, &form.direct_downloads, locked.is_some())
@@ -586,14 +607,14 @@ impl Page<'_> {
     /// The secret never comes back from the server: dots say that there is one.
     fn storage_secret(&self) -> El {
         let (t, form) = (self.t, &self.s.storage);
-        let (key, name) = ("s3_secret_access_key", "Secret access key");
+        let (key, name) = ("s3_secret_access_key", t!("settings.secret-access-key"));
         let is_set = form.loaded.as_ref().and_then(|storage| storage.setting(key)).is_some_and(|s| s.is_set);
         let dots = if is_set { "••••••••••••" } else { "" };
         if let Some(variable) = form.set_by(key) {
             let field = locked_field(t, key, name, dots).w(self.control_width());
             return setting_with(name_and_help(t, name, "").child(set_by(t, variable)), field, self.narrow());
         }
-        let help = "Stored in the database. Leave empty to keep the current one.";
+        let help = t!("settings.secret-help");
         let field = secret_field(t, key, name, &form.secret)
             .w(self.control_width())
             .placeholder(dots, t.text_tertiary)
@@ -610,19 +631,12 @@ impl Page<'_> {
     fn email(&mut self) -> El {
         let (t, form, narrow) = (self.t, &self.s.email, self.narrow());
         let Some(email) = &form.loaded else {
-            return col().child(label("Testing the email server…", UI, t.text_secondary).role("status"));
+            return col().child(label(t!("settings.testing-email"), UI, t.text_secondary).role("status"));
         };
         let (dot, status, detail) = match (&email.error, email.configured) {
-            (Some(error), _) => (t.danger, "Not reachable", error.clone()),
-            (None, true) => {
-                (t.success, "Connected", "People who forget their password get a link to reset it.".to_owned())
-            }
-            (None, false) => (
-                t.text_tertiary,
-                "Off",
-                "Without email, an instance admin resets a password on the server: bento reset-password <email>."
-                    .to_owned(),
-            ),
+            (Some(error), _) => (t.danger, t!("settings.not-reachable"), error.clone()),
+            (None, true) => (t.success, t!("settings.connected"), t!("settings.email-connected-help").to_owned()),
+            (None, false) => (t.text_tertiary, t!("settings.off"), t!("settings.email-off-help").to_owned()),
         };
         let status = col()
             .gap(2.0)
@@ -638,15 +652,15 @@ impl Page<'_> {
         let options = [
             SelectOption::new("starttls", "STARTTLS"),
             SelectOption::new("tls", "TLS"),
-            SelectOption::new("none", "None"),
+            SelectOption::new("none", t!("common.none")),
         ];
-        let (key, name) = ("smtp_security", "Security");
+        let (key, name) = ("smtp_security", t!("settings.security"));
         let locked = form.set_by(key);
         let select = self
             .select(key, name, &options, &form.security, locked.is_some())
             .on_choose(|s: &mut State, id, _: &mut Tx| id.clone_into(&mut s.email.security))
             .build(&t.kit, self.layer);
-        let mut words = name_and_help(t, name, "STARTTLS on port 587, TLS on 465. None only on a network you trust.");
+        let mut words = name_and_help(t, name, t!("settings.security-help"));
         if let Some(variable) = locked {
             words = words.child(set_by(t, variable));
         }
@@ -656,13 +670,13 @@ impl Page<'_> {
         account.push(self.email_password());
         col()
             .child(card(t, [setting_with(status, el(), false)]))
-            .child(section(t, "SMTP server", false))
+            .child(section(t, t!("settings.smtp-server"), false))
             .child(card(t, server))
-            .child(section(t, "Account", false))
+            .child(section(t, t!("settings.account"), false))
             .child(card(t, account))
-            .child(section(t, "Sender", false))
+            .child(section(t, t!("settings.sender"), false))
             .child(card(t, self.email_field(3)))
-            .child(actions().child(self.submit("Test and save", State::save_email)))
+            .child(actions().child(self.submit(t!("settings.test-and-save"), State::save_email)))
     }
 
     fn email_field(&self, at: usize) -> Option<El> {
@@ -670,10 +684,10 @@ impl Page<'_> {
         let key = EMAIL_FIELDS.get(at)?;
         let value = form.fields.get(at)?;
         let (name, help) = match *key {
-            "smtp_host" => ("Host", "Such as smtp.example.com. Leave empty to turn email off."),
-            "smtp_port" => ("Port", "587 for STARTTLS, 465 for TLS."),
-            "smtp_username" => ("Username", "Leave empty when the server asks for none."),
-            _ => ("From", "Who the email is from, such as Bento <bento@example.com>."),
+            "smtp_host" => (t!("settings.host"), t!("settings.host-help")),
+            "smtp_port" => (t!("settings.port"), t!("settings.port-help")),
+            "smtp_username" => (t!("settings.username"), t!("settings.username-help")),
+            _ => (t!("settings.from"), t!("settings.from-help")),
         };
         if let Some(variable) = form.set_by(key) {
             let field = locked_field(t, key, name, &value.text).w(self.control_width());
@@ -691,14 +705,14 @@ impl Page<'_> {
     /// The password never comes back from the server: dots say that there is one.
     fn email_password(&self) -> El {
         let (t, form) = (self.t, &self.s.email);
-        let (key, name) = ("smtp_password", "Password");
+        let (key, name) = ("smtp_password", t!("common.password"));
         let is_set = form.loaded.as_ref().and_then(|email| email.setting(key)).is_some_and(|s| s.is_set);
         let dots = if is_set { "••••••••••••" } else { "" };
         if let Some(variable) = form.set_by(key) {
             let field = locked_field(t, key, name, dots).w(self.control_width());
             return setting_with(name_and_help(t, name, "").child(set_by(t, variable)), field, self.narrow());
         }
-        let help = "Stored in the database. Leave empty to keep the current one.";
+        let help = t!("settings.secret-help");
         let field = secret_field(t, key, name, &form.password)
             .w(self.control_width())
             .placeholder(dots, t.text_tertiary)
@@ -717,14 +731,14 @@ pub fn actions() -> El {
 fn set_by(t: &Theme, variable: &str) -> El {
     row()
         .flex_wrap()
-        .child(label("Set by ", UI, t.text_secondary))
+        .child(label(t!("settings.set-by-start"), UI, t.text_secondary))
         .child(label(variable, CODE, t.text_secondary))
-        .child(label(": change it in the environment.", UI, t.text_secondary))
+        .child(label(t!("settings.set-by-end"), UI, t.text_secondary))
 }
 
 /// The image, the button that picks another one, and the one that takes it away.
 fn image_field(t: &Theme, field: &ImageField, preview: El, picture: Picture, name: &str) -> El {
-    let upload = small_button(t, "Upload", Tone::Secondary)
+    let upload = small_button(t, t!("settings.upload"), Tone::Secondary)
         .key("upload")
         .label(name)
         .on_press(move |s: &mut State, tx: &mut Tx| s.pick_image(picture, tx));
@@ -732,12 +746,12 @@ fn image_field(t: &Theme, field: &ImageField, preview: El, picture: Picture, nam
     if !field.has_image() {
         return line;
     }
-    let remove = small_button(t, "Remove", Tone::Ghost).key("remove");
+    let remove = small_button(t, t!("common.remove"), Tone::Ghost).key("remove");
     line.child(remove.on_press(move |s: &mut State| s.remove_image(picture)))
 }
 
 fn swatches(t: &Theme, current: &str) -> El {
-    let group = row().gap(2.0).role("radiogroup").label("Color").focus_group().focus_follows();
+    let group = row().gap(2.0).role("radiogroup").label(t!("settings.color")).focus_group().focus_follows();
     rules::COLORS.iter().fold(group, |group, &name| {
         let chosen = name == current;
         let color = vivid(name);
@@ -768,9 +782,9 @@ fn choice_id(choice: EmailNotifications) -> &'static str {
 
 fn choice_label(choice: EmailNotifications) -> &'static str {
     match choice {
-        EmailNotifications::All => "Each notification",
-        EmailNotifications::Hourly => "Hourly digest",
-        EmailNotifications::Daily => "Daily digest",
-        EmailNotifications::None => "None",
+        EmailNotifications::All => t!("settings.each-notification"),
+        EmailNotifications::Hourly => t!("settings.hourly-digest"),
+        EmailNotifications::Daily => t!("settings.daily-digest"),
+        EmailNotifications::None => t!("common.none"),
     }
 }

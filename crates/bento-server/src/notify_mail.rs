@@ -6,6 +6,7 @@ use bento_domain::{EmailNotifications, Kind, Mailing, Notification, Notification
 use chrono::{DateTime, Utc};
 
 use crate::api::mail::unsubscribe_link;
+use crate::words;
 use crate::workspace::public_url;
 
 /// People taken at once.
@@ -39,73 +40,82 @@ pub async fn send_due(inbox: &dyn InboxStore, mailer: &dyn Mailer, now: DateTime
 
 /// The subject, text and notifications of each email: one per notification, or one digest.
 fn emails(mailing: &Mailing) -> Vec<(String, String, Vec<NotificationId>)> {
-    let footer = footer(mailing.choice);
+    let language = mailing.language.as_deref();
+    let footer = footer(language, mailing.choice);
     match (mailing.choice, mailing.notifications.as_slice()) {
         (EmailNotifications::All, list) | (_, list @ [_]) => list
             .iter()
             .map(|(workspace, n)| {
-                let text = format!("{}\n\n{footer}", item(workspace, n));
-                (subject(n), text, vec![n.id])
+                let text = format!("{}\n\n{footer}", item(language, workspace, n));
+                (subject(language, n), text, vec![n.id])
             })
             .collect(),
         (_, list) => {
-            let items: Vec<String> = list.iter().map(|(workspace, n)| item(workspace, n)).collect();
-            let subject = format!("{} new notifications in Bento", list.len());
-            let text = format!("Hi {},\n\n{}\n\n{footer}", mailing.name, items.join("\n\n"));
+            let items: Vec<String> = list.iter().map(|(workspace, n)| item(language, workspace, n)).collect();
+            let subject = words::plural(language, "digest.subject", list.len());
+            let hi = words::text(language, "hi", &[("name", &mailing.name)]);
+            let text = format!("{hi}\n\n{}\n\n{footer}", items.join("\n\n"));
             vec![(subject, text, list.iter().map(|(_, n)| n.id).collect())]
         }
     }
 }
 
-fn subject(n: &Notification) -> String {
+fn subject(language: Option<&str>, n: &Notification) -> String {
     match &n.issue {
         Some(issue) => format!("{} {}", issue.identifier, issue.title),
-        None => line(n),
+        None => line(language, n),
     }
 }
 
 /// What happened, the issue, and the link that opens it.
-fn item(workspace: &str, n: &Notification) -> String {
+fn item(language: Option<&str>, workspace: &str, n: &Notification) -> String {
     let base = public_url();
     let base = base.trim_end_matches('/');
     match &n.issue {
-        Some(issue) => {
-            format!("{}\n{} {}\n{base}/{workspace}/issue/{}", line(n), issue.identifier, issue.title, issue.identifier)
-        }
-        None => format!("{}\n{base}/inbox", line(n)),
+        Some(issue) => format!(
+            "{}\n{} {}\n{base}/{workspace}/issue/{}",
+            line(language, n),
+            issue.identifier,
+            issue.title,
+            issue.identifier
+        ),
+        None => format!("{}\n{base}/inbox", line(language, n)),
     }
 }
 
-fn line(n: &Notification) -> String {
+fn line(language: Option<&str>, n: &Notification) -> String {
     let who = n.actor.as_ref().map_or("Bento", |actor| actor.name.as_str());
-    let what = n.issue.as_ref().map_or("an issue", |issue| issue.identifier.as_str());
+    let an_issue = words::text(language, "an-issue", &[]);
+    let what = n.issue.as_ref().map_or(an_issue.as_str(), |issue| issue.identifier.as_str());
     let payload = |key: &str| n.payload.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+    let say = |key: &str| words::text(language, key, &[("who", &who), ("what", &what)]);
     match n.kind {
-        Kind::Assigned => format!("{who} assigned {what} to you"),
+        Kind::Assigned => say("assigned"),
         Kind::Commented => {
             let comment = n.comment.as_deref().unwrap_or_default();
             let first = comment.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-            format!("{who} commented on {what}: {first}")
+            words::text(language, "commented", &[("who", &who), ("what", &what), ("first", &first)])
         }
-        Kind::StateChanged => format!("{who} moved {what} from {} to {}", payload("from"), payload("to")),
-        Kind::AutoClosed => format!("{what} was closed by itself: its run had nothing to do"),
-        Kind::AnswerWanted => format!("{who} waits for your answer on {what}"),
-        Kind::SlaNear => format!("The deadline of {what} is near"),
-        Kind::SlaMissed => format!("The deadline of {what} was missed"),
+        Kind::StateChanged => words::text(
+            language,
+            "state-changed",
+            &[("who", &who), ("what", &what), ("from", &payload("from")), ("to", &payload("to"))],
+        ),
+        Kind::AutoClosed => say("auto-closed"),
+        Kind::AnswerWanted => say("answer-wanted"),
+        Kind::SlaNear => say("sla-near"),
+        Kind::SlaMissed => say("sla-missed"),
     }
 }
 
-fn footer(choice: EmailNotifications) -> String {
-    let how = match choice {
-        EmailNotifications::All => "an email for each notification",
-        EmailNotifications::Hourly => "an email an hour at most",
-        EmailNotifications::Daily | EmailNotifications::None => "an email a day at most",
+fn footer(language: Option<&str>, choice: EmailNotifications) -> String {
+    let key = match choice {
+        EmailNotifications::All => "footer.all",
+        EmailNotifications::Hourly => "footer.hourly",
+        EmailNotifications::Daily | EmailNotifications::None => "footer.daily",
     };
-    let base = public_url();
-    format!(
-        "--\nYou get {how} of what you have not read in Bento. To change it, open {}/settings/preferences",
-        base.trim_end_matches('/')
-    )
+    let link = format!("{}/settings/preferences", public_url().trim_end_matches('/'));
+    format!("--\n{}", words::text(language, key, &[("link", &link)]))
 }
 
 #[cfg(test)]
@@ -144,6 +154,7 @@ mod tests {
             email: "bob@b.c".into(),
             name: "Bob".into(),
             choice,
+            language: None,
             unsubscribe_token: "t0k3n".into(),
             notifications: kinds.iter().map(|kind| ("acme".to_owned(), notification(*kind, "Fix it"))).collect(),
         }
@@ -168,6 +179,15 @@ mod tests {
 
         let one = emails(&mailing(EmailNotifications::Hourly, &[Kind::AnswerWanted]));
         assert_eq!(one[0].0, "ENG-1 Fix it", "a digest of one is the email of one");
+
+        let french = Mailing {
+            language: Some("fr".into()),
+            ..mailing(EmailNotifications::Daily, &[Kind::Assigned, Kind::SlaNear])
+        };
+        let [(subject, text, _)] = emails(&french).try_into().unwrap();
+        assert_eq!(subject, "2 nouvelles notifications dans Bento");
+        assert!(text.starts_with("Bonjour Bob,\n\nAnn vous a assigné ENG-1\n"), "{text}");
+        assert!(text.contains("L’échéance de ENG-1 approche") && text.contains("au plus un e-mail par jour"));
     }
 
     /// Hands out its mailings once, and records what is put back.

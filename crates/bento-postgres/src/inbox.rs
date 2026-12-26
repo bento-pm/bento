@@ -335,8 +335,8 @@ impl InboxStore for Postgres {
     async fn take_mailings(&self, now: DateTime<Utc>, limit: u16) -> Result<Vec<Mailing>> {
         let mut tx = self.0.begin().await.map_err(error)?;
         // Locked until sent as taken: two servers do not send the same email.
-        let people: Vec<(Uuid, String, String, String, String)> = sqlx::query_as(concat!(
-            "SELECT u.id, u.email, u.name, u.email_notifications, u.unsubscribe_token FROM users u
+        let people: Vec<(Uuid, String, String, String, String, Option<String>)> = sqlx::query_as(concat!(
+            "SELECT u.id, u.email, u.name, u.email_notifications, u.unsubscribe_token, u.language FROM users u
              WHERE u.email_notifications <> 'none'
                AND (u.email_notifications = 'all' OR u.notifications_mailed_at IS NULL
                     OR u.notifications_mailed_at <= $1
@@ -386,7 +386,7 @@ impl InboxStore for Postgres {
             .map_err(error)?;
         tx.commit().await.map_err(error)?;
         let mut mailings = Vec::with_capacity(people.len());
-        for (id, email, name, choice, unsubscribe_token) in people {
+        for (id, email, name, choice, unsubscribe_token, language) in people {
             let mut notifications = Vec::new();
             for mailed in rows.iter().filter(|mailed| mailed.user_id == id) {
                 let Mailed { row, url_key, .. } = mailed;
@@ -397,7 +397,7 @@ impl InboxStore for Postgres {
             }
             let choice = EmailNotifications::parse(&choice)
                 .ok_or_else(|| StoreError::backend(format!("unknown email choice {choice}")))?;
-            mailings.push(Mailing { email, name, choice, unsubscribe_token, notifications });
+            mailings.push(Mailing { email, name, choice, language, unsubscribe_token, notifications });
         }
         Ok(mailings)
     }

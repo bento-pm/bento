@@ -63,14 +63,12 @@ pub struct Failure {
 
 impl Failure {
     pub fn unreachable(cause: impl std::fmt::Display) -> Self {
-        Self { status: 0, message: format!("The server cannot be reached. {cause}") }
+        Self { status: 0, message: t!("client.unreachable", cause = cause) }
     }
 
     fn refused(status: u16, body: &[u8]) -> Self {
-        let message = serde_json::from_slice::<Problem>(body).map_or_else(
-            |_| "Something went wrong, nothing was saved. Try again.".to_owned(),
-            |problem| problem.message,
-        );
+        let message = serde_json::from_slice::<Problem>(body)
+            .map_or_else(|_| t!("client.refused").to_owned(), |problem| problem.message);
         Self { status, message }
     }
 }
@@ -252,7 +250,7 @@ impl Client {
         self.send(request, move |s, reply, tx| {
             let value = reply.and_then(|body| {
                 serde_json::from_slice(&body)
-                    .map_err(|e| Failure { status: 0, message: format!("The server gave an unexpected answer: {e}") })
+                    .map_err(|e| Failure { status: 0, message: t!("client.unexpected", error = e) })
             });
             then(s, value, tx);
         });

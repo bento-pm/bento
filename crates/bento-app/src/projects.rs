@@ -46,8 +46,18 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// Each with the end of its key.
     pub const ALL: [(Self, &'static str); 4] =
-        [(Self::All, "All projects"), (Self::Active, "Active"), (Self::Backlog, "Backlog"), (Self::Closed, "Closed")];
+        [(Self::All, "all-projects"), (Self::Active, "active"), (Self::Backlog, "backlog"), (Self::Closed, "closed")];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::All => t!("projects.tab-all"),
+            Self::Active => t!("projects.tab-active"),
+            Self::Backlog => t!("projects.tab-backlog"),
+            Self::Closed => t!("projects.tab-closed"),
+        }
+    }
 
     fn shows(self, status: ProjectStatus) -> bool {
         match self {
@@ -144,7 +154,14 @@ impl Projects {
 }
 
 pub fn status_name(status: ProjectStatus) -> &'static str {
-    status.name()
+    match status {
+        ProjectStatus::Backlog => t!("projects.status-backlog"),
+        ProjectStatus::Planned => t!("projects.status-planned"),
+        ProjectStatus::Started => t!("projects.status-started"),
+        ProjectStatus::Paused => t!("projects.status-paused"),
+        ProjectStatus::Completed => t!("projects.status-completed"),
+        ProjectStatus::Canceled => t!("projects.status-canceled"),
+    }
 }
 
 /// As Linear draws them: the shape says how far, the color what kind.
@@ -197,7 +214,7 @@ pub(crate) fn typed_day(text: &str) -> Result<Option<String>, &'static str> {
         return Ok(None);
     }
     let ok = text.len() == 10 && text.as_bytes().iter().enumerate().all(|(at, b)| matches!(at, 4 | 7) == (*b == b'-'));
-    if ok { Ok(Some(text.to_owned())) } else { Err("A date must look like 2026-12-31.") }
+    if ok { Ok(Some(text.to_owned())) } else { Err(t!("projects.date-invalid")) }
 }
 
 impl State {
@@ -413,7 +430,7 @@ impl State {
         let mut teams = project.teams.clone();
         if teams.contains(&team) {
             if teams.len() == 1 {
-                return self.fail("A project keeps one team at least.");
+                return self.fail(t!("projects.one-team-kept"));
             }
             teams.retain(|known| *known != team);
         } else {
@@ -435,7 +452,7 @@ impl State {
                 Ok(list) => {
                     s.projects.list = Some(list);
                     s.go(Route::Projects, tx);
-                    s.done(format!("{name} was deleted. Its issues stay in their teams."));
+                    s.done(t!("projects.deleted", name = name));
                 }
                 Err(failure) => s.fail(failure.message),
             },
@@ -533,7 +550,7 @@ impl State {
                 return Err(rules::TITLE_INVALID);
             }
             if form.teams.is_empty() {
-                return Err("Pick one team at least.");
+                return Err(t!("projects.pick-team"));
             }
             Ok((typed_day(&form.start.text)?, typed_day(&form.target.text)?))
         })();
@@ -609,27 +626,32 @@ fn tab(t: &Theme, name: &str, active: bool) -> El {
 
 pub(crate) fn failed(t: &Theme, error: &str, retry: fn(&mut State, &mut Tx)) -> El {
     let words = label(error.to_owned(), UI, t.danger_text).wrap().role("alert");
-    let again = small_button(t, "Try again", Tone::Secondary).key("projects-retry").on_press(retry);
+    let again = small_button(t, t!("projects.try-again"), Tone::Secondary).key("projects-retry").on_press(retry);
     col().grow(1.0).center().gap(12.0).px(16.0).child(words).child(again)
 }
 
 /// The list of projects.
 pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     let page = &s.projects;
-    let tabs = Tab::ALL.into_iter().fold(row().gap(4.0).role("group").label("Views"), |bar, (tab_, name)| {
-        let on = page.tab == tab_;
-        let key = format!("projects-tab-{}", name.to_lowercase().replace(' ', "-"));
-        bar.child(
-            tab(t, name, on).key(key).role("button").checked(on).on_press(move |s: &mut State| s.projects.tab = tab_),
-        )
-    });
+    let tabs =
+        Tab::ALL.into_iter().fold(row().gap(4.0).role("group").label(t!("projects.views")), |bar, (tab_, end)| {
+            let on = page.tab == tab_;
+            let key = format!("projects-tab-{end}");
+            bar.child(
+                tab(t, tab_.name(), on)
+                    .key(key)
+                    .role("button")
+                    .checked(on)
+                    .on_press(move |s: &mut State| s.projects.tab = tab_),
+            )
+        });
     let mut header = row()
         .key("projects-header")
         .h(44.0)
         .px(16.0)
         .gap(12.0)
         .center_y()
-        .child(label("Projects", UI_MEDIUM, t.text).role("heading").level(1));
+        .child(label(t!("projects.projects"), UI_MEDIUM, t.text).role("heading").level(1));
     // On a phone the tabs go below, where they fit.
     let compact = crate::ui::compact();
     if !compact {
@@ -637,7 +659,7 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     }
     header = header.child(spacer());
     if s.may_change_projects() {
-        let new = small_button(t, "New project", Tone::Primary).key("projects-new").has_popup(HasPopup::Dialog);
+        let new = small_button(t, t!("projects.new"), Tone::Primary).key("projects-new").has_popup(HasPopup::Dialog);
         header = header.child(new.on_press(State::open_new_project));
     }
     let mut view = col().key("projects").child(header);
@@ -650,29 +672,21 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     }
     let create = || {
         s.may_change_projects().then(|| {
-            small_button(t, "Create project", Tone::Primary).key("projects-empty-new").on_press(State::open_new_project)
+            small_button(t, t!("projects.create"), Tone::Primary)
+                .key("projects-empty-new")
+                .on_press(State::open_new_project)
         })
     };
     let body = match &page.list {
         _ if page.error.is_some() => failed(t, page.error.as_deref().unwrap_or_default(), |s, _| s.load_projects()),
-        None => col().grow(1.0).center().child(label("Loading the projects…", UI, t.text_secondary).role("status")),
-        Some(list) if list.is_empty() => empty_state(
-            t,
-            &icons::PROJECTS,
-            "No projects yet",
-            "A project gathers the issues of several teams toward one goal, with milestones and a target date.",
-            create(),
-        ),
+        None => col().grow(1.0).center().child(label(t!("projects.loading"), UI, t.text_secondary).role("status")),
+        Some(list) if list.is_empty() => {
+            empty_state(t, &icons::PROJECTS, t!("projects.empty-title"), t!("projects.empty-text"), create())
+        }
         Some(_) if page.shown().next().is_none() => {
-            let all = small_button(t, "Show all projects", Tone::Secondary).key("projects-show-all");
+            let all = small_button(t, t!("projects.show-all"), Tone::Secondary).key("projects-show-all");
             let all = all.on_press(|s: &mut State| s.projects.tab = Tab::All);
-            empty_state(
-                t,
-                &icons::PROJECTS,
-                "No projects in this view",
-                "Projects of other statuses are hidden.",
-                Some(all),
-            )
+            empty_state(t, &icons::PROJECTS, t!("projects.empty-view-title"), t!("projects.empty-view-text"), Some(all))
         }
         Some(_) => {
             let head = |name: &str, w: f32| label(name.to_owned(), MINI, t.text_tertiary).w(w);
@@ -682,11 +696,14 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
                 .px(24.0)
                 .gap(16.0)
                 .center_y()
-                .child(label("Name", MINI, t.text_tertiary).grow(1.0));
+                .child(label(t!("common.name"), MINI, t.text_tertiary).grow(1.0));
             if !narrow {
-                columns = columns.child(head("Lead", 28.0)).child(head("Target date", 96.0)).child(head("Teams", 72.0));
+                columns = columns
+                    .child(head(t!("projects.lead"), 28.0))
+                    .child(head(t!("projects.target-date"), 96.0))
+                    .child(head(t!("projects.teams"), 72.0));
             }
-            let columns = columns.child(head("Progress", 92.0));
+            let columns = columns.child(head(t!("projects.progress"), 92.0));
             let rows = page.shown().map(|project| {
                 // The row itself is a link: the line of the list is around it.
                 col()
@@ -703,7 +720,7 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
                     .py(4.0)
                     .scroll(ScrollSpec { stick_bottom: false })
                     .role("list")
-                    .label("Projects")
+                    .label(t!("projects.projects"))
                     .children(rows),
             )
         }
@@ -750,7 +767,7 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
         let target = project.target_date.as_deref().map(short_day).unwrap_or_default();
         let teams = project.teams.iter().filter_map(|id| s.teams.list.iter().flatten().find(|team| team.id == *id));
         let names: Vec<String> = teams.map(|team| team.key.clone()).collect();
-        told.extend((!target.is_empty()).then(|| format!("target {target}")));
+        told.extend((!target.is_empty()).then(|| t!("projects.target-told", day = target)));
         told.extend((!names.is_empty()).then(|| names.join(", ")));
         line = line
             .child(row().w(28.0).child(lead_photo(s, project.lead.as_deref())))
@@ -764,7 +781,8 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
     ));
     let line = line.child(progress);
     let Some(to) = s.project_route(&project.id, false) else { return line };
-    let mut words = format!("{}, {}, {percent}% done", project.name, status_name(project.status));
+    let mut words =
+        t!("projects.row-label", name = project.name, status = status_name(project.status), percent = percent);
     for more in told {
         words = format!("{words}, {more}");
     }
@@ -797,7 +815,7 @@ pub(crate) fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit, wir
         .py(3.0)
         .max_len(10)
         .autofill(Autofill::Off)
-        .description("Year, month and day, such as 2026-12-31.")
+        .description(t!("projects.date-help"))
         .color(t.text)
         .caret_color(t.text)
         .placeholder(name, t.text_secondary);
@@ -828,10 +846,9 @@ struct Choices<'a> {
 }
 
 fn status_menu(t: &Theme, c: &Choices, set: impl Fn(&mut State, ProjectStatus) + Clone + 'static) -> Menu {
-    let key =
-        |status: ProjectStatus| format!("{}-status-{}", c.prefix, status_name(status).to_lowercase().replace(' ', "-"));
+    let key = |status: ProjectStatus| format!("{}-status-{}", c.prefix, status.name().to_lowercase().replace(' ', "-"));
     ProjectStatus::ALL.into_iter().fold(
-        menu(&format!("{}-status", c.prefix), "Status", key(c.status)),
+        menu(&format!("{}-status", c.prefix), t!("common.status"), key(c.status)),
         |menu, status| {
             let set = set.clone();
             let item = MenuItem::new(status_name(status))
@@ -845,8 +862,8 @@ fn status_menu(t: &Theme, c: &Choices, set: impl Fn(&mut State, ProjectStatus) +
 
 fn lead_menu(s: &State, t: &Theme, c: &Choices, set: impl Fn(&mut State, Option<String>) + Clone + 'static) -> Menu {
     let current = c.lead.unwrap_or("none");
-    let menu = menu(&format!("{}-lead", c.prefix), "Lead", format!("{}-lead-{current}", c.prefix));
-    let nobody = MenuItem::new("No lead")
+    let menu = menu(&format!("{}-lead", c.prefix), t!("projects.lead"), format!("{}-lead-{current}", c.prefix));
+    let nobody = MenuItem::new(t!("projects.no-lead"))
         .key(format!("{}-lead-none", c.prefix))
         .lead(icon(&icons::NOBODY, 16.0).color(t.text_secondary).a11y_hidden())
         .checked(c.lead.is_none());
@@ -863,7 +880,7 @@ fn lead_menu(s: &State, t: &Theme, c: &Choices, set: impl Fn(&mut State, Option<
 
 fn teams_menu(s: &State, c: &Choices, toggle: impl Fn(&mut State, String) + Clone + 'static) -> Menu {
     let first = s.teams.list.iter().flatten().next().map(|team| team.id.clone()).unwrap_or_default();
-    let menu = menu(&format!("{}-teams", c.prefix), "Teams", format!("{}-team-{first}", c.prefix));
+    let menu = menu(&format!("{}-teams", c.prefix), t!("projects.teams"), format!("{}-team-{first}", c.prefix));
     s.teams.list.iter().flatten().fold(menu, |menu, team| {
         let (id, toggle) = (team.id.clone(), toggle.clone());
         let item = MenuItem::new(team.name.clone()).key(format!("{}-team-{id}", c.prefix));
@@ -875,7 +892,7 @@ fn teams_menu(s: &State, c: &Choices, toggle: impl Fn(&mut State, String) + Clon
 fn color_menu(c: &Choices, set: impl Fn(&mut State, String) + Clone + 'static) -> Menu {
     let menu = menu(
         &format!("{}-color", c.prefix),
-        "Color",
+        t!("projects.color"),
         format!("{}-color-{}", c.prefix, c.color.trim_start_matches('#')),
     );
     rules::LABEL_COLORS.into_iter().fold(menu, |menu, color| {
@@ -890,15 +907,15 @@ fn color_menu(c: &Choices, set: impl Fn(&mut State, String) + Clone + 'static) -
 
 fn color_name(color: &str) -> &'static str {
     match color {
-        "#95a2b3" => "Gray",
-        "#5e6ad2" => "Indigo",
-        "#26b5ce" => "Teal",
-        "#4cb782" => "Green",
-        "#f2c94c" => "Yellow",
-        "#f2994a" => "Orange",
-        "#eb5757" => "Red",
-        "#f7c8c1" => "Pink",
-        _ => "Purple",
+        "#95a2b3" => t!("projects.color-gray"),
+        "#5e6ad2" => t!("projects.color-indigo"),
+        "#26b5ce" => t!("projects.color-teal"),
+        "#4cb782" => t!("projects.color-green"),
+        "#f2c94c" => t!("projects.color-yellow"),
+        "#f2994a" => t!("projects.color-orange"),
+        "#eb5757" => t!("projects.color-red"),
+        "#f7c8c1" => t!("projects.color-pink"),
+        _ => t!("projects.color-purple"),
     }
 }
 
@@ -909,7 +926,7 @@ fn team_names(s: &State, teams: &[String]) -> String {
         .map(|team| team.name.clone())
         .collect();
     match names.as_slice() {
-        [] => "Teams".to_owned(),
+        [] => t!("projects.teams").to_owned(),
         [one] => one.clone(),
         [first, rest @ ..] => format!("{first} +{}", rest.len()),
     }
@@ -922,7 +939,7 @@ pub(crate) fn person_name(s: &State, lead: Option<&str>) -> Option<String> {
             .people()
             .into_iter()
             .find(|person| person.id == lead)
-            .map_or("Someone who left".into(), |p| p.name.clone()),
+            .map_or(t!("projects.someone-who-left").into(), |p| p.name.clone()),
     )
 }
 
@@ -939,11 +956,11 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .pr(10.0)
         .gap(6.0)
         .center_y()
-        .child(label("New project", MINI, t.text_secondary).role("heading").level(2))
+        .child(label(t!("projects.new"), MINI, t.text_secondary).role("heading").level(2))
         .child(spacer())
         .child(
-            icon_button(t, &icons::CLOSE, "Close")
-                .help("Close  Esc")
+            icon_button(t, &icons::CLOSE, t!("common.close"))
+                .help(t!("projects.close-esc"))
                 .key("project-new-close")
                 .hover_fill(t.tertiary_hover)
                 .on_press(|s: &mut State| s.projects.form.open = false),
@@ -952,7 +969,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
     let name = text_input(&form.name, LARGE)
         .single_line()
         .key(NEW_NAME)
-        .label("Project name")
+        .label(t!("projects.project-name"))
         .w_full()
         .max_len(255)
         .required(true)
@@ -960,20 +977,20 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .autofocus()
         .color(t.title)
         .caret_color(t.text)
-        .placeholder("Project name", t.text_tertiary)
+        .placeholder(t!("projects.project-name"), t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.projects.form.name)
         .on_submit(State::create_project);
     let summary = text_input(&form.summary, UI)
         .single_line()
         .key("project-new-summary")
-        .label("Summary")
+        .label(t!("projects.summary"))
         .w_full()
         .py(2.5)
         .max_len(255)
         .autofill(Autofill::Off)
         .color(t.text)
         .caret_color(t.text)
-        .placeholder("Add a short summary…", t.text_tertiary)
+        .placeholder(t!("projects.summary-placeholder"), t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.projects.form.summary)
         .on_submit(State::create_project);
     let c = Choices {
@@ -994,7 +1011,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
             chip(
                 t,
                 lead_photo(s, form.lead.as_deref()),
-                lead_name.clone().unwrap_or("Lead".into()),
+                lead_name.clone().unwrap_or(t!("projects.lead").into()),
                 lead_name.is_some(),
             )
             .key("project-new-lead-button"),
@@ -1014,10 +1031,10 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .open_state(&form.color_menu, |s: &mut State| &mut s.projects.form.color_menu)
         .trigger(chip(t, labels::dot(&form.color), color_name(&form.color), true).key("project-new-color-button"))
         .build(&t.kit, &mut menus);
-    let start = typed_chip(t, "project-new-start", "Start date", &form.start, |input| {
+    let start = typed_chip(t, "project-new-start", t!("projects.start-date"), &form.start, |input| {
         input.on_edit(|s: &mut State| &mut s.projects.form.start)
     });
-    let target = typed_chip(t, "project-new-target", "Target date", &form.target, |input| {
+    let target = typed_chip(t, "project-new-target", t!("projects.target-date"), &form.target, |input| {
         input.on_edit(|s: &mut State| &mut s.projects.form.target)
     });
     let chips =
@@ -1027,12 +1044,12 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .indent_with_tab(false)
         .wrap_anywhere()
         .key("project-new-description")
-        .label("Description")
+        .label(t!("common.description"))
         .w_full()
         .min_h(96.0)
         .color(t.text)
         .caret_color(t.text)
-        .placeholder("Write a description, a project brief, or collect ideas…", t.text_tertiary)
+        .placeholder(t!("projects.description-placeholder"), t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.projects.form.description);
     let fields = col()
         .px(20.0)
@@ -1044,15 +1061,20 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .child(summary)
         .child(chips)
         .child(description);
-    let create = button(t, if form.sending { "Creating…" } else { "Create project" }, Tone::Primary, !form.sending)
-        .key("project-new-create");
+    let create = button(
+        t,
+        if form.sending { t!("projects.creating") } else { t!("projects.create") },
+        Tone::Primary,
+        !form.sending,
+    )
+    .key("project-new-create");
     let create = if form.sending { create } else { create.on_press(State::create_project) };
     let mut footer = row().min_h(52.0).py(8.0).px(16.0).gap(12.0).center_y();
     if let Some(error) = &form.error {
         footer = footer
             .child(label(error.clone(), MINI, t.danger_text).wrap().shrink().key("project-new-error").role("alert"));
     }
-    let cancel = small_button(t, "Cancel", Tone::Ghost)
+    let cancel = small_button(t, t!("common.cancel"), Tone::Ghost)
         .key("project-new-cancel")
         .on_press(|s: &mut State| s.projects.form.open = false);
     let footer = footer.child(spacer()).child(cancel).child(create);
@@ -1062,7 +1084,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")
-        .label("New project")
+        .label(t!("projects.new"))
         .modal(false, |s: &mut State| s.projects.form.open = false)
         .focus_return("projects-new")
         .on_key(|s: &mut State, event: &KeyEvent, tx: &mut Tx| {
@@ -1092,7 +1114,8 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
 
 /// The header of a project's pages: where it is, its tabs, who else is here, and its actions.
 fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, layer: &mut Vec<El>) -> El {
-    let crumb = link(label("Projects", UI_MEDIUM, t.text_secondary).key("project-crumb").py(2.5), Route::Projects);
+    let crumb =
+        link(label(t!("projects.projects"), UI_MEDIUM, t.text_secondary).key("project-crumb").py(2.5), Route::Projects);
     let name = row()
         .gap(8.0)
         .center_y()
@@ -1102,7 +1125,7 @@ fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, l
     let page = |name: &'static str, on: bool, key: &str| {
         let tab = tab(t, name, on).key(key.to_owned());
         let tab = if on { tab.current(rune::Current::Page) } else { tab };
-        match s.project_route(&project.id, name == "Issues") {
+        match s.project_route(&project.id, key == "project-tab-issues") {
             Some(to) => link(tab, to),
             None => tab,
         }
@@ -1110,37 +1133,38 @@ fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, l
     let tabs = row()
         .gap(4.0)
         .role("navigation")
-        .label("Project")
-        .child(page("Overview", !issues, "project-tab-overview"))
-        .child(page("Issues", issues, "project-tab-issues"));
+        .label(t!("common.project"))
+        .child(page(t!("projects.overview"), !issues, "project-tab-overview"))
+        .child(page(t!("projects.issues"), issues, "project-tab-issues"));
     let others = s.documents.get(&format!("{PROJECT}{}", project.id)).map(viewers).unwrap_or_default();
-    let others = people(s, t, "project-viewers", &others, "here too", !narrow);
+    let others = people(s, t, "project-viewers", &others, t!("projects.here-too"), !narrow);
     let button =
         |glyph, name: &str, key: &str| icon_button(t, glyph, name).key(key.to_owned()).hover_fill(t.tertiary_hover);
     let here = s.project_route(&project.id, false).map(|route| crate::issue::address(s, &route)).unwrap_or_default();
     let copy = here.clone();
-    let copy_link = button(&icons::LINK, "Copy link", "project-copy-link").help("Copy link").on_press(
-        move |s: &mut State, tx: &mut Tx| {
+    let copy_link = button(&icons::LINK, t!("projects.copy-link"), "project-copy-link")
+        .help(t!("projects.copy-link"))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.copy(copy.clone());
-            s.done("Link copied.");
-        },
-    );
+            s.done(t!("projects.link-copied"));
+        });
     let mut more = Menu::new("project-more")
-        .label("Project actions")
+        .label(t!("projects.actions"))
         .gutter(4.0)
         .min_width(200.0)
         .open_state(&s.projects.more_menu, |s: &mut State| &mut s.projects.more_menu)
-        .item(MenuItem::new("Copy link").key("project-more-copy-link").on_select_tx(
+        .item(MenuItem::new(t!("projects.copy-link")).key("project-more-copy-link").on_select_tx(
             move |s: &mut State, tx: &mut Tx| {
                 tx.copy(here.clone());
-                s.done("Link copied.");
+                s.done(t!("projects.link-copied"));
             },
         ));
     if s.may_change_projects() {
-        let delete = MenuItem::new("Delete project…").key("project-delete").icon(&icons::TRASH).danger(true);
+        let delete =
+            MenuItem::new(t!("projects.delete-ellipsis")).key("project-delete").icon(&icons::TRASH).danger(true);
         more = more.separator().item(delete.on_select(|s: &mut State| s.projects.deleting = Some(Deleting::Project)));
     }
-    let more = more.trigger(button(&icons::MORE, "Project actions", "project-more-button")).build(&t.kit, layer);
+    let more = more.trigger(button(&icons::MORE, t!("projects.actions"), "project-more-button")).build(&t.kit, layer);
     row()
         .key("project-header")
         .h(44.0)
@@ -1171,13 +1195,13 @@ pub fn issues_header(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) ->
         .px(16.0)
         .gap(8.0)
         .center_y()
-        .child(label("Milestone", MINI, t.text_tertiary))
+        .child(label(t!("projects.milestone"), MINI, t.text_tertiary))
         .child(
             chip(t, icon(&icons::MILESTONE, 14.0).color(t.text_secondary).a11y_hidden(), only.name.clone(), true)
                 .child(icon(&icons::CLOSE, 12.0).color(t.text_secondary).a11y_hidden())
                 .key("project-milestone-filter-clear")
                 .role("button")
-                .label(format!("Show all issues, not only those of {}", only.name))
+                .label(t!("projects.show-all-issues", name = only.name))
                 .on_press(|s: &mut State| s.issues.only_milestone(None)),
         );
     Some(col().w_full().child(header).child(line(t, "project-filter-line")).child(filter))
@@ -1192,7 +1216,10 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
                     s.open_project(&id, tx);
                 }
             }),
-            None => col().grow(1.0).center().child(label("Loading the project…", UI, t.text_secondary).role("status")),
+            None => col()
+                .grow(1.0)
+                .center()
+                .child(label(t!("projects.loading-project"), UI, t.text_secondary).role("status")),
         };
         return col().key(PAGE).h_full().child(body);
     };
@@ -1208,7 +1235,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     let name = format!("{PROJECT}{}", project.id);
     let text = project.description.as_deref().unwrap_or_default();
     content = content
-        .child(section_title(t, "Description"))
+        .child(section_title(t, t!("common.description")))
         .child(blocks::view(s, t, &name, text, editable))
         .child(milestones(s, t, project, editable, layer))
         .child(crate::initiatives::docs_of(s, t, Some(&project.id), None));
@@ -1246,7 +1273,7 @@ fn identity(s: &State, t: &Theme, project: &Project, editable: bool) -> El {
     let name = text_input(&s.projects.name, TITLE)
         .single_line()
         .key("project-name")
-        .label("Project name")
+        .label(t!("projects.project-name"))
         .w_full()
         .py(4.0)
         .max_len(255)
@@ -1263,14 +1290,14 @@ fn identity(s: &State, t: &Theme, project: &Project, editable: bool) -> El {
     let summary = text_input(&s.projects.summary, SECTION)
         .single_line()
         .key("project-summary")
-        .label("Summary")
+        .label(t!("projects.summary"))
         .w_full()
         .py(1.0)
         .max_len(255)
         .autofill(Autofill::Off)
         .color(t.text_secondary)
         .caret_color(t.text)
-        .placeholder("Add a short summary…", t.text_tertiary)
+        .placeholder(t!("projects.summary-placeholder"), t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.projects.summary)
         .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Summary))
         .on_focus_change(|s: &mut State, on, _: &mut Tx| {
@@ -1287,17 +1314,15 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
     let lead_chip = chip(
         t,
         lead_photo(s, project.lead.as_deref()),
-        lead_name.clone().unwrap_or("Lead".into()),
+        lead_name.clone().unwrap_or(t!("projects.lead").into()),
         lead_name.is_some(),
     );
     let status_chip = chip(t, status_icon(t, project.status), status_name(project.status), true);
     let teams_chip = chip(t, team_mark().size(14.0, 14.0).radius(radius::SMALL), team_names(s, &project.teams), true);
-    let row_ = row().key("project-properties").role("group").label("Properties").gap(6.0).flex_wrap();
+    let row_ = row().key("project-properties").role("group").label(t!("projects.properties")).gap(6.0).flex_wrap();
     if !editable {
-        let date = |name: &str, value: &Option<String>| {
-            let words = value
-                .as_deref()
-                .map_or_else(|| format!("No {}", name.to_lowercase()), |d| format!("{name} {}", short_day(d)));
+        let date = |value: &Option<String>, none: &str, some: fn(String) -> String| {
+            let words = value.as_deref().map_or_else(|| none.to_owned(), |d| some(short_day(d)));
             chip(t, icon(&icons::CALENDAR, 14.0).color(t.text_secondary).a11y_hidden(), words, value.is_some())
         };
         return row_
@@ -1305,8 +1330,8 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .child(lead_chip)
             .child(teams_chip)
             .child(crate::initiatives::project_chip(s, t, project, false, layer))
-            .child(date("Start", &project.start_date))
-            .child(date("Target", &project.target_date));
+            .child(date(&project.start_date, t!("projects.no-start"), |day| t!("projects.start-day", day = day)))
+            .child(date(&project.target_date, t!("projects.no-target"), |day| t!("projects.target-day", day = day)));
     }
     let c = Choices {
         prefix: "project",
@@ -1336,7 +1361,7 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .open_state(&s.projects.color_menu, |s: &mut State| &mut s.projects.color_menu)
             .trigger(chip(t, labels::dot(&project.color), color_name(&project.color), true).key("project-color-button"))
             .build(&t.kit, layer);
-    let start = typed_chip(t, "project-start", "Start date", &s.projects.start, |input| {
+    let start = typed_chip(t, "project-start", t!("projects.start-date"), &s.projects.start, |input| {
         input
             .on_edit(|s: &mut State| &mut s.projects.start)
             .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Start))
@@ -1346,7 +1371,7 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
                 }
             })
     });
-    let target = typed_chip(t, "project-target", "Target date", &s.projects.target, |input| {
+    let target = typed_chip(t, "project-target", t!("projects.target-date"), &s.projects.target, |input| {
         input
             .on_edit(|s: &mut State| &mut s.projects.target)
             .on_submit(|s: &mut State, _: &mut Tx| s.save_project_field(Field::Target))
@@ -1364,19 +1389,20 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
     let p = project.progress;
     let percent = p.percent();
     let left = p.issues.saturating_sub(p.completed);
-    let mut facts = vec![format!("{} of {} issues done", p.completed, p.issues)];
+    let mut facts =
+        vec![tn!("projects.issues-done", usize::try_from(p.issues).unwrap_or(usize::MAX), completed = p.completed)];
     if p.started > 0 {
-        facts.push(format!("{} in progress", p.started));
+        facts.push(tn!("projects.in-progress", usize::try_from(p.started).unwrap_or(usize::MAX)));
     }
     if left > 0 && p.issues > 0 {
-        facts.push(format!("{left} left"));
+        facts.push(tn!("projects.left", usize::try_from(left).unwrap_or(usize::MAX)));
     }
     let mut dates = Vec::new();
     if let Some(start) = &project.start_date {
-        dates.push(format!("Started {}", short_day(start)));
+        dates.push(t!("projects.started-day", day = short_day(start)));
     }
     if let Some(target) = &project.target_date {
-        dates.push(format!("Target {}", short_day(target)));
+        dates.push(t!("projects.target-day", day = short_day(target)));
     }
     let issues = s.project_route(&project.id, true).map(|to| {
         let words = row()
@@ -1386,10 +1412,10 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
             .gap(4.0)
             .center_y()
             .radius(radius::CONTROL)
-            .label("View issues")
+            .label(t!("projects.view-issues"))
             .hover_fill(t.tertiary_hover)
             .focus_ring(1.0, -1.0, t.accent)
-            .child(label("View issues", MINI_MEDIUM, t.text_secondary))
+            .child(label(t!("projects.view-issues"), MINI_MEDIUM, t.text_secondary))
             .child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.text_secondary).a11y_hidden());
         link(words, to)
     });
@@ -1405,7 +1431,7 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
         .gap(8.0)
         .items_end()
         .child(label(format!("{percent}%"), TITLE.features("'tnum' 1"), t.title).key("project-percent"))
-        .child(label("complete", UI, t.text_secondary).mb(3.0));
+        .child(label(t!("projects.complete"), UI, t.text_secondary).mb(3.0));
     col()
         .key("project-progress")
         .w_full()
@@ -1415,7 +1441,7 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
         .fill(t.shade_hover)
         .border(HAIRLINE, t.border_solid)
         .role("group")
-        .label(format!("Progress: {percent}%, {}", facts.join(", ")))
+        .label(t!("projects.progress-label", percent = percent, facts = facts.join(", ")))
         .child(top)
         .child(numbers)
         .child(bar(t, p, TEXT - 34.0).w_full())
@@ -1428,11 +1454,11 @@ fn milestones(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
         row()
             .gap(8.0)
             .center_y()
-            .child(section_title(t, "Milestones"))
+            .child(section_title(t, t!("projects.milestones")))
             .child(label(list.len().to_string(), MINI, t.text_tertiary).mt(8.0)),
     );
     if list.is_empty() && !editable {
-        block = block.child(label("No milestones.", UI, t.text_secondary).py(6.0));
+        block = block.child(label(t!("projects.no-milestones"), UI, t.text_secondary).py(6.0));
     }
     for (at, milestone) in list.iter().enumerate() {
         block = block.child(milestone_row(s, t, milestone, at, list.len(), editable, layer));
@@ -1454,14 +1480,14 @@ fn milestones(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
                 text_input(draft, UI)
                     .single_line()
                     .key(ADD_MILESTONE)
-                    .label("Milestone name")
+                    .label(t!("projects.milestone-name"))
                     .grow(1.0)
                     .max_len(255)
                     .autofill(Autofill::Off)
                     .autofocus()
                     .color(t.text)
                     .caret_color(t.text)
-                    .placeholder("Milestone name, then Return", t.text_tertiary)
+                    .placeholder(t!("projects.milestone-placeholder"), t.text_tertiary)
                     .on_edit(|s: &mut State| s.projects.new_milestone.get_or_insert_default())
                     .on_submit(|s: &mut State, _: &mut Tx| s.add_milestone())
                     .on_key(|s: &mut State, event: &KeyEvent, _: &mut Tx| {
@@ -1480,11 +1506,11 @@ fn milestones(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .center_y()
             .radius(radius::CONTROL)
             .role("button")
-            .label("Add milestone")
+            .label(t!("projects.add-milestone"))
             .hover_fill(t.translucent)
             .focus_ring(1.0, -1.0, t.accent)
             .child(icon(&icons::PLUS, 14.0).color(t.text_secondary).a11y_hidden())
-            .child(label("Add milestone", UI, t.text_secondary))
+            .child(label(t!("projects.add-milestone"), UI, t.text_secondary))
             .on_press(|s: &mut State, tx: &mut Tx| {
                 s.projects.new_milestone = Some(TextEdit::default());
                 tx.focus_when_shown(ADD_MILESTONE, false);
@@ -1500,7 +1526,7 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
         Some((_, draft)) => text_input(draft, UI)
             .single_line()
             .key(format!("milestone-rename-{}", m.id))
-            .label("Milestone name")
+            .label(t!("projects.milestone-name"))
             .grow(1.0)
             .max_len(255)
             .autofill(Autofill::Off)
@@ -1522,7 +1548,7 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
                 .py(2.5)
                 .key(format!("milestone-open-{}", m.id))
                 .role("link")
-                .label(format!("Issues of {}", m.name))
+                .label(t!("projects.issues-of", name = m.name))
                 .focus_ring(1.0, -1.0, t.accent)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     s.issues.only_milestone(Some(only.clone()));
@@ -1540,15 +1566,15 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
         text_input(&draft, MINI)
             .single_line()
             .key(format!("milestone-date-{}", m.id))
-            .label(format!("Target date of {}", m.name))
-            .description("Year, month and day, such as 2026-12-31.")
+            .label(t!("projects.target-date-of", name = m.name))
+            .description(t!("projects.date-help"))
             .w(76.0)
             .py(3.0)
             .max_len(10)
             .autofill(Autofill::Off)
             .color(t.text_secondary)
             .caret_color(t.text)
-            .placeholder("Target date", t.text_tertiary)
+            .placeholder(t!("projects.target-date"), t.text_tertiary)
             .on_edit(move |s: &mut State| s.projects.milestone_dates.entry(edit_id.clone()).or_default())
             .on_submit(move |s: &mut State, _: &mut Tx| s.save_milestone_date(&save_id))
             .on_focus_change(move |s: &mut State, on, _: &mut Tx| {
@@ -1568,7 +1594,7 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
         .radius(radius::CONTROL)
         .hover_fill(t.translucent)
         .role("listitem")
-        .label(format!("{}, {} of {} done", m.name, p.completed, p.issues))
+        .label(t!("projects.milestone-label", name = m.name, completed = p.completed, issues = p.issues))
         .child(
             icon(&icons::MILESTONE, 14.0)
                 .color(if p.issues > 0 && p.completed == p.issues { Color::srgb(hue::DONE) } else { t.text_secondary })
@@ -1592,30 +1618,39 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
     let (rename_id, up_id, down_id, delete_id) = (id.clone(), id.clone(), id.clone(), id.clone());
     let name_now = m.name.clone();
     let mut menu = Menu::new(format!("milestone-menu-{id}"))
-        .label(format!("Milestone {} actions", m.name))
+        .label(t!("projects.milestone-actions-of", name = m.name))
         .gutter(4.0)
         .min_width(200.0)
         .open_state(&state, move |s: &mut State| s.projects.milestone_menus.entry(menu_id.clone()).or_default())
-        .item(item("Rename", "rename").icon(&icons::EDIT).on_select_tx(move |s: &mut State, tx: &mut Tx| {
-            s.projects.renaming = Some((rename_id.clone(), TextEdit::new(name_now.clone())));
-            tx.focus_when_shown(format!("milestone-rename-{rename_id}"), false);
-        }));
+        .item(item(t!("common.rename"), "rename").icon(&icons::EDIT).on_select_tx(
+            move |s: &mut State, tx: &mut Tx| {
+                s.projects.renaming = Some((rename_id.clone(), TextEdit::new(name_now.clone())));
+                tx.focus_when_shown(format!("milestone-rename-{rename_id}"), false);
+            },
+        ));
     if at > 0 {
         let to = u32::try_from(at.saturating_sub(1)).unwrap_or_default();
-        menu = menu.item(item("Move up", "up").icon(&icons::CHEVRON_UP).on_select(move |s: &mut State| {
-            s.change_milestone(&up_id, &MilestoneChange { position: Some(to), ..MilestoneChange::default() });
-        }));
+        menu =
+            menu.item(item(t!("projects.move-up"), "up").icon(&icons::CHEVRON_UP).on_select(move |s: &mut State| {
+                s.change_milestone(&up_id, &MilestoneChange { position: Some(to), ..MilestoneChange::default() });
+            }));
     }
     if at.saturating_add(1) < of {
         let to = u32::try_from(at.saturating_add(1)).unwrap_or_default();
-        menu = menu.item(item("Move down", "down").icon(&icons::CHEVRON_DOWN).on_select(move |s: &mut State| {
-            s.change_milestone(&down_id, &MilestoneChange { position: Some(to), ..MilestoneChange::default() });
-        }));
+        menu = menu.item(item(t!("projects.move-down"), "down").icon(&icons::CHEVRON_DOWN).on_select(
+            move |s: &mut State| {
+                s.change_milestone(&down_id, &MilestoneChange { position: Some(to), ..MilestoneChange::default() });
+            },
+        ));
     }
-    let menu = menu.separator().item(item("Delete milestone…", "delete").icon(&icons::TRASH).danger(true).on_select(
-        move |s: &mut State| s.projects.deleting = Some(Deleting::Milestone { id: delete_id.clone(), move_to: None }),
-    ));
-    let trigger = icon_button(t, &icons::MORE, "Milestone actions")
+    let menu = menu.separator().item(
+        item(t!("projects.delete-milestone-ellipsis"), "delete").icon(&icons::TRASH).danger(true).on_select(
+            move |s: &mut State| {
+                s.projects.deleting = Some(Deleting::Milestone { id: delete_id.clone(), move_to: None })
+            },
+        ),
+    );
+    let trigger = icon_button(t, &icons::MORE, t!("projects.milestone-actions"))
         .key(format!("milestone-more-{}", m.id))
         .hover_fill(t.tertiary_hover);
     line = line.child(menu.trigger(trigger).build(&t.kit, layer));
@@ -1626,30 +1661,21 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
 fn delete_dialog(s: &State, t: &Theme, project: &Project, deleting: &Deleting, window: (f32, f32)) -> El {
     let p = project.progress;
     let milestones = project.milestones.as_deref().unwrap_or_default();
-    let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
     let (title, mut body, action): (String, El, El) = match deleting {
         Deleting::Project => {
             let issues = usize::try_from(p.issues).unwrap_or_default();
             let facts = col()
                 .gap(6.0)
-                .child(fact(
-                    t,
-                    &icons::ISSUES,
-                    format!("{} stay in their teams, out of any project", plural(issues, "issue", "issues")),
-                ))
-                .child(fact(
-                    t,
-                    &icons::MILESTONE,
-                    format!("{} deleted", plural(milestones.len(), "milestone is", "milestones are")),
-                ))
-                .child(fact(t, &icons::EDIT, "Its description is deleted".to_owned()));
-            let delete = button(t, "Delete project", Tone::Danger, !s.busy).key("project-confirm-delete");
-            (format!("Delete {}?", project.name), facts, delete.on_press(State::delete_project))
+                .child(fact(t, &icons::ISSUES, tn!("projects.delete-issues-stay", issues)))
+                .child(fact(t, &icons::MILESTONE, tn!("projects.delete-milestones", milestones.len())))
+                .child(fact(t, &icons::EDIT, t!("projects.delete-description").to_owned()));
+            let delete = button(t, t!("projects.delete"), Tone::Danger, !s.busy).key("project-confirm-delete");
+            (t!("projects.delete-title", name = project.name), facts, delete.on_press(State::delete_project))
         }
         Deleting::Milestone { id, move_to } => {
             let Some(gone) = milestones.iter().find(|m| m.id == *id) else { return el() };
             let issues = usize::try_from(gone.progress.issues).unwrap_or_default();
-            let mut choices = col().gap(2.0).role("radiogroup").label("Its issues");
+            let mut choices = col().gap(2.0).role("radiogroup").label(t!("projects.its-issues"));
             let choice = |name: String, key: String, to: Option<String>| {
                 let on = *move_to == to;
                 let dot = el()
@@ -1676,32 +1702,28 @@ fn delete_dialog(s: &State, t: &Theme, project: &Project, deleting: &Deleting, w
                     })
             };
             if issues > 0 {
-                choices =
-                    choices.child(choice("Take them out of any milestone".into(), "milestone-move-none".into(), None));
+                choices = choices.child(choice(t!("projects.move-none").into(), "milestone-move-none".into(), None));
                 for other in milestones.iter().filter(|m| m.id != *id) {
                     choices = choices.child(choice(
-                        format!("Move them to {}", other.name),
+                        t!("projects.move-to", name = other.name),
                         format!("milestone-move-{}", other.id),
                         Some(other.id.clone()),
                     ));
                 }
             }
             let words = if issues == 0 {
-                "No issue is in this milestone.".to_owned()
+                t!("projects.milestone-empty").to_owned()
             } else {
-                format!(
-                    "{} {} in it. They stay in the project.",
-                    plural(issues, "issue", "issues"),
-                    if issues == 1 { "is" } else { "are" }
-                )
+                tn!("projects.milestone-issues", issues)
             };
             let body = col().gap(10.0).child(label(words, UI, t.text_secondary).wrap()).child(choices);
-            let delete = button(t, "Delete milestone", Tone::Danger, !s.busy).key("milestone-confirm-delete");
-            (format!("Delete {}?", gone.name), body, delete.on_press(|s: &mut State| s.delete_milestone()))
+            let delete =
+                button(t, t!("projects.delete-milestone"), Tone::Danger, !s.busy).key("milestone-confirm-delete");
+            (t!("projects.delete-title", name = gone.name), body, delete.on_press(|s: &mut State| s.delete_milestone()))
         }
     };
     body = body.mb(20.0);
-    let cancel = button(t, "Cancel", Tone::Ghost, true)
+    let cancel = button(t, t!("common.cancel"), Tone::Ghost, true)
         .key("project-cancel-delete")
         .on_press(|s: &mut State| s.projects.deleting = None);
     let panel = col()

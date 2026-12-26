@@ -261,7 +261,7 @@ impl State {
         self.login.away = None;
         #[cfg(not(target_arch = "wasm32"))]
         if !self.take_typed_server() {
-            return self.refuse_login("server", "Enter the address of your Bento server.", tx);
+            return self.refuse_login("server", t!("forms.enter-server"), tx);
         }
         let credentials = Credentials {
             email: self.login.email.text.trim().to_owned(),
@@ -269,7 +269,7 @@ impl State {
         };
         if credentials.email.is_empty() || credentials.password.is_empty() {
             let field = if credentials.email.is_empty() { "email" } else { "password" };
-            self.refuse_login(field, "Enter your email address and your password.", tx);
+            self.refuse_login(field, t!("forms.enter-email-password"), tx);
             // Or one of the buttons, for who came here from the address.
             #[cfg(not(target_arch = "wasm32"))]
             self.find_server();
@@ -319,7 +319,8 @@ impl State {
         self.busy = true;
         self.login.error = None;
         self.login.invalid = None;
-        let body = Body::json(&NewSignUp { name, email: email.clone(), password });
+        let language = Some(crate::i18n::current().to_owned());
+        let body = Body::json(&NewSignUp { name, email: email.clone(), password, language });
         self.client.send(request("POST", "/api/v1/sign-ups", body), move |s, sent: Reply, _| {
             s.busy = false;
             match sent {
@@ -339,7 +340,7 @@ impl State {
         self.client.sign_in(request("PUT", &path, Body::None), |s, reply: Reply, tx| {
             let account = reply.and_then(|body| {
                 serde_json::from_slice::<Account>(&body)
-                    .map_err(|_| Failure { status: 0, message: "Something went wrong, try again.".to_owned() })
+                    .map_err(|_| Failure { status: 0, message: t!("forms.something-wrong").to_owned() })
             });
             match account {
                 Ok(account) => {
@@ -388,7 +389,7 @@ impl State {
             s.busy = false;
             let account = reply.and_then(|body| {
                 serde_json::from_slice::<Account>(&body)
-                    .map_err(|_| Failure { status: 0, message: "Something went wrong, try again.".to_owned() })
+                    .map_err(|_| Failure { status: 0, message: t!("forms.something-wrong").to_owned() })
             });
             match account {
                 Ok(account) => {
@@ -412,7 +413,7 @@ impl State {
         let body = Body::json(&self.email.change());
         self.change(request("PUT", "/api/v1/admin/email", body), |s, saved: Result<Email, Failure>, _| match saved {
             Ok(email) => {
-                let words = if email.configured { "Email saved and tested." } else { "Email is off." };
+                let words = if email.configured { t!("forms.email-saved") } else { t!("forms.email-off") };
                 s.email = EmailForm::new(email);
                 s.done(words);
             }
@@ -435,7 +436,7 @@ impl State {
             s.busy = false;
             let account = reply.and_then(|body| {
                 serde_json::from_slice(&body)
-                    .map_err(|_| Failure { status: 0, message: "Something went wrong, try again.".to_owned() })
+                    .map_err(|_| Failure { status: 0, message: t!("forms.something-wrong").to_owned() })
             });
             match account {
                 Ok(account) => s.sign_in(account, tx),
@@ -478,7 +479,7 @@ impl State {
     #[cfg(target_arch = "wasm32")]
     pub fn sign_in_with(&mut self, provider: &str, tx: &mut Tx) {
         if let Err(e) = tx.open_url_same_tab(&self.provider_start(provider)) {
-            self.login.error = Some(format!("The provider could not be opened: {e}"));
+            self.login.error = Some(t!("forms.provider-cannot-open", e = e));
         }
     }
 
@@ -502,7 +503,7 @@ impl State {
         let door = match opened {
             Ok(door) => door,
             Err(e) => {
-                self.login.error = Some(format!("The browser could not be opened: {e}"));
+                self.login.error = Some(t!("forms.browser-cannot-open", e = e));
                 return;
             }
         };
@@ -546,22 +547,30 @@ impl State {
             s.after_image(image, account, Route::Profile, tx, |s, stored, _| {
                 s.fill_profile();
                 if stored {
-                    s.done("Profile saved.");
+                    s.done(t!("forms.profile-saved"));
                 } else {
-                    s.fail(
-                        "Your name was saved, but the photo could not be stored. An admin can check Settings → Storage.",
-                    );
+                    s.fail(t!("forms.photo-not-stored"));
                 }
             });
         });
     }
 
     pub fn set_email_notifications(&mut self, choice: EmailNotifications) {
-        let body = Body::json(&Preferences { email_notifications: Some(choice) });
+        let body = Body::json(&Preferences { email_notifications: Some(choice), ..Preferences::default() });
         self.change(request("PATCH", "/api/v1/me/preferences", body), |s, saved, _| {
             let Some(account) = s.saved(saved) else { return };
             s.set_account(account);
-            s.done("Email notifications saved.");
+            s.done(t!("forms.email-notifications-saved"));
+        });
+    }
+
+    /// `""` follows the system again.
+    pub fn set_language(&mut self, id: &str) {
+        let body = Body::json(&Preferences { language: Some(id.to_owned()), ..Preferences::default() });
+        self.change(request("PATCH", "/api/v1/me/preferences", body), |s, saved, _| {
+            let Some(account) = s.saved(saved) else { return };
+            s.set_account(account);
+            s.done(t!("forms.language-saved"));
         });
     }
 
@@ -579,10 +588,10 @@ impl State {
                 s.after_image(image, account, Route::NewWorkspace, tx, move |s, stored, tx| {
                     if stored {
                         s.go(Route::Workspaces, tx);
-                        s.done("Workspace created. You are now in it.");
+                        s.done(t!("forms.workspace-created"));
                     } else {
                         s.go(Route::Workspace(id), tx);
-                        s.fail(LOGO_FAILED);
+                        s.fail(logo_failed());
                     }
                 });
             });
@@ -595,9 +604,9 @@ impl State {
             s.after_image(image, account, Route::Workspace(id), tx, |s, stored, _| {
                 s.fill_workspace();
                 if stored {
-                    s.done("Workspace saved.");
+                    s.done(t!("forms.workspace-saved"));
                 } else {
-                    s.fail(LOGO_FAILED);
+                    s.fail(logo_failed());
                 }
             });
         });
@@ -648,7 +657,7 @@ impl State {
                     s.set_account(account);
                     if s.route == Route::Workspace(id) {
                         s.go(Route::Workspaces, tx);
-                        s.done("Workspace deleted.");
+                        s.done(t!("forms.workspace-deleted"));
                     }
                 }
                 Err(failure) => s.workspace.not_deleted = Some(failure.message),
@@ -669,11 +678,10 @@ impl State {
             match saved {
                 Ok(saved) => {
                     s.storage = StorageForm::new(saved.storage);
-                    let copied = match saved.copied {
-                        0 => String::new(),
-                        n => format!(" {n} file(s) copied to the new storage."),
-                    };
-                    s.done(format!("Storage saved and tested.{copied}"));
+                    s.done(match saved.copied {
+                        0 => t!("forms.storage-saved").to_owned(),
+                        n => tn!("forms.storage-saved-copied", usize::try_from(n).unwrap_or(usize::MAX)),
+                    });
                 }
                 Err(failure) => s.fail(failure.message),
             }
@@ -688,13 +696,14 @@ impl State {
     }
 
     pub fn pick_image(&mut self, picture: Picture, tx: &mut Tx) {
-        let options =
-            FileDialogOptions::new().filter("Images", &["png", "jpg", "jpeg", "webp", "gif"]).add_to_recent(false);
+        let options = FileDialogOptions::new()
+            .filter(t!("forms.images"), &["png", "jpg", "jpeg", "webp", "gif"])
+            .add_to_recent(false);
         tx.pick_file(options, move |s: &mut Self, picked: FileHandleResult, _| {
             let file = match picked {
                 Ok(Some(file)) => file,
                 Ok(None) => return,
-                Err(e) => return s.fail(format!("The file could not be opened: {e}")),
+                Err(e) => return s.fail(t!("forms.file-cannot-open", e = e)),
             };
             // Before reading it: a video would fill the memory.
             if file.size().is_some_and(|size| size > rules::IMAGE_MAX as u64) {
@@ -712,7 +721,7 @@ impl State {
     fn set_image(&mut self, picture: Picture, data: std::io::Result<Vec<u8>>) {
         let data = match data {
             Ok(data) => data,
-            Err(e) => return self.fail(format!("The file could not be read: {e}")),
+            Err(e) => return self.fail(t!("forms.file-cannot-read", e = e)),
         };
         if let Err(message) = rules::check_image(&data) {
             return self.fail(message);
@@ -728,7 +737,9 @@ impl State {
     }
 }
 
-const LOGO_FAILED: &str = "The logo could not be stored, check Settings → Storage. Everything else was saved.";
+fn logo_failed() -> &'static str {
+    t!("forms.logo-not-stored")
+}
 
 fn image_request(field: &mut ImageField, path: &str) -> Option<Request> {
     match std::mem::take(&mut field.change) {
