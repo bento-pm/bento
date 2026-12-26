@@ -44,7 +44,13 @@ pub struct Client {
 impl Client {
     /// `base_url` is where the server is, such as `https://bento.example.com`. `token` is an API key, `bento_…`.
     pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Result<Self> {
-        let http = reqwest::Client::builder().user_agent(concat!("bento-sdk/", env!("CARGO_PKG_VERSION"))).build()?;
+        // An idle timeout, not a total one: a claim may wait 30 s for a session with nothing sent, and an attachment
+        // may take longer than any fixed total to come down.
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("bento-sdk/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .read_timeout(std::time::Duration::from_secs(60))
+            .build()?;
         Ok(Self::with_http(http, base_url, token))
     }
 

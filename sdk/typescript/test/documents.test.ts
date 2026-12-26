@@ -7,7 +7,7 @@ import { WebSocketServer } from "ws";
 import * as Y from "yjs";
 
 import type { LiveMessage, LiveRequest } from "../src/client/types.gen.ts";
-import { openDocument } from "../src/documents.ts";
+import { heardOf, openDocument } from "../src/documents.ts";
 
 const ID = "0199a298-e62e-7b76-8fa3-bec16c03325a";
 const b64 = (data: Uint8Array) => Buffer.from(data).toString("base64");
@@ -82,4 +82,16 @@ test("a document that may not be opened fails, and so does waiting for it", asyn
   await assert.rejects(refused.ready, /cannot be opened/);
   await assert.rejects(refused.saved(), /cannot be opened/);
   s.stop();
+});
+
+test("a message that is not what the protocol says is dropped", () => {
+  assert.equal(heardOf("not json"), undefined);
+  assert.equal(heardOf(JSON.stringify({ type: "document", issue: ID, update: 1, has: "" })), undefined);
+  assert.equal(heardOf(JSON.stringify({ type: "edits", issue: ID, updates: ["a", 2] })), undefined);
+  assert.equal(heardOf(JSON.stringify({ type: "here", issue: ID })), undefined);
+  assert.deepEqual(heardOf(JSON.stringify({ type: "edits", issue: ID, updates: ["a"], extra: true })), {
+    type: "edits",
+    issue: ID,
+    updates: ["a"],
+  });
 });
