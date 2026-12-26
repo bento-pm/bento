@@ -23,6 +23,15 @@ pub struct Config {
     /// Which team goes to which channel, as `/bento subscribe` sets it.
     #[serde(default = "subscriptions")]
     pub subscriptions: std::path::PathBuf,
+    /// The Discord accounts linked to Bento members, with their tokens.
+    #[serde(default = "links")]
+    pub links: std::path::PathBuf,
+    /// Where Bento's consent page sends a member back, such as `https://discord-bot.example.com`. None: no linking.
+    #[serde(default)]
+    pub public_url: Option<String>,
+    /// Who has not linked their account cannot file, show or search: nothing is done as the agent for them.
+    #[serde(default)]
+    pub require_link: bool,
     pub bento: Bento,
     pub discord: Discord,
 }
@@ -104,6 +113,10 @@ fn list<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Err
 
 fn subscriptions() -> std::path::PathBuf {
     "subscriptions.json".into()
+}
+
+fn links() -> std::path::PathBuf {
+    "links.json".into()
 }
 
 fn listen() -> String {
