@@ -128,7 +128,7 @@ pub async fn ask_reset(
         match stores.accounts.ask_reset(&email, &auth::sha256(&token)).await {
             Ok(Some(name)) => {
                 let text = message(&name, &email, &reset_link(&token));
-                if let Err(e) = mailer.send(&email, "Reset your Bento password", &text).await {
+                if let Err(e) = mailer.send(&email, "Reset your Bento password", &text, None).await {
                     tracing::error!(error = ?e, "cannot send the email of a password reset");
                 }
             }
@@ -184,4 +184,25 @@ pub async fn reset(
         .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let Json(account) = account_body(&user, &stores).await?;
     Ok(HttpResponse::Ok().cookie_0_18(cookie).json(account))
+}
+
+/// Stop the emails of notifications
+///
+/// The one-click link of every such email (RFC 8058), so a plain form may send it. Sets the choice to `none`.
+#[utoipa::path(tag = "account", params(("token" = String, Path, description = "What the link ends with")), responses(
+    (status = 204, description = "No more emails"),
+    (status = 404, description = "No account has this link", body = Problem),
+), security(()))]
+#[post("/api/v1/unsubscribe/{token}")]
+pub async fn unsubscribe(stores: Data<Stores>, token: Path<String>) -> Result<HttpResponse, Refusal> {
+    match stores.accounts.unsubscribe(&token).await {
+        Ok(()) => Ok(HttpResponse::NoContent().finish()),
+        Err(StoreError::NotFound) => Err(Refusal::new(StatusCode::NOT_FOUND, "This link stops no emails.")),
+        Err(e) => Err(Refusal::failed(&e)),
+    }
+}
+
+/// The one-click link that stops the emails of notifications.
+pub fn unsubscribe_link(token: &str) -> String {
+    format!("{}/api/v1/unsubscribe/{token}", workspace::public_url().trim_end_matches('/'))
 }

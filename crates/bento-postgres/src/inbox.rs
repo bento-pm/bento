@@ -12,8 +12,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{InboxStore, Result, StoreError};
 use bento_domain::{
-    Actor, ChangeOp, IssueId, IssueSummary, Kind, MemberId, NewNotification, Notification, NotificationId,
-    StateCategory, UserId, WorkspaceId,
+    Actor, ChangeOp, EmailNotifications, IssueId, IssueSummary, Kind, Mailing, MemberId, NewNotification, Notification,
+    NotificationId, StateCategory, UserId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -26,6 +26,43 @@ use crate::{Postgres, error, log};
 macro_rules! sees {
     () => {
         "(x.member_id IS NOT NULL OR m.role IN ('admin', 'owner') OR (NOT t.private AND m.role <> 'guest'))"
+    };
+}
+
+/// The notifications `n`, to the member `m`, as `Row`s and the `extra` columns.
+macro_rules! select {
+    ($extra:literal) => {
+        concat!(
+            "SELECT n.id, n.kind, n.actor_id AS actor, a.user_id AS user, coalesce(u.name, a.name) AS name,
+                u.avatar_key, i.id AS issue, t.key, i.number, i.title, s.name AS state, s.category, s.color,
+                CASE WHEN c.deleted_at IS NULL THEN c.body END AS comment, n.payload, n.created_at, n.read_at",
+            $extra,
+            " FROM notifications n
+         JOIN workspace_members m ON m.id = n.recipient_id
+         LEFT JOIN workspace_members a ON a.id = n.actor_id
+         LEFT JOIN users u ON u.id = a.user_id
+         LEFT JOIN issues i ON i.id = n.issue_id
+         LEFT JOIN teams t ON t.id = i.team_id
+         LEFT JOIN workflow_states s ON s.id = i.state_id
+         LEFT JOIN comments c ON c.id = n.comment_id
+         LEFT JOIN team_members x ON x.team_id = t.id AND x.member_id = m.id"
+        )
+    };
+}
+
+/// Whether `m` may still see what `n` is about.
+macro_rules! in_sight {
+    () => {
+        concat!("(n.issue_id IS NULL OR (i.deleted_at IS NULL AND ", sees!(), "))")
+    };
+}
+
+/// Whether `n` waits to be mailed at `$1`: neither read nor mailed, of the last two days, and old enough that
+/// someone in the app would have read it.
+macro_rules! unmailed {
+    () => {
+        "n.mailed_at IS NULL AND n.read_at IS NULL AND n.archived_at IS NULL
+         AND n.created_at > $1 - interval '2 days' AND n.created_at <= $1 - interval '2 minutes'"
     };
 }
 
@@ -123,7 +160,7 @@ async fn changed(
     log::change(tx, workspace, ("notification", id.0), op, &json!({ "member": member })).await
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(Clone, sqlx::FromRow)]
 struct Row {
     id: Uuid,
     kind: String,
@@ -172,27 +209,22 @@ fn notification(row: Row) -> Result<Notification> {
     })
 }
 
+#[derive(sqlx::FromRow)]
+struct Mailed {
+    #[sqlx(flatten)]
+    row: Row,
+    user_id: Uuid,
+    url_key: String,
+}
+
 #[async_trait]
 impl InboxStore for Postgres {
     async fn notifications(&self, workspace: WorkspaceId, member: MemberId, limit: u16) -> Result<Vec<Notification>> {
         let rows: Vec<Row> = sqlx::query_as(concat!(
-            "SELECT n.id, n.kind, n.actor_id AS actor, a.user_id AS user, coalesce(u.name, a.name) AS name,
-                    u.avatar_key, i.id AS issue, t.key, i.number, i.title, s.name AS state, s.category, s.color,
-                    CASE WHEN c.deleted_at IS NULL THEN c.body END AS comment, n.payload, n.created_at, n.read_at
-             FROM notifications n
-             JOIN workspace_members m ON m.id = n.recipient_id
-             LEFT JOIN workspace_members a ON a.id = n.actor_id
-             LEFT JOIN users u ON u.id = a.user_id
-             LEFT JOIN issues i ON i.id = n.issue_id
-             LEFT JOIN teams t ON t.id = i.team_id
-             LEFT JOIN workflow_states s ON s.id = i.state_id
-             LEFT JOIN comments c ON c.id = n.comment_id
-             LEFT JOIN team_members x ON x.team_id = t.id AND x.member_id = m.id
-             WHERE n.workspace_id = $1 AND n.recipient_id = $2 AND n.archived_at IS NULL
-               AND (n.issue_id IS NULL OR (i.deleted_at IS NULL AND ",
-            sees!(),
-            "))
-             ORDER BY n.created_at DESC, n.id DESC LIMIT $3"
+            select!(""),
+            " WHERE n.workspace_id = $1 AND n.recipient_id = $2 AND n.archived_at IS NULL AND ",
+            in_sight!(),
+            " ORDER BY n.created_at DESC, n.id DESC LIMIT $3"
         ))
         .bind(workspace.0)
         .bind(member.0)
@@ -299,11 +331,96 @@ impl InboxStore for Postgres {
              (SELECT id FROM notifications WHERE archived_at < $1 LIMIT $2)";
         crate::purge(&self.0, delete, before).await
     }
+
+    async fn take_mailings(&self, now: DateTime<Utc>, limit: u16) -> Result<Vec<Mailing>> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        // Locked until sent as taken: two servers do not send the same email.
+        let people: Vec<(Uuid, String, String, String, String)> = sqlx::query_as(concat!(
+            "SELECT u.id, u.email, u.name, u.email_notifications, u.unsubscribe_token FROM users u
+             WHERE u.email_notifications <> 'none'
+               AND (u.email_notifications = 'all' OR u.notifications_mailed_at IS NULL
+                    OR u.notifications_mailed_at <= $1
+                       - CASE u.email_notifications WHEN 'hourly' THEN interval '1 hour' ELSE interval '1 day' END)
+               AND EXISTS (SELECT 1 FROM notifications n JOIN workspace_members m ON m.id = n.recipient_id
+                           WHERE m.user_id = u.id AND ",
+            unmailed!(),
+            ")
+             ORDER BY u.id LIMIT $2 FOR UPDATE OF u SKIP LOCKED"
+        ))
+        .bind(now)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(error)?;
+        let ids: Vec<Uuid> = people.iter().map(|(id, ..)| *id).collect();
+        let rows: Vec<Mailed> = sqlx::query_as(concat!(
+            select!(", m.user_id, w.url_key"),
+            " JOIN workspaces w ON w.id = n.workspace_id
+             WHERE m.user_id = ANY($2) AND m.deactivated_at IS NULL AND ",
+            unmailed!(),
+            " AND ",
+            in_sight!(),
+            " ORDER BY n.created_at, n.id"
+        ))
+        .bind(now)
+        .bind(&ids)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(error)?;
+        // Those out of sight too, so that they are not looked at again.
+        sqlx::query(concat!(
+            "UPDATE notifications n SET mailed_at = $1 FROM workspace_members m
+             WHERE m.id = n.recipient_id AND m.user_id = ANY($2) AND ",
+            unmailed!()
+        ))
+        .bind(now)
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        sqlx::query("UPDATE users SET notifications_mailed_at = $1 WHERE id = ANY($2)")
+            .bind(now)
+            .bind(&ids)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        tx.commit().await.map_err(error)?;
+        let mut mailings = Vec::with_capacity(people.len());
+        for (id, email, name, choice, unsubscribe_token) in people {
+            let mut notifications = Vec::new();
+            for mailed in rows.iter().filter(|mailed| mailed.user_id == id) {
+                let Mailed { row, url_key, .. } = mailed;
+                notifications.push((url_key.clone(), notification(row.clone())?));
+            }
+            if notifications.is_empty() {
+                continue;
+            }
+            let choice = EmailNotifications::parse(&choice)
+                .ok_or_else(|| StoreError::backend(format!("unknown email choice {choice}")))?;
+            mailings.push(Mailing { email, name, choice, unsubscribe_token, notifications });
+        }
+        Ok(mailings)
+    }
+
+    async fn untake_mailing(&self, ids: &[NotificationId]) -> Result<()> {
+        let ids: Vec<Uuid> = ids.iter().map(|id| id.0).collect();
+        // Their digest is due again too.
+        sqlx::query(
+            "WITH back AS (UPDATE notifications SET mailed_at = NULL WHERE id = ANY($1) RETURNING recipient_id)
+             UPDATE users SET notifications_mailed_at = NULL
+             WHERE id IN (SELECT m.user_id FROM back JOIN workspace_members m ON m.id = back.recipient_id)",
+        )
+        .bind(&ids)
+        .execute(&self.0)
+        .await
+        .map_err(error)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use bento_domain::ports::{CommentStore, IssueStore, TeamStore};
+    use bento_domain::ports::{AccountStore, CommentStore, IssueStore, TeamStore};
     use bento_domain::{IssueChange, NewIssue, TeamDetails, TeamKey};
     use sqlx::PgPool;
 
@@ -428,5 +545,48 @@ mod tests {
         let mut kept = vec![told[0].id.0, told[1].id.0];
         kept.sort();
         assert_eq!(left, kept);
+    }
+
+    #[sqlx::test]
+    async fn emails_take_what_is_unread_once_as_each_one_chose(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let ann = admin(&pg, ws).await;
+        let bob = new_member(&pg, ws, "bob@b.c").await;
+        let team = TeamStore::list(&pg, ws, ann).await.unwrap()[0].id;
+        TeamStore::join(&pg, ws, ann, team, bob).await.unwrap();
+        let assign = async |title: &str| {
+            let new = NewIssue { title: title.into(), assignee: Some(bob), ..NewIssue::default() };
+            IssueStore::create(&pg, ws, ann, team, &new).await.unwrap();
+        };
+        let later = |minutes| Utc::now().checked_add_signed(chrono::TimeDelta::minutes(minutes)).unwrap();
+        assign("First").await;
+        assert!(pg.take_mailings(Utc::now(), 50).await.unwrap().is_empty(), "too new: may be read in the app");
+
+        let taken = pg.take_mailings(later(3), 50).await.unwrap();
+        assert_eq!(taken.len(), 1);
+        let Mailing { email, choice, notifications, unsubscribe_token, .. } = &taken[0];
+        assert_eq!((email.as_str(), *choice, notifications.len()), ("bob@b.c", EmailNotifications::Hourly, 1));
+        assert_eq!((notifications[0].0.as_str(), unsubscribe_token.len()), ("bento", 64));
+        let token = unsubscribe_token.clone();
+        assert!(pg.take_mailings(later(4), 50).await.unwrap().is_empty(), "mailed once");
+
+        // The next one waits for the next hourly digest; one that could not be sent is taken again.
+        assign("Second").await;
+        assert!(pg.take_mailings(later(6), 50).await.unwrap().is_empty());
+        let taken = pg.take_mailings(later(64), 50).await.unwrap();
+        assert_eq!(taken[0].notifications[0].1.issue.as_ref().unwrap().title, "Second");
+        pg.untake_mailing(&[taken[0].notifications[0].1.id]).await.unwrap();
+        assert_eq!(pg.take_mailings(later(65), 50).await.unwrap().len(), 1);
+
+        // Read in the app, or no emails wanted: none.
+        assign("Third").await;
+        let id = pg.notifications(ws, bob, 1).await.unwrap()[0].id;
+        pg.set_read(ws, bob, id, true).await.unwrap();
+        assert!(pg.take_mailings(later(200), 50).await.unwrap().is_empty());
+        assert!(matches!(AccountStore::unsubscribe(&pg, "nope").await, Err(StoreError::NotFound)));
+        AccountStore::unsubscribe(&pg, &token).await.unwrap();
+        assign("Fourth").await;
+        assert!(pg.take_mailings(later(400), 50).await.unwrap().is_empty());
     }
 }

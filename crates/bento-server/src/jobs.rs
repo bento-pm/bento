@@ -8,6 +8,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::Stores;
 use crate::config::Retention;
+use crate::mail::Mail;
 use crate::storage::Storage;
 
 const TRASH_DAYS: u16 = 30;
@@ -107,6 +108,20 @@ fn report(what: &str, result: bento_domain::ports::Result<u64>) {
         Ok(0) => {}
         Ok(n) => tracing::info!("purged {n} old {what}"),
         Err(e) => tracing::error!(error = ?e, "cannot purge old {what}, next try in an hour"),
+    }
+}
+
+/// Sends by email what landed in the inboxes, every minute, when the server sends email (#244).
+pub async fn mail_notifications(stores: Data<Stores>, mail: Data<Mail>) {
+    let mut each_minute = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        each_minute.tick().await;
+        let Some(mailer) = mail.mailer() else { continue };
+        match crate::notify_mail::send_due(stores.inbox.as_ref(), mailer.as_ref(), Utc::now()).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("sent {n} emails of notifications"),
+            Err(e) => tracing::error!(error = ?e, "cannot send the emails of notifications, next try in a minute"),
+        }
     }
 }
 

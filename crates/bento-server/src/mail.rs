@@ -1,4 +1,4 @@
-//! Email, for the links that reset a password (#124). As for the file storage, each setting comes from its
+//! Email, for the links that reset a password (#124) and the notifications (#244). As for the file storage, each setting comes from its
 //! environment variable when set, else from Settings → Email (instance_settings).
 
 use std::collections::HashMap;
@@ -8,7 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bento_domain::ports::{InstanceStore, Mailer, Result, StoreError};
 use lettre::message::Mailbox;
-use lettre::message::header::ContentType;
+use lettre::message::header::{ContentType, HeaderName, HeaderValue};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
@@ -58,6 +58,8 @@ pub fn build(config: &Config) -> std::result::Result<Option<Arc<dyn Mailer>>, St
 }
 
 const TIMEOUT: Duration = Duration::from_secs(8);
+const LIST_UNSUBSCRIBE: HeaderName = HeaderName::new_from_ascii_str("List-Unsubscribe");
+const LIST_UNSUBSCRIBE_POST: HeaderName = HeaderName::new_from_ascii_str("List-Unsubscribe-Post");
 
 /// An SMTP server, over TLS unless told otherwise.
 struct Smtp {
@@ -75,15 +77,16 @@ impl Mailer for Smtp {
         }
     }
 
-    async fn send(&self, to: &str, subject: &str, text: &str) -> Result<()> {
+    async fn send(&self, to: &str, subject: &str, text: &str, unsubscribe: Option<&str>) -> Result<()> {
         let to: Mailbox = to.parse().map_err(StoreError::backend)?;
-        let message = Message::builder()
-            .from(self.from.clone())
-            .to(to)
-            .subject(subject)
-            .header(ContentType::TEXT_PLAIN)
-            .body(text.to_owned())
-            .map_err(StoreError::backend)?;
+        let mut message =
+            Message::builder().from(self.from.clone()).to(to).subject(subject).header(ContentType::TEXT_PLAIN);
+        if let Some(link) = unsubscribe {
+            message = message
+                .raw_header(HeaderValue::new(LIST_UNSUBSCRIBE, format!("<{link}>")))
+                .raw_header(HeaderValue::new(LIST_UNSUBSCRIBE_POST, "List-Unsubscribe=One-Click".into()));
+        }
+        let message = message.body(text.to_owned()).map_err(StoreError::backend)?;
         self.transport.send(message).await.map_err(StoreError::backend)?;
         Ok(())
     }

@@ -10,6 +10,7 @@ mod limits;
 #[rustfmt::skip]
 mod mail;
 mod metrics;
+mod notify_mail;
 mod openapi;
 mod reference;
 #[rustfmt::skip]
@@ -191,6 +192,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tokio::spawn(jobs::release_sessions(stores.clone()));
     tokio::spawn(jobs::fire_recurring(stores.recurring.clone()));
     let mail = Data::new(mail::Mail::start(stores.instance.as_ref()).await?);
+    tokio::spawn(jobs::mail_notifications(stores.clone(), mail.clone()));
     let limiter = Data::new(limits::Limiter::default());
     tokio::spawn({
         let (live, changes) = (live.clone(), stores.changes.clone());

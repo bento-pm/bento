@@ -13,17 +13,17 @@ use futures_core::Stream;
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
     AuthRequest, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description, Doc,
-    DocChange, DocId, DocParent, DocumentId, DueDelivery, DueSuggestion, Event, EventId, Export, ExportId,
-    ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge, Grantee, Held, IdentityProvider,
+    DocChange, DocId, DocParent, DocumentId, DueDelivery, DueSuggestion, EmailNotifications, Event, EventId, Export,
+    ExportId, ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge, Grantee, Held, IdentityProvider,
     IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId,
     Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label,
-    LabelDetails, LabelGroup, LabelGroupId, LabelId, Member, MemberId, Milestone, MilestoneChange, MilestoneId,
-    NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook, Notice, Notification, NotificationId,
-    OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails, ProjectId,
-    PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, Relation, Role, Runner, RunnerSign, SavedView,
-    SavedViewDetails, SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage,
-    Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId,
-    Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, Mailing, Member, MemberId, Milestone, MilestoneChange,
+    MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook, Notice, Notification,
+    NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails,
+    ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, Relation, Role, Runner, RunnerSign,
+    SavedView, SavedViewDetails, SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step,
+    StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User,
+    UserId, Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
     WorkspaceId,
 };
 
@@ -66,6 +66,9 @@ pub trait AccountStore: Send + Sync {
     /// too old.
     async fn reset_password(&self, token_hash: &str, password_hash: &str) -> Result<UserId>;
     async fn rename(&self, user: UserId, name: &str) -> Result<()>;
+    async fn set_email_notifications(&self, user: UserId, choice: EmailNotifications) -> Result<()>;
+    /// Turns the emails of notifications off for the account whose links end with `token`. `NotFound`: no account.
+    async fn unsubscribe(&self, token: &str) -> Result<()>;
     /// Returns the key of the photo it replaces.
     async fn set_avatar(&self, user: UserId, image: Option<&StoredImage>) -> Result<Option<String>>;
     /// `None` too when `viewer` shares no workspace with them.
@@ -420,7 +423,8 @@ pub struct DatabaseGauges {
 pub trait Mailer: Send + Sync {
     /// Whether the server answers and takes the credentials. `Invalid` says why not.
     async fn check(&self) -> Result<()>;
-    async fn send(&self, to: &str, subject: &str, text: &str) -> Result<()>;
+    /// `unsubscribe`: the link that stops emails such as this one in a click (RFC 8058).
+    async fn send(&self, to: &str, subject: &str, text: &str, unsubscribe: Option<&str>) -> Result<()>;
 }
 
 /// The bytes of a file, a piece at a time.
@@ -657,6 +661,12 @@ pub trait InboxStore: Send + Sync {
     async fn subscribe(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId, on: bool) -> Result<()>;
     /// Those archived before `before`, in every workspace. Returns how many were deleted.
     async fn purge_archived(&self, before: DateTime<Utc>) -> Result<u64>;
+    /// What is due by email at `now`, for `limit` people at most, marked as sent (#244): notifications neither read
+    /// nor sent yet, of the last two days, older than two minutes (not yet seen in the app), to people whose choice
+    /// makes an email due. Only about issues they may still see.
+    async fn take_mailings(&self, now: DateTime<Utc>, limit: u16) -> Result<Vec<Mailing>>;
+    /// Marks them as not sent, to try again.
+    async fn untake_mailing(&self, ids: &[NotificationId]) -> Result<()>;
 }
 
 /// What people say about an issue.

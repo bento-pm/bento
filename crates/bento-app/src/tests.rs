@@ -40,6 +40,7 @@ fn account(is_admin: bool) -> Account {
         avatar: None,
         workspaces: vec![workspace("a", Role::Admin), workspace("b", Role::Member)],
         current_workspace: Some("a".into()),
+        email_notifications: bento_api::EmailNotifications::Hourly,
     }
 }
 
@@ -323,6 +324,18 @@ fn an_answer_after_the_logout_does_not_sign_in_again() {
     app.answer("PATCH /api/v1/me", Ok(&json(&account(false))));
     assert!(app.0.state.account().is_none());
     assert_eq!(app.route(), &Route::Login);
+}
+
+#[test]
+fn the_email_notifications_are_kept_on_the_server() {
+    use bento_api::EmailNotifications;
+    let mut app = App::signed_in(Route::Preferences, account(false));
+    app.0.update(|s, _| s.set_email_notifications(EmailNotifications::Daily));
+    let daily = Account { email_notifications: EmailNotifications::Daily, ..account(false) };
+    let sent = app.answer("PATCH /api/v1/me/preferences", Ok(&json(&daily)));
+    assert_eq!(sent, r#"{"email_notifications":"daily"}"#);
+    assert_eq!(app.0.state.account().unwrap().email_notifications, EmailNotifications::Daily);
+    assert!(matches!(&app.0.state.notice, Some(Notice::Done(m)) if m.contains("saved")));
 }
 
 #[test]

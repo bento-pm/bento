@@ -1,8 +1,9 @@
 //! What people type, and what each form sends.
 
 use bento_api::{
-    Account, Credentials, DeleteWorkspace, Email, EmailChange, NewPassword, PasswordReset, PasswordResetRequest,
-    Profile, Storage, StorageChange, StorageSaved, Workspace, WorkspaceDetails, rules,
+    Account, Credentials, DeleteWorkspace, Email, EmailChange, EmailNotifications, NewPassword, PasswordReset,
+    PasswordResetRequest, Preferences, Profile, Storage, StorageChange, StorageSaved, Workspace, WorkspaceDetails,
+    rules,
 };
 use rune::{FileDialogOptions, FileHandleResult, Image, SecretInput, TextEdit, Tx};
 
@@ -494,6 +495,15 @@ impl State {
                     );
                 }
             });
+        });
+    }
+
+    pub fn set_email_notifications(&mut self, choice: EmailNotifications) {
+        let body = Body::json(&Preferences { email_notifications: Some(choice) });
+        self.change(request("PATCH", "/api/v1/me/preferences", body), |s, saved, _| {
+            let Some(account) = s.saved(saved) else { return };
+            s.set_account(account);
+            s.done("Email notifications saved.");
         });
     }
 

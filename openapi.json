@@ -824,6 +824,42 @@
         ]
       }
     },
+    "/api/v1/me/preferences": {
+      "patch": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Change what the signed-in person chose for themselves",
+        "operationId": "change_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/oauth/requests/{token}": {
       "get": {
         "tags": [
@@ -1245,6 +1281,45 @@
           },
           "401": {
             "description": "The code was used, is too old, or is not for this secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/unsubscribe/{token}": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Stop the emails of notifications",
+        "description": "The one-click link of every such email (RFC 8058), so a plain form may send it. Sets the choice to `none`.",
+        "operationId": "unsubscribe",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "What the link ends with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No more emails"
+          },
+          "404": {
+            "description": "No account has this link",
             "content": {
               "application/json": {
                 "schema": {
@@ -12652,6 +12727,10 @@
           "email": {
             "type": "string"
           },
+          "email_notifications": {
+            "$ref": "#/components/schemas/EmailNotifications",
+            "description": "How often what lands in their inbox is sent to them by email. `none` for an agent."
+          },
           "id": {
             "type": "string"
           },
@@ -13950,6 +14029,16 @@
             "default": null
           }
         }
+      },
+      "EmailNotifications": {
+        "type": "string",
+        "description": "How often what lands in someone's inbox is sent to them by email, when the server sends email. Nothing already\nread in the app is sent.",
+        "enum": [
+          "all",
+          "hourly",
+          "daily",
+          "none"
+        ]
       },
       "ExportStatus": {
         "type": "string",
@@ -16350,6 +16439,22 @@
         "properties": {
           "email": {
             "type": "string"
+          }
+        }
+      },
+      "Preferences": {
+        "type": "object",
+        "description": "What the signed-in person chose for themselves. What is left out stays as it is.",
+        "properties": {
+          "email_notifications": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EmailNotifications"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

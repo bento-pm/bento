@@ -154,6 +154,29 @@ pub struct Account {
     pub workspaces: Vec<Workspace>,
     /// Id of the workspace picked last. None when they belong to none.
     pub current_workspace: Option<String>,
+    /// How often what lands in their inbox is sent to them by email. `none` for an agent.
+    #[serde(default)]
+    pub email_notifications: EmailNotifications,
+}
+
+/// How often what lands in someone's inbox is sent to them by email, when the server sends email. Nothing already
+/// read in the app is sent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum EmailNotifications {
+    /// An email for each notification.
+    All,
+    /// One email an hour at most, of what came since.
+    #[default]
+    Hourly,
+    /// One email a day at most.
+    Daily,
+    None,
+}
+
+impl EmailNotifications {
+    pub const ALL: [Self; 4] = [Self::All, Self::Hourly, Self::Daily, Self::None];
 }
 
 impl Account {
@@ -235,6 +258,13 @@ impl Workspace {
 pub struct Profile {
     /// 1 to 64 characters.
     pub name: String,
+}
+
+/// What the signed-in person chose for themselves. What is left out stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Preferences {
+    pub email_notifications: Option<EmailNotifications>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

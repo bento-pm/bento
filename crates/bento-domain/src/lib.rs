@@ -29,7 +29,7 @@ mod views;
 mod webhooks;
 mod workflow;
 
-pub use accounts::{Credentials, Role, StoredImage, User, Workspace, WorkspaceDetails};
+pub use accounts::{Credentials, EmailNotifications, Role, StoredImage, User, Workspace, WorkspaceDetails};
 pub use agent_sessions::{
     AGENT_SESSIONS_MAX, AgentSession, Held, Runner, RunnerSign, SessionEnd, SessionReport, SessionStatus, Step, Usage,
 };
@@ -49,7 +49,7 @@ pub use ids::{
     NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, SavedViewId, TeamId, UserId, WebhookDeliveryId,
     WebhookId, WorkflowStateId, WorkspaceId,
 };
-pub use inbox::{Actor, IssueSummary, Kind, NewNotification, Notification};
+pub use inbox::{Actor, IssueSummary, Kind, Mailing, NewNotification, Notification};
 pub use initiatives::{Doc, DocChange, DocParent, Initiative, InitiativeChange, InitiativeDetails, InitiativeStatus};
 pub use insights::{History, Tally, Week, Within, cycle_days, last_weeks};
 pub use issues::{

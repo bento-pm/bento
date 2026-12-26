@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use crate::{CommentId, IssueId, MemberId, NotificationId, StateCategory, UserId};
+use crate::{CommentId, EmailNotifications, IssueId, MemberId, NotificationId, StateCategory, UserId};
 
 /// Why someone is told. A new kind is a new variant here, with its words in the clients.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -111,4 +111,16 @@ pub struct IssueSummary {
     pub state: String,
     pub category: StateCategory,
     pub color: String,
+}
+
+/// What one person is sent by email at once (#244): an email for each notification, or a digest of them all.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mailing {
+    pub email: String,
+    pub name: String,
+    pub choice: EmailNotifications,
+    /// Ends the link that stops these emails.
+    pub unsubscribe_token: String,
+    /// With the URL key of their workspace, the oldest first.
+    pub notifications: Vec<(String, Notification)>,
 }
