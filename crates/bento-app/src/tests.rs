@@ -384,7 +384,8 @@ fn deleting_a_workspace_asks_for_its_name_and_escape_cancels() {
     assert!(app.0.find("delete").is_none());
     let mut owner = account(false);
     owner.workspaces[0].role = Role::Owner;
-    let mut app = App::signed_in(Route::Workspace("a".into()), owner);
+    // Tall enough for the button, under the email domains and the exports.
+    let mut app = App::signed_in_at(App::open_sized(Route::Workspace("a".into()), 1400.0), owner, &[]);
     app.0.state.client.sent.clear();
     app.click("delete");
     assert!(app.0.find("confirm").is_some());
