@@ -34,6 +34,7 @@ pub async fn purge(stores: Data<Stores>, files: Data<Storage>, keep: Retention) 
         }
         report("expired sessions", stores.accounts.purge_sessions(Utc::now()).await);
         report("expired invitations", stores.members.purge_invitations(Utc::now()).await);
+        report("expired sign-ups", stores.accounts.purge_sign_ups(Utc::now()).await);
         if let Some(before) = days_ago(ARCHIVED_NOTIFICATION_DAYS) {
             report("archived notifications", stores.inbox.purge_archived(before).await);
         }

@@ -20,6 +20,9 @@ pub struct Instance {
     /// Whether it sends email: someone who forgot their password may then ask for a link to choose another.
     #[serde(default)]
     pub password_reset: bool,
+    /// Whether people may ask for an account without an invitation, maybe for some email domains only.
+    #[serde(default)]
+    pub sign_up: bool,
 }
 
 /// Whether a replica can serve: each part is `ok` or `failed`. The cause is in the server's log, not here.
@@ -231,6 +234,9 @@ pub struct Workspace {
     pub members: i64,
     /// The number of its last change: what is loaded after this can be followed from there.
     pub last_change: i64,
+    /// Who signs up with an email at one of these domains joins it as a member.
+    #[serde(default)]
+    pub join_domains: Vec<String>,
 }
 
 impl Workspace {
@@ -260,6 +266,40 @@ pub struct Profile {
     pub name: String,
 }
 
+/// Who may ask for an account here without an invitation. Not `closed` only while the server sends email, as the
+/// account works once its email is confirmed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SignUpMode {
+    /// Only invitations, OpenID Connect providers that create accounts, and the first admin.
+    #[default]
+    Closed,
+    Open,
+    /// Only emails at one of `domains`.
+    Domains,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SignUpSettings {
+    pub mode: SignUpMode,
+    /// Such as `example.com`. Kept with any mode, used with `domains`.
+    #[serde(default)]
+    pub domains: Vec<String>,
+}
+
+/// What someone asks an account with. It works once they open the link sent to the email.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewSignUp {
+    /// 1 to 64 characters.
+    pub name: String,
+    pub email: String,
+    /// 8 to 256 characters.
+    pub password: String,
+}
+
 /// What the signed-in person chose for themselves. What is left out stays as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -276,6 +316,9 @@ pub struct WorkspaceDetails {
     pub url_key: String,
     /// One of `rules::COLORS`; anything else counts as `indigo`.
     pub color: String,
+    /// Who signs up with an email at one of these domains joins it as a member, such as `example.com`.
+    #[serde(default)]
+    pub join_domains: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

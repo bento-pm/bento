@@ -244,15 +244,15 @@ impl State {
 
     /// Where this person may go, and where they land otherwise.
     fn allowed(&self, route: Route) -> Route {
-        if matches!(route, Route::Invite(_) | Route::ResetPassword(_)) {
+        if matches!(route, Route::Invite(_) | Route::ResetPassword(_) | Route::ConfirmSignUp(_)) {
             return route;
         }
         let Some(account) = self.account() else {
-            return if route == Route::ForgotPassword { route } else { Route::Login };
+            return if matches!(route, Route::ForgotPassword | Route::SignUp) { route } else { Route::Login };
         };
         let administers = |id: &str| account.workspaces.iter().any(|w| w.id == id && w.is_admin());
         match &route {
-            Route::Login | Route::ForgotPassword => self.allowed(Route::Issues),
+            Route::Login | Route::ForgotPassword | Route::SignUp => self.allowed(Route::Issues),
             _ if route.workspace().is_some_and(|key| !account.workspaces.iter().any(|w| w.url_key == key)) => {
                 Route::NotFound
             }
@@ -330,6 +330,15 @@ impl State {
                 }
             }
             Route::ResetPassword(_) => self.load_reset(),
+            Route::SignUp => {
+                self.login.sent = None;
+                self.login.error = None;
+                tx.focus_when_shown("name", false);
+            }
+            Route::ConfirmSignUp(token) => {
+                let token = token.clone();
+                self.confirm_sign_up(&token);
+            }
             Route::Email => {
                 self.email = crate::forms::EmailForm::default();
                 self.load_email();
@@ -465,7 +474,14 @@ impl State {
             self.login.next = Some(self.route.url());
         }
         // These links are for those signed out too.
-        let keep = matches!(self.route, Route::Invite(_) | Route::ResetPassword(_) | Route::ForgotPassword);
+        let keep = matches!(
+            self.route,
+            Route::Invite(_)
+                | Route::ResetPassword(_)
+                | Route::ForgotPassword
+                | Route::SignUp
+                | Route::ConfirmSignUp(_)
+        );
         let route = if keep { self.route.clone() } else { Route::Login };
         self.show(route, tx);
     }

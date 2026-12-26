@@ -27,3 +27,4 @@
 | [0025](0025-insights-replayed-from-the-events.md) | Insights are replayed from the events when they are asked for | 2026-12-26 |
 | [0026](0026-slack-through-an-incoming-webhook-and-a-slash-command.md) | Slack is reached through an incoming webhook and a slash command, from a service outside the server | 2026-12-26 |
 | [0027](0027-notification-emails-follow-the-inbox.md) | Notification emails follow the inbox rows, taken once by a job | 2026-12-26 |
+| [0028](0028-a-sign-up-is-an-account-only-once-confirmed.md) | A sign-up becomes an account only once its email is confirmed | 2026-12-26 |

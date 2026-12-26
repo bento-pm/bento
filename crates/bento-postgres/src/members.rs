@@ -441,7 +441,12 @@ mod tests {
 
     async fn workspace(pg: &Postgres) -> (WorkspaceId, MemberId) {
         let owner = new_user(pg, "own@b.c").await;
-        let details = bento_domain::WorkspaceDetails { name: "W".into(), url_key: "ww".into(), color: "red".into() };
+        let details = bento_domain::WorkspaceDetails {
+            name: "W".into(),
+            url_key: "ww".into(),
+            color: "red".into(),
+            join_domains: Vec::new(),
+        };
         let ws = WorkspaceStore::create(pg, &details, &first_team(), owner).await.unwrap();
         (ws, admin(pg, ws).await)
     }

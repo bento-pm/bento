@@ -28,6 +28,7 @@ fn workspace(id: &str, role: Role) -> Workspace {
         create_agents: false,
         members: 2,
         last_change: 7,
+        join_domains: Vec::new(),
     }
 }
 
@@ -371,7 +372,7 @@ fn the_url_follows_the_name_until_it_is_typed() {
         ..account(false)
     };
     let sent = app.answer("POST /api/v1/workspaces", Ok(&json(&created)));
-    assert_eq!(sent, r#"{"name":"Other","url_key":"core","color":"indigo"}"#);
+    assert_eq!(sent, r#"{"name":"Other","url_key":"core","color":"indigo","join_domains":[]}"#);
     assert_eq!(app.route(), &Route::Workspaces);
     assert_eq!(app.0.state.notice, Some(Notice::Done("Workspace created. You are now in it.".into())));
 }
@@ -383,7 +384,8 @@ fn deleting_a_workspace_asks_for_its_name_and_escape_cancels() {
     assert!(app.0.find("delete").is_none());
     let mut owner = account(false);
     owner.workspaces[0].role = Role::Owner;
-    let mut app = App::signed_in(Route::Workspace("a".into()), owner);
+    // Tall enough for the button, under the email domains and the exports.
+    let mut app = App::signed_in_at(App::open_sized(Route::Workspace("a".into()), 1400.0), owner, &[]);
     app.0.state.client.sent.clear();
     app.click("delete");
     assert!(app.0.find("confirm").is_some());
@@ -2414,10 +2416,15 @@ fn bench_views() {
 
 /// The login screen of `https://b.c`, which sends email or not.
 fn login_at(password_reset: bool) -> App {
+    login_signing_up(password_reset, false)
+}
+
+fn login_signing_up(password_reset: bool, sign_up: bool) -> App {
     let mut app = App::open(Route::Login);
     app.0.update(|s, tx| s.sign_out(tx));
     app.frame();
-    let instance = Instance { version: "1".into(), host: "b.c/".into(), providers: Vec::new(), password_reset };
+    let instance =
+        Instance { version: "1".into(), host: "b.c/".into(), providers: Vec::new(), password_reset, sign_up };
     app.answer("GET /api/v1/instance", Ok(&json(&instance)));
     app.0.state.client.session.server = "https://b.c".into();
     app.0.update(|s, _| s.login.server = rune::TextEdit::new("b.c"));
@@ -2450,6 +2457,37 @@ fn a_forgotten_password_is_asked_by_email_when_the_server_sends_it() {
     assert!(app.0.find("sent").is_some() && app.0.find("email").is_none());
     app.click("back-to-login");
     assert_eq!(app.route(), &Route::Login);
+}
+
+#[test]
+fn a_sign_up_sends_a_link_and_the_link_signs_in() {
+    assert!(login_at(true).0.find("sign-up").is_none(), "closed, no link");
+    let mut app = login_signing_up(true, true);
+    app.click("sign-up");
+    assert_eq!(app.route(), &Route::SignUp);
+    app.0.update(|s, _| {
+        s.login.name = rune::TextEdit::new(" Ada ");
+        s.login.email = rune::TextEdit::new("Ada@Bento.local");
+        s.login.password = rune::SecretInput::new("short");
+    });
+    app.frame();
+    app.click("create-account");
+    assert!(app.0.state.client.sent.is_empty(), "refused before it is sent");
+    assert_eq!(app.field_state("new-password"), (true, Some(bento_api::rules::PASSWORD_INVALID.to_owned())));
+    app.0.update(|s, _| s.login.password = rune::SecretInput::new("long enough"));
+    app.frame();
+    app.click("create-account");
+    let sent = app.answer("POST /api/v1/sign-ups", Ok(""));
+    assert_eq!(sent, r#"{"name":"Ada","email":"ada@bento.local","password":"long enough"}"#);
+    assert!(app.0.find("sent").is_some() && app.0.find("email").is_none());
+
+    let mut app = App::open(Route::ConfirmSignUp("tok".into()));
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.frame();
+    assert_eq!(app.route(), &Route::ConfirmSignUp("tok".into()), "it opens signed out");
+    app.answer("PUT /api/v1/sign-ups/tok", Ok(&json(&account(false))));
+    assert_eq!(app.route(), &Route::Issues);
+    assert!(app.0.state.account().is_some());
 }
 
 #[test]
@@ -2526,8 +2564,13 @@ fn the_login_screen_offers_the_providers_of_the_server() {
     app.0.update(|s, tx| s.sign_out(tx));
     app.frame();
     let provider = SignInProvider { id: "p1".into(), name: "Keycloak".into() };
-    let instance =
-        Instance { version: "1".into(), host: "b.c/".into(), providers: vec![provider], password_reset: false };
+    let instance = Instance {
+        version: "1".into(),
+        host: "b.c/".into(),
+        providers: vec![provider],
+        password_reset: false,
+        sign_up: false,
+    };
     app.answer("GET /api/v1/instance", Ok(&json(&instance)));
     app.0.state.client.session.server = "https://b.c".into();
     app.0.update(|s, _| s.login.server = rune::TextEdit::new("b.c"));
@@ -2582,7 +2625,13 @@ fn the_providers_follow_the_server_typed_and_the_token_does_not() {
     app.0.state.client.session = crate::client::Session { server: "https://one.b.c".into(), token: Some("t".into()) };
     let of = |id: &str| {
         let provider = SignInProvider { id: id.into(), name: id.into() };
-        json(&Instance { version: "1".into(), host: "b.c/".into(), providers: vec![provider], password_reset: false })
+        json(&Instance {
+            version: "1".into(),
+            host: "b.c/".into(),
+            providers: vec![provider],
+            password_reset: false,
+            sign_up: false,
+        })
     };
     app.0.update(|s, _| s.login.server = rune::TextEdit::new("one.b.c"));
     app.0.update(|s, _| s.find_server());
@@ -2598,6 +2647,30 @@ fn the_providers_follow_the_server_typed_and_the_token_does_not() {
     app.0.update(|s, _| s.login.server = rune::TextEdit::new("three.b.c"));
     app.frame();
     assert!(app.0.find("provider-two").is_none(), "gone as soon as the address changes");
+}
+
+#[test]
+fn an_instance_admin_opens_sign_up_to_some_domains() {
+    use bento_api::{SignUpMode, SignUpSettings};
+    let mut app = App::open_sized(Route::SignIn, 1600.0);
+    app.0.update(|s, tx| s.sign_in(account(true), tx));
+    app.frame();
+    app.0.state.client.sent.retain(|(r, _)| r.path.starts_with("/api/v1/admin/"));
+    let none = IdentityProviders { redirect_uri: "https://b.c/auth/callback".into(), providers: vec![] };
+    app.answer("GET /api/v1/admin/identity-providers", Ok(&json(&none)));
+    app.answer("GET /api/v1/admin/sign-up", Ok(&json(&SignUpSettings::default())));
+    assert!(app.0.find("sign-up-domains").is_none(), "only for some domains");
+    app.0.update(|s, _| s.providers.sign_up.mode = SignUpMode::Domains);
+    app.frame();
+    app.type_in("sign-up-domains", "nope");
+    app.click("sign-up-save");
+    assert_eq!(app.0.state.notice, Some(Notice::Error(bento_api::rules::DOMAIN_INVALID.into())));
+    app.type_in("sign-up-domains", "@Acme.test");
+    app.click("sign-up-save");
+    let saved = SignUpSettings { mode: SignUpMode::Domains, domains: vec!["acme.test".into()] };
+    let sent = app.answer("PUT /api/v1/admin/sign-up", Ok(&json(&saved)));
+    assert_eq!(sent, r#"{"mode":"domains","domains":["acme.test"]}"#);
+    assert_eq!(app.0.state.notice, Some(Notice::Done("Sign-up saved.".into())));
 }
 
 #[test]
@@ -2618,6 +2691,7 @@ fn an_instance_admin_adds_changes_and_removes_a_provider() {
 
     app.0.update(|s, _| s.open_providers());
     app.answer(&format!("GET {path}"), Ok(&json(&none)));
+    app.answer("GET /api/v1/admin/sign-up", Ok(&json(&bento_api::SignUpSettings::default())));
     for (key, text) in [
         ("provider-name", "Keycloak"),
         ("provider-issuer", "https://id.b.c"),

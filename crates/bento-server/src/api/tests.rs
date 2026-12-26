@@ -113,6 +113,8 @@ struct Rows {
     every_occurrence: Vec<(bento_domain::RecurringTaskId, MemberId)>,
     /// The links to choose a new password, by the hash of their token.
     resets: Vec<(String, UserId)>,
+    /// By the hash of their token: the email, name and password hash.
+    sign_ups: Vec<(String, String, String, String)>,
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
     flows: HashMap<TeamId, bento_domain::TeamFlow>,
@@ -208,6 +210,43 @@ impl AccountStore for Memory {
         self.data().users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.name = name.into());
         Ok(())
     }
+    async fn ask_sign_up(&self, email: &str, name: &str, hash: &str, token: &str, _: DateTime<Utc>) -> Result<bool> {
+        let mut data = self.data();
+        if data.users.iter().any(|(u, _)| u.email == email) {
+            return Ok(false);
+        }
+        data.sign_ups.retain(|(_, e, _, _)| e != email);
+        data.sign_ups.push((token.into(), email.into(), name.into(), hash.into()));
+        Ok(true)
+    }
+    async fn confirm_sign_up(&self, token: &str) -> Result<UserId> {
+        let mut data = self.data();
+        let at = data.sign_ups.iter().position(|(t, ..)| t == token).ok_or(StoreError::NotFound)?;
+        let (_, email, name, hash) = data.sign_ups.remove(at);
+        if data.users.iter().any(|(u, _)| u.email == email) {
+            return Err(StoreError::NotFound);
+        }
+        let id = UserId::new();
+        let domain = email.rsplit_once('@').map(|(_, d)| d.to_owned()).unwrap_or_default();
+        for (w, members, _) in data.workspaces.iter_mut().filter(|(w, _, _)| w.join_domains.contains(&domain)) {
+            members.push((id, Role::Member));
+            w.members = w.members.saturating_add(1);
+        }
+        let user = User {
+            id,
+            email,
+            name,
+            current_workspace_id: None,
+            is_admin: false,
+            avatar_key: None,
+            email_notifications: bento_domain::EmailNotifications::default(),
+        };
+        data.users.push((user, hash));
+        Ok(id)
+    }
+    async fn purge_sign_ups(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
+    }
     async fn set_email_notifications(&self, user: UserId, choice: bento_domain::EmailNotifications) -> Result<()> {
         self.data().users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.email_notifications = choice);
         Ok(())
@@ -286,6 +325,7 @@ impl WorkspaceStore for Memory {
             create_agents: false,
             members: 1,
             last_change: 0,
+            join_domains: d.join_domains.clone(),
         };
         data.workspaces.push((workspace, vec![(admin, Role::Owner)], None));
         data.teams.push((id, TeamId::new(), team.clone(), vec![MemberId(admin.0)]));
@@ -299,6 +339,7 @@ impl WorkspaceStore for Memory {
         }
         for (w, _, _) in data.workspaces.iter_mut().filter(|(w, _, _)| w.id == id) {
             (w.name, w.url_key, w.color) = (d.name.clone(), d.url_key.clone(), d.color.clone());
+            w.join_domains = d.join_domains.clone();
         }
         Ok(())
     }
@@ -1718,6 +1759,84 @@ async fn a_forgotten_password_is_reset_by_email() {
 }
 
 #[actix_web::test]
+async fn sign_up_opens_to_some_domains_and_says_nothing_of_who_has_an_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let outbox = Arc::new(Outbox::default());
+    let app = app!(stores, files, crate::mail::Mail::with(Some(outbox.clone())));
+    let nobody = Client { app: &app, cookie: Cookie::new("none", "") };
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let ask = |email: &str| json!({ "name": "Cy", "email": email, "password": "long enough" });
+    let (status, problem) = nobody.json(Method::POST, "/api/v1/sign-ups", ask("cy@acme.test")).await;
+    assert_eq!((status, &problem["message"]), (403, &json!("Accounts are made by invitation on this server.")));
+    assert_eq!(nobody.send(TestRequest::with_uri("/api/v1/instance")).await.1["sign_up"], json!(false));
+
+    // Settings → Sign-in, instance admins only.
+    let settings = "/api/v1/admin/sign-up";
+    assert_eq!(bob.json(Method::PUT, settings, json!({ "mode": "open" })).await.0, 404);
+    let (status, _) = ann.json(Method::PUT, settings, json!({ "mode": "domains", "domains": [] })).await;
+    assert_eq!(status, 422, "which domains?");
+    let (status, saved) =
+        ann.json(Method::PUT, settings, json!({ "mode": "domains", "domains": ["@Acme.test"] })).await;
+    assert_eq!((status, saved), (200, json!({ "mode": "domains", "domains": ["acme.test"] })));
+    assert_eq!(nobody.send(TestRequest::with_uri("/api/v1/instance")).await.1["sign_up"], json!(true));
+
+    // A workspace lets in the domain.
+    let details = json!({ "name": "Acme", "url_key": "acme", "color": "red" });
+    let me = ann.json(Method::POST, "/api/v1/workspaces", details).await.1;
+    let ws = me["current_workspace"].as_str().unwrap().to_owned();
+    let details = json!({ "name": "Acme", "url_key": "acme", "color": "red", "join_domains": ["nope"] });
+    assert_eq!(ann.json(Method::PATCH, &format!("/api/v1/workspaces/{ws}"), details).await.0, 422);
+    let details = json!({ "name": "Acme", "url_key": "acme", "color": "red", "join_domains": ["ACME.test"] });
+    let (status, _) = ann.json(Method::PATCH, &format!("/api/v1/workspaces/{ws}"), details).await;
+    assert_eq!(status, 200);
+
+    let (status, problem) = nobody.json(Method::POST, "/api/v1/sign-ups", ask("cy@else.test")).await;
+    assert_eq!((status, &problem["message"]), (403, &json!(rules::DOMAIN_REFUSED)));
+    let bad = json!({ "name": "Cy", "email": "cy@acme.test", "password": "short" });
+    assert_eq!(nobody.json(Method::POST, "/api/v1/sign-ups", bad).await.0, 422);
+    assert_eq!(nobody.json(Method::POST, "/api/v1/sign-ups", ask(" CY@acme.test")).await, (202, Value::Null));
+    let sent = async || {
+        for _ in 0..100 {
+            if let Some(mail) = outbox.0.lock().unwrap().pop() {
+                return mail;
+            }
+            actix_web::rt::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("nothing sent");
+    };
+    let (to, text) = sent().await;
+    assert_eq!(to, "cy@acme.test");
+    let token = text.split("/sign-up/").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
+
+    // Open to all: an email with an account gets the same answer, and an email that says so.
+    ann.json(Method::PUT, settings, json!({ "mode": "open" })).await;
+    assert_eq!(nobody.json(Method::POST, "/api/v1/sign-ups", ask("bob@b.c")).await, (202, Value::Null));
+    let (to, text) = sent().await;
+    assert!(to == "bob@b.c" && text.contains("you already have one"), "{text}");
+
+    let path = format!("/api/v1/sign-ups/{token}");
+    let response = app.call(TestRequest::put().uri(&path).to_request()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let cookie = response.response().cookies_0_18().next().unwrap().into_owned();
+    let cy = Client { app: &app, cookie };
+    let me = cy.send(TestRequest::with_uri("/api/v1/me")).await.1;
+    assert_eq!((&me["email"], &me["workspaces"][0]["id"]), (&json!("cy@acme.test"), &json!(ws)), "joined");
+    assert_eq!(nobody.json(Method::PUT, &path, json!({})).await.0, 404, "once");
+}
+
+#[actix_web::test]
+async fn sign_up_cannot_open_without_email() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let (status, problem) = ann.json(Method::PUT, "/api/v1/admin/sign-up", json!({ "mode": "open" })).await;
+    assert_eq!(status, 422);
+    assert!(problem["message"].as_str().unwrap().contains("email"));
+}
+
+#[actix_web::test]
 async fn email_is_set_by_an_instance_admin_and_tested_first() {
     let dir = tempfile::tempdir().unwrap();
     let (memory, stores, files) = fixture(dir.path()).await;
@@ -2843,7 +2962,7 @@ async fn each_one_is_told_what_they_may_see() {
         let data = memory.data();
         data.users.iter().find(|(u, _)| u.email == email).unwrap().0.id
     });
-    let details = workspace::details("Core", "core", "red");
+    let details = workspace::details("Core", "core", "red", Vec::new());
     let ws =
         WorkspaceStore::create(&*memory, &details, &teams::details("", "Core", false).unwrap(), ann).await.unwrap();
     memory.data().workspaces[0].1.push((bob, Role::Member));

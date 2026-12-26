@@ -26,12 +26,12 @@ pub fn public_host() -> String {
     format!("{host}/")
 }
 
-pub fn details(name: &str, url_key: &str, color: &str) -> WorkspaceDetails {
+pub fn details(name: &str, url_key: &str, color: &str, join_domains: Vec<String>) -> WorkspaceDetails {
     let name = name.trim().to_string();
     let typed_key = url_key.trim().to_lowercase();
     let url_key = if typed_key.is_empty() { rules::slugify(&name) } else { typed_key };
     let color = if COLORS.contains(&color) { color } else { "indigo" }.to_string();
-    WorkspaceDetails { name, url_key, color }
+    WorkspaceDetails { name, url_key, color, join_domains }
 }
 
 pub fn check(details: &WorkspaceDetails) -> Result<(), &'static str> {

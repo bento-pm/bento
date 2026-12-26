@@ -1,6 +1,8 @@
 //! The OpenID Connect providers people sign in with, which an instance admin sets up.
 
-use bento_api::{IdentityProvider, IdentityProviderDetails, IdentityProviders, Role, rules};
+use bento_api::{
+    IdentityProvider, IdentityProviderDetails, IdentityProviders, Role, SignUpMode, SignUpSettings, rules,
+};
 use rune::{Autofill, El, SecretInput, TextEdit, Tx, col, row};
 use rune_kit::SelectOption;
 
@@ -14,6 +16,12 @@ use crate::ui::{
 };
 
 const PATH: &str = "/api/v1/admin/identity-providers";
+const SIGN_UP: &str = "/api/v1/admin/sign-up";
+const MODES: [(&str, &str, SignUpMode); 3] = [
+    ("closed", "Closed", SignUpMode::Closed),
+    ("open", "Open to anyone", SignUpMode::Open),
+    ("domains", "Some email domains", SignUpMode::Domains),
+];
 /// What the workspace select names no workspace by.
 const NOWHERE: &str = "none";
 const ROLES: [(&str, Role); 3] = [("member", Role::Member), ("guest", Role::Guest), ("admin", Role::Admin)];
@@ -22,6 +30,9 @@ const ROLES: [(&str, Role); 3] = [("member", Role::Member), ("guest", Role::Gues
 pub struct Providers {
     loaded: Option<IdentityProviders>,
     form: Form,
+    pub(crate) sign_up: SignUpSettings,
+    /// The domains of `sign_up`, as typed.
+    domains: TextEdit,
 }
 
 #[derive(Default)]
@@ -110,6 +121,29 @@ impl State {
             Ok(loaded) => s.providers.loaded = Some(loaded),
             Err(failure) => s.fail(failure.message),
         });
+        self.get(SIGN_UP, |s, loaded: Result<SignUpSettings, Failure>, _| match loaded {
+            Ok(loaded) => s.got_sign_up(loaded),
+            Err(failure) => s.fail(failure.message),
+        });
+    }
+
+    fn got_sign_up(&mut self, settings: SignUpSettings) {
+        self.providers.domains = TextEdit::new(settings.domains.join(", "));
+        self.providers.sign_up = settings;
+    }
+
+    fn save_sign_up(&mut self, _: &mut Tx) {
+        let Some(domains) = rules::domains(&self.providers.domains.text) else {
+            return self.fail(rules::DOMAIN_INVALID);
+        };
+        let body = Body::json(&SignUpSettings { mode: self.providers.sign_up.mode, domains });
+        self.change(request("PUT", SIGN_UP, body), |s, saved: Result<SignUpSettings, Failure>, _| match saved {
+            Ok(saved) => {
+                s.got_sign_up(saved);
+                s.done("Sign-up saved.");
+            }
+            Err(failure) => s.fail(failure.message),
+        });
     }
 
     fn edit_provider(&mut self, id: &str, tx: &mut Tx) {
@@ -139,7 +173,8 @@ impl State {
     fn send_provider(&mut self, method: &'static str, path: &str, body: Body, done: &'static str) {
         self.change(request(method, path, body), move |s, saved: Result<IdentityProviders, Failure>, _| match saved {
             Ok(saved) => {
-                s.providers = Providers { loaded: Some(saved), form: Form::default() };
+                s.providers.loaded = Some(saved);
+                s.providers.form = Form::default();
                 s.done(done);
             }
             Err(failure) => s.fail(failure.message),
@@ -155,13 +190,47 @@ impl Page<'_> {
         };
         let intro = "Let people log in with an account they have elsewhere, over OpenID Connect: Keycloak, Authentik, \
                      Google and others.";
-        let mut page = col().child(label(intro, UI, t.text_secondary).wrap().mb(24.0));
+        let sign_up = self.sign_up();
+        let mut page = col().child(sign_up).child(label(intro, UI, t.text_secondary).wrap().mt(48.0).mb(24.0));
         if !loaded.providers.is_empty() {
             page = page
                 .child(section(t, "Providers", true))
                 .child(card(t, loaded.providers.iter().map(|provider| self.provider_row(provider))));
         }
         page.child(self.provider_form(&loaded.redirect_uri, loaded.providers.is_empty()))
+    }
+
+    /// Who may make an account without an invitation.
+    fn sign_up(&mut self) -> El {
+        let (s, t, narrow) = (self.s, self.t, self.narrow());
+        let options = MODES.map(|(id, name, _)| SelectOption::new(id, name));
+        let current = MODES.iter().find(|(_, _, mode)| *mode == s.providers.sign_up.mode).map_or("closed", |m| m.0);
+        let select = self
+            .select("sign-up-mode", "Sign-up", &options, current, false)
+            .on_choose(|s: &mut State, id, _: &mut Tx| {
+                if let Some((_, _, mode)) = MODES.iter().find(|(of, _, _)| *of == id) {
+                    s.providers.sign_up.mode = *mode;
+                }
+            })
+            .build(&t.kit, self.layer);
+        let help = "Anyone may then ask for an account, which works once they open the link sent to their email. \
+                    Needs email. A new account joins the workspaces that let in its email domain, and no other.";
+        let mut rows = vec![setting(t, "Sign-up", help, select_look(t, select), narrow)];
+        if s.providers.sign_up.mode == SignUpMode::Domains {
+            let help = "Only emails at these domains may sign up. Split them by commas.";
+            let domains = field(t, "sign-up-domains", "Email domains", &s.providers.domains)
+                .w(self.control_width())
+                .required(true)
+                .autofill(Autofill::Off)
+                .placeholder("example.com", t.text_tertiary)
+                .description(help)
+                .on_edit(|s: &mut State| &mut s.providers.domains)
+                .on_submit(State::save_sign_up);
+            rows.push(setting(t, "Email domains", help, domains, narrow));
+        }
+        let save = button(t, "Save", Tone::Primary, !s.busy).key("sign-up-save");
+        let save = if s.busy { save } else { save.on_press(State::save_sign_up) };
+        col().child(section(t, "Sign-up", true)).child(card(t, rows)).child(actions().child(save))
     }
 
     fn provider_row(&self, provider: &IdentityProvider) -> El {

@@ -95,6 +95,8 @@ pub struct Workspace {
     pub members: i64,
     /// The number of its last change.
     pub last_change: i64,
+    /// Who signs up with an email at one of these domains joins it.
+    pub join_domains: Vec<String>,
 }
 
 impl Workspace {
@@ -122,6 +124,8 @@ pub struct WorkspaceDetails {
     pub name: String,
     pub url_key: String,
     pub color: String,
+    /// Lowercase, without `@`.
+    pub join_domains: Vec<String>,
 }
 
 /// A profile photo or a logo in the blob store.

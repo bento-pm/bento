@@ -1,9 +1,9 @@
 //! What people type, and what each form sends.
 
 use bento_api::{
-    Account, Credentials, DeleteWorkspace, Email, EmailChange, EmailNotifications, NewPassword, PasswordReset,
-    PasswordResetRequest, Preferences, Profile, Storage, StorageChange, StorageSaved, Workspace, WorkspaceDetails,
-    rules,
+    Account, Credentials, DeleteWorkspace, Email, EmailChange, EmailNotifications, NewPassword, NewSignUp,
+    PasswordReset, PasswordResetRequest, Preferences, Profile, Storage, StorageChange, StorageSaved, Workspace,
+    WorkspaceDetails, rules,
 };
 use rune::{FileDialogOptions, FileHandleResult, Image, SecretInput, TextEdit, Tx};
 
@@ -15,6 +15,8 @@ use crate::state::{State, request};
 pub struct LoginForm {
     /// Desktop only: the browser already is on the server.
     pub server: TextEdit,
+    /// Of a sign-up.
+    pub name: TextEdit,
     pub email: TextEdit,
     pub password: SecretInput,
     pub error: Option<String>,
@@ -22,7 +24,7 @@ pub struct LoginForm {
     pub invalid: Option<&'static str>,
     /// Desktop only: held while the browser is away with a sign-in. Letting it go gives up.
     pub away: Option<std::sync::Arc<()>>,
-    /// The email a link to choose a new password was asked for.
+    /// The email a link to choose a new password, or to confirm a sign-up, was asked for.
     pub sent: Option<String>,
     /// `/reset-password/{token}`: the email of the account, or why the link does not work. `None` until the server
     /// answers. The new password is typed in `password`.
@@ -85,6 +87,8 @@ pub struct WorkspaceForm {
     pub url_typed: bool,
     pub color: String,
     pub logo: ImageField,
+    /// Email domains that join it, split by commas.
+    pub domains: TextEdit,
     pub deleting: bool,
     pub confirm: TextEdit,
     pub not_deleted: Option<String>,
@@ -98,6 +102,7 @@ impl Default for WorkspaceForm {
             url_typed: false,
             color: "indigo".to_owned(),
             logo: ImageField::default(),
+            domains: TextEdit::default(),
             deleting: false,
             confirm: TextEdit::default(),
             not_deleted: None,
@@ -113,6 +118,7 @@ impl WorkspaceForm {
             url_typed: true,
             color: workspace.color.clone(),
             logo: ImageField::new(workspace.icon.clone()),
+            domains: TextEdit::new(workspace.join_domains.join(", ")),
             ..Self::default()
         }
     }
@@ -141,7 +147,8 @@ impl WorkspaceForm {
         if !rules::valid_url_key(&url_key) {
             return Err(rules::URL_KEY_INVALID);
         }
-        Ok(WorkspaceDetails { name, url_key, color: self.color.clone() })
+        let join_domains = rules::domains(&self.domains.text).ok_or(rules::DOMAIN_INVALID)?;
+        Ok(WorkspaceDetails { name, url_key, color: self.color.clone(), join_domains })
     }
 }
 
@@ -288,6 +295,57 @@ impl State {
             s.busy = false;
             match sent {
                 Ok(_) => s.login.sent = Some(email),
+                Err(failure) => s.login.error = Some(failure.message),
+            }
+        });
+    }
+
+    pub fn submit_sign_up(&mut self, tx: &mut Tx) {
+        if self.busy {
+            return;
+        }
+        let name = self.login.name.text.trim().to_owned();
+        let email = self.login.email.text.trim().to_lowercase();
+        let password = self.login.password.expose_secret(str::to_owned);
+        if !rules::valid_name(&name) {
+            return self.refuse_login("name", rules::NAME_INVALID, tx);
+        }
+        if !rules::valid_email(&email) {
+            return self.refuse_login("email", rules::EMAIL_INVALID, tx);
+        }
+        if !rules::valid_password(&password) {
+            return self.refuse_login("new-password", rules::PASSWORD_INVALID, tx);
+        }
+        self.busy = true;
+        self.login.error = None;
+        self.login.invalid = None;
+        let body = Body::json(&NewSignUp { name, email: email.clone(), password });
+        self.client.send(request("POST", "/api/v1/sign-ups", body), move |s, sent: Reply, _| {
+            s.busy = false;
+            match sent {
+                Ok(_) => {
+                    s.login.password.clear();
+                    s.login.sent = Some(email);
+                }
+                Err(failure) => s.login.error = Some(failure.message),
+            }
+        });
+    }
+
+    /// Opening the link makes the account and signs in.
+    pub fn confirm_sign_up(&mut self, token: &str) {
+        self.login.error = None;
+        let path = format!("/api/v1/sign-ups/{token}");
+        self.client.sign_in(request("PUT", &path, Body::None), |s, reply: Reply, tx| {
+            let account = reply.and_then(|body| {
+                serde_json::from_slice::<Account>(&body)
+                    .map_err(|_| Failure { status: 0, message: "Something went wrong, try again.".to_owned() })
+            });
+            match account {
+                Ok(account) => {
+                    s.set_account(account);
+                    s.go(Route::Issues, tx);
+                }
                 Err(failure) => s.login.error = Some(failure.message),
             }
         });

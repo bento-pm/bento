@@ -9,8 +9,8 @@ use actix_web::web::{Bytes, Data, Json, Path};
 use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, patch, post, put};
 use bento_api::{
     Account, Credentials, CurrentWorkspace, DeleteWorkspace, EmailNotifications, Instance, Preferences, Problem,
-    Profile, Readiness, SignInProvider, Storage as StorageBody, StorageChange, StorageSaved, StorageSetting, Workspace,
-    WorkspaceDetails, rules,
+    Profile, Readiness, SignInProvider, SignUpMode, Storage as StorageBody, StorageChange, StorageSaved,
+    StorageSetting, Workspace, WorkspaceDetails, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{User, WorkspaceId};
@@ -44,6 +44,7 @@ pub mod members;
 pub mod oauth;
 pub mod projects;
 pub mod recurring_tasks;
+pub mod sign_up;
 pub mod teams;
 pub mod views;
 pub mod webhooks;
@@ -162,6 +163,7 @@ fn workspace_body(w: bento_domain::Workspace) -> Workspace {
         create_agents: w.create_agents,
         members: w.members,
         last_change: w.last_change,
+        join_domains: w.join_domains,
     }
 }
 
@@ -176,6 +178,7 @@ pub async fn instance(stores: Data<Stores>, mail: Data<Mail>) -> Answer<Instance
         host: workspace::public_host(),
         providers: providers.collect(),
         password_reset: mail.mailer().is_some(),
+        sign_up: sign_up::settings(stores.instance.as_ref(), &mail).await.mode != SignUpMode::Closed,
     }))
 }
 
@@ -403,7 +406,8 @@ pub async fn switch_workspace(req: HttpRequest, stores: Data<Stores>, body: Json
 }
 
 fn checked(body: &WorkspaceDetails) -> Result<bento_domain::WorkspaceDetails, Refusal> {
-    let details = workspace::details(&body.name, &body.url_key, &body.color);
+    let join = rules::domains(&body.join_domains.join(",")).ok_or_else(|| Refusal::invalid(rules::DOMAIN_INVALID))?;
+    let details = workspace::details(&body.name, &body.url_key, &body.color, join);
     workspace::check(&details).map_err(Refusal::invalid)?;
     Ok(details)
 }

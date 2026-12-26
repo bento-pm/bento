@@ -37,6 +37,9 @@ pub const PREVIEW_MAX: u64 = 4 * 1024 * 1024;
 pub const ATTACHMENT_LIMIT_INVALID: &str = "The size limit of attachments must be between 1 and 1024 MB.";
 pub const EMAIL_INVALID: &str = "Enter an email address, such as ann@example.com.";
 pub const PASSWORD_INVALID: &str = "The password must be between 8 and 256 characters.";
+pub const DOMAIN_INVALID: &str = "Enter email domains split by commas, such as example.com, example.org.";
+/// What a sign-up hears when the domain of its email is not one the instance lets in.
+pub const DOMAIN_REFUSED: &str = "This server only lets in some email domains, and not this one.";
 
 pub const ISSUER_INVALID: &str = "The issuer must start with https://, such as https://accounts.google.com.";
 pub const CLIENT_ID_INVALID: &str = "Enter the client ID the provider gave you.";
@@ -187,6 +190,23 @@ pub fn has_preview(content_type: &str, size: u64) -> bool {
 }
 
 /// `email` is already trimmed and in lower case. Only its shape: whether it reaches someone is theirs to know.
+/// The domains of a comma-separated list, lowercase and without a leading `@`. `None` when one is not a domain.
+pub fn domains(list: &str) -> Option<Vec<String>> {
+    let mut found = Vec::new();
+    for domain in list.split([',', ' ', '\n']).map(|d| d.trim().trim_start_matches('@').to_lowercase()) {
+        if domain.is_empty() || found.contains(&domain) {
+            continue;
+        }
+        let label =
+            |l: &str| !l.is_empty() && l.len() <= 63 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if domain.len() > 253 || domain.split('.').count() < 2 || !domain.split('.').all(label) {
+            return None;
+        }
+        found.push(domain);
+    }
+    Some(found)
+}
+
 pub fn valid_email(email: &str) -> bool {
     let Some((name, domain)) = email.split_once('@') else { return false };
     let clean = |part: &str| !part.is_empty() && !part.chars().any(|c| c.is_whitespace() || c.is_control() || c == '@');
@@ -372,6 +392,15 @@ mod tests {
         assert!(!has_preview("image/png", PREVIEW_MAX + 1));
         assert!(!has_preview("image/svg+xml", 10), "an SVG can hold a script");
         assert!(!has_preview("text/html", 10));
+    }
+
+    #[test]
+    fn domains_are_read_from_a_list() {
+        assert_eq!(domains(" Example.com, @b.org\nexample.com ,"), Some(vec!["example.com".into(), "b.org".into()]));
+        assert_eq!(domains(""), Some(Vec::new()));
+        for bad in ["localhost", "a..b", "ex ample.com, b@c.d", "a_b.com"] {
+            assert_eq!(domains(bad), None, "{bad}");
+        }
     }
 
     #[test]

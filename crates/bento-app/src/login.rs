@@ -74,10 +74,14 @@ pub fn view(s: &State, t: &Theme) -> El {
     } else {
         form = form.children(providers(s, t));
     }
-    let foot = label("Accounts are created by your workspace admin.", UI, t.text_secondary)
-        .wrap()
-        .align(Align::Center)
-        .mt(32.0);
+    let foot = if can_sign_up(s) {
+        text_link(t, "sign-up", "No account? Create one", Route::SignUp).mt(32.0)
+    } else {
+        label("Accounts are created by your workspace admin.", UI, t.text_secondary)
+            .wrap()
+            .align(Align::Center)
+            .mt(32.0)
+    };
     let card = col()
         .w(288.0)
         .mt(144.0)
@@ -95,6 +99,15 @@ fn can_reset(s: &State) -> bool {
         return false;
     }
     s.instance.as_ref().is_some_and(|instance| instance.password_reset)
+}
+
+/// Whether the server lets people ask for an account.
+fn can_sign_up(s: &State) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if !s.at_typed_server() {
+        return false;
+    }
+    s.instance.as_ref().is_some_and(|instance| instance.sign_up)
 }
 
 /// Small words that open another screen.
@@ -221,6 +234,53 @@ pub fn reset_view(s: &State, t: &Theme) -> El {
         .child(primary(s, t, "set-password", "Set password and log in", State::submit_reset));
     let help = words(t, "You are signed out everywhere else once it is set.");
     screen(s, t, "Choose a new password", [help, form])
+}
+
+/// `/sign-up`: a name, an email and a password. The account is made once the link sent to the email is opened.
+pub fn sign_up_view(s: &State, t: &Theme) -> El {
+    let back = text_link(t, "back-to-login", "Back to log in", Route::Login);
+    if let Some(email) = &s.login.sent {
+        let sent =
+            words(t, format!("A link to finish making your account is on its way to {email}. It works for 24 hours."));
+        return screen(
+            s,
+            t,
+            "Check your email",
+            [sent.key("sent").role("status").live_region(LiveRegion::Polite), back],
+        );
+    }
+    let name = text_input(&s.login.name, UI).on_edit(|s: &mut State| &mut s.login.name);
+    let name = checked(s, "name", pill_field(t, name, "name", "Full name", "Your name")).autofill(Autofill::Name);
+    let email = text_input(&s.login.email, UI).on_edit(|s: &mut State| &mut s.login.email);
+    let email = checked(s, "email", pill_field(t, email, "email", "Email", "Enter your email address…"))
+        .input_mode(InputMode::Email)
+        .autofill(Autofill::Email);
+    let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
+    let password = pill_field(t, password, "new-password", "Password", "8 characters or more");
+    let password = checked(s, "new-password", password).autofill(Autofill::NewPassword);
+    let form = col()
+        .w_full()
+        .gap(16.0)
+        .role("form")
+        .label("Create your account")
+        .children(alert(t, s.login.error.as_ref()))
+        .child(labelled(t, "Full name", name.on_submit(State::submit_sign_up)))
+        .child(labelled(t, "Email", email.on_submit(State::submit_sign_up)))
+        .child(labelled(t, "Password", password.on_submit(State::submit_sign_up)))
+        .child(primary(s, t, "create-account", "Create account", State::submit_sign_up));
+    let help = words(t, "We will send a link to your email to confirm it.");
+    screen(s, t, "Create your account", [help, form, back])
+}
+
+/// `/sign-up/{token}`: the link sent to confirm a sign-up, which signs in.
+pub fn confirm_view(s: &State, t: &Theme) -> El {
+    match &s.login.error {
+        None => screen(s, t, "Confirm your account", [words(t, "Opening the link…").role("status")]),
+        Some(problem) => {
+            let back = text_link(t, "back-to-login", "Back to log in", Route::Login);
+            screen(s, t, "This link does not work", [words(t, problem.clone()).role("alert"), back])
+        }
+    }
 }
 
 /// A button for each provider of the server.

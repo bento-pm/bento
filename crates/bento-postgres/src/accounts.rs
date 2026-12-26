@@ -4,9 +4,10 @@ use bento_domain::{
     Credentials, EmailNotifications, MemberId, StoredImage, TeamDetails, TeamKey, User, UserId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Postgres, error, teams};
+use crate::{Postgres, error, members, teams};
 
 type UserRow = (Uuid, String, String, Option<Uuid>, bool, Option<String>, String);
 
@@ -159,6 +160,75 @@ impl AccountStore for Postgres {
         Ok(())
     }
 
+    async fn ask_sign_up(
+        &self,
+        email: &str,
+        name: &str,
+        password_hash: &str,
+        token_hash: &str,
+        expires_at: DateTime<Utc>,
+    ) -> Result<bool> {
+        let kept = sqlx::query(
+            "INSERT INTO sign_ups (token_hash, email, name, password_hash, expires_at)
+             SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = $2)
+             ON CONFLICT (email) DO UPDATE SET token_hash = excluded.token_hash, name = excluded.name,
+                 password_hash = excluded.password_hash, expires_at = excluded.expires_at",
+        )
+        .bind(token_hash)
+        .bind(email)
+        .bind(name)
+        .bind(password_hash)
+        .bind(expires_at)
+        .execute(&self.0)
+        .await
+        .map_err(error)?;
+        Ok(kept.rows_affected() > 0)
+    }
+
+    async fn confirm_sign_up(&self, token_hash: &str) -> Result<UserId> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let (email, name, password_hash): (String, String, String) = sqlx::query_as(
+            "DELETE FROM sign_ups WHERE token_hash = $1 AND expires_at > now() RETURNING email, name, password_hash",
+        )
+        .bind(token_hash)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error)?
+        .ok_or(StoreError::NotFound)?;
+        let user: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING
+             RETURNING id",
+        )
+        .bind(&email)
+        .bind(name)
+        .bind(password_hash)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error)?;
+        let user = UserId(user.ok_or(StoreError::NotFound)?);
+        let domain = email.rsplit_once('@').map(|(_, domain)| domain).unwrap_or_default();
+        let open: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM workspaces WHERE $1 = ANY(join_domains) ORDER BY lower(name)")
+                .bind(domain)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(error)?;
+        for workspace in open {
+            let workspace = WorkspaceId(workspace);
+            members::lock(&mut tx, workspace).await?;
+            members::enter(&mut tx, workspace, user, "member", &[], json!({ "role": "member", "domain": domain }))
+                .await?;
+        }
+        tx.commit().await.map_err(error)?;
+        Ok(user)
+    }
+
+    async fn purge_sign_ups(&self, before: DateTime<Utc>) -> Result<u64> {
+        let delete = "DELETE FROM sign_ups WHERE token_hash IN
+             (SELECT token_hash FROM sign_ups WHERE expires_at < $1 LIMIT $2)";
+        crate::purge(&self.0, delete, before).await
+    }
+
     async fn set_email_notifications(&self, user: UserId, choice: EmailNotifications) -> Result<()> {
         sqlx::query("UPDATE users SET email_notifications = $1 WHERE id = $2")
             .bind(choice.as_str())
@@ -294,7 +364,12 @@ mod tests {
             .execute(&pg.0)
             .await
             .unwrap();
-        let details = WorkspaceDetails { name: "Else".into(), url_key: "else".into(), color: "red".into() };
+        let details = WorkspaceDetails {
+            name: "Else".into(),
+            url_key: "else".into(),
+            color: "red".into(),
+            join_domains: Vec::new(),
+        };
         WorkspaceStore::create(&pg, &details, &first_team(), stranger).await.unwrap();
 
         let photo = |key: &str| StoredImage { key: key.into(), content_type: "image/png".into() };
@@ -317,5 +392,36 @@ mod tests {
         assert_eq!(pg.purge_sessions(Utc::now()).await.unwrap(), 1);
         assert_eq!(pg.session_user("live").await.unwrap().unwrap().id, user);
         assert_eq!(pg.purge_sessions(Utc::now()).await.unwrap(), 0);
+    }
+
+    #[sqlx::test]
+    async fn a_sign_up_makes_its_account_once_and_joins_the_workspaces_of_its_domain(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let open = WorkspaceDetails {
+            name: "Acme".into(),
+            url_key: "acme".into(),
+            color: "red".into(),
+            join_domains: vec!["acme.test".into()],
+        };
+        let owner = pg.credentials("a@b.c").await.unwrap().unwrap().user;
+        let acme = WorkspaceStore::create(&pg, &open, &first_team(), owner).await.unwrap();
+        let soon = Utc::now().checked_add_signed(TimeDelta::days(1)).unwrap();
+
+        assert!(!pg.ask_sign_up("a@b.c", "Ann", "h", "t0", soon).await.unwrap(), "an account has it");
+        assert!(pg.ask_sign_up("bo@acme.test", "Bo", "h1", "t1", soon).await.unwrap());
+        assert!(pg.ask_sign_up("bo@acme.test", "Bo Li", "h2", "t2", soon).await.unwrap(), "asked again");
+        assert!(matches!(pg.confirm_sign_up("t1").await, Err(StoreError::NotFound)), "replaced");
+        let bo = pg.confirm_sign_up("t2").await.unwrap();
+        assert!(matches!(pg.confirm_sign_up("t2").await, Err(StoreError::NotFound)), "once");
+        let credentials = pg.credentials("bo@acme.test").await.unwrap().unwrap();
+        assert_eq!((credentials.user, credentials.password_hash.as_str()), (bo, "h2"));
+        let theirs: Vec<WorkspaceId> = pg.of(bo).await.unwrap().into_iter().map(|w| w.id).collect();
+        assert_eq!(theirs, [acme], "only the workspace of their domain, not {ws:?}");
+
+        let past = Utc::now().checked_sub_signed(TimeDelta::minutes(1)).unwrap();
+        assert!(pg.ask_sign_up("cy@b.c", "Cy", "h", "t3", past).await.unwrap());
+        assert!(matches!(pg.confirm_sign_up("t3").await, Err(StoreError::NotFound)), "too old");
+        assert_eq!(pg.purge_sign_ups(Utc::now()).await.unwrap(), 1);
     }
 }
