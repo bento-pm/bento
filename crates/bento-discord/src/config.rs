@@ -20,6 +20,9 @@ pub struct Config {
     /// Where Discord sends its interactions, and Bento its webhook.
     #[serde(default = "listen")]
     pub listen: String,
+    /// Which team goes to which channel, as `/bento subscribe` sets it.
+    #[serde(default = "subscriptions")]
+    pub subscriptions: std::path::PathBuf,
     pub bento: Bento,
     pub discord: Discord,
 }
@@ -97,6 +100,10 @@ fn list<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Err
         Given::Text(text) => text.split(',').map(str::to_owned).collect(),
     };
     Ok(given.iter().map(|item| item.trim().to_owned()).filter(|item| !item.is_empty()).collect())
+}
+
+fn subscriptions() -> std::path::PathBuf {
+    "subscriptions.json".into()
 }
 
 fn listen() -> String {
