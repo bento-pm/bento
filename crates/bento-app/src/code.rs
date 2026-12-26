@@ -101,6 +101,7 @@ impl State {
                 Ok(list) => {
                     s.detail.code.list = list;
                     s.reload_changes();
+                    s.load_captures();
                 }
                 Err(failure) => s.fail(failure.message),
             }

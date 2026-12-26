@@ -416,6 +416,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         .child(blocks::view(s, t, &issue.id, issue.description.as_deref().unwrap_or_default(), editable))
         .child(crate::links::view(s, t, issue, editable, layer))
         .children(crate::code::view(s, t))
+        .children(crate::pages::view(s, t))
         .children(crate::occurrences::view(s, t, issue))
         .child(crate::attachments::view(s, t, editable))
         .children(crate::sessions::view(s, t, editable, layer))

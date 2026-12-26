@@ -28,6 +28,7 @@ mod live;
 mod login;
 mod members;
 mod occurrences;
+mod pages;
 mod palette;
 mod people;
 mod preference;
