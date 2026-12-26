@@ -21,3 +21,4 @@
 | [0019](0019-phones-run-the-same-rune-client.md) | Phones run the same Rune client, built without Gradle or Xcode projects | 2026-12-25 |
 | [0020](0020-webhooks-queued-with-their-event.md) | A webhook delivery is queued in the transaction of its event, and reaches only the private ranges the instance allows | 2026-12-25 |
 | [0021](0021-forges-are-an-integration-outside-the-server.md) | Forges are an integration outside the server, written on the public API | 2026-12-25 |
+| [0022](0022-an-import-finds-its-issues-by-their-external-reference.md) | An import finds its issues again by their external reference, and only fills in what its source says | 2026-12-26 |
