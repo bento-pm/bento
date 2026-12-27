@@ -2,7 +2,6 @@
 //! (ADR-0013), and each member who links gives it a grant of their own, which it acts with in their name.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -10,8 +9,6 @@ use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
-
-use crate::subscriptions::write_whole;
 
 /// A member's tokens: the access one lasts an hour, the refresh one is replaced at each use.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -30,68 +27,10 @@ pub struct Linked {
 }
 
 /// The OAuth client it registered, so that it registers once.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Registered {
     pub client_id: String,
     pub redirect_uri: String,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Kept {
-    #[serde(default)]
-    client: Registered,
-    /// By Discord user id.
-    #[serde(default)]
-    members: HashMap<String, Linked>,
-}
-
-/// Kept in a file, as the subscriptions, readable by its user only.
-pub struct Links {
-    file: PathBuf,
-    kept: Mutex<Kept>,
-}
-
-impl Links {
-    pub fn load(file: PathBuf) -> std::io::Result<Self> {
-        let kept = match std::fs::read(&file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Kept::default(),
-            Err(e) => return Err(e),
-        };
-        Ok(Self { file, kept: Mutex::new(kept) })
-    }
-
-    fn change<T>(&self, change: impl FnOnce(&mut Kept) -> T) -> std::io::Result<T> {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut changed = Kept { client: kept.client.clone(), members: kept.members.clone() };
-        let out = change(&mut changed);
-        write_whole(&self.file, &changed)?;
-        *kept = changed;
-        Ok(out)
-    }
-
-    pub fn client(&self) -> Registered {
-        self.kept.lock().unwrap_or_else(PoisonError::into_inner).client.clone()
-    }
-
-    pub fn set_client(&self, client: Registered) -> std::io::Result<()> {
-        self.change(|kept| kept.client = client)
-    }
-
-    pub fn member(&self, user: &str) -> Option<Linked> {
-        self.kept.lock().unwrap_or_else(PoisonError::into_inner).members.get(user).cloned()
-    }
-
-    pub fn set(&self, user: &str, linked: Linked) -> std::io::Result<()> {
-        self.change(|kept| {
-            kept.members.insert(user.to_owned(), linked);
-        })
-    }
-
-    /// Whether they were linked.
-    pub fn remove(&self, user: &str) -> std::io::Result<bool> {
-        self.change(|kept| kept.members.remove(user).is_some())
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -298,30 +237,14 @@ mod tests {
             workspace: "w".into(),
             client: Registered {
                 client_id: "0199-client".into(),
-                redirect_uri: "https://discord-bot.example.com/oauth/callback".into(),
+                redirect_uri: "https://discord-bot.example.com/discord/oauth/callback".into(),
             },
         };
         assert_eq!(
             oauth.authorize_url("s t", "c"),
             "https://bento.example.com/oauth/authorize?response_type=code&client_id=0199-client\
-             &redirect_uri=https%3A%2F%2Fdiscord-bot.example.com%2Foauth%2Fcallback&code_challenge=c\
+             &redirect_uri=https%3A%2F%2Fdiscord-bot.example.com%2Fdiscord%2Foauth%2Fcallback&code_challenge=c\
              &code_challenge_method=S256&state=s%20t&resource=https%3A%2F%2Fbento.example.com%2Fmcp"
         );
-    }
-
-    #[test]
-    fn links_are_kept_and_unreadable_by_others() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("links.json");
-        let links = Links::load(file.clone()).unwrap();
-        let tokens = Tokens { access: "bento_at_1".into(), refresh: "bento_rt_1".into(), expires_at: 1 };
-        links.set("u", Linked { name: "Ada".into(), tokens: tokens.clone() }).unwrap();
-        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(Links::load(file.clone()).unwrap().member("u").map(|l| l.tokens), Some(tokens));
-        assert!(links.remove("u").unwrap());
-        assert!(!links.remove("u").unwrap());
-        assert!(Links::load(file).unwrap().member("u").is_none());
     }
 }

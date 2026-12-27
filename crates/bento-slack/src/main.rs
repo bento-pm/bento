@@ -7,7 +7,7 @@ mod config;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use actix_web::web::{Bytes, Data};
+use actix_web::web::{Bytes, Data, ServiceConfig, scope};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, get, post};
 use async_trait::async_trait;
 use bento_sdk::types::{Issue, NewIssue, Team};
@@ -283,13 +283,14 @@ async fn main() -> Result<(), StartError> {
         pages,
     });
     tracing::info!("bento-slack listening on {}", config.listen);
-    HttpServer::new(move || {
-        App::new().app_data(service.clone()).service(bento_webhook).service(slack_command).service(health)
-    })
-    .bind(&config.listen)?
-    .run()
-    .await?;
+    HttpServer::new(move || App::new().app_data(service.clone()).configure(routes)).bind(&config.listen)?.run().await?;
     Ok(())
+}
+
+/// Under `/slack`, so that it can share Bento's address (ADR-0032). `/bento` stays for the webhooks Bento was given
+/// before.
+fn routes(cfg: &mut ServiceConfig) {
+    cfg.service(scope("/slack").service(bento_webhook)).service(bento_webhook).service(slack_command).service(health);
 }
 
 #[cfg(test)]
@@ -389,13 +390,17 @@ mod tests {
     async fn bento_events_become_messages_in_the_channel() {
         let channel = FakeChannel::default();
         let app =
-            init_service(App::new().app_data(service(FakeBento::default(), channel.clone())).service(bento_webhook))
-                .await;
+            init_service(App::new().app_data(service(FakeBento::default(), channel.clone())).configure(routes)).await;
         let now = chrono::Utc::now().timestamp();
         let send = |body: &str| {
             let signature = format!("t={now},v1={}", sign("whsec", &format!("{now}.{body}")));
-            TestRequest::post().uri("/bento").insert_header(("Bento-Signature", signature)).set_payload(body.to_owned())
+            TestRequest::post()
+                .uri("/slack/bento")
+                .insert_header(("Bento-Signature", signature))
+                .set_payload(body.to_owned())
         };
+        let before = send("{}").uri("/bento").to_request();
+        assert_eq!(call_service(&app, before).await.status(), 400, "the path without /slack still reaches it");
         for body in [
             include_str!("../tests/fixtures/issue-created.json"),
             include_str!("../tests/fixtures/issue-completed.json"),

@@ -16,7 +16,7 @@ try {
     } else {
         await init();
     }
-    status.remove();
+    document.querySelector('#splash').remove();
 } catch (error) {
     status.textContent = `Bento could not start: ${error}`;
     console.error(error);

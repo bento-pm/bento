@@ -6,7 +6,7 @@
 mod config;
 mod discord;
 mod link;
-mod subscriptions;
+mod store;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,16 +16,14 @@ use std::time::{Duration, Instant};
 use actix_web::web::{Bytes, Data};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, get, post};
 use async_trait::async_trait;
-use bento_sdk::types::{Issue, Member, NewIssue, Priority, Team, WorkflowState};
+use bento_sdk::types::{Issue, IssueChange, Member, NewIssue, Priority, SessionAnswer, Team, WorkflowState};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::Config;
 use crate::discord::{Discord, DiscordError, Rest};
-use crate::link::{Accounts, Linked, Links, OAuth, OAuthError, Pending};
-use crate::subscriptions::Subscriptions;
-
-const DISCORD_API: &str = "https://discord.com/api/v10";
+use crate::link::{Accounts, Linked, OAuth, OAuthError, Pending};
+use crate::store::{Store, StoreError};
 
 /// What it needs of Bento, in one workspace.
 #[async_trait]
@@ -38,6 +36,10 @@ pub trait Bento: Send + Sync {
     async fn create(&self, team: &str, issue: &NewIssue) -> Result<Issue, bento_sdk::Error>;
     /// The first matches, the last created first.
     async fn search(&self, text: &str) -> Result<Vec<Issue>, bento_sdk::Error>;
+    async fn change(&self, issue: &str, change: &IssueChange) -> Result<Issue, bento_sdk::Error>;
+    async fn answer(&self, issue: &str, session: &str, answer: &str) -> Result<(), bento_sdk::Error>;
+    /// The membership of whoever the key or token is.
+    async fn me(&self) -> Result<Option<String>, bento_sdk::Error>;
 }
 
 /// The SDK, in the workspace of its key.
@@ -76,13 +78,29 @@ impl Bento for Sdk {
     async fn search(&self, text: &str) -> Result<Vec<Issue>, bento_sdk::Error> {
         Ok(self.client.search_issues(&self.workspace, text, None).await?.issues)
     }
+
+    async fn change(&self, issue: &str, change: &IssueChange) -> Result<Issue, bento_sdk::Error> {
+        self.client.change_issue(&self.workspace, issue, change).await
+    }
+
+    async fn answer(&self, issue: &str, session: &str, answer: &str) -> Result<(), bento_sdk::Error> {
+        let answer = SessionAnswer { answer: answer.to_owned() };
+        self.client.answer_agent_session(&self.workspace, issue, session, &answer).await.map(drop)
+    }
+
+    async fn me(&self) -> Result<Option<String>, bento_sdk::Error> {
+        // A member's account id is their user; an agent's is its membership already.
+        let me = self.client.read_account().await?.id;
+        let members = self.client.read_members(&self.workspace).await?;
+        Ok(members.into_iter().find(|member| member.user == me || member.id == me).map(|member| member.id))
+    }
 }
 
 pub struct Service {
     bento: Box<dyn Bento>,
     discord: Box<dyn Discord>,
-    /// Which team goes to which channel.
-    subscriptions: Subscriptions,
+    /// Which team goes to which channel, and the linked accounts.
+    store: Box<dyn Store>,
     /// The last message of an issue, or of an agent session, edited rather than followed by another while it is recent.
     last: Mutex<HashMap<String, (String, String, Instant)>>,
     /// What Bento's webhook is signed with.
@@ -97,7 +115,6 @@ pub struct Service {
     defer: Duration,
     /// Bento's OAuth server, when members may link their account: a public URL is set.
     accounts: Option<Box<dyn Accounts>>,
-    links: Links,
     pending: Pending,
     /// One refresh at a time: a refresh token used twice revokes its grant.
     refreshing: tokio::sync::Mutex<()>,
@@ -139,6 +156,9 @@ struct Interaction {
     member: Value,
     #[serde(default)]
     application_id: String,
+    /// The message a button or a select is on.
+    #[serde(default)]
+    message: Value,
     /// What a later answer is sent with.
     #[serde(default)]
     token: String,
@@ -168,6 +188,10 @@ impl Interaction {
         input.and_then(|input| input.get("value")).and_then(Value::as_str).unwrap_or_default()
     }
 
+    fn custom_id(&self) -> &str {
+        self.data.get("custom_id").and_then(Value::as_str).unwrap_or_default()
+    }
+
     fn user_id(&self) -> &str {
         self.member.pointer("/user/id").and_then(Value::as_str).unwrap_or_default()
     }
@@ -183,6 +207,7 @@ impl Interaction {
 const PING: u8 = 1;
 const COMMAND: u8 = 2;
 const AUTOCOMPLETE: u8 = 4;
+const COMPONENT: u8 = 3;
 const MODAL_SUBMIT: u8 = 5;
 /// `type` of an answer.
 const PONG: u8 = 1;
@@ -190,6 +215,8 @@ const MESSAGE: u8 = 4;
 const LATER: u8 = 5;
 const CHOICES: u8 = 8;
 const MODAL: u8 = 9;
+/// Seen, and the message stays as it is.
+const SEEN: u8 = 6;
 /// `type` of a command, in its data: one on a message rather than a slash command.
 const ON_A_MESSAGE: u8 = 3;
 /// What a command on a message is called, in Discord's menu.
@@ -251,6 +278,8 @@ enum Failure {
     Bento(#[from] bento_sdk::Error),
     #[error("Discord: {0}")]
     Discord(#[from] DiscordError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 impl Service {
@@ -260,11 +289,13 @@ impl Service {
         let name = interaction.subcommand().and_then(|sub| sub.get("name")).and_then(Value::as_str);
         match (interaction.kind, name) {
             (PING, _) => json!({ "type": PONG }),
-            (COMMAND, _) if on_a_message => self.new_from_message(interaction),
-            (COMMAND, Some("new")) => self.new_issue(interaction),
+            (COMMAND, _) if on_a_message => self.new_from_message(interaction).await,
+            (COMMAND, Some("new")) => self.new_issue(interaction).await,
             (COMMAND, Some("subscribe" | "unsubscribe")) => self.channel_settings(interaction).await,
             (COMMAND, Some("link")) => self.link(interaction),
-            (COMMAND, Some("unlink")) => self.unlink(interaction),
+            (COMMAND, Some("unlink")) => self.unlink(interaction).await,
+            (COMPONENT, _) => self.act(interaction).await,
+            (MODAL_SUBMIT, _) if interaction.custom_id().starts_with("answer:") => self.act(interaction).await,
             (AUTOCOMPLETE | MODAL_SUBMIT, _) | (COMMAND, Some("issue" | "search")) => {
                 let member = match self.member(interaction).await {
                     Ok(member) => member,
@@ -289,7 +320,9 @@ impl Service {
     /// The Bento of whoever asked, if they linked their account; `None`, the agent's. The refusal to show otherwise.
     async fn member(&self, interaction: &Interaction) -> Result<Option<Box<dyn Bento>>, Value> {
         let user = interaction.user_id();
-        let (Some(accounts), Some(linked)) = (&self.accounts, self.links.member(user)) else {
+        let linked =
+            self.store.member(user).await.map_err(|e| private(&format!("Your link could not be read: {e}")))?;
+        let (Some(accounts), Some(linked)) = (&self.accounts, linked) else {
             return if self.require_link {
                 Err(private("Link your Bento account first: `/bento link`."))
             } else {
@@ -303,17 +336,18 @@ impl Service {
         } else {
             let _one = self.refreshing.lock().await;
             // Another interaction may have refreshed them while this one waited.
-            match self.links.member(user) {
+            let again = self.store.member(user).await;
+            match again.map_err(|e| private(&format!("Your link could not be read: {e}")))? {
                 Some(again) if fresh(&again) => again.tokens,
                 Some(again) => match accounts.refresh(&again.tokens.refresh).await {
                     Ok(tokens) => {
-                        let kept = self.links.set(user, Linked { name: again.name, tokens: tokens.clone() });
+                        let kept = self.store.link(user, &Linked { name: again.name, tokens: tokens.clone() }).await;
                         kept.map_err(|e| private(&format!("Your new Bento tokens could not be kept: {e}")))?;
                         tokens
                     }
                     Err(OAuthError::Refused(why)) => {
                         // shortcut: a grant revoked in Bento is seen here at the next refresh, within the hour.
-                        if let Err(e) = self.links.remove(user) {
+                        if let Err(e) = self.store.unlink(user).await {
                             tracing::warn!("a link was not forgotten: {e}");
                         }
                         return Err(private(&format!("Bento ended your link ({why}): `/bento link` again.")));
@@ -324,6 +358,81 @@ impl Service {
             }
         };
         accounts.as_member(&tokens.access).map(Some).map_err(|e| private(&format!("Bento cannot be reached: {e}")))
+    }
+
+    /// A button, a select or the answer form, under a message of Bento's: done as the member, never as the agent.
+    async fn act(&self, interaction: &Interaction) -> Value {
+        let custom_id = interaction.custom_id();
+        let (action, ids) = custom_id.split_once(':').unwrap_or_default();
+        let (issue, session) = ids.split_once(':').unwrap_or((ids, ""));
+        let link_first = || private("Link your Bento account first: `/bento link`.");
+        if action == "answer" && interaction.kind == COMPONENT {
+            match self.store.member(interaction.user_id()).await {
+                Ok(Some(_)) => {}
+                Ok(None) => return link_first(),
+                Err(e) => return private(&format!("Your link could not be read: {e}")),
+            }
+            let input = json!({ "type": 4, "custom_id": "answer", "label": "Answer", "style": 2, "max_length": 4000,
+                                "required": true });
+            return json!({ "type": MODAL, "data": {
+                "custom_id": custom_id, "title": "Answer the agent",
+                "components": [{ "type": 1, "components": [input] }],
+            } });
+        }
+        let bento = match self.member(interaction).await {
+            Ok(Some(bento)) => bento,
+            Ok(None) => return link_first(),
+            Err(refused) => return refused,
+        };
+        // What Bento sends back edits the message clicked, not another.
+        let message = interaction.message.get("id").and_then(Value::as_str);
+        if let (Some(message), Ok(mut last)) = (message, self.last.lock()) {
+            last.insert(issue.to_owned(), (interaction.channel_id.clone(), message.to_owned(), Instant::now()));
+        }
+        let done = match action {
+            "assign" => match bento.me().await {
+                Ok(Some(me)) => bento
+                    .change(issue, &IssueChange { assignee: Some(Some(me)), ..IssueChange::default() })
+                    .await
+                    .map(drop),
+                Ok(None) => return private("You are not a member of this workspace."),
+                Err(e) => Err(e),
+            },
+            "move" => {
+                let state = interaction.data.pointer("/values/0").and_then(Value::as_str).map(str::to_owned);
+                bento.change(issue, &IssueChange { state, ..IssueChange::default() }).await.map(drop)
+            }
+            "answer" => match bento.answer(issue, session, interaction.input("answer").trim()).await {
+                Ok(()) => return private("Sent to the agent."),
+                Err(e) => Err(e),
+            },
+            _ => return private("This button is not known to this version of Bento's bot."),
+        };
+        match done {
+            Ok(()) => json!({ "type": SEEN }),
+            Err(bento_sdk::Error::Api { message, .. }) => private(&format!("Bento refused it: {message}")),
+            Err(e) => private(&format!("Bento did not answer: {e}")),
+        }
+    }
+
+    /// The buttons under an issue's message: assign, move to one of the team's states, open.
+    fn actions(&self, issue: &Issue, states: &[WorkflowState]) -> Value {
+        let open = json!({ "type": 2, "style": 5, "label": "Open in Bento",
+                           "url": format!("{}/issue/{}", self.pages, issue.identifier) });
+        let assign =
+            json!({ "type": 2, "style": 2, "label": "Assign to me", "custom_id": format!("assign:{}", issue.id) });
+        let options: Vec<Value> = states
+            .iter()
+            .take(25)
+            .map(|state| json!({ "label": excerpt(&state.name, 100), "value": state.id, "default": state.id == issue.state }))
+            .collect();
+        let mut rows = vec![json!({ "type": 1, "components": [assign, open] })];
+        if !options.is_empty() {
+            let select = json!({ "type": 3, "custom_id": format!("move:{}", issue.id), "placeholder": "Move to…",
+                                 "options": options });
+            rows.push(json!({ "type": 1, "components": [select] }));
+        }
+        json!(rows)
     }
 
     /// `/bento link`: a link to Bento, to whoever asked only, where they allow it to act as them.
@@ -340,8 +449,8 @@ impl Service {
         } })
     }
 
-    fn unlink(&self, interaction: &Interaction) -> Value {
-        match self.links.remove(interaction.user_id()) {
+    async fn unlink(&self, interaction: &Interaction) -> Value {
+        match self.store.unlink(interaction.user_id()).await {
             Ok(true) => private("Forgotten. To end the grant in Bento too: Settings → Connected apps."),
             Ok(false) => private("Your Discord account is not linked to Bento."),
             Err(e) => private(&format!("It could not be saved: {e}")),
@@ -363,8 +472,9 @@ impl Service {
         if workspace.as_deref() != Some(self.workspace.as_str()) {
             return Err("That is another workspace: `/bento link` again, and pick this bot's.".into());
         }
-        self.links
-            .set(&user, Linked { name: name.clone(), tokens })
+        self.store
+            .link(&user, &Linked { name: name.clone(), tokens })
+            .await
             .map_err(|e| format!("It could not be kept: {e}"))?;
         Ok(name)
     }
@@ -381,7 +491,7 @@ impl Service {
         let channel = interaction.channel_id.as_str();
         match name {
             "subscribe" => self.subscribe(channel, interaction.option("team").unwrap_or_default()).await,
-            "unsubscribe" => match self.subscriptions.remove_channel(channel) {
+            "unsubscribe" => match self.store.unsubscribe(channel).await {
                 Ok(0) => private("This channel gets no team's issues."),
                 Ok(_) => public("This channel no longer gets Bento's issues."),
                 Err(e) => private(&format!("It could not be saved: {e}")),
@@ -422,17 +532,28 @@ impl Service {
     }
 
     /// `/bento new`: the form, for the team named or the channel's.
-    fn new_issue(&self, interaction: &Interaction) -> Value {
+    async fn new_issue(&self, interaction: &Interaction) -> Value {
         let team = interaction.option("team").filter(|team| !team.is_empty()).map(str::to_owned);
-        match team.or_else(|| self.subscriptions.team(&interaction.channel_id)) {
+        let team = match team {
+            Some(team) => Some(team),
+            None => match self.store.team(&interaction.channel_id).await {
+                Ok(team) => team,
+                Err(e) => return private(&format!("This channel's team could not be read: {e}")),
+            },
+        };
+        match team {
             Some(team) => Self::modal(&team, ""),
             None => private("Name a team, `/bento new team:ENG`: this channel gets no team's issues."),
         }
     }
 
     /// "Create a Bento issue" on a message: the form, with the message and a link back to it.
-    fn new_from_message(&self, interaction: &Interaction) -> Value {
-        let Some(team) = self.subscriptions.team(&interaction.channel_id) else {
+    async fn new_from_message(&self, interaction: &Interaction) -> Value {
+        let team = match self.store.team(&interaction.channel_id).await {
+            Ok(team) => team,
+            Err(e) => return private(&format!("This channel's team could not be read: {e}")),
+        };
+        let Some(team) = team else {
             return private(
                 "This channel gets no team's issues: `/bento subscribe ENG` first, or `/bento new team:ENG`.",
             );
@@ -522,7 +643,7 @@ impl Service {
             let keys: Vec<&str> = teams.iter().map(|team| team.key.as_str()).collect();
             return private(&format!("No team {key}. Teams: {}.", keys.join(", ")));
         };
-        match self.subscriptions.set(&team.id, channel) {
+        match self.store.subscribe(&team.id, channel).await {
             Ok(()) => public(&format!("This channel now gets the issues of {} ({}).", team.name, team.key)),
             Err(e) => private(&format!("It could not be saved: {e}")),
         }
@@ -531,6 +652,22 @@ impl Service {
     /// An issue as an embed: key and title linked to it, state with its colour, assignee, priority.
     async fn embed(&self, issue: &Issue, what: &str, text: Option<String>) -> Result<Value, bento_sdk::Error> {
         let states = self.bento.states(&issue.team).await?;
+        self.render(issue, &states, what, text).await
+    }
+
+    /// The embed, and the buttons under it, of the team's states read once.
+    async fn with_actions(&self, issue: &Issue, what: &str) -> Result<(Value, Value), bento_sdk::Error> {
+        let states = self.bento.states(&issue.team).await?;
+        Ok((self.render(issue, &states, what, None).await?, self.actions(issue, &states)))
+    }
+
+    async fn render(
+        &self,
+        issue: &Issue,
+        states: &[WorkflowState],
+        what: &str,
+        text: Option<String>,
+    ) -> Result<Value, bento_sdk::Error> {
         let state = states.iter().find(|state| state.id == issue.state);
         let mut fields = vec![];
         if let Some(state) = state {
@@ -560,8 +697,8 @@ impl Service {
     }
 
     /// Posts in a channel, or edits the message of the same `key` if it is recent.
-    async fn send(&self, key: &str, channel: &str, embed: Value) -> Result<(), DiscordError> {
-        let message = json!({ "embeds": [embed], "allowed_mentions": { "parse": [] } });
+    async fn send(&self, key: &str, channel: &str, embed: Value, components: Value) -> Result<(), DiscordError> {
+        let message = json!({ "embeds": [embed], "components": components, "allowed_mentions": { "parse": [] } });
         let last = self.last.lock().map(|last| last.get(key).cloned()).unwrap_or_default();
         if let Some((was_in, id, at)) = last
             && was_in == channel
@@ -593,12 +730,18 @@ impl Service {
             _ => return Ok(()),
         };
         let issue = self.bento.issue(issue).await?;
-        let Some(channel) = self.subscriptions.channel(&issue.team) else { return Ok(()) };
+        let Some(channel) = self.store.channel(&issue.team).await? else { return Ok(()) };
         match event.name.as_str() {
-            "issue.created" => self.send(&issue.id, &channel, self.embed(&issue, "New issue", None).await?).await?,
-            "issue.updated" => {
-                let what = if moved { "Moved" } else { "Assigned" };
-                self.send(&issue.id, &channel, self.embed(&issue, what, None).await?).await?;
+            "issue.created" | "issue.updated" => {
+                let what = if event.name == "issue.created" {
+                    "New issue"
+                } else if moved {
+                    "Moved"
+                } else {
+                    "Assigned"
+                };
+                let (embed, actions) = self.with_actions(&issue, what).await?;
+                self.send(&issue.id, &channel, embed, actions).await?;
             }
             "comment.created" => {
                 let id = event.payload.get("comment").and_then(Value::as_str).unwrap_or_default();
@@ -606,13 +749,18 @@ impl Service {
                     return Ok(());
                 };
                 let embed = self.embed(&issue, "New comment", Some(excerpt(&body, 300))).await?;
-                self.send(id, &channel, embed).await?;
+                self.send(id, &channel, embed, json!([])).await?;
             }
             _ => {
                 let why = event.payload.get("waiting_for").and_then(Value::as_str).unwrap_or("an answer");
                 let text = format!("Waiting for {}", excerpt(why, 300));
                 let embed = self.embed(&issue, "An agent is waiting", Some(text)).await?;
-                self.send(&event.subject.id, &channel, embed).await?;
+                let answer = json!({ "type": 2, "style": 1, "label": "Answer",
+                                     "custom_id": format!("answer:{}:{}", issue.id, event.subject.id) });
+                let open = json!({ "type": 2, "style": 5, "label": "Open in Bento",
+                                   "url": format!("{}/issue/{}", self.pages, issue.identifier) });
+                self.send(&event.subject.id, &channel, embed, json!([{ "type": 1, "components": [answer, open] }]))
+                    .await?;
             }
         }
         Ok(())
@@ -665,7 +813,9 @@ async fn interactions(service: Data<Service>, req: HttpRequest, body: Bytes) -> 
     if interaction.kind == AUTOCOMPLETE || interaction.kind == PING {
         return HttpResponse::Ok().json(service.answer(&interaction).await);
     }
-    let filing = interaction.kind == MODAL_SUBMIT;
+    let filing = interaction.kind == MODAL_SUBMIT && interaction.custom_id().starts_with("new:");
+    // A button's late answer is a new message, never an edit of the message it is under.
+    let component = interaction.kind == COMPONENT;
     let (application, token) = (interaction.application_id.clone(), interaction.token.clone());
     let working = service.clone();
     let mut answer = actix_web::rt::spawn(async move { working.answer(&interaction).await });
@@ -676,10 +826,18 @@ async fn interactions(service: Data<Service>, req: HttpRequest, body: Bytes) -> 
             actix_web::rt::spawn(async move {
                 let Ok(answer) = answer.await else { return };
                 let data = answer.get("data").cloned().unwrap_or_default();
-                if let Err(e) = service.discord.answer_later(&application, &token, &data).await {
+                let sent = match (component, answer.get("type").and_then(Value::as_u64)) {
+                    (true, Some(t)) if t == u64::from(SEEN) => Ok(()),
+                    (true, _) => service.discord.follow_up(&application, &token, &data).await,
+                    (false, _) => service.discord.answer_later(&application, &token, &data).await,
+                };
+                if let Err(e) = sent {
                     tracing::warn!("a later answer was refused: {e}");
                 }
             });
+            if component {
+                return HttpResponse::Ok().json(json!({ "type": SEEN }));
+            }
             let flags = if filing { 0 } else { EPHEMERAL };
             HttpResponse::Ok().json(json!({ "type": LATER, "data": { "flags": flags } }))
         }
@@ -687,7 +845,7 @@ async fn interactions(service: Data<Service>, req: HttpRequest, body: Bytes) -> 
 }
 
 /// Where Bento sends the events of the workspace.
-#[post("/bento")]
+#[post("/discord/bento")]
 async fn bento_webhook(service: Data<Service>, req: HttpRequest, body: Bytes) -> HttpResponse {
     let now = chrono::Utc::now().timestamp();
     if !bento_signed(&service.bento_secret, header(&req, "Bento-Signature"), &body, now) {
@@ -716,7 +874,7 @@ fn html_text(text: &str) -> String {
 }
 
 /// Where Bento's consent page sends the member back (`redirect_uri`).
-#[get("/oauth/callback")]
+#[get("/discord/oauth/callback")]
 async fn oauth_callback(service: Data<Service>, back: actix_web::web::Query<Callback>) -> HttpResponse {
     let (title, said) = match service.linked(&back).await {
         Ok(name) => ("Linked", format!("Your Discord account now acts as {name} in Bento. You can close this page.")),
@@ -752,12 +910,14 @@ enum StartError {
     OAuth(#[from] OAuthError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 /// Overwrites the commands of each server with these, so that a new version brings its commands with it.
 async fn register(http: &reqwest::Client, discord: &config::Discord) -> Result<(), reqwest::Error> {
     for guild in &discord.guilds {
-        let url = format!("{DISCORD_API}/applications/{}/guilds/{guild}/commands", discord.application_id);
+        let url = format!("{}/applications/{}/guilds/{guild}/commands", discord.api_url, discord.application_id);
         http.put(url)
             .header("Authorization", format!("Bot {}", discord.bot_token.expose()))
             .json(&commands())
@@ -788,26 +948,34 @@ async fn main() -> Result<(), StartError> {
         .timeout(Duration::from_secs(10))
         .build()?;
     register(&http, &config.discord).await?;
-    let subscriptions = Subscriptions::load(config.subscriptions.clone())?;
-    let links = Links::load(config.links.clone())?;
+    let database = &config.database;
+    let options: sqlx::postgres::PgConnectOptions = database.url.expose().parse().map_err(StoreError::Database)?;
+    let store = store::Postgres::connect(options, &database.schema, database.key.expose()).await?;
     let bento_url = config.bento.url.trim_end_matches('/').to_owned();
     let accounts: Option<Box<dyn Accounts>> = match &config.public_url {
         Some(public) => {
-            let redirect_uri = format!("{}/oauth/callback", public.trim_end_matches('/'));
-            let mut client = links.client();
-            if client.redirect_uri != redirect_uri {
-                client = OAuth::register(&http, &bento_url, &redirect_uri).await?;
-                links.set_client(client.clone())?;
-            }
+            let redirect_uri = format!("{}/discord/oauth/callback", public.trim_end_matches('/'));
+            let client = match store.client().await? {
+                Some(client) if client.redirect_uri == redirect_uri => client,
+                _ => {
+                    let client = OAuth::register(&http, &bento_url, &redirect_uri).await?;
+                    store.set_client(&client).await?;
+                    client
+                }
+            };
             Some(Box::new(OAuth { http: http.clone(), bento: bento_url, workspace: workspace.clone(), client }))
         }
         None => None,
     };
-    let discord = Rest { http, api: DISCORD_API.into(), bot_token: config.discord.bot_token.expose().to_owned() };
+    let discord = Rest {
+        http,
+        api: config.discord.api_url.trim_end_matches('/').to_owned(),
+        bot_token: config.discord.bot_token.expose().to_owned(),
+    };
     let service = Data::new(Service {
         bento: Box::new(Sdk { client, workspace: workspace.clone() }),
         discord: Box::new(discord),
-        subscriptions,
+        store: Box::new(store),
         last: Mutex::default(),
         bento_secret: config.bento.webhook_secret.expose().to_owned(),
         public_key,
@@ -815,7 +983,6 @@ async fn main() -> Result<(), StartError> {
         workspace,
         defer: Duration::from_millis(2500),
         accounts,
-        links,
         pending: Pending::default(),
         refreshing: tokio::sync::Mutex::default(),
         require_link: config.require_link,
@@ -853,6 +1020,8 @@ mod tests {
     #[derive(Clone, Default)]
     struct FakeBento {
         filed: Arc<Mutex<Vec<NewIssue>>>,
+        changed: Arc<Mutex<Vec<(String, IssueChange)>>>,
+        answered: Arc<Mutex<Vec<(String, String, String)>>>,
         /// How long a search takes.
         slow: Duration,
     }
@@ -880,6 +1049,17 @@ mod tests {
         async fn create(&self, _: &str, new: &NewIssue) -> Result<Issue, bento_sdk::Error> {
             self.filed.lock().unwrap().push(new.clone());
             Ok(issue(&new.title))
+        }
+        async fn change(&self, id: &str, change: &IssueChange) -> Result<Issue, bento_sdk::Error> {
+            self.changed.lock().unwrap().push((id.to_owned(), change.clone()));
+            Ok(issue("Fix the login"))
+        }
+        async fn answer(&self, issue: &str, session: &str, answer: &str) -> Result<(), bento_sdk::Error> {
+            self.answered.lock().unwrap().push((issue.to_owned(), session.to_owned(), answer.to_owned()));
+            Ok(())
+        }
+        async fn me(&self) -> Result<Option<String>, bento_sdk::Error> {
+            Ok(Some("0199-ada".into()))
         }
         async fn search(&self, _: &str) -> Result<Vec<Issue>, bento_sdk::Error> {
             actix_web::rt::time::sleep(self.slow).await;
@@ -933,14 +1113,18 @@ mod tests {
             self.sent.lock().unwrap().push((channel.to_owned(), Some(id.to_owned()), message.clone()));
             Ok(())
         }
+        async fn follow_up(&self, application: &str, _: &str, message: &Value) -> Result<(), DiscordError> {
+            self.later.lock().unwrap().push((application.to_owned(), message.clone()));
+            Ok(())
+        }
         async fn answer_later(&self, application: &str, _: &str, message: &Value) -> Result<(), DiscordError> {
             self.later.lock().unwrap().push((application.to_owned(), message.clone()));
             Ok(())
         }
     }
 
-    fn service(bento: FakeBento, discord: FakeDiscord, dir: &tempfile::TempDir) -> Data<Service> {
-        linking(bento, discord, dir, None, false)
+    fn service(bento: FakeBento, discord: FakeDiscord) -> Data<Service> {
+        linking(bento, discord, None, false)
     }
 
     /// Bento's OAuth server: it gives the tokens of Ada, in `workspace`, acting with `member`.
@@ -988,14 +1172,13 @@ mod tests {
     fn linking(
         bento: FakeBento,
         discord: FakeDiscord,
-        dir: &tempfile::TempDir,
         accounts: Option<FakeAccounts>,
         require_link: bool,
     ) -> Data<Service> {
         Data::new(Service {
             bento: Box::new(bento),
             discord: Box::new(discord),
-            subscriptions: Subscriptions::load(dir.path().join("subscriptions.json")).unwrap(),
+            store: Box::new(store::memory::Memory::default()),
             last: Mutex::default(),
             bento_secret: "whsec".into(),
             public_key: application().public_key().as_ref().to_vec(),
@@ -1003,7 +1186,6 @@ mod tests {
             workspace: "0199-workspace".into(),
             defer: Duration::from_millis(500),
             accounts: accounts.map(|accounts| Box::new(accounts) as Box<dyn Accounts>),
-            links: Links::load(dir.path().join("links.json")).unwrap(),
             pending: Pending::default(),
             refreshing: tokio::sync::Mutex::default(),
             require_link,
@@ -1030,7 +1212,7 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         let signature = format!("t={now},v1={}", sign("whsec", &format!("{now}.{body}")));
         TestRequest::post()
-            .uri("/bento")
+            .uri("/discord/bento")
             .insert_header(("Bento-Signature", signature))
             .set_payload(body.to_owned())
             .to_request()
@@ -1073,11 +1255,8 @@ mod tests {
 
     #[actix_web::test]
     async fn only_what_discord_signed_is_answered() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = init_service(
-            App::new().app_data(service(FakeBento::default(), FakeDiscord::default(), &dir)).service(interactions),
-        )
-        .await;
+        let service = service(FakeBento::default(), FakeDiscord::default());
+        let app = init_service(App::new().app_data(service.clone()).service(interactions)).await;
         let ping = include_str!("../tests/fixtures/ping.json").trim_end();
         // What Discord does when the URL is set: a forged PING must be refused.
         assert_eq!(call_service(&app, interaction(ping, Some(&"0".repeat(128)))).await.status(), 401);
@@ -1085,24 +1264,23 @@ mod tests {
         assert_eq!(call_service(&app, interaction("not json", None)).await.status(), 400);
         let forged = interaction(&subscribe("16"), Some(&"0".repeat(128)));
         assert_eq!(call_service(&app, forged).await.status(), 401);
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing done unsigned");
+        assert_eq!(service.store.channel("0199-team").await.unwrap(), None, "nothing done unsigned");
     }
 
     #[actix_web::test]
     async fn a_channel_subscribes_to_a_team_by_who_may_manage_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let service = service(FakeBento::default(), FakeDiscord::default(), &dir);
+        let service = service(FakeBento::default(), FakeDiscord::default());
         let app = init_service(App::new().app_data(service.clone()).service(interactions)).await;
 
         let refused = answer(call_service(&app, interaction(&subscribe("2048"), None)).await).await;
         assert_eq!(refused["data"]["flags"], 64, "only to whoever asked");
         assert!(refused["data"]["content"].as_str().unwrap().contains("manage channels"));
-        assert_eq!(service.subscriptions.channel("0199-team"), None);
+        assert_eq!(service.store.channel("0199-team").await.unwrap(), None);
 
         let done = answer(call_service(&app, interaction(&subscribe("16"), None)).await).await;
         assert_eq!(done["data"]["content"], "This channel now gets the issues of Engineering (ENG).");
         assert_eq!(done["data"].get("flags"), None, "the channel sees it");
-        assert_eq!(service.subscriptions.channel("0199-team").as_deref(), Some("1322156700000000001"));
+        assert_eq!(service.store.channel("0199-team").await.unwrap().as_deref(), Some("1322156700000000001"));
 
         let unknown = subscribe("8").replace("\"eng\"", "\"ops\"");
         let unknown = answer(call_service(&app, interaction(&unknown, None)).await).await;
@@ -1114,21 +1292,20 @@ mod tests {
         );
         let stopped = answer(call_service(&app, interaction(&unsubscribe, None)).await).await;
         assert_eq!(stopped["data"]["content"], "This channel no longer gets Bento's issues.");
-        assert_eq!(service.subscriptions.channel("0199-team"), None);
+        assert_eq!(service.store.channel("0199-team").await.unwrap(), None);
     }
 
     #[actix_web::test]
     async fn a_teams_events_go_to_its_channel() {
-        let dir = tempfile::tempdir().unwrap();
         let discord = FakeDiscord::default();
-        let service = service(FakeBento::default(), discord.clone(), &dir);
+        let service = service(FakeBento::default(), discord.clone());
         let app = init_service(App::new().app_data(service.clone()).service(bento_webhook)).await;
         let created = include_str!("../tests/fixtures/issue-created.json");
 
         assert_eq!(call_service(&app, event(created)).await.status(), 202);
         assert!(discord.sent.lock().unwrap().is_empty(), "no channel for the team yet");
 
-        service.subscriptions.set("0199-team", "42").unwrap();
+        service.store.subscribe("0199-team", "42").await.unwrap();
         for body in [
             created,
             include_str!("../tests/fixtures/issue-completed.json"),
@@ -1190,9 +1367,8 @@ mod tests {
 
     #[actix_web::test]
     async fn issues_are_filed_shown_and_found() {
-        let dir = tempfile::tempdir().unwrap();
         let bento = FakeBento::default();
-        let service = service(bento.clone(), FakeDiscord::default(), &dir);
+        let service = service(bento.clone(), FakeDiscord::default());
         let app = init_service(App::new().app_data(service.clone()).service(interactions)).await;
         let ask = |body: String| {
             let app = &app;
@@ -1203,7 +1379,7 @@ mod tests {
         assert!(unsure["data"]["content"].as_str().unwrap().starts_with("Name a team"), "{unsure}");
         let form = ask(command("new", json!([{ "name": "team", "type": 3, "value": "ENG" }]))).await;
         assert_eq!((form["type"].as_u64(), form["data"]["custom_id"].as_str()), (Some(9), Some("new:ENG")));
-        service.subscriptions.set("0199-team", "1322156700000000001").unwrap();
+        service.store.subscribe("0199-team", "1322156700000000001").await.unwrap();
         let form = ask(command("new", json!([]))).await;
         assert_eq!(form["data"]["custom_id"], "new:0199-team", "the channel's team");
 
@@ -1247,10 +1423,9 @@ mod tests {
 
     #[actix_web::test]
     async fn a_slow_bento_is_answered_later() {
-        let dir = tempfile::tempdir().unwrap();
         let (bento, discord) =
             (FakeBento { slow: Duration::from_secs(1), ..FakeBento::default() }, FakeDiscord::default());
-        let app = init_service(App::new().app_data(service(bento, discord.clone(), &dir)).service(interactions)).await;
+        let app = init_service(App::new().app_data(service(bento, discord.clone())).service(interactions)).await;
         let search = command("search", json!([{ "name": "text", "type": 3, "value": "login" }]));
         let first = answer(call_service(&app, interaction(&search, None)).await).await;
         assert_eq!(first, json!({ "type": 5, "data": { "flags": 64 } }), "thinking…, to whoever asked");
@@ -1265,11 +1440,10 @@ mod tests {
 
     #[actix_web::test]
     async fn a_member_links_their_account_and_files_as_themselves() {
-        let dir = tempfile::tempdir().unwrap();
         let (agent, accounts) =
             (FakeBento::default(), FakeAccounts { workspace: "0199-workspace".into(), ..FakeAccounts::default() });
         let member = accounts.member.clone();
-        let service = linking(agent.clone(), FakeDiscord::default(), &dir, Some(accounts), false);
+        let service = linking(agent.clone(), FakeDiscord::default(), Some(accounts), false);
         let app =
             init_service(App::new().app_data(service.clone()).service(interactions).service(oauth_callback)).await;
         let ask = |body: String| {
@@ -1279,7 +1453,7 @@ mod tests {
         let back = |query: String| {
             let app = &app;
             async move {
-                let request = TestRequest::get().uri(&format!("/oauth/callback?{query}")).to_request();
+                let request = TestRequest::get().uri(&format!("/discord/oauth/callback?{query}")).to_request();
                 String::from_utf8(read_body(call_service(app, request).await).await.to_vec()).unwrap()
             }
         };
@@ -1294,12 +1468,12 @@ mod tests {
         assert!(back(format!("code=forged&state={state}")).await.contains("Bento refused it"));
         assert!(back(format!("code=good&state={state}")).await.contains("This link was used"), "once only");
         assert!(back("error=access_denied&error_description=They+said+no".into()).await.contains("They said no"));
-        assert!(service.links.member(MASON).is_none());
+        assert!(service.store.member(MASON).await.unwrap().is_none());
 
         let state = state_of(&ask(command("link", json!([]))).await);
         let page = back(format!("code=good&state={state}")).await;
         assert!(page.contains("now acts as Ada in Bento"), "{page}");
-        assert_eq!(service.links.member(MASON).map(|linked| linked.name).as_deref(), Some("Ada"));
+        assert_eq!(service.store.member(MASON).await.unwrap().map(|linked| linked.name).as_deref(), Some("Ada"));
 
         let filed = ask(include_str!("../tests/fixtures/modal-submit.json").trim_end().to_owned()).await;
         assert_eq!(filed["data"]["embeds"][0]["footer"]["text"], "Filed by Mason");
@@ -1314,42 +1488,118 @@ mod tests {
 
     #[actix_web::test]
     async fn only_the_bots_workspace_is_linked() {
-        let dir = tempfile::tempdir().unwrap();
         let accounts = FakeAccounts { workspace: "0199-other".into(), ..FakeAccounts::default() };
-        let service = linking(FakeBento::default(), FakeDiscord::default(), &dir, Some(accounts), false);
+        let service = linking(FakeBento::default(), FakeDiscord::default(), Some(accounts), false);
         let (state, _) = service.pending.start(MASON);
         let back = Callback { code: Some("good".into()), state: Some(state), error_description: None };
         assert!(service.linked(&back).await.unwrap_err().contains("another workspace"));
-        assert!(service.links.member(MASON).is_none());
+        assert!(service.store.member(MASON).await.unwrap().is_none());
     }
 
     #[actix_web::test]
     async fn old_tokens_are_refreshed_once_and_a_revoked_grant_ends_the_link() {
-        let dir = tempfile::tempdir().unwrap();
         let accounts = FakeAccounts { workspace: "0199-workspace".into(), ..FakeAccounts::default() };
         let refreshed = accounts.refreshed.clone();
-        let service = linking(FakeBento::default(), FakeDiscord::default(), &dir, Some(accounts), true);
+        let service = linking(FakeBento::default(), FakeDiscord::default(), Some(accounts), true);
         let app = init_service(App::new().app_data(service.clone()).service(interactions)).await;
         let search = command("search", json!([{ "name": "text", "type": 3, "value": "login" }]));
 
         let refused = answer(call_service(&app, interaction(&search, None)).await).await;
         assert_eq!(refused["data"]["content"], "Link your Bento account first: `/bento link`.", "require_link");
 
-        service.links.set(MASON, Linked { name: "Ada".into(), tokens: tokens(1, 0) }).unwrap();
+        service.store.link(MASON, &Linked { name: "Ada".into(), tokens: tokens(1, 0) }).await.unwrap();
         let found = answer(call_service(&app, interaction(&search, None)).await).await;
         assert_eq!(found["data"]["embeds"][0]["title"], "Search: login");
-        assert_eq!(service.links.member(MASON).map(|linked| linked.tokens.refresh).as_deref(), Some("bento_rt_2"));
+        assert_eq!(
+            service.store.member(MASON).await.unwrap().map(|linked| linked.tokens.refresh).as_deref(),
+            Some("bento_rt_2")
+        );
         answer(call_service(&app, interaction(&search, None)).await).await;
         assert_eq!(*refreshed.lock().unwrap(), ["bento_rt_1"], "fresh tokens are not refreshed again");
-
-        let dir = tempfile::tempdir().unwrap();
         let revoked = FakeAccounts { workspace: "0199-workspace".into(), revoked: true, ..FakeAccounts::default() };
-        let service = linking(FakeBento::default(), FakeDiscord::default(), &dir, Some(revoked), false);
+        let service = linking(FakeBento::default(), FakeDiscord::default(), Some(revoked), false);
         let app = init_service(App::new().app_data(service.clone()).service(interactions)).await;
-        service.links.set(MASON, Linked { name: "Ada".into(), tokens: tokens(1, 0) }).unwrap();
+        service.store.link(MASON, &Linked { name: "Ada".into(), tokens: tokens(1, 0) }).await.unwrap();
         let ended = answer(call_service(&app, interaction(&search, None)).await).await;
         assert!(ended["data"]["content"].as_str().unwrap().starts_with("Bento ended your link"), "{ended}");
-        assert!(service.links.member(MASON).is_none());
+        assert!(service.store.member(MASON).await.unwrap().is_none());
+    }
+
+    #[actix_web::test]
+    async fn an_issues_message_has_its_buttons_and_a_waiting_agent_an_answer() {
+        let discord = FakeDiscord::default();
+        let service = service(FakeBento::default(), discord.clone());
+        service.store.subscribe("0199-team", "42").await.unwrap();
+        let app = init_service(App::new().app_data(service).service(bento_webhook)).await;
+        call_service(&app, event(include_str!("../tests/fixtures/issue-created.json"))).await;
+        call_service(&app, event(include_str!("../tests/fixtures/session-waiting.json"))).await;
+        let sent = discord.sent.lock().unwrap().clone();
+        let open = json!({ "type": 2, "style": 5, "label": "Open in Bento",
+                           "url": "https://bento.example.com/acme/issue/ENG-12" });
+        assert_eq!(
+            sent[0].2["components"],
+            json!([
+                { "type": 1, "components": [
+                    { "type": 2, "style": 2, "label": "Assign to me", "custom_id": "assign:0199-issue" }, open,
+                ] },
+                { "type": 1, "components": [{
+                    "type": 3, "custom_id": "move:0199-issue", "placeholder": "Move to…",
+                    "options": [{ "label": "Done", "value": "0199-done", "default": true }],
+                }] },
+            ])
+        );
+        assert_eq!(sent[1].2["components"][0]["components"][0]["custom_id"], "answer:0199-issue:0199-session");
+    }
+
+    #[actix_web::test]
+    async fn buttons_act_as_the_linked_member_and_bento_updates_the_message() {
+        let (agent, discord) = (FakeBento::default(), FakeDiscord::default());
+        let accounts = FakeAccounts { workspace: "0199-workspace".into(), ..FakeAccounts::default() };
+        let member = accounts.member.clone();
+        let service = linking(agent.clone(), discord.clone(), Some(accounts), false);
+        service.store.subscribe("0199-team", "1322156700000000001").await.unwrap();
+        let app = init_service(App::new().app_data(service.clone()).service(interactions).service(bento_webhook)).await;
+        let click = |fixture: &str| {
+            let app = &app;
+            let body = fixture.trim_end().to_owned();
+            async move { answer(call_service(app, interaction(&body, None)).await).await }
+        };
+        let assign = include_str!("../tests/fixtures/button-assign.json");
+
+        let unlinked = click(assign).await;
+        assert_eq!(unlinked["data"]["content"], "Link your Bento account first: `/bento link`.");
+        assert_eq!(unlinked["data"]["flags"], 64);
+        assert!(click(include_str!("../tests/fixtures/button-answer.json")).await["data"]["content"].is_string());
+        assert!(agent.changed.lock().unwrap().is_empty(), "never as the agent");
+
+        let far = i64::MAX;
+        service.store.link(MASON, &Linked { name: "Ada".into(), tokens: tokens(1, far) }).await.unwrap();
+        assert_eq!(click(assign).await, json!({ "type": 6 }), "the message stays until Bento says");
+        assert_eq!(click(include_str!("../tests/fixtures/select-move.json")).await, json!({ "type": 6 }));
+        let changed = member.changed.lock().unwrap().clone();
+        assert_eq!(
+            changed[0],
+            ("0199-issue".into(), IssueChange { assignee: Some(Some("0199-ada".into())), ..IssueChange::default() })
+        );
+        assert_eq!(
+            changed[1],
+            ("0199-issue".into(), IssueChange { state: Some("0199-done".into()), ..IssueChange::default() })
+        );
+        assert!(discord.sent.lock().unwrap().is_empty());
+
+        // Bento's event comes back: the message clicked is the one edited.
+        call_service(&app, event(include_str!("../tests/fixtures/issue-completed.json"))).await;
+        let sent = discord.sent.lock().unwrap().clone();
+        assert_eq!((sent[0].0.as_str(), sent[0].1.as_deref()), ("1322156700000000001", Some("1322156700000000888")));
+
+        let form = click(include_str!("../tests/fixtures/button-answer.json")).await;
+        assert_eq!(
+            (form["type"].as_u64(), form["data"]["custom_id"].as_str()),
+            (Some(9), Some("answer:0199-issue:0199-session"))
+        );
+        let sent = click(include_str!("../tests/fixtures/modal-answer.json")).await;
+        assert_eq!(sent["data"]["content"], "Sent to the agent.");
+        assert_eq!(*member.answered.lock().unwrap(), [("0199-issue".into(), "0199-session".into(), "Approve".into())]);
     }
 
     #[test]

@@ -20,7 +20,7 @@ than a request can hold. The archive must be documented, versioned, and read bac
   through a channel to the storage's `put_stream`. Only one kind's JSON, or one attached file, is in memory at a time.
   An error anywhere is sent into the stream, so the storage keeps nothing.
 - **Its own format, from SQL.** One query per file builds its JSON in Postgres, with the fields named and documented in
-  `docs/export.md`, version 1. It is not the API's types: those are what one member sees, page by page, and change
+  `wiki/Export.md`, version 1. It is not the API's types: those are what one member sees, page by page, and change
   with the screens.
 - **Kept 7 days**, then the hourly purge deletes the row and its file, as does deleting the workspace. Downloads go
   through the same signed links as attachments when direct downloads are on.

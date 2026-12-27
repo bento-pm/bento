@@ -417,10 +417,10 @@ pub async fn switch_workspace(req: HttpRequest, stores: Data<Stores>, body: Json
     account_of(&req, &stores).await
 }
 
-fn checked(body: &WorkspaceDetails) -> Result<bento_domain::WorkspaceDetails, Refusal> {
+fn checked(body: &WorkspaceDetails, kept: Option<&str>) -> Result<bento_domain::WorkspaceDetails, Refusal> {
     let join = rules::domains(&body.join_domains.join(",")).ok_or_else(|| Refusal::invalid(rules::DOMAIN_INVALID))?;
     let details = workspace::details(&body.name, &body.url_key, &body.color, join);
-    workspace::check(&details).map_err(Refusal::invalid)?;
+    workspace::check(&details, kept).map_err(Refusal::invalid)?;
     Ok(details)
 }
 
@@ -442,7 +442,7 @@ fn not_saved(e: &StoreError) -> Refusal {
 #[post("/api/v1/workspaces")]
 pub async fn create_workspace(req: HttpRequest, stores: Data<Stores>, body: Json<WorkspaceDetails>) -> Answer<Account> {
     let user = signed_in(&req, &stores).await?;
-    let details = checked(&body)?;
+    let details = checked(&body, None)?;
     let team = teams::details("", &details.name, false)?;
     stores.workspaces.create(&details, &team, user.id).await.map_err(|e| not_saved(&e))?;
     account_of(&req, &stores).await
@@ -462,8 +462,10 @@ pub async fn change_workspace(
     id: Path<WorkspaceId>,
     body: Json<WorkspaceDetails>,
 ) -> Answer<Account> {
-    workspace_admin(&req, &stores, *id).await?;
-    stores.workspaces.update(*id, &checked(&body)?).await.map_err(|e| not_saved(&e))?;
+    let user = workspace_admin(&req, &stores, *id).await?;
+    let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
+    let kept = list.iter().find(|w| w.id == *id).map(|w| w.url_key.as_str());
+    stores.workspaces.update(*id, &checked(&body, kept)?).await.map_err(|e| not_saved(&e))?;
     account_of(&req, &stores).await
 }
 

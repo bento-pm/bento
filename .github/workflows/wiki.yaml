@@ -1,0 +1,49 @@
+name: Wiki
+
+# Copies `wiki/` to the GitHub wiki, a repository of its own. The folder is the source: a page edited on the wiki
+# itself is overwritten by the next run. The wiki needs a first page, made once on GitHub, to exist.
+on:
+  push:
+    branches: [main]
+    paths: [wiki/**, .github/workflows/wiki.yaml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki
+
+jobs:
+  sync:
+    # A run by hand from another branch would publish that branch's pages.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # push to the wiki
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Asked for by git when it needs it: the token is in no URL and no file.
+          # shellcheck disable=SC2016
+          git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+          wiki="$RUNNER_TEMP/wiki"
+          if ! git clone --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.wiki.git" "$wiki"; then
+            echo "::error::The wiki could not be cloned. If it has no page yet, make the first one on GitHub, then run this again."
+            exit 1
+          fi
+          rsync --archive --delete --exclude=/.git wiki/ "$wiki/"
+          cd "$wiki"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet --message "docs: sync from ${GITHUB_SHA::7}"
+          git push origin HEAD

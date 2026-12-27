@@ -1,0 +1,73 @@
+{{- with .Values.discord }}
+{{- if .enabled }}
+{{- $name := printf "%s-discord" (include "bento.name" $) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "bento.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: discord
+spec:
+  # One refresh of a member's tokens at a time: a refresh token used twice revokes the grant (ADR-0033).
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: bento-discord, app.kubernetes.io/instance: {{ $.Release.Name }} }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: bento-discord, app.kubernetes.io/instance: {{ $.Release.Name }} }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: bento-discord
+          image: "{{ .image.repository }}:{{ .image.tag | default $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: http, containerPort: 8092 }
+          env:
+            # The address members' browsers reach: the OAuth server is there too.
+            - { name: BENTO_DISCORD__BENTO__URL, value: {{ $.Values.publicUrl | quote }} }
+            - { name: BENTO_DISCORD__DISCORD__APPLICATION_ID, value: {{ required "discord.applicationId is required" .applicationId | quote }} }
+            - { name: BENTO_DISCORD__DISCORD__GUILDS, value: {{ join "," .guilds | quote }} }
+            {{- with .publicUrl | default $.Values.publicUrl }}
+            - { name: BENTO_DISCORD__PUBLIC_URL, value: {{ . | quote }} }
+            {{- end }}
+            - { name: BENTO_DISCORD__REQUIRE_LINK, value: {{ .requireLink | quote }} }
+            {{- if .database.shared }}
+            # Bento's own database, its tables in a schema of their own (ADR-0033).
+            - name: BENTO_DISCORD__DATABASE__URL
+              valueFrom:
+                secretKeyRef: { name: {{ include "bento.databaseSecret" $ }}, key: {{ $.Values.database.existingSecretKey }} }
+            {{- end }}
+            - { name: BENTO_DISCORD__DATABASE__SCHEMA, value: {{ .database.schema | quote }} }
+            {{- range $key, $value := .env }}
+            - { name: {{ $key }}, value: {{ $value | quote }} }
+            {{- end }}
+          envFrom:
+            - secretRef: { name: {{ required "discord.existingSecret is required" .existingSecret }} }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+          resources: {{- toYaml .resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "bento.labels" $ | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: bento-discord, app.kubernetes.io/instance: {{ $.Release.Name }} }
+  ports:
+    - { name: http, port: 8092, targetPort: http }
+{{- end }}
+{{- end }}

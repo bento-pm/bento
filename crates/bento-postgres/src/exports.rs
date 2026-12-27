@@ -54,7 +54,7 @@ fn text(column: &str) -> String {
     TEXT.replace("{}", column)
 }
 
-/// The query of each file: one JSON value, of the workspace in `$1`. Format 1 of docs/export.md.
+/// The query of each file: one JSON value, of the workspace in `$1`. Format 1 of wiki/Export.md.
 fn query(file: &str) -> Option<String> {
     let list =
         |select: &str, order: &str| format!("SELECT COALESCE(jsonb_agg(x ORDER BY {order}), '[]') FROM ({select}) x");

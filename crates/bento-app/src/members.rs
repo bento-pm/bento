@@ -349,16 +349,10 @@ impl Page<'_> {
             .gap(2.0)
             .child(label(name.clone(), UI_MEDIUM, t.text).truncate())
             .child(label(member.email.clone(), UI, t.text_secondary).truncate());
-        let mut line = row()
-            .key(format!("member-{}", member.id))
-            .w_full()
-            .min_h(60.0)
-            .py(12.0)
-            .px(16.0)
-            .gap(12.0)
-            .center_y()
-            .child(photo(&member.name, image))
-            .child(words);
+        // On a phone the controls go below, where they fit.
+        let compact = crate::ui::compact();
+        let who = row().gap(12.0).center_y().min_w(0.0).child(photo(&member.name, image)).child(words);
+        let mut line = row().gap(if compact { 8.0 } else { 12.0 }).center_y();
         // Only an owner touches an owner.
         let may_change = me.is_admin() && (member.role != Role::Owner || me.is_owner());
         if may_change {
@@ -415,10 +409,10 @@ impl Page<'_> {
         } else {
             None
         };
-        match action {
-            Some(action) => line.child(if busy { action.disabled(true) } else { action }),
-            None => line,
-        }
+        let line = line.children(action.map(|action| if busy { action.disabled(true) } else { action }));
+        let frame = if compact { col() } else { row().center_y() };
+        let frame = frame.key(format!("member-{}", member.id)).w_full().min_h(60.0).py(12.0).px(16.0).gap(12.0);
+        frame.child(if compact { who.w_full() } else { who.grow(1.0) }).child(line)
     }
 
     fn invitation_row(&self, invitation: &Invitation) -> El {

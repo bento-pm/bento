@@ -1,0 +1,49 @@
+# MCP
+
+Each server is an MCP server at `/mcp` ([ADR-0012](https://github.com/bento-pm/bento/blob/main/docs/adr/0012-mcp-hand-written-over-streamable-http.md)): its tools
+search, read and change issues, comments, descriptions, projects and cycles, as you, in one workspace. A client signs in
+with OAuth: it opens Bento, you pick the workspace and *Read only* or *Read and write*, and it shows in **Settings →
+Connected apps**, where you revoke it ([ADR-0013](https://github.com/bento-pm/bento/blob/main/docs/adr/0013-bento-is-the-authorization-server-of-its-mcp.md)).
+Or it sends an API key, which only reads unless you made it read and write.
+
+## Claude Code
+
+```bash
+claude mcp add --transport http bento https://bento.example.com/mcp
+```
+
+Then `/mcp` → *bento* → *Authenticate*. With a key instead, add `--header "Authorization: Bearer bento_…"`.
+
+## Cursor
+
+In `~/.cursor/mcp.json`, or `.cursor/mcp.json` in a project: Cursor signs in when it first connects. With
+a key instead, add `"headers": { "Authorization": "Bearer bento_…" }` beside `url`.
+
+```json
+{ "mcpServers": { "bento": { "url": "https://bento.example.com/mcp" } } }
+```
+
+## Claude Desktop and claude.ai
+
+In **Connectors**, *Add custom connector*, the URL
+`https://bento.example.com/mcp`, and *OAuth* (or *API key*, with the key, as `Authorization: Bearer`). Claude
+connects from Anthropic's cloud: the server must be reachable from the internet, over HTTPS on port 443.
+
+## An agent that reports over MCP
+
+Instead of mapping the agent's events, a runner can claim a session, then start Claude Code with Bento's `/mcp` and the
+agent's key in its config (`claude mcp add --transport http bento https://bento.example.com/mcp --header
+"Authorization: Bearer bento_…"`), and the session id and the `claim` in its prompt. The agent then calls
+`get_session`, `report_step`, `ask`, `get_answer` and `finish` itself, each one a [runner call](Agents#sessions) with that claim.
+The runner still holds the lease with `heartbeat` while the agent thinks.
+
+What it publishes elsewhere, such as a page on Vitrine, it links to the issue with `link_issue`, and with the session
+and claim the link shows on the session too. The capture of the page is uploaded first, as an attachment of the issue,
+with the same key: the tool's description says how. The agent must be in the issue's team, as for any write. An
+assistant signed in over OAuth has no key to upload with: it links the page without a capture.
+
+The pages show under **Pages**, on the issue and on the session's card, each with its capture and when it was taken:
+a press opens the page, where its own rights apply. Whoever sees the issue sees the capture, even without access to
+the page, and the capture is as old as its last upload.
+
+To set it up with [Vitrine](https://github.com/qjoly/vitrine), and what to tell the agent: [Vitrine](Vitrine).

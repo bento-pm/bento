@@ -64,7 +64,7 @@ pub async fn read_exports(
 /// Export the whole workspace
 ///
 /// Queues an archive of everything in it, private teams included: a JSON file per kind of thing, the docs as
-/// Markdown and the attachments' files (docs/export.md). The server makes it in the background; it can then be
+/// Markdown and the attachments' files (wiki/Export.md). The server makes it in the background; it can then be
 /// downloaded for 7 days.
 #[utoipa::path(tag = "exports", params(("id" = String, Path, description = "Id of the workspace")), request_body = NewExport, responses(
     (status = 200, description = "Queued", body = WorkspaceExport),

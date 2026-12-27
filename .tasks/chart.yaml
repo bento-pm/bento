@@ -12,6 +12,8 @@ tasks:
         helm lint charts/bento --strict --set database.url=postgres://lint --set metrics.token=lint
         --set metrics.serviceMonitor.enabled=true --set ingress.enabled=true --set ingress.tlsSecret=tls
         --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=gateway'
+        --set discord.enabled=true --set discord.existingSecret=discord --set discord.applicationId=1
+        --set 'discord.guilds[0]=2' --set discord.publicUrl=https://discord-bot.example.com
       - helm lint charts/bento --strict --set database.existingSecret=db --set storage.backend=s3 --set storage.s3.bucket=b
 
   test:chart:

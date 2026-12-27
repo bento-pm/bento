@@ -29,6 +29,11 @@ tasks:
     cmds:
       - scripts/forge-e2e
 
+  test:discord:
+    desc: Run bento-discord against a real Bento, with a stub in place of Discord (needs jq, openssl, python3, and `task db`)
+    cmds:
+      - scripts/discord-e2e
+
   test:vitrine:
     desc: Run an agent's page from a real Vitrine in a container to a Bento issue (needs podman or docker, jq, npx, and `task db`)
     cmds:

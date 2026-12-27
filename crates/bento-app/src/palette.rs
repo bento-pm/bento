@@ -11,7 +11,7 @@ use crate::list::state_icon;
 use crate::preference::ThemeChoice;
 use crate::route::Route;
 use crate::state::State;
-use crate::theme::{HAIRLINE, MINI, Theme, UI, radius};
+use crate::theme::{HAIRLINE, MINI, PROMPT, Theme, UI, radius};
 use crate::ui::{label, team_mark};
 
 const QUERY: &str = "palette-query";
@@ -131,7 +131,7 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
     let workspace = s.account().and_then(|account| account.current()).map(|w| w.url_key.clone()).unwrap_or_default();
     for team in s.teams.list.iter().flatten().filter(|team| team.joined) {
         let to = Route::TeamIssues { workspace: workspace.clone(), key: team.key.clone() };
-        let mark = team_mark().size(14.0, 14.0).radius(radius::SMALL);
+        let mark = team_mark(&team.key, 16.0);
         all.push(command(
             &format!("team-{}", team.id),
             &t!("palette.go-to", name = team.name),
@@ -154,7 +154,7 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
     }
     for project in s.projects.list.iter().flatten() {
         let to = Route::Project { workspace: workspace.clone(), id: project.id.clone(), issues: false };
-        let mark = crate::projects::mark(&project.color, 16.0);
+        let mark = crate::projects::mark(t, &project.color, 16.0);
         all.push(command(
             &format!("project-{}", project.id),
             &t!("palette.go-to", name = project.name),
@@ -198,7 +198,7 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
             let mark = s
                 .issues
                 .state(issue)
-                .map_or_else(|| glyph(t, &icons::ISSUES), |state| state_icon(state.category, &state.color));
+                .map_or_else(|| glyph(t, &icons::ISSUES), |state| state_icon(t, state.category, &state.color));
             let name = format!("{} {}", issue.identifier, issue.title);
             all.push(command(&format!("issue-{}", issue.id), &name, mark, "", Action::Go(to)));
         }
@@ -214,7 +214,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     let count = commands.len();
     let selected = s.palette.selected.min(count.saturating_sub(1));
     let actions: Vec<Action> = commands.iter().map(|command| command.action.clone()).collect();
-    let query = text_input(&s.palette.query, UI)
+    let query = text_input(&s.palette.query, PROMPT)
         .single_line()
         .key(QUERY)
         .label(t!("palette.query"))
@@ -247,7 +247,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         let action = command.action;
         let mut line = row()
             .key(command.key)
-            .h(40.0)
+            .h(46.0)
             .px(12.0)
             .gap(12.0)
             .center_y()
@@ -264,7 +264,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         }
         if at == selected { line.fill(t.tertiary_hover) } else { line }
     });
-    let list = col().key("palette-list").px(6.0).py(6.0).max_h(360.0).scroll(rune::ScrollSpec { stick_bottom: false });
+    let list = col().key("palette-list").px(6.0).py(6.0).max_h(414.0).scroll(rune::ScrollSpec { stick_bottom: false });
     let list = if count == 0 {
         let words = label(t!("palette.no-results"), UI, t.text_secondary);
         list.child(
@@ -282,14 +282,14 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     };
     let panel = col()
         .key("palette")
-        .w(640.0_f32.min(window.0 - 32.0))
+        .w(720.0_f32.min(window.0 - 32.0))
         .radius(radius::DIALOG)
         .fill(t.raised)
         .border(HAIRLINE, t.border_solid)
         .role("dialog")
         .label(t!("palette.title"))
         .modal(true, |s: &mut State| s.palette.open = false)
-        .child(row().h(52.0).px(16.0).center_y().child(query))
+        .child(row().h(46.0).px(18.0).center_y().child(query))
         .child(el().w_full().h(HAIRLINE).fill(t.border).a11y_hidden())
         .child(list);
     let top = (window.1 * 0.14).clamp(16.0, 140.0);

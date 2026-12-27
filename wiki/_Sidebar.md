@@ -1,0 +1,29 @@
+### [Bento](Home)
+
+**Run it**
+- [Install](Install)
+- [Configuration](Configuration)
+- [Storage and email](Storage-and-Email)
+- [Sign-in](Sign-In)
+- [Backup](Backup)
+- [Apps](Apps)
+
+**Agents**
+- [Agents and runners](Agents)
+- [MCP](MCP)
+- [caffeine](Caffeine)
+- [hooked](Hooked)
+- [Recurring maintenance](Recurring-Maintenance)
+- [Vitrine](Vitrine)
+
+**Connect it**
+- [Forges](Forges)
+- [Slack](Slack)
+- [Discord](Discord)
+- [Import](Import)
+- [Export](Export)
+- [API and SDKs](API)
+
+**Work on it**
+- [Development](Development)
+- [Releasing](Releasing)

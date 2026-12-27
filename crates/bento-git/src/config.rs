@@ -24,8 +24,25 @@ pub struct Config {
     #[serde(default = "reconcile_seconds")]
     pub reconcile_seconds: u64,
     pub bento: Bento,
+    /// Where it keeps where each pass left off; without it, the first pass after a start reads everything again.
+    #[serde(default)]
+    pub database: Option<Database>,
     #[serde(default, rename = "repository")]
     pub repositories: Vec<Repository>,
+}
+
+/// A schema of its own in Bento's database (ADR-0033).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Database {
+    /// Such as `postgres://bento_git:…@db:5432/bento`: Bento's database, best as a role of its own.
+    pub url: Secret,
+    #[serde(default = "schema")]
+    pub schema: String,
+}
+
+fn schema() -> String {
+    "git".into()
 }
 
 #[derive(Debug, Deserialize)]

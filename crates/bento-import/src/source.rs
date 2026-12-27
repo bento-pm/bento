@@ -352,7 +352,7 @@ fn next(link: &str) -> Option<&str> {
     part.split(';').next()?.trim().strip_prefix('<')?.strip_suffix('>')
 }
 
-/// What `bento-import` reads of a Bento export (docs/export.md, format 1).
+/// What `bento-import` reads of a Bento export (wiki/Export.md, format 1).
 mod export {
     use bento_sdk::types::{Priority, StateCategory};
     use serde::Deserialize;

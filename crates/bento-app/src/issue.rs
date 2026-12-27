@@ -501,7 +501,9 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
     if let (Some(team), Route::Issue { workspace, .. }) = (team, &s.route) {
         let to = Route::TeamIssues { workspace: workspace.clone(), key: team.key.clone() };
         let name = row().h(24.0).gap(8.0).center_y().min_w(0.0).label(team.name.clone()).key("issue-team");
-        let name = name.child(team_mark()).child(label(team.name.clone(), UI_MEDIUM, t.text_secondary).truncate());
+        let name = name
+            .child(team_mark(&team.key, 16.0))
+            .child(label(team.name.clone(), UI_MEDIUM, t.text_secondary).truncate());
         header = header.child(link(name, to)).child(crate::ui::chevron(t));
     }
     let name = label(issue.identifier.clone(), UI_MEDIUM, t.text).role("heading").level(1);
@@ -650,7 +652,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let page = &s.detail;
     let state = s.issues.state(issue);
     let state_mark =
-        state.map_or_else(|| glyph(t, &icons::STATE_BACKLOG), |state| state_icon(state.category, &state.color));
+        state.map_or_else(|| glyph(t, &icons::STATE_BACKLOG), |state| state_icon(t, state.category, &state.color));
     let state_name = state.map(|state| state.name.clone()).unwrap_or_default();
     let person = issue.assignee.as_deref().and_then(|id| page.people.iter().find(|person| person.id == id));
     let assignee_mark = match person {
@@ -660,7 +662,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
     let assignee = s.issues.person_name(issue.assignee.as_deref());
     let team = s.teams.list.iter().flatten().find(|team| team.id == issue.team);
     let team_name = team.map(|team| team.name.clone()).unwrap_or_default();
-    let team_mark = || team_mark().size(14.0, 14.0).radius(radius::SMALL);
+    let mark = team_mark(team.map(|team| team.key.as_str()).unwrap_or_default(), 16.0);
     let priority = (priority_icon(t, issue.priority), priority_name(issue.priority), issue.priority != Priority::None);
     let held: Vec<&bento_api::Label> = issue.labels.iter().filter_map(|id| s.labels.get(id)).collect();
     if !editable {
@@ -672,7 +674,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
             property(t, state_mark, state_name, true).key("issue-state").hover_fill(rune::Color::TRANSPARENT),
             property(t, priority.0, priority.1, priority.2).key("issue-priority"),
             property(t, assignee_mark, assignee, issue.assignee.is_some()).key("issue-assignee"),
-            property(t, team_mark(), team_name, true).key("issue-team-name"),
+            property(t, mark, team_name, true).key("issue-team-name"),
             property(t, glyph(t, &icons::CALENDAR), due, issue.due_date.is_some()).key("issue-due-date"),
             property(t, glyph(t, &icons::ESTIMATE), estimate, issue.estimate.is_some()).key("issue-estimate"),
         ]
@@ -691,7 +693,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         });
     let states = s.issues.states_of(&issue.team).iter().fold(states, |menu, state| {
         let item = MenuItem::new(state.name.clone()).key(format!("issue-state-{}", state.id));
-        let item = item.lead(state_icon(state.category, &state.color)).checked(state.id == issue.state);
+        let item = item.lead(state_icon(t, state.category, &state.color)).checked(state.id == issue.state);
         menu.item(item.on_select(change(IssueChange { state: Some(state.id.clone()), ..IssueChange::default() })))
     });
 
@@ -729,7 +731,8 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         &mut s.detail.team_menu
     });
     let teams = s.own_teams().fold(teams, |menu, team| {
-        let item = MenuItem::new(team.name.clone()).key(format!("issue-move-{}", team.id)).lead(team_mark());
+        let item =
+            MenuItem::new(team.name.clone()).key(format!("issue-move-{}", team.id)).lead(team_mark(&team.key, 16.0));
         let item = item.checked(team.id == issue.team);
         menu.item(item.on_select(change(IssueChange { team: Some(team.id.clone()), ..IssueChange::default() })))
     });
@@ -809,7 +812,7 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
         people
             .trigger(choice(t, t!("common.assignee"), assignee_mark, assignee, issue.assignee.is_some()))
             .build(&t.kit, layer),
-        teams.trigger(choice(t, t!("common.team"), team_mark(), team_name, true)).build(&t.kit, layer),
+        teams.trigger(choice(t, t!("common.team"), mark, team_name, true)).build(&t.kit, layer),
         due_row.focus_within_ring(1.0, -1.0, t.accent).child(due),
     ]
     .into_iter()
@@ -912,7 +915,7 @@ fn cycle_menu(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Vec<E
 
 fn project_mark(s: &State, t: &Theme, issue: &Issue) -> (El, String, bool) {
     match issue.project.as_deref().and_then(|id| s.projects.get(id)) {
-        Some(project) => (crate::projects::mark(&project.color, 16.0), project.name.clone(), true),
+        Some(project) => (crate::projects::mark(t, &project.color, 16.0), project.name.clone(), true),
         None if issue.project.is_some() => (glyph(t, &icons::PROJECTS), t!("issue.a-project").to_owned(), true),
         None => (glyph(t, &icons::PROJECTS), t!("issue.add-to-project").to_owned(), false),
     }
@@ -971,7 +974,7 @@ fn project_menus(s: &State, t: &Theme, issue: &Issue, layer: &mut Vec<El>) -> Ve
     let projects = s.projects.list.iter().flatten().fold(projects, |menu, project| {
         let item = MenuItem::new(project.name.clone())
             .key(format!("issue-project-{}", project.id))
-            .lead(crate::projects::mark(&project.color, 16.0))
+            .lead(crate::projects::mark(t, &project.color, 16.0))
             .checked(issue.project.as_deref() == Some(project.id.as_str()));
         let to = IssueChange { project: Some(Some(project.id.clone())), ..IssueChange::default() };
         menu.item(item.on_select(change(to)))

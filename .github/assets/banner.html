@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- The banner of the README, made like the logo: a box and its compartments. The logo is the one of the branding set.
+     To render it: `?dark` or not, 1280 by 440 at twice the size, transparent, then `cwebp -q 90`. -->
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Inter; src: url(../../assets/fonts/InterVariable.woff2); font-weight: 100 900; }
+  :root { --box: #131419; --main: #f4f5f7; --cell: #2c303a; --text: #f4f5f7; --soft: #a9afbd; --line: #3d424f; }
+  .dark { --box: #2c303a; --main: #131419; --cell: #131419; --line: #2c303a; }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1280px; height: 440px; font: 500 21px/1.3 Inter; color: var(--text); letter-spacing: -.01em; }
+  main { height: 100%; padding: 20px; border-radius: 56px; background: var(--box); display: grid; gap: 16px;
+    grid-template: 1fr 1fr / 1fr 330px 250px; }
+  section { border-radius: 30px; background: var(--cell); padding: 26px 28px; overflow: hidden; }
+  .main { grid-row: 1 / 3; background: var(--main); border-radius: 38px; display: grid; place-content: center; justify-items: center; }
+  .main img { width: 470px; }
+  .list { grid-column: 2 / 4; display: grid; align-content: space-between; }
+  .row { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
+  .row small { color: var(--soft); font-size: 18px; width: 66px; }
+  .row b { font-weight: 500; }
+  svg { width: 24px; flex: none; }
+  .soft { color: var(--soft); }
+  .agent { display: grid; align-content: space-between; }
+  .agent h2 { font-size: 21px; font-weight: 600; display: flex; gap: 12px; align-items: center; }
+  .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; align-items: start; }
+  .board div { display: grid; gap: 10px; }
+  .board i { display: block; height: 34px; border-radius: 9px; background: var(--line); }
+  .board i.on { background: #e5484d; }
+</style>
+<body>
+<main>
+  <section class="main"><img id="logo" alt=""></section>
+  <section class="list">
+    <div class="row"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="#f2c94c" stroke-width="2.5"/><path d="M12 7a5 5 0 0 1 0 10z" fill="#f2c94c"/></svg><small>APP-1</small><b>Apple Pay sheet closes too early</b></div>
+    <div class="row"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="var(--soft)" stroke-width="2.5"/></svg><small>APP-6</small><b>Save a basket for later</b></div>
+    <div class="row soft"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#5e6ad2"/><path d="m7.5 12.3 3 3 6-6.3" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><small>APP-14</small><b>Remember the last address</b></div>
+  </section>
+  <section class="agent">
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3.5"/><path d="M12 8V4M9 13v1.5M15 13v1.5"/></svg>Fixer, an agent</h2>
+    <p class="soft">Takes APP-1, runs the tests, opens the pull request</p>
+  </section>
+  <section class="board">
+    <div><i></i><i></i><i></i></div><div><i class="on"></i><i></i></div><div><i></i></div>
+  </section>
+</main>
+<script>
+  const dark = location.search === "?dark";
+  document.documentElement.classList.toggle("dark", dark);
+  logo.src = `logo-${dark ? "light" : "dark"}.webp`;
+</script>

@@ -1,7 +1,8 @@
 # bento-git: ties the merge requests and CI of your repositories to Bento issues. Copy to bento-git.toml.
 # A secret is `env:NAME` (an environment variable), `file:/path` (a mounted secret), or the value itself.
 
-# Where forges send their webhooks: http://<this host>:8090/webhooks
+# Where forges send their webhooks: http://<this host>:8090/git/webhooks, and Bento its own to /git/bento
+# (ADR-0032; /webhooks and /bento still work).
 listen = "0.0.0.0:8090"
 # Every open merge request is read again this often (seconds): what a lost webhook dropped comes back.
 reconcile_seconds = 300
@@ -10,16 +11,22 @@ reconcile_seconds = 300
 url = "https://bento.example.com"
 # The key of an agent made for it (Settings → Agents), added to the teams whose issues it links.
 api_key = "env:BENTO_GIT_API_KEY"
-# For two-way issue sync: the secret of a Bento webhook (Settings → Webhooks) sent to http://<this host>:8090/bento.
+# For two-way issue sync: the secret of a Bento webhook (Settings → Webhooks) sent to http://<this host>:8090/git/bento.
 # Without it, changes made in Bento reach the forge at the next pass only.
 # webhook_secret = "env:BENTO_GIT_WEBHOOK_SECRET"
+
+# Where each pass left off, kept in a schema of its own of Bento's database (ADR-0033), which it makes if it may.
+# Without it, the first pass after a start reads every issue of both sides again.
+# [database]
+# url = "env:BENTO_GIT_DATABASE_URL"
+# schema = "git"
 
 [[repository]]
 forge = "forgejo"            # forgejo (also Gitea), github, or gitlab
 url = "https://git.example.com"
 name = "acme/billing"
 # An access token that reads the repository: read:repository on Forgejo, read_api on GitLab; on GitHub a fine-grained
-# token reading its pull requests, commit statuses and checks. The README lists them per forge.
+# token reading its pull requests, commit statuses and checks. wiki/Forges.md lists them per forge.
 token = "env:FORGEJO_TOKEN"
 # The secret of the repository's webhook (events: pull requests, commit statuses; issues and their comments, labels
 # and assignees for two-way sync).

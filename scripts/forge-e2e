@@ -66,7 +66,7 @@ AGENT=$(bento POST "/workspaces/$WS/agents" -d '{"name":"bento-git","mode":"head
 bento PUT "/workspaces/$WS/teams/$TEAM/members/$(echo "$AGENT" | jq -r .agent.id)" >/dev/null
 BRANCH="$(echo "$KEY" | tr '[:upper:]' '[:lower:]')-tax"
 PROJECT=$(bento POST "/workspaces/$WS/projects" -d "{\"name\":\"Billing\",\"teams\":[\"$TEAM\"]}" | jq -r .id)
-BENTO_SECRET=$(bento POST "/workspaces/$WS/webhooks" -d "{\"url\":\"$GIT/bento\"}" | jq -r .secret)
+BENTO_SECRET=$(bento POST "/workspaces/$WS/webhooks" -d "{\"url\":\"$GIT/git/bento\"}" | jq -r .secret)
 
 echo "A repository, its webhook, and bento-git…"
 forge POST /user/repos -d '{"name":"billing","auto_init":true,"default_branch":"main"}' >/dev/null
@@ -75,7 +75,7 @@ forge POST /repos/bento/billing/contents/tax.txt \
 forge PUT /repos/bento/billing/collaborators/bot -d '{"permission":"write"}' >/dev/null
 forge POST /repos/bento/billing/hooks -d "{\"type\":\"forgejo\",\"active\":true,
     \"events\":[\"pull_request\",\"status\",\"issues\",\"issue_comment\",\"issue_label\",\"issue_assign\"],
-    \"config\":{\"url\":\"$GIT/webhooks\",\"content_type\":\"json\",\"secret\":\"hook-secret\"}}" >/dev/null
+    \"config\":{\"url\":\"$GIT/git/webhooks\",\"content_type\":\"json\",\"secret\":\"hook-secret\"}}" >/dev/null
 cat >"$WORK/bento-git.toml" <<EOF
 listen = "127.0.0.1:8097"
 reconcile_seconds = 5
@@ -83,6 +83,8 @@ reconcile_seconds = 5
 url = "$BENTO"
 api_key = "env:E2E_BENTO_KEY"
 webhook_secret = "$BENTO_SECRET"
+[database]
+url = "$DB_URL"
 [[repository]]
 forge = "forgejo"
 url = "$FORGE"
