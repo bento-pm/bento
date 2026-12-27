@@ -18,7 +18,7 @@ use crate::code::{Diff, commit, parse};
 use crate::route::Route;
 use crate::state::{State, request};
 use crate::theme::{CODE, HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM, radius};
-use crate::ui::{Tone, bare_field, button, label, link, notice, pill, small_button};
+use crate::ui::{Tone, bare_field, button, icon_small_button, label, link, notice, pill, small_button};
 
 const DIFF: &str = "review-diff";
 const NOTE: &str = "review-note";
@@ -641,7 +641,8 @@ fn asked(s: &State, t: &Theme, description: Option<&str>, title: El) -> El {
     let part = col().w_full().gap(8.0).child(title);
     let Some(text) = description.filter(|text| !text.trim().is_empty()) else { return part };
     let open = s.detail.review.asked;
-    let toggle = small_button(t, t!("review.description"), Tone::Ghost)
+    let glyph = if open { &crate::icons::CHEVRON_DOWN } else { &crate::icons::CHEVRON_RIGHT };
+    let toggle = icon_small_button(t, glyph, t!("review.description"), Tone::Secondary)
         .key("review-description")
         .expanded(open)
         .on_press(|s: &mut State| s.detail.review.asked = !s.detail.review.asked);
