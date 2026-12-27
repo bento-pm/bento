@@ -1798,6 +1798,11 @@ async fn sign_up_opens_to_some_domains_and_says_nothing_of_who_has_an_account() 
     assert_eq!((status, saved), (200, json!({ "mode": "domains", "domains": ["acme.test"] })));
     assert_eq!(nobody.send(TestRequest::with_uri("/api/v1/instance")).await.1["sign_up"], json!(true));
 
+    // A URL that is one of Bento's own paths, or a service's beside it, is refused.
+    let details = json!({ "name": "Settings", "url_key": "settings", "color": "red" });
+    let (status, problem) = ann.json(Method::POST, "/api/v1/workspaces", details).await;
+    assert_eq!((status, &problem["message"]), (422, &json!(rules::URL_KEY_RESERVED)));
+
     // A workspace lets in the domain.
     let details = json!({ "name": "Acme", "url_key": "acme", "color": "red" });
     let me = ann.json(Method::POST, "/api/v1/workspaces", details).await.1;

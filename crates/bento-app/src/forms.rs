@@ -85,6 +85,8 @@ pub struct WorkspaceForm {
     pub url_key: TextEdit,
     /// The URL follows the name until someone types one.
     pub url_typed: bool,
+    /// The URL the workspace has now: it may keep it, even one that became reserved.
+    pub kept_url_key: Option<String>,
     pub color: String,
     pub logo: ImageField,
     /// Email domains that join it, split by commas.
@@ -100,6 +102,7 @@ impl Default for WorkspaceForm {
             name: TextEdit::default(),
             url_key: TextEdit::default(),
             url_typed: false,
+            kept_url_key: None,
             color: "indigo".to_owned(),
             logo: ImageField::default(),
             domains: TextEdit::default(),
@@ -116,6 +119,7 @@ impl WorkspaceForm {
             name: TextEdit::new(workspace.name.clone()),
             url_key: TextEdit::new(workspace.url_key.clone()),
             url_typed: true,
+            kept_url_key: Some(workspace.url_key.clone()),
             color: workspace.color.clone(),
             logo: ImageField::new(workspace.icon.clone()),
             domains: TextEdit::new(workspace.join_domains.join(", ")),
@@ -127,7 +131,7 @@ impl WorkspaceForm {
     pub fn name_changed(&mut self) {
         if !self.url_typed {
             let name = &self.name.text;
-            let key = if name.trim().is_empty() { String::new() } else { rules::slugify(name) };
+            let key = if name.trim().is_empty() { String::new() } else { rules::url_key_of(name) };
             self.url_key = TextEdit::new(key);
         }
     }
@@ -140,12 +144,15 @@ impl WorkspaceForm {
     fn details(&self) -> Result<WorkspaceDetails, &'static str> {
         let name = self.name.text.trim().to_owned();
         let typed = self.url_key.text.trim().to_lowercase();
-        let url_key = if typed.is_empty() { rules::slugify(&name) } else { typed };
+        let url_key = if typed.is_empty() { rules::url_key_of(&name) } else { typed };
         if !rules::valid_name(&name) {
             return Err(rules::NAME_INVALID);
         }
         if !rules::valid_url_key(&url_key) {
             return Err(rules::URL_KEY_INVALID);
+        }
+        if rules::reserved_url_key(&url_key) && self.kept_url_key.as_deref() != Some(url_key.as_str()) {
+            return Err(rules::URL_KEY_RESERVED);
         }
         let join_domains = rules::domains(&self.domains.text).ok_or(rules::DOMAIN_INVALID)?;
         Ok(WorkspaceDetails { name, url_key, color: self.color.clone(), join_domains })
