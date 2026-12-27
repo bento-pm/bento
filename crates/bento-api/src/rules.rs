@@ -28,9 +28,31 @@ pub const URL_KEY_RESERVED: &str = "This URL is taken by one of Bento's own page
 /// The first part of the paths of Bento's own pages, and of the services that may share its address (ADR-0032): a
 /// workspace's pages start with its URL, so none may be one of these.
 pub const RESERVED_URL_KEYS: [&str; 25] = [
-    "api", "app", "assets", "auth", "discord", "docs", "forgot-password", "git", "health", "inbox", "initiatives",
-    "invite", "login", "mcp", "metrics", "my-issues", "oauth", "projects", "ready", "reset-password", "settings",
-    "sign-up", "slack", "users", "workspaces",
+    "api",
+    "app",
+    "assets",
+    "auth",
+    "discord",
+    "docs",
+    "forgot-password",
+    "git",
+    "health",
+    "inbox",
+    "initiatives",
+    "invite",
+    "login",
+    "mcp",
+    "metrics",
+    "my-issues",
+    "oauth",
+    "projects",
+    "ready",
+    "reset-password",
+    "settings",
+    "sign-up",
+    "slack",
+    "users",
+    "workspaces",
 ];
 pub const TEAM_KEY_INVALID: &str = "Key can use 1 to 7 letters and digits, and must start with a letter.";
 pub const COLOR_INVALID: &str = "A color must look like #5e6ad2.";
