@@ -33,7 +33,7 @@ mod workflow;
 pub use accounts::{Credentials, EmailNotifications, Role, StoredImage, User, Workspace, WorkspaceDetails};
 pub use agent_sessions::{
     AGENT_SESSIONS_MAX, AgentSession, Evidence, EvidenceKind, EvidenceResult, Held, Proof, Runner, RunnerSign,
-    SessionEnd, SessionReport, SessionStatus, Step, Usage,
+    SessionEnd, SessionOrder, SessionReport, SessionStatus, Step, Usage,
 };
 pub use agents::{Agent, AgentDetails, Grantee, LaunchMode, NewAgent, OnOwnerLeave};
 pub use api_keys::{ApiKey, KeyBearer, NewApiKey};

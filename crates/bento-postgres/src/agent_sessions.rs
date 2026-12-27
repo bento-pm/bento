@@ -3,7 +3,7 @@ use bento_domain::ports::{AgentSessionStore, Result, StoreError};
 use bento_domain::{
     AgentSession, AgentSessionId, AttachmentId, ChangeOp, CriterionId, Evidence, EvidenceKind, EvidenceResult, Held,
     IssueChange, IssueId, Kind, MemberId, NewNotification, Proof, RegisteredRunner, Runner, RunnerSign, SessionEnd,
-    SessionReport, SessionStatus, Step, TeamId, Usage, WorkflowStateId, WorkspaceId,
+    SessionOrder, SessionReport, SessionStatus, Step, TeamId, Usage, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -26,6 +26,9 @@ struct Row {
     purpose: String,
     status: String,
     runs_on: Vec<String>,
+    instructions: Option<String>,
+    from_branch: Option<String>,
+    follows_id: Option<Uuid>,
     runner: Option<String>,
     external_url: Option<String>,
     input_tokens: i64,
@@ -56,6 +59,9 @@ fn session(row: Row) -> Result<AgentSession> {
         suggest: row.purpose == "suggest",
         status,
         runs_on: row.runs_on,
+        instructions: row.instructions,
+        from_branch: row.from_branch,
+        follows: row.follows_id.map(AgentSessionId),
         runner: row.runner,
         external_url: row.external_url,
         input_tokens: row.input_tokens,
@@ -300,7 +306,7 @@ pub(crate) async fn open_suggestion(
     issue: IssueId,
     agent: MemberId,
 ) -> Result<Option<AgentSessionId>> {
-    insert(tx, workspace, by, (issue, agent), (&[], "suggest")).await
+    insert(tx, workspace, by, (issue, agent), (&SessionOrder::default(), "suggest")).await
 }
 
 /// A pending session, unless the agent is not one in use or already has one open on the issue. `runs_on` empty:
@@ -312,7 +318,7 @@ async fn open(
     by: Option<MemberId>,
     issue: IssueId,
     agent: MemberId,
-    runs_on: &[String],
+    order: &SessionOrder,
 ) -> Result<Option<AgentSessionId>> {
     let team: Uuid = sqlx::query_scalar("SELECT team_id FROM issues WHERE workspace_id = $1 AND id = $2")
         .bind(workspace.0)
@@ -323,7 +329,7 @@ async fn open(
     if !agents::may_start(tx, by, TeamId(team), agent).await? {
         return Err(StoreError::Invalid("granted".into()));
     }
-    insert(tx, workspace, by, (issue, agent), (runs_on, "work")).await
+    insert(tx, workspace, by, (issue, agent), (order, "work")).await
 }
 
 async fn insert(
@@ -331,14 +337,29 @@ async fn insert(
     workspace: WorkspaceId,
     by: Option<MemberId>,
     (issue, agent): (IssueId, MemberId),
-    (runs_on, purpose): (&[String], &str),
+    (order, purpose): (&SessionOrder, &str),
 ) -> Result<Option<AgentSessionId>> {
     let id = AgentSessionId::new();
+    let mut branch = order.branch.clone();
+    if let Some(follows) = order.follows {
+        let earlier: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT branch FROM agent_sessions
+             WHERE issue_id = $1 AND id = $2 AND purpose = 'work' AND ended_at IS NOT NULL",
+        )
+        .bind(issue.0)
+        .bind(follows.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error)?;
+        let made = earlier.ok_or_else(|| StoreError::Invalid("follows".into()))?;
+        branch = branch.or(made);
+    }
     let made = sqlx::query(
-        "INSERT INTO agent_sessions (id, workspace_id, issue_id, agent_id, started_by, runs_on, purpose)
+        "INSERT INTO agent_sessions (id, workspace_id, issue_id, agent_id, started_by, runs_on, purpose,
+                                     instructions, from_branch, follows_id)
          SELECT $1, $2, $3, a.member_id, $5,
                 CASE WHEN cardinality($6::text[]) > 0 THEN $6
-                     ELSE ARRAY(SELECT jsonb_array_elements_text(a.settings -> 'runs_on')) END, $7
+                     ELSE ARRAY(SELECT jsonb_array_elements_text(a.settings -> 'runs_on')) END, $7, $8, $9, $10
          FROM agents a JOIN workspace_members m ON m.id = a.member_id
          WHERE a.workspace_id = $2 AND a.member_id = $4 AND m.deactivated_at IS NULL
          ON CONFLICT DO NOTHING",
@@ -348,8 +369,11 @@ async fn insert(
     .bind(issue.0)
     .bind(agent.0)
     .bind(by.map(|member| member.0))
-    .bind(runs_on)
+    .bind(&order.runs_on)
     .bind(purpose)
+    .bind(&order.instructions)
+    .bind(&branch)
+    .bind(order.follows.map(|f| f.0))
     .execute(&mut *tx)
     .await
     .map_err(error)?;
@@ -358,6 +382,11 @@ async fn insert(
     }
     let what = (id.0, issue.0, agent.0);
     log_status(tx, workspace, by, "agent_session.created", what, SessionStatus::Pending).await?;
+    // In the activity of the issue too: an agent whose runner does not know of instructions finds them there.
+    if let Some(instructions) = &order.instructions {
+        let event = json!({ "before": { "instructions": null }, "after": { "instructions": instructions } });
+        log::event(tx, workspace, by, "issue.updated", ("issue", issue.0), &event).await?;
+    }
     log::pending(tx, agent).await?;
     Ok(Some(id))
 }
@@ -413,7 +442,7 @@ pub(crate) async fn assigned(
         }
     }
     if let Some(new) = new {
-        open(tx, workspace, by, issue, new, &[]).await?;
+        open(tx, workspace, by, issue, new, &SessionOrder::default()).await?;
     }
     Ok(())
 }
@@ -557,13 +586,13 @@ impl AgentSessionStore for Postgres {
         with_evidence(&self.0, rows).await
     }
 
-    async fn launch(
+    async fn launch_with(
         &self,
         workspace: WorkspaceId,
         by: MemberId,
         issue: IssueId,
         agent: MemberId,
-        runs_on: &[String],
+        order: &SessionOrder,
     ) -> Result<AgentSessionId> {
         let mut tx = self.0.begin().await.map_err(error)?;
         // An agent in use, that sees the issue: its runner reads it with the agent's key.
@@ -584,7 +613,7 @@ impl AgentSessionStore for Postgres {
         if !in_use {
             return Err(StoreError::Invalid("agent".into()));
         }
-        let id = open(&mut tx, workspace, Some(by), issue, agent, runs_on)
+        let id = open(&mut tx, workspace, Some(by), issue, agent, order)
             .await?
             .ok_or_else(|| StoreError::Conflict("agent_sessions_open".into()))?;
         tx.commit().await.map_err(error)?;
@@ -1483,5 +1512,65 @@ mod tests {
         assert_eq!(pg.sessions(ws, issue).await.unwrap()[0].evidence[1].wording, "It saves");
         pg.set_criteria(ws, admin, issue, &reworded[1..]).await.unwrap();
         assert_eq!(marks().await, [(ids[0], true, false), (ids[1], true, false)], "kept once its criterion is gone");
+    }
+
+    #[sqlx::test]
+    async fn a_session_goes_on_from_an_earlier_one_of_its_issue(pool: PgPool) {
+        use bento_domain::ports::EventStore;
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0).id;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
+        let agent = async |name: &str| {
+            let details = AgentDetails {
+                name: name.into(),
+                mode: LaunchMode::Headless,
+                settings: Default::default(),
+                on_owner_leave: Default::default(),
+            };
+            let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: name.into(), expires_at: None };
+            pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap()
+        };
+        let (fixer, other) = (agent("Fixer").await, agent("Other").await);
+        let new = NewIssue { title: "T".into(), ..NewIssue::default() };
+        let issue = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
+        let elsewhere = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
+        let sign = RunnerSign { name: "box".into(), labels: vec![] };
+        let first = pg.launch(ws, admin, issue, fixer, &[]).await.unwrap();
+        let after = |follows, branch: Option<&str>| SessionOrder {
+            instructions: Some("Handle the empty case".into()),
+            branch: branch.map(str::to_owned),
+            follows: Some(follows),
+            ..SessionOrder::default()
+        };
+        let refused = |r: Result<AgentSessionId>| matches!(r, Err(StoreError::Invalid(w)) if w == "follows");
+        assert!(refused(pg.launch_with(ws, admin, issue, other, &after(first, None)).await), "still open");
+        let (plain, claim) = pg.claim(ws, fixer, &sign, Some(first), 60).await.unwrap().unwrap();
+        assert_eq!((plain.instructions, plain.from_branch, plain.follows), (None, None, None), "as before");
+        let end = SessionEnd {
+            status: SessionStatus::Succeeded,
+            summary: Some("Done".into()),
+            branch: Some("fix/x".into()),
+            pull_request: None,
+            usage: Usage::default(),
+        };
+        pg.finish(ws, fixer, first, claim, &end).await.unwrap();
+        assert!(refused(pg.launch_with(ws, admin, elsewhere, fixer, &after(first, None)).await), "another issue's");
+        assert!(refused(pg.launch_with(ws, admin, issue, fixer, &after(AgentSessionId::new(), None)).await));
+
+        let second = pg.launch_with(ws, admin, issue, fixer, &after(first, None)).await.unwrap();
+        let (taken, _) = pg.claim(ws, fixer, &sign, Some(second), 60).await.unwrap().unwrap();
+        assert_eq!((taken.from_branch.as_deref(), taken.follows), (Some("fix/x"), Some(first)), "its branch");
+        assert_eq!(taken.instructions.as_deref(), Some("Handle the empty case"));
+        let third = pg.launch_with(ws, admin, issue, other, &after(first, Some("main"))).await.unwrap();
+        let sessions = pg.sessions(ws, issue).await.unwrap();
+        assert_eq!(
+            (sessions[0].id, sessions[0].from_branch.as_deref()),
+            (third, Some("main")),
+            "unless said otherwise"
+        );
+        let activity = pg.about(ws, issue.0, None, 100).await.unwrap();
+        let told = activity.iter().filter(|e| e.payload["after"]["instructions"] == "Handle the empty case").count();
+        assert_eq!(told, 2, "an agent that reads the issue finds them");
     }
 }

@@ -22,9 +22,9 @@ use crate::{
     NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence,
     Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails,
     RecurringTaskId, RegisteredRunner, Relation, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView,
-    SavedViewDetails, SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage,
-    Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId,
-    Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
+    SavedViewDetails, SavedViewId, SessionEnd, SessionOrder, SessionReport, SessionStatus, SignInAttempt, Step,
+    StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User,
+    UserId, Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
     WorkspaceId,
 };
 
@@ -292,6 +292,19 @@ pub trait AgentSessionStore: Send + Sync {
         issue: IssueId,
         agent: MemberId,
         runs_on: &[String],
+    ) -> Result<AgentSessionId> {
+        let order = SessionOrder { runs_on: runs_on.to_vec(), ..SessionOrder::default() };
+        self.launch_with(workspace, by, issue, agent, &order).await
+    }
+    /// `launch`, with an order. Its instructions show in the activity of the issue. `Invalid("follows")`: not an ended
+    /// work session of this issue.
+    async fn launch_with(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        issue: IssueId,
+        agent: MemberId,
+        order: &SessionOrder,
     ) -> Result<AgentSessionId>;
     /// `Invalid("status")`: it already ended.
     /// Answers what a waiting session waits for, `by` a person; its runner gets it at its next heartbeat.

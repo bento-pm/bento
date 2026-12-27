@@ -5787,7 +5787,7 @@
           "agent-sessions"
         ],
         "summary": "Launch an agent on an issue",
-        "description": "Opens a pending session for a runner of the agent to take: to run the issue again, or with another agent than its\nassignee. Assigning the issue to an agent does the same.",
+        "description": "Opens a pending session for a runner of the agent to take: to run the issue again, or with another agent than its\nassignee. Assigning the issue to an agent does the same, without an order. `follows` goes on from an earlier session,\non its branch, and its runner gets what that one made.",
         "operationId": "launch_agent",
         "parameters": [
           {
@@ -5864,7 +5864,7 @@
             }
           },
           "422": {
-            "description": "No such agent, or runs_on is not valid",
+            "description": "No such agent, a field is not valid, or `follows` is not an ended session of this issue",
             "content": {
               "application/json": {
                 "schema": {
@@ -14060,12 +14060,33 @@
             ],
             "description": "The session in the runner."
           },
+          "follows": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the earlier session of the issue it goes on from."
+          },
+          "from_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch to start from: check it out. `branch` is the one it made."
+          },
           "id": {
             "type": "string"
           },
           "input_tokens": {
             "type": "integer",
             "format": "int64"
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to do this time, on top of the issue. Markdown."
           },
           "invited": {
             "type": "array",
@@ -14564,6 +14585,17 @@
               "$ref": "#/components/schemas/Criterion"
             },
             "description": "What must be true for the issue to be done, in order: what the agent proves."
+          },
+          "follows": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EarlierSession",
+                "description": "What the session it follows made, to go on from."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "issue": {
             "$ref": "#/components/schemas/Issue"
@@ -15079,6 +15111,36 @@
           }
         },
         "additionalProperties": false
+      },
+      "EarlierSession": {
+        "type": "object",
+        "description": "The session another one goes on from.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "pull_request": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "Email": {
         "type": "object",
@@ -16159,7 +16221,8 @@
           "cycle",
           "attachments",
           "triage",
-          "criteria"
+          "criteria",
+          "instructions"
         ]
       },
       "IssueGrouping": {
@@ -16941,6 +17004,27 @@
           "agent": {
             "type": "string",
             "description": "Id of the agent's membership."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch to start from. Left out: the one of the session it `follows`, if any."
+          },
+          "follows": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of an ended session of the same issue to go on from, of this agent or another."
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to do this time, on top of the issue. Markdown, 16 KiB at most. They show in the issue's activity."
           },
           "runs_on": {
             "type": "array",

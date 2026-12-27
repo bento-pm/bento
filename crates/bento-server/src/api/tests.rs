@@ -3747,13 +3747,13 @@ impl AgentSessionStore for Memory {
             .map(|(_, s)| s.clone())
             .collect())
     }
-    async fn launch(
+    async fn launch_with(
         &self,
         workspace: WorkspaceId,
         by: MemberId,
         issue: IssueId,
         agent: MemberId,
-        runs_on: &[String],
+        order: &bento_domain::SessionOrder,
     ) -> Result<bento_domain::AgentSessionId> {
         let mut data = self.data();
         let Some((_, found)) = data.agents.iter().find(|(w, a)| *w == workspace && a.id == agent) else {
@@ -3765,6 +3765,11 @@ impl AgentSessionStore for Memory {
         if data.runs.iter().any(|(_, s)| s.issue == issue && s.agent == agent && s.status.is_open()) {
             return Err(StoreError::Conflict("agent_sessions_open".into()));
         }
+        let earlier = data.runs.iter().map(|(_, s)| s).find(|s| Some(s.id) == order.follows);
+        if order.follows.is_some() && earlier.is_none_or(|s| s.issue != issue || s.status.is_open()) {
+            return Err(StoreError::Invalid("follows".into()));
+        }
+        let from_branch = order.branch.clone().or_else(|| earlier.and_then(|s| s.branch.clone()));
         let id = bento_domain::AgentSessionId::new();
         data.runs.push((
             workspace,
@@ -3777,7 +3782,10 @@ impl AgentSessionStore for Memory {
                 invited: Vec::new(),
                 suggest: false,
                 status: bento_domain::SessionStatus::Pending,
-                runs_on: runs_on.to_vec(),
+                runs_on: order.runs_on.clone(),
+                instructions: order.instructions.clone(),
+                from_branch,
+                follows: order.follows,
                 runner: None,
                 external_url: None,
                 input_tokens: 0,
@@ -5348,6 +5356,7 @@ mod mcp_links;
 mod mcp_session;
 mod mcp_work;
 mod oauth;
+mod rounds;
 
 /// Checks the schedule only: what it holds, and firing, are tested with the database.
 /// Enough for the routes: who may ask, answer and dismiss. The rules of the store are tested with the database.
@@ -5391,6 +5400,9 @@ impl SuggestionStore for Memory {
                     suggest: true,
                     status: bento_domain::SessionStatus::Pending,
                     runs_on: Vec::new(),
+                    instructions: None,
+                    from_branch: None,
+                    follows: None,
                     runner: None,
                     external_url: None,
                     input_tokens: 0,

@@ -628,6 +628,15 @@ pub struct AgentSession {
     pub status: SessionStatus,
     /// The labels, or the name of the runner, that may take it. Empty: any runner of the agent.
     pub runs_on: Vec<String>,
+    /// What to do this time, on top of the issue. Markdown.
+    #[serde(default)]
+    pub instructions: Option<String>,
+    /// The branch to start from: check it out. `branch` is the one it made.
+    #[serde(default)]
+    pub from_branch: Option<String>,
+    /// Id of the earlier session of the issue it goes on from.
+    #[serde(default)]
+    pub follows: Option<String>,
     /// The name the runner that took it gave itself.
     pub runner: Option<String>,
     /// The session in the runner.
@@ -782,6 +791,16 @@ pub struct Claim {
     pub wait: Option<u8>,
 }
 
+/// The session another one goes on from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EarlierSession {
+    pub id: String,
+    pub summary: Option<String>,
+    pub branch: Option<String>,
+    pub pull_request: Option<String>,
+}
+
 /// A session a runner took, and what it needs to run it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -793,6 +812,9 @@ pub struct ClaimedSession {
     /// What must be true for the issue to be done, in order: what the agent proves.
     #[serde(default)]
     pub criteria: Vec<Criterion>,
+    /// What the session it follows made, to go on from.
+    #[serde(default)]
+    pub follows: Option<EarlierSession>,
     /// The agent's settings, for the runner.
     #[cfg_attr(feature = "openapi", schema(value_type = Object))]
     pub settings: serde_json::Map<String, serde_json::Value>,
@@ -1005,6 +1027,15 @@ pub struct NewAgentSession {
     /// The labels, or the name of the runner, that may take it. Empty or left out: the agent's own `runs_on`.
     #[serde(default)]
     pub runs_on: Vec<String>,
+    /// What to do this time, on top of the issue. Markdown, 16 KiB at most. They show in the issue's activity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    /// The branch to start from. Left out: the one of the session it `follows`, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Id of an ended session of the same issue to go on from, of this agent or another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1614,6 +1645,8 @@ pub enum IssueField {
     Triage,
     /// Values are JSON lists of texts: what must be true for it to be done.
     Criteria,
+    /// What an agent launched on it was told to do. There is no value before.
+    Instructions,
 }
 
 /// How an issue stands to another, said from the first one.

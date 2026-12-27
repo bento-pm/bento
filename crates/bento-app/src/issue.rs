@@ -1165,6 +1165,8 @@ fn sentence(list: &Issues, projects: &Projects, cycles: &Cycles, change: &FieldC
         }
         IssueField::Description => return Some(t!("issue.did-describe").to_owned()),
         IssueField::Criteria => return Some(t!("issue.did-change-criteria").to_owned()),
+        // The text is on the card of its run.
+        IssueField::Instructions => return Some(t!("issue.did-instruct").to_owned()),
         IssueField::Attachments => {
             return match (&change.before, &change.after) {
                 (_, Some(name)) => Some(t!("issue.did-attach", name = name)),

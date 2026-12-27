@@ -61,6 +61,12 @@ pub struct AgentSession {
     pub status: SessionStatus,
     /// The labels, or the name of the runner, that may take it. Empty: any runner of the agent.
     pub runs_on: Vec<String>,
+    /// What to do this time, on top of the issue. Markdown.
+    pub instructions: Option<String>,
+    /// The branch it starts from. `branch` is the one it made.
+    pub from_branch: Option<String>,
+    /// The earlier session of the issue it goes on from.
+    pub follows: Option<AgentSessionId>,
     /// The name the runner that took it gave itself.
     pub runner: Option<String>,
     /// The session in the runner.
@@ -133,6 +139,18 @@ pub struct Evidence {
     /// The run's merge request is at another commit than its `head`.
     pub outdated: bool,
     pub updated_at: DateTime<Utc>,
+}
+
+/// How to run it, as asked by who opens a session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionOrder {
+    /// Empty: the agent's own.
+    pub runs_on: Vec<String>,
+    pub instructions: Option<String>,
+    /// None: the branch of the one it `follows`, if any.
+    pub branch: Option<String>,
+    /// An ended session of the same issue.
+    pub follows: Option<AgentSessionId>,
 }
 
 /// Who claims: a runner of an agent, by the name it gives itself and its labels.

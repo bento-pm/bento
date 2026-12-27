@@ -175,6 +175,17 @@ pub fn valid_link_url(url: &str) -> bool {
 }
 
 pub const LINK_COMMITS_MAX: usize = 300;
+pub const INSTRUCTIONS_MAX: usize = 16 * 1024;
+pub const INSTRUCTIONS_INVALID: &str = "Instructions take 16 KiB at most.";
+pub const BRANCH_INVALID: &str = "A branch has 255 characters at most, no space, and does not start with a dash.";
+
+/// A runner gives it to git: a leading dash would read as an option.
+pub fn valid_branch(name: &str) -> bool {
+    (1..=255).contains(&name.len())
+        && !name.starts_with('-')
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 pub const COMMIT_INVALID: &str = "Give commits as they are written, without spaces: 100 characters and 300 at most.";
 
 /// Opaque: how a commit is named is up to the forge.

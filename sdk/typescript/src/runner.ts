@@ -4,7 +4,11 @@ import type { Client } from "./client/client/index.ts";
 import { addSessionSteps, claimAgentSession, finishAgentSession, holdAgentSession, proveAgentSession, reportAgentSession } from "./client/sdk.gen.ts";
 import type { ClaimedSession, Proof, SessionEnd, SessionReport, SessionState, SessionStep, SessionUsage } from "./client/types.gen.ts";
 
-/** What `handle` gets: the session, its issue, the agent's settings, and how to report. */
+/**
+ * What `handle` gets: the session, its issue, the agent's settings, and how to report. Hand `session.instructions` to the
+ * agent: what to do this time, on top of the issue. When there is a `session.from_branch`, check it out and go on from
+ * there; `follows` says what the session before made, with its pull request.
+ */
 export interface RunContext extends ClaimedSession {
   /** Aborted when someone cancels the session in Bento: stop the agent. */
   signal: AbortSignal;

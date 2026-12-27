@@ -1236,11 +1236,19 @@ fn two_people_write_in_the_same_block() {
     assert!(app.0.state.client.said.is_empty());
 
     // The caret stays where they write, whatever is written before it or after it.
+    // Both parts at the same time: on a busy machine, the real one would put a pause between them.
+    // Rune adds the time of the frame to the one it is given.
+    let same_time = |app: &mut App| {
+        let hour = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3600);
+        app.0.set_wall_time(hour - std::time::Duration::from_secs_f64(app.1));
+    };
+    same_time(&mut app);
     app.press(Key::Text(" Now".into()));
     assert_eq!(room.read(&mut app), "# Plan\n\nShip it. Now\n\nThe end.");
     room.edit(&mut app, "# Plan B\n\nPlease: ship it. Now\n\nThe end.");
     room.edit(&mut app, "# Plan B\n\nPlease: ship it. Now!\n\nThe end.");
     assert_eq!(app.draft(), "Please: ship it. Now!");
+    same_time(&mut app);
     app.press(Key::Text(" or never".into()));
     assert_eq!(room.read(&mut app), "# Plan B\n\nPlease: ship it. Now or never!\n\nThe end.");
 
@@ -2897,6 +2905,68 @@ fn what_an_agent_says_of_the_criteria_shows_on_its_run() {
 }
 
 #[test]
+fn an_agent_is_told_what_to_do_and_goes_on_from_an_earlier_run() {
+    let mut app = App::signed_in(issue_route("ENG-1"), account(false));
+    let open = issue("1", "eng-todo", Priority::None);
+    app.answer("GET /api/v1/workspaces/a/issues/ENG-1", Ok(&json(&open)));
+    app.answer("GET /api/v1/workspaces/a/teams/eng/states", Ok(&json(&states("eng"))));
+    let mut team: Vec<TeamPerson> = serde_json::from_str(&people()).unwrap();
+    team.push(TeamPerson { id: "a1".into(), user: None, name: "Fixer".into(), avatar: None, joined: true });
+    app.answer("GET /api/v1/workspaces/a/teams/eng/members", Ok(&json(&team)));
+    app.answer(&format!("GET {ISSUE}/activity"), Ok(&happened("e1", Action::Created)));
+    app.answer(&format!("GET {ISSUE}/comments"), Ok("[]"));
+    app.answer(&format!("GET {ISSUE}/subscription"), Ok(r#"{"subscribed":true}"#));
+    let run = |id: &str, follows: Option<&str>, status: &str| -> bento_api::AgentSession {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "issue": "1", "agent": "a1", "invited": [], "status": status, "runs_on": [], "follows": follows,
+            "input_tokens": 600, "output_tokens": 0, "cost_micros": 250_000, "created_at": "2026-12-23T10:00:00.000Z",
+            "updated_at": "2026-12-23T10:01:00.000Z",
+        }))
+        .unwrap()
+    };
+    let sent = |app: &mut App, back: Vec<bento_api::AgentSession>| -> serde_json::Value {
+        serde_json::from_str(&app.answer(&format!("POST {ISSUE}/agent-sessions"), Ok(&json(&back)))).unwrap()
+    };
+
+    // From the menu: the field comes with the menu at its end, and Escape gives it up.
+    app.click("agent-launch-button");
+    app.click("agent-launch-write");
+    assert!(app.focused().ends_with("/agent-instructions"));
+    app.press(Key::Escape);
+    assert!(app.0.find("agent-order").is_none());
+    app.click("agent-launch-button");
+    app.click("agent-launch-write");
+    app.type_in("agent-instructions", " Handle the empty case ");
+    app.click("agent-launch-button");
+    app.click("agent-launch-a1");
+    let body = sent(&mut app, vec![run("s1", None, "succeeded")]);
+    assert_eq!(body, serde_json::json!({ "agent": "a1", "runs_on": [], "instructions": "Handle the empty case" }));
+    assert!(app.0.find("agent-order").is_none(), "sent");
+
+    // From an ended run: a second round, by the same agent. Not while it runs.
+    app.click("agent-follow-s1");
+    app.type_in("agent-instructions", "Add a test");
+    app.click("agent-instructions-launch");
+    let body = sent(&mut app, vec![run("s2", Some("s1"), "running"), run("s1", None, "succeeded")]);
+    let expected = serde_json::json!({ "agent": "a1", "runs_on": [], "instructions": "Add a test", "follows": "s1" });
+    assert_eq!(body, expected);
+    assert!(app.0.find("agent-follow-s1").is_none() && app.0.find("agent-follow-s2").is_none());
+
+    // The rounds of a thread stay together, where the last of them is.
+    let list = [
+        run("s4", Some("s1"), "failed"),
+        run("s3", None, "failed"),
+        run("s2", Some("s1"), "failed"),
+        run("s1", None, "succeeded"),
+    ];
+    let ids = |thread: &Vec<&bento_api::AgentSession>| thread.iter().map(|run| run.id.clone()).collect::<Vec<_>>();
+    let threads: Vec<_> = crate::rounds::threads(&list).iter().map(ids).collect();
+    assert_eq!(threads, [vec!["s4", "s2", "s1"], vec!["s3"]]);
+    let rounds: Vec<_> = list.iter().map(|run| crate::rounds::round(&list, run)).collect();
+    assert_eq!(rounds, [Some("Round 2".into()), None, Some("Round 2".into()), Some("Round 1".into())]);
+}
+
+#[test]
 fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
     let mut app = App::signed_in(issue_route("ENG-1"), account(false));
     let open = issue("1", "eng-todo", Priority::None);
@@ -2920,6 +2990,9 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         suggest: false,
         status: bento_api::SessionStatus::Waiting,
         runs_on: vec![],
+        instructions: None,
+        from_branch: None,
+        follows: None,
         runner: Some("big".into()),
         external_url: Some("https://hooked.example/s/1".into()),
         input_tokens: 1200,
@@ -3163,6 +3236,9 @@ fn its_owner_an_admin_or_who_they_invited_answers_a_run() {
         suggest: false,
         status: bento_api::SessionStatus::Waiting,
         runs_on: vec![],
+        instructions: None,
+        from_branch: None,
+        follows: None,
         runner: None,
         external_url: None,
         input_tokens: 0,
@@ -3208,6 +3284,9 @@ fn only_its_owner_or_an_admin_sees_cancel_on_a_run() {
         suggest: false,
         status: bento_api::SessionStatus::Running,
         runs_on: vec![],
+        instructions: None,
+        from_branch: None,
+        follows: None,
         runner: Some("big".into()),
         external_url: None,
         input_tokens: 0,

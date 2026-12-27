@@ -9,13 +9,14 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
 use actix_web::{delete, get, patch, post, put};
 use bento_api::{
-    AgentSession, Claim, ClaimedSession, Evidence, EvidenceKind, EvidenceResult, NewAgentSession, Problem, Runner,
-    RunnerPresence, SessionAnswer, SessionEnd, SessionEvidence, SessionInvite, SessionLogEntry, SessionLogPage,
-    SessionReport, SessionState, SessionStatus, SessionSteps, SessionWithIssue, rules,
+    AgentSession, Claim, ClaimedSession, EarlierSession, Evidence, EvidenceKind, EvidenceResult, NewAgentSession,
+    Problem, Runner, RunnerPresence, SessionAnswer, SessionEnd, SessionEvidence, SessionInvite, SessionLogEntry,
+    SessionLogPage, SessionReport, SessionState, SessionStatus, SessionSteps, SessionWithIssue, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    AgentSessionId, AttachmentId, CriterionId, IssueId, IssueRef, MemberId, TeamId, Workspace, WorkspaceId,
+    AgentSessionId, AttachmentId, CriterionId, IssueId, IssueRef, MemberId, SessionOrder, TeamId, Workspace,
+    WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 
@@ -28,6 +29,7 @@ use crate::Stores;
 const AGENT_INVALID: &str = "Pick an agent of this workspace that sees this issue: add it to the team first.";
 const OPEN: &str = "This agent already has a session open on this issue.";
 pub(super) const NOT_GRANTED: &str = "Only its owner, an admin, or those it is granted to start this agent.";
+const FOLLOWS_INVALID: &str = "Follow a session of this issue that has ended.";
 const CRITERION_INVALID: &str = "A criterion is no longer one of this issue: read them again.";
 const ATTACHMENT_INVALID: &str = "An attachment is not one of this issue.";
 const ENDED: &str = "This session has already ended.";
@@ -56,6 +58,7 @@ pub(super) fn refusal(e: &StoreError) -> Refusal {
         StoreError::NotFound => not_found(),
         StoreError::Conflict(_) => Refusal::new(StatusCode::CONFLICT, OPEN),
         StoreError::Invalid(what) if what == "agent" => Refusal::invalid(AGENT_INVALID),
+        StoreError::Invalid(what) if what == "follows" => Refusal::invalid(FOLLOWS_INVALID),
         StoreError::Invalid(what) if what == "granted" => Refusal::new(StatusCode::FORBIDDEN, NOT_GRANTED),
         StoreError::Invalid(what) if what == "registered" => Refusal::new(StatusCode::FORBIDDEN, REGISTERED),
         StoreError::Invalid(what) if what == "status" => Refusal::new(StatusCode::CONFLICT, ENDED),
@@ -103,6 +106,9 @@ pub(super) fn body(s: bento_domain::AgentSession) -> AgentSession {
         invited: s.invited.iter().map(ToString::to_string).collect(),
         status,
         runs_on: s.runs_on,
+        instructions: s.instructions,
+        from_branch: s.from_branch.filter(|branch| rules::valid_branch(branch)),
+        follows: s.follows.map(|id| id.to_string()),
         runner: s.runner,
         external_url: s.external_url,
         input_tokens: s.input_tokens,
@@ -182,6 +188,22 @@ fn proof(sent: bento_api::Proof) -> Result<bento_domain::Proof, Refusal> {
         url,
         head,
     })
+}
+
+/// What the session that `session` follows made.
+pub(super) async fn earlier(
+    stores: &Stores,
+    workspace: &Workspace,
+    session: &bento_domain::AgentSession,
+) -> Result<Option<EarlierSession>, Refusal> {
+    let Some(follows) = session.follows else { return Ok(None) };
+    let all = stores.sessions.sessions(workspace.id, session.issue).await.map_err(|e| refusal(&e))?;
+    Ok(all.into_iter().find(|s| s.id == follows).map(|s| EarlierSession {
+        id: s.id.to_string(),
+        summary: s.summary,
+        branch: s.branch,
+        pull_request: s.pull_request,
+    }))
 }
 
 async fn list(stores: &Stores, workspace: &Workspace, issue: IssueId) -> Answer<Vec<AgentSession>> {
@@ -349,7 +371,8 @@ pub async fn read_session_log(
 /// Launch an agent on an issue
 ///
 /// Opens a pending session for a runner of the agent to take: to run the issue again, or with another agent than its
-/// assignee. Assigning the issue to an agent does the same.
+/// assignee. Assigning the issue to an agent does the same, without an order. `follows` goes on from an earlier session,
+/// on its branch, and its runner gets what that one made.
 #[utoipa::path(tag = "agent-sessions", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("issue" = String, Path, description = "Id or identifier of the issue, such as ENG-123"),
@@ -358,7 +381,7 @@ pub async fn read_session_log(
     (status = 403, description = "Not a member of the issue's team, or a key that only reads", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
     (status = 409, description = "This agent already has a session open on this issue", body = Problem),
-    (status = 422, description = "No such agent, or runs_on is not valid", body = Problem),
+    (status = 422, description = "No such agent, a field is not valid, or `follows` is not an ended session of this issue", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions")]
 pub async fn launch_agent(
@@ -375,7 +398,18 @@ pub async fn launch_agent(
     if runs_on.len() > rules::RUNS_ON_MAX || !runs_on.iter().all(|label| rules::valid_runner_label(label)) {
         return Err(Refusal::invalid(rules::RUNS_ON_INVALID));
     }
-    stores.sessions.launch(id, workspace.member, issue.id, agent, &runs_on).await.map_err(|e| refusal(&e))?;
+    let filled = |value: &Option<String>| value.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+    let (instructions, branch) = (filled(&sent.instructions), filled(&sent.branch));
+    if instructions.as_ref().is_some_and(|text| text.len() > rules::INSTRUCTIONS_MAX) {
+        return Err(Refusal::invalid(rules::INSTRUCTIONS_INVALID));
+    }
+    if branch.as_deref().is_some_and(|branch| !rules::valid_branch(branch)) {
+        return Err(Refusal::invalid(rules::BRANCH_INVALID));
+    }
+    let follows = sent.follows.as_deref().map(|id| id.parse().map(AgentSessionId)).transpose();
+    let follows = follows.map_err(|_| Refusal::invalid(FOLLOWS_INVALID))?;
+    let order = SessionOrder { runs_on, instructions, branch, follows };
+    stores.sessions.launch_with(id, workspace.member, issue.id, agent, &order).await.map_err(|e| refusal(&e))?;
     list(&stores, &workspace, issue.id).await
 }
 
@@ -701,11 +735,13 @@ pub async fn claim_agent_session(
     let agent = agent(&stores, &workspace).await?;
     let (issue, description, _) = find(&stores, &workspace, &claimed.issue.to_string()).await?;
     let Json(criteria) = criteria_of(&stores, &workspace, issue.id).await?;
+    let follows = earlier(&stores, &workspace, &claimed).await?;
     let taken = ClaimedSession {
         claim: claim.to_string(),
         session: body(claimed),
         issue: full(issue, description),
         criteria,
+        follows,
         settings: agent.settings,
         lease_seconds: LEASE_SECONDS,
     };
