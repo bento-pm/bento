@@ -159,6 +159,14 @@ fn query(file: &str) -> Option<String> {
              FROM external_links WHERE workspace_id = $1",
             "x.issue, x.url",
         ),
+        "reviews" => list(
+            "SELECT id, issue_id AS issue, url, session_id AS session, head, author_id AS author, verdict, text, created_at,
+                    (SELECT COALESCE(jsonb_agg(jsonb_build_object('path', n.path, 'line', n.line, 'side', n.side,
+                                                                  'text', n.text) ORDER BY n.position), '[]')
+                     FROM review_notes n WHERE n.review_id = reviews.id) AS notes
+             FROM reviews WHERE workspace_id = $1",
+            "x.issue, x.created_at, x.id",
+        ),
         "attachments" => list(
             "SELECT id, issue_id AS issue, comment_id AS comment, file_name, content_type, size_bytes AS size,
                     uploaded_by, created_at FROM attachments WHERE workspace_id = $1",

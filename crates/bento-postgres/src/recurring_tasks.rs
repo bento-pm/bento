@@ -953,8 +953,8 @@ mod tests {
         let others = f.pg.notifications(f.ws, f.root, 50).await.unwrap();
         let mut others: Vec<Kind> = others.iter().map(|n| n.kind).collect();
         others.sort_by_key(|kind| kind.as_str());
-        // The pull request's move to review, then the close: who follows the issues only, as usual.
-        assert_eq!(others, [Kind::Commented, Kind::StateChanged, Kind::StateChanged]);
+        // The pull request to review, told once, then the close: who follows the issues only, as usual.
+        assert_eq!(others, [Kind::Commented, Kind::ReviewWanted, Kind::StateChanged]);
         let silent = fire(3, Vec::new()).await;
         assert_eq!(run(silent, &end(None, None, SessionStatus::Succeeded)).await, StateCategory::Completed);
         assert!(comments(silent).await[0].body.starts_with("Nothing to do"), "a default text");

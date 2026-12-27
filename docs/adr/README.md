@@ -33,3 +33,4 @@
 | [0032](0032-each-service-beside-bento-serves-under-a-path-of-its-own.md) | Each service beside Bento serves under a path of its own, so that all can share one address | 2026-12-26 |
 | [0033](0033-a-service-beside-bento-keeps-its-state-in-a-schema-of-its-own.md) | A service beside Bento keeps its state in a schema of its own of Bento's database | 2026-12-27 |
 | [0034](0034-runners-an-admin-registers-pull-agent-sessions.md) | Runners an admin registers pull agent sessions with a lease, each with its own key | 2026-12-27 |
+| [0035](0035-a-person-reviews-one-commit.md) | A person reviews one commit, and a review is never changed | 2026-12-27 |

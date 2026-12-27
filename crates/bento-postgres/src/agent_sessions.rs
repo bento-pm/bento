@@ -2,8 +2,9 @@ use async_trait::async_trait;
 use bento_domain::ports::{AgentSessionStore, Result, StoreError};
 use bento_domain::{
     AgentSession, AgentSessionId, AttachmentId, ChangeOp, CriterionId, Evidence, EvidenceKind, EvidenceResult, Held,
-    IssueChange, IssueId, Kind, MemberId, NewNotification, Proof, RegisteredRunner, Runner, RunnerSign, SessionEnd,
-    SessionOrder, SessionReport, SessionStatus, Step, TeamId, Usage, WorkflowStateId, WorkspaceId,
+    IssueChange, IssueId, Kind, MemberId, NewNotification, NewReview, Proof, RegisteredRunner, Runner, RunnerSign,
+    SentBack, SessionEnd, SessionOrder, SessionReport, SessionStatus, Step, TeamId, Usage, WorkflowStateId,
+    WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -332,6 +333,57 @@ async fn open(
     insert(tx, workspace, by, (issue, agent), (order, "work")).await
 }
 
+/// Whether it is an agent in use, that sees the issue: its runner reads it with the agent's key.
+async fn in_use(tx: &mut PgConnection, workspace: WorkspaceId, agent: MemberId, issue: IssueId) -> Result<bool> {
+    sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM agents a JOIN workspace_members m ON m.id = a.member_id
+                 JOIN issues i ON i.workspace_id = a.workspace_id AND i.id = $3 JOIN teams t ON t.id = i.team_id
+                 WHERE a.workspace_id = $1 AND a.member_id = $2 AND m.deactivated_at IS NULL
+                   AND (NOT t.private
+                        OR EXISTS (SELECT 1 FROM team_members x WHERE x.team_id = t.id AND x.member_id = a.member_id)))",
+        )
+        .bind(workspace.0)
+        .bind(agent.0)
+        .bind(issue.0)
+        .fetch_one(tx)
+        .await
+        .map_err(error)
+}
+
+/// After a review that asks for changes: the agent of `session` goes on from it, told what to change.
+pub(crate) async fn send_back(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    review: &NewReview,
+    session: AgentSessionId,
+) -> Result<SentBack> {
+    let found: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT agent_id, ended_at IS NULL FROM agent_sessions WHERE issue_id = $1 AND id = $2 AND purpose = 'work'",
+    )
+    .bind(review.issue.0)
+    .bind(session.0)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(error)?;
+    let Some((agent, running)) = found else { return Ok(SentBack::No) };
+    let agent = MemberId(agent);
+    if running {
+        return Ok(SentBack::Busy);
+    }
+    if !in_use(tx, workspace, agent, review.issue).await? {
+        return Ok(SentBack::Gone);
+    }
+    let order =
+        SessionOrder { instructions: Some(review.instructions()), follows: Some(session), ..SessionOrder::default() };
+    match open(tx, workspace, Some(by), review.issue, agent, &order).await {
+        Ok(next) => Ok(next.map_or(SentBack::Busy, SentBack::To)),
+        Err(StoreError::Invalid(what)) if what == "granted" => Ok(SentBack::NotGranted),
+        Err(e) => Err(e),
+    }
+}
+
 async fn insert(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
@@ -502,17 +554,14 @@ async fn running(
 
 /// A session succeeded with a pull request: the agent moves its issue to its team's review state, the last `started`
 /// one, as any change, in the caller's transaction (ADR-0034). An issue there already, closed, or of a team without
-/// one stays.
+/// one stays. `owner` is told that a review is wanted instead.
 async fn to_review(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
     agent: MemberId,
     issue: IssueId,
-    end: &SessionEnd,
+    owner: &[MemberId],
 ) -> Result<()> {
-    if end.status != SessionStatus::Succeeded || end.pull_request.is_none() {
-        return Ok(());
-    }
     let review: Option<Uuid> = sqlx::query_scalar(
         "SELECT r.id FROM issues i JOIN workflow_states s ON s.id = i.state_id
          JOIN LATERAL (SELECT d.id FROM workflow_states d WHERE d.team_id = i.team_id AND d.category = 'started'
@@ -525,7 +574,7 @@ async fn to_review(
     .map_err(error)?;
     let Some(review) = review else { return Ok(()) };
     let change = IssueChange { state: Some(WorkflowStateId(review)), ..IssueChange::default() };
-    issues::change(tx, workspace, agent, (issue, &change), &[]).await
+    issues::change(tx, workspace, agent, (issue, &change), owner).await
 }
 
 async fn add_usage(tx: &mut PgConnection, session: AgentSessionId, usage: Usage) -> Result<()> {
@@ -595,22 +644,7 @@ impl AgentSessionStore for Postgres {
         order: &SessionOrder,
     ) -> Result<AgentSessionId> {
         let mut tx = self.0.begin().await.map_err(error)?;
-        // An agent in use, that sees the issue: its runner reads it with the agent's key.
-        let in_use: bool = sqlx::query_scalar(
-            "SELECT EXISTS (
-                 SELECT 1 FROM agents a JOIN workspace_members m ON m.id = a.member_id
-                 JOIN issues i ON i.workspace_id = a.workspace_id AND i.id = $3 JOIN teams t ON t.id = i.team_id
-                 WHERE a.workspace_id = $1 AND a.member_id = $2 AND m.deactivated_at IS NULL
-                   AND (NOT t.private
-                        OR EXISTS (SELECT 1 FROM team_members x WHERE x.team_id = t.id AND x.member_id = a.member_id)))",
-        )
-        .bind(workspace.0)
-        .bind(agent.0)
-        .bind(issue.0)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(error)?;
-        if !in_use {
+        if !in_use(&mut tx, workspace, agent, issue).await? {
             return Err(StoreError::Invalid("agent".into()));
         }
         let id = open(&mut tx, workspace, Some(by), issue, agent, order)
@@ -969,7 +1003,14 @@ impl AgentSessionStore for Postgres {
         if let Some(url) = end.pull_request.as_deref().filter(|url| !url.is_empty()) {
             links::pull_request(&mut tx, workspace, agent, (IssueId(issue), session), url).await?;
         }
-        to_review(&mut tx, workspace, agent, IssueId(issue), end).await?;
+        if end.status == SessionStatus::Succeeded && end.pull_request.is_some() {
+            let row: Row =
+                sqlx::query_as(select!("WHERE s.id = $1")).bind(session.0).fetch_one(&mut *tx).await.map_err(error)?;
+            let owner: Vec<MemberId> = row.owner.into_iter().map(MemberId).collect();
+            to_review(&mut tx, workspace, agent, IssueId(issue), &owner).await?;
+            let what = NewNotification::about_issue(Kind::ReviewWanted, IssueId(issue));
+            inbox::notify(&mut tx, workspace, Some(agent), &owner, &what).await?;
+        }
         tx.commit().await.map_err(error)
     }
 

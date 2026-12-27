@@ -10,8 +10,8 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, exports, flow, identity, inbox,
-    initiatives, insights, issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, runners,
-    sign_up, teams, views, webhooks,
+    initiatives, insights, issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, reviews,
+    runners, sign_up, teams, views, webhooks,
 };
 
 #[derive(OpenApi)]
@@ -34,6 +34,7 @@ use crate::api::{
         (name = "comments", description = "What people say about an issue"),
         (name = "attachments", description = "Files added to an issue or a comment"),
         (name = "external-links", description = "What is outside Bento, linked to an issue or a session, and where an issue is on a forge"),
+        (name = "reviews", description = "What people decided on the merge requests of an issue"),
         (name = "labels", description = "Labels of issues, and their groups"),
         (name = "views", description = "Named filters over the issues of a team, personal or shared"),
         (name = "projects", description = "Projects across teams, and their milestones"),
@@ -195,6 +196,8 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(links::upsert_external_link)
         .service(links::find_commit_links)
         .service(links::delete_external_link)
+        .service(reviews::read_reviews)
+        .service(reviews::submit_review)
         .service(links::read_external_ref)
         .service(links::set_external_ref)
         .service(links::delete_external_ref)

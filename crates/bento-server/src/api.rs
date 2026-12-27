@@ -44,6 +44,7 @@ pub mod members;
 pub mod oauth;
 pub mod projects;
 pub mod recurring_tasks;
+pub mod reviews;
 pub mod runners;
 pub mod sign_up;
 pub mod teams;

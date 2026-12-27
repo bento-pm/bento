@@ -45,6 +45,27 @@ start) and `follows` (an ended session of the same issue, of this agent or anoth
 claim's `follows` has the summary, the branch and the pull request of the session before: push to that branch rather
 than open a second pull request. `get_session` over [MCP](MCP) gives the same. A runner that ignores them starts over.
 
+## Review what an agent did
+
+When a run ends with a merge request, whoever started it gets *has changes ready for your review* in their inbox. A
+review is sent with `POST /api/v1/workspaces/{id}/issues/{issue}/reviews`; the app has no screen for it yet.
+
+- **It is of one commit**: `head`, as the issue's links give it. If the merge request has moved on, the answer is a 409. A
+  push after an approval makes it `outdated`, and it no longer counts.
+- **Only people review.** No API key does, an agent's or a person's, nor an application connected over MCP. They can read
+  reviews.
+- **Whoever launched the agent may approve its work.** To ask for someone else's eyes, use the branch protection of your
+  forge.
+- **`changes_requested` sends the work back**: the issue goes to its team's first started state, and the agent goes on from
+  its branch, told the text and every note with its file and line. If it cannot, the review is kept and
+  `not_sent_back` says why: `not_granted` (you may not start this agent), `busy` (it already runs on this issue) or
+  `gone`.
+- **A review is never edited or deleted.** The last one of the same commit counts.
+- **Approving does not merge.**
+
+A merge request a person made is reviewed the same way, with no agent to send back. Bento must know the commit of the
+merge request: `bento-git` writes it ([Forges](Forges)).
+
 ## Criteria
 
 Under **Done when**, an issue says what must be true for it to be done: up to 20 lines, each one checkable. Agents read

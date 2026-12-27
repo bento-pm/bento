@@ -32,7 +32,7 @@ fn refusal(e: StoreError) -> Refusal {
 }
 
 /// The API and the domain spell the values of a link alike: one goes to the other through its name.
-fn to_domain<D>(value: impl Serialize, parse: fn(&str) -> Option<D>) -> Result<D, Refusal> {
+pub(super) fn to_domain<D>(value: impl Serialize, parse: fn(&str) -> Option<D>) -> Result<D, Refusal> {
     serde_json::to_value(value).ok().as_ref().and_then(|v| v.as_str()).and_then(parse).ok_or_else(|| {
         tracing::error!("a link value has no name in the domain");
         Refusal::invalid(rules::LINK_INVALID)

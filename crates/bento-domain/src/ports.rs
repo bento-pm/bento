@@ -18,14 +18,14 @@ use crate::{
     Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange,
     InitiativeDetails, InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter,
     IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkCommits, Mailing, Member,
-    MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens,
-    NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence,
-    Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails,
-    RecurringTaskId, RegisteredRunner, Relation, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView,
-    SavedViewDetails, SavedViewId, SessionEnd, SessionOrder, SessionReport, SessionStatus, SignInAttempt, Step,
-    StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User,
-    UserId, Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
-    WorkspaceId,
+    MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewReview,
+    NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome,
+    Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask,
+    RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, Review, Role, Runner, RunnerDetails, RunnerId,
+    RunnerSign, SavedView, SavedViewDetails, SavedViewId, SentBack, SessionEnd, SessionOrder, SessionReport,
+    SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId,
+    TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace,
+    WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -658,6 +658,19 @@ pub trait LinkStore: Send + Sync {
     async fn forges(&self, workspace: WorkspaceId) -> Result<Vec<Forge>>;
     /// Replaces them all.
     async fn set_forges(&self, workspace: WorkspaceId, by: MemberId, forges: &[Forge]) -> Result<()>;
+}
+
+/// What people decided on the merge requests of an issue (ADR-0035). The caller checks that `by` is a person who may
+/// change the issue.
+#[async_trait]
+pub trait ReviewStore: Send + Sync {
+    /// The last first.
+    async fn reviews(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Review>>;
+    /// Keeps it for good. One that asks for changes moves the issue to its team's first `started` state and sends the
+    /// agent behind the merge request back to work, if it can. `NotFound`: the issue is in the trash.
+    /// `Invalid("link")`: no such merge request on the issue; `Invalid("closed")`: it is merged or closed;
+    /// `Invalid("head")`: it is not at this commit.
+    async fn review(&self, workspace: WorkspaceId, by: MemberId, review: &NewReview) -> Result<SentBack>;
 }
 
 /// Read side of the events. Operations write theirs in their own transaction.

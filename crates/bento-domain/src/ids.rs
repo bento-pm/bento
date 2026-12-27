@@ -48,6 +48,7 @@ ids!(
     OAuthGrantId,
     ProjectId,
     RecurringTaskId,
+    ReviewId,
     RunnerId,
     SavedViewId,
     TeamId,

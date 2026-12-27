@@ -71,7 +71,7 @@ fn body(link: &ExternalLink) -> Value {
     })
 }
 
-async fn one(tx: &mut PgConnection, issue: IssueId, url: &str) -> Result<Option<ExternalLink>> {
+pub(crate) async fn one(tx: &mut PgConnection, issue: IssueId, url: &str) -> Result<Option<ExternalLink>> {
     let row: Option<Row> = sqlx::query_as(select!("WHERE l.issue_id = $1 AND l.url = $2"))
         .bind(issue.0)
         .bind(url)

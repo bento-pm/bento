@@ -1974,6 +1974,102 @@ pub enum CiStatus {
     Canceled,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Approved,
+    ChangesRequested,
+}
+
+/// Which version of the file the line of a note is of.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    /// As it was before the change.
+    Old,
+    #[default]
+    New,
+}
+
+/// A remark on a line of the diff.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ReviewNote {
+    pub path: String,
+    /// From 1.
+    pub line: i32,
+    #[serde(default)]
+    pub side: Side,
+    pub text: String,
+}
+
+/// What a person decided on a merge request, at one commit. It counts while it is neither `outdated` nor `replaced`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Review {
+    pub id: String,
+    /// The URL of the merge request, as in the links of the issue.
+    pub url: String,
+    /// The session behind the merge request at the time, if any.
+    pub session: Option<String>,
+    /// The commit they read.
+    pub head: String,
+    /// Id of the member.
+    pub author: String,
+    pub verdict: Verdict,
+    /// Markdown, maybe empty.
+    pub text: String,
+    pub notes: Vec<ReviewNote>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    /// The merge request is at another commit now, or is no longer linked.
+    pub outdated: bool,
+    /// A later review is of the same commit.
+    pub replaced: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewReview {
+    /// The URL of a merge request linked to the issue.
+    pub url: String,
+    /// The commit that was read: the `head` of the link.
+    pub head: String,
+    pub verdict: Verdict,
+    /// Markdown. To ask for changes, a text or a note is needed.
+    #[serde(default)]
+    pub text: String,
+    /// 100 at most. With the text, 16 KiB at most.
+    #[serde(default)]
+    pub notes: Vec<ReviewNote>,
+}
+
+/// Why the agent behind a merge request was not launched again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum NotSentBack {
+    /// The reviewer may not start this agent.
+    NotGranted,
+    /// It has a session open on the issue already.
+    Busy,
+    /// It is deactivated, or no longer sees the issue.
+    Gone,
+}
+
+/// A review was kept. Neither `session` nor `not_sent_back`: it approved, or no agent made the merge request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ReviewSubmitted {
+    /// Those of the issue, the last first.
+    pub reviews: Vec<Review>,
+    /// The session the agent goes on in.
+    pub session: Option<String>,
+    pub not_sent_back: Option<NotSentBack>,
+}
+
 /// Something outside Bento attached to an issue, and maybe to one of its sessions: a merge request, a pipeline, a
 /// page. Its URL is unique on the issue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2245,6 +2341,8 @@ pub enum NotificationKind {
     AutoClosed,
     /// An agent's session on the issue waits for an answer they may give: they own it, or were invited to.
     AnswerWanted,
+    /// A session they own ended with a merge request to review.
+    ReviewWanted,
     /// The deadline of an issue they are assigned to, or of their team's when it has none, is near: `due_at`.
     SlaNear,
     /// That deadline was missed: `due_at`.

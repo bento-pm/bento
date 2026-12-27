@@ -48,3 +48,6 @@ signed with HMAC-SHA256 in `Bento-Signature`, and tries again for an hour. Webho
 next to it, such as `bento-git`, whoever runs the server lists its range in `server.webhook_private_networks`
 (`["10.0.0.0/24"]`, or `BENTO__SERVER__WEBHOOK_PRIVATE_NETWORKS=10.0.0.0/24,fd00::/64`). List the narrowest one:
 every admin of a workspace can then send there ([ADR-0020](https://github.com/bento-pm/bento/blob/main/docs/adr/0020-webhooks-queued-with-their-event.md)).
+
+`review.submitted` tells of each review of a merge request: its `url`, `head` and `verdict`, and `next_session` when an
+agent was sent back to work.
