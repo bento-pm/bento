@@ -11,9 +11,15 @@ reconcile_seconds = 300
 url = "https://bento.example.com"
 # The key of an agent made for it (Settings → Agents), added to the teams whose issues it links.
 api_key = "env:BENTO_GIT_API_KEY"
-# For two-way issue sync: the secret of a Bento webhook (Settings → Webhooks) sent to http://<this host>:8090/bento.
+# For two-way issue sync: the secret of a Bento webhook (Settings → Webhooks) sent to http://<this host>:8090/git/bento.
 # Without it, changes made in Bento reach the forge at the next pass only.
 # webhook_secret = "env:BENTO_GIT_WEBHOOK_SECRET"
+
+# Where each pass left off, kept in a schema of its own of Bento's database (ADR-0033), which it makes if it may.
+# Without it, the first pass after a start reads every issue of both sides again.
+# [database]
+# url = "env:BENTO_GIT_DATABASE_URL"
+# schema = "git"
 
 [[repository]]
 forge = "forgejo"            # forgejo (also Gitea), github, or gitlab
