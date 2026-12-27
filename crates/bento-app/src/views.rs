@@ -70,7 +70,7 @@ impl State {
         self.views.list.as_ref()?.iter().find(|view| view.id == *id)
     }
 
-    fn me(&self) -> Option<&bento_api::Workspace> {
+    pub fn me(&self) -> Option<&bento_api::Workspace> {
         self.account()?.current()
     }
 

@@ -337,6 +337,9 @@ mod tests {
                 ("danger under the pointer", Color::WHITE, t.danger_hover, t.base),
                 ("error", t.danger_text, t.danger_tint, t.base),
                 ("success", t.text, t.success_tint, t.base),
+                ("removed line", t.text, t.danger_tint, t.base),
+                ("number of an added line", t.text_secondary, t.success_tint, t.base),
+                ("number of a removed line", t.text_secondary, t.danger_tint, t.base),
             ];
             let texts = [
                 ("title", t.title),

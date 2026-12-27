@@ -151,8 +151,34 @@ impl State {
 
     fn open_attention(&mut self, item: &AttentionItem, tx: &mut Tx) {
         self.attention.at = Some(item.id.clone());
-        let Some(workspace) = self.account().and_then(|a| a.current()).map(|w| w.url_key.clone()) else { return };
-        self.go(Route::Issue { workspace, identifier: item.issue.identifier.clone() }, tx);
+        if let Some(to) = self.attention_route(item) {
+            self.go(to, tx);
+        }
+    }
+
+    fn attention_route(&self, item: &AttentionItem) -> Option<Route> {
+        let workspace = self.account()?.current()?.url_key.clone();
+        let identifier = item.issue.identifier.clone();
+        Some(match &item.review {
+            Some(review) => Route::Review { workspace, identifier, url: review.url.clone() },
+            None => Route::Issue { workspace, identifier },
+        })
+    }
+
+    /// The merge request was decided on: what comes next takes its place, or the empty list.
+    pub fn next_attention(&mut self, url: &str, tx: &mut Tx) {
+        let done = |item: &AttentionItem| item.review.as_ref().is_some_and(|review| review.url == url);
+        let at = self.attention.items().iter().position(done);
+        let next = at.and_then(|at| self.attention.items().get(at.saturating_add(1)));
+        let next = next.or_else(|| self.attention.items().iter().find(|item| !done(item))).cloned();
+        if let Some(page) = self.attention.page.as_mut().filter(|_| at.is_some()) {
+            page.items.retain(|item| !done(item));
+            page.count = page.count.saturating_sub(1);
+        }
+        match next {
+            Some(next) => self.open_attention(&next, tx),
+            None => self.go(Route::Attention, tx),
+        }
     }
 }
 

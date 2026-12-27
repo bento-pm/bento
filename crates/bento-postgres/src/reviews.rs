@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{Result, ReviewStore, StoreError};
 use bento_domain::{
-    AgentSessionId, ChangeOp, IssueChange, IssueId, LinkKind, LinkState, MemberId, NewReview, Review, ReviewId,
-    ReviewNote, SentBack, Side, Verdict, WorkflowStateId, WorkspaceId,
+    AgentSessionId, AttachmentId, ChangeOp, IssueChange, IssueId, LinkKind, LinkState, MemberId, NewReview, Review,
+    ReviewId, ReviewNote, SentBack, Side, Verdict, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -17,6 +17,7 @@ struct Row {
     issue_id: Uuid,
     url: String,
     session_id: Option<Uuid>,
+    attachment_id: Option<Uuid>,
     head: String,
     author_id: Uuid,
     verdict: String,
@@ -78,6 +79,7 @@ impl ReviewStore for Postgres {
                     id: ReviewId(row.id),
                     author: MemberId(row.author_id),
                     session: row.session_id.map(AgentSessionId),
+                    diff: row.attachment_id.map(AttachmentId),
                     said: NewReview {
                         notes: own.collect::<Result<_>>()?,
                         issue: IssueId(row.issue_id),
@@ -110,8 +112,9 @@ impl ReviewStore for Postgres {
         }
         let id = ReviewId::new();
         sqlx::query(
-            "INSERT INTO reviews (id, workspace_id, issue_id, url, session_id, head, author_id, verdict, text)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            "INSERT INTO reviews (id, workspace_id, issue_id, url, session_id, head, author_id, verdict, text,
+                                  attachment_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(id.0)
         .bind(workspace.0)
@@ -122,6 +125,7 @@ impl ReviewStore for Postgres {
         .bind(by.0)
         .bind(new.verdict.as_str())
         .bind(&new.text)
+        .bind(link.attachment.map(|a| a.0))
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -163,11 +167,12 @@ impl ReviewStore for Postgres {
 #[cfg(test)]
 mod tests {
     use bento_domain::ports::{
-        AgentSessionStore, AgentStore, EventStore, InboxStore, IssueStore, LinkStore, MemberStore, TeamStore,
+        AgentSessionStore, AgentStore, AttachmentStore, EventStore, InboxStore, IssueStore, LinkStore, MemberStore,
+        TeamStore,
     };
     use bento_domain::{
-        AgentDetails, AgentSession, IssueRef, LaunchMode, NewAgent, NewApiKey, NewIssue, RunnerSign, SessionEnd,
-        SessionStatus, StateCategory, Usage,
+        AgentDetails, AgentSession, Attachment, IssueRef, LaunchMode, NewAgent, NewApiKey, NewIssue, RunnerSign,
+        SessionEnd, SessionStatus, StateCategory, Usage,
     };
     use sqlx::PgPool;
 
@@ -237,7 +242,7 @@ mod tests {
         assert!(refused(pg.review(ws, admin, &review("aaa", Verdict::Approved)).await, "head"));
 
         let state = async || {
-            let (read, _) = pg.read(ws, &IssueRef::Id(issue)).await.unwrap();
+            let (read, _) = IssueStore::read(&pg, ws, &IssueRef::Id(issue)).await.unwrap();
             let states: Vec<_> = pg.states(ws, team).await.unwrap();
             states.into_iter().filter(|s| s.category == StateCategory::Started).position(|s| s.id == read.state)
         };
@@ -304,8 +309,87 @@ mod tests {
             };
             assert_eq!(pg.review(ws, admin, &said).await.unwrap(), SentBack::No);
         }
+        assert_eq!(pg.reviews(ws, issue).await.unwrap()[0].diff, None);
         let kept = pg.reviews(ws, issue).await.unwrap();
         assert_eq!((kept[0].replaced, kept[1].replaced), (false, true), "the last one counts");
         assert!(pg.sessions(ws, issue).await.unwrap().is_empty());
+    }
+
+    #[sqlx::test]
+    async fn the_diff_a_review_was_made_on_is_kept_until_the_merge_request_closes(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0).id;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
+        let new = NewIssue { title: "T".into(), ..NewIssue::default() };
+        let issue = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
+        let push = async |head: &str, state| {
+            let id = AttachmentId::new();
+            let diff = Attachment {
+                id,
+                issue,
+                comment: None,
+                file_name: format!("diff-{head}.diff"),
+                content_type: "text/plain".into(),
+                size: 1,
+                uploaded_by: admin,
+                created_at: Utc::now(),
+            };
+            AttachmentStore::create(&pg, ws, admin, &diff).await.unwrap();
+            let link = bento_domain::ExternalLink {
+                issue,
+                session: None,
+                kind: LinkKind::MergeRequest,
+                provider: bento_domain::LinkProvider::Other,
+                url: URL.into(),
+                title: None,
+                state: Some(state),
+                head: Some(head.into()),
+                ci_status: bento_domain::CiStatus::None,
+                ci_url: None,
+                attachment: Some(id),
+                attachment_at: None,
+                updated_at: Utc::now(),
+            };
+            (id, pg.upsert(ws, admin, &link, None).await.unwrap().1)
+        };
+        let review = async |head: &str| {
+            let said = NewReview {
+                issue,
+                url: URL.into(),
+                head: head.into(),
+                verdict: Verdict::Approved,
+                text: String::new(),
+                notes: vec![],
+            };
+            pg.review(ws, admin, &said).await.unwrap();
+        };
+        let diffs = async || -> Vec<_> { pg.reviews(ws, issue).await.unwrap().into_iter().map(|r| r.diff).collect() };
+        let (one, _) = push("aaa", LinkState::Open).await;
+        review("aaa").await;
+        let (two, gone) = push("bbb", LinkState::Open).await;
+        assert!(gone.is_empty(), "it was reviewed");
+        let (three, gone) = push("ccc", LinkState::Open).await;
+        assert_eq!(gone, [two], "no one reviewed that one");
+        review("ccc").await;
+        assert_eq!(diffs().await, [Some(three), Some(one)]);
+        let (last, mut gone) = push("ddd", LinkState::Merged).await;
+        gone.sort_by_key(|id| id.0);
+        assert_eq!(gone, [one, three]);
+        assert_eq!(diffs().await, [None, None]);
+        review_refused(&pg, ws, admin, issue).await;
+        assert_eq!(LinkStore::delete(&pg, ws, admin, issue, URL).await.unwrap(), [last]);
+    }
+
+    async fn review_refused(pg: &Postgres, ws: WorkspaceId, by: MemberId, issue: IssueId) {
+        let said = NewReview {
+            issue,
+            url: URL.into(),
+            head: "ddd".into(),
+            verdict: Verdict::Approved,
+            text: String::new(),
+            notes: vec![],
+        };
+        assert!(pg.review(ws, by, &said).await.is_err(), "merged");
     }
 }

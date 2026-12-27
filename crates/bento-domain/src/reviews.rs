@@ -3,7 +3,7 @@ use std::fmt::Write;
 use chrono::{DateTime, Utc};
 
 use crate::links::named;
-use crate::{AgentSessionId, IssueId, MemberId, ReviewId};
+use crate::{AgentSessionId, AttachmentId, IssueId, MemberId, ReviewId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -69,6 +69,8 @@ pub struct Review {
     /// The session behind the merge request at the time.
     pub session: Option<AgentSessionId>,
     pub said: NewReview,
+    /// The diff of the merge request at the time, until it is closed.
+    pub diff: Option<AttachmentId>,
     pub created_at: DateTime<Utc>,
     /// The merge request is at another commit now, or is no longer linked.
     pub outdated: bool,

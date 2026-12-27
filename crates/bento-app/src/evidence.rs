@@ -7,7 +7,7 @@ use rune::{El, Tx, col, el, row};
 use crate::blocks::markdown;
 use crate::icons;
 use crate::state::State;
-use crate::theme::{CODE, MINI, Theme, UI, UI_MEDIUM};
+use crate::theme::{CODE, MINI, SECTION, Theme, UI, UI_MEDIUM};
 use crate::ui::{Tone, icon_button, label, pill, small_button};
 
 fn result_name(result: EvidenceResult) -> &'static str {
@@ -73,17 +73,38 @@ pub fn view(s: &State, t: &Theme, session: &AgentSession) -> Option<El> {
         .center_y()
         .child(label(t!("evidence.says-the-agent"), UI_MEDIUM, t.text).role("heading").level(3))
         .child(label(t!("evidence.met-of", met = met, all = criteria.len()), MINI, t.text_secondary));
-    let asked = criteria.iter().map(|criterion| line(s, t, session, Some(criterion), about(&criterion.id)));
+    let asked = criteria.iter().map(|criterion| line(s, t, &session.id, Some(criterion), about(&criterion.id), false));
     let gone = session.evidence.iter().filter(|e| !criteria.iter().any(|criterion| criterion.id == e.criterion));
     let list = col().gap(2.0).role("list").label(t!("evidence.says-the-agent")).children(asked);
-    let list = list.children(gone.map(|evidence| line(s, t, session, None, Some(evidence))));
+    let list = list.children(gone.map(|evidence| line(s, t, &session.id, None, Some(evidence), false)));
     Some(col().key(format!("proofs-{}", session.id)).w_full().gap(4.0).child(heading).child(list))
 }
 
-/// One criterion, and its proof under it on demand.
-fn line(s: &State, t: &Theme, run: &AgentSession, now: Option<&Criterion>, evidence: Option<&Evidence>) -> El {
+/// The criteria with the proofs of the run behind a merge request, open: those without a proof that holds come first.
+pub fn beside(s: &State, t: &Theme, run: Option<&AgentSession>) -> Option<El> {
+    let criteria = s.detail.criteria.list.as_deref().filter(|list| !list.is_empty())?;
+    let about = |criterion: &Criterion| run?.evidence.iter().find(|evidence| evidence.criterion == criterion.id);
+    let holds = |criterion: &Criterion| {
+        about(criterion).is_some_and(|e| e.result == EvidenceResult::Met && !e.outdated && e.wording == criterion.text)
+    };
+    let mut sorted: Vec<&Criterion> = criteria.iter().collect();
+    sorted.sort_by_key(|criterion| holds(criterion));
+    let met = criteria.iter().filter(|criterion| holds(criterion)).count();
+    let heading = row()
+        .gap(8.0)
+        .center_y()
+        .child(label(t!("criteria.done-when"), SECTION, t.title).role("heading").level(2))
+        .child(label(t!("attention.proved", proved = met, all = criteria.len()), MINI, t.text_secondary));
+    let id = run.map_or("none", |run| run.id.as_str());
+    let lines = sorted.into_iter().map(|criterion| line(s, t, id, Some(criterion), about(criterion), true));
+    let list = col().gap(4.0).role("list").label(t!("criteria.done-when")).children(lines);
+    Some(col().key("review-criteria").w_full().gap(8.0).child(heading).child(list))
+}
+
+/// One criterion, and its proof under it: on demand, or `always`.
+fn line(s: &State, t: &Theme, run: &str, now: Option<&Criterion>, evidence: Option<&Evidence>, always: bool) -> El {
     let id = now.map(|c| &c.id).or(evidence.map(|e| &e.criterion)).map(String::as_str).unwrap_or_default();
-    let key = format!("proof-{}-{id}", run.id);
+    let key = format!("proof-{run}-{id}");
     let words = now.map(|c| &c.text).or(evidence.map(|e| &e.wording)).cloned().unwrap_or_default();
     let mut marks = Vec::new();
     if let Some(evidence) = evidence {
@@ -117,6 +138,9 @@ fn line(s: &State, t: &Theme, run: &AgentSession, now: Option<&Criterion>, evide
     let head = head.child(said).child(what);
     let item = col().w_full().role("listitem");
     let Some(evidence) = evidence else { return item.child(head) };
+    if always {
+        return item.child(head).child(details(s, t, now, evidence, &key));
+    }
     let open = s.detail.sessions.proofs.contains(&key);
     let toggled = key.clone();
     let chevron = if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };

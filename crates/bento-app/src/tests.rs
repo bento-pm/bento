@@ -898,6 +898,18 @@ impl App {
         self.frame();
     }
 
+    /// Answers a review with nothing said of the agent; returns what it carried.
+    fn answer_sent(&mut self, expected: &str) -> String {
+        let sent = &mut self.0.state.client.sent;
+        let at = sent.iter().position(|(r, _)| format!("{} {}", r.method, r.path) == expected);
+        let (request, then) = sent.remove(at.unwrap_or_else(|| panic!("{expected} is not asked")));
+        let Body::Json(json) = request.body else { panic!("no body") };
+        let reply = br#"{"reviews":[],"session":null,"not_sent_back":null}"#.to_vec();
+        self.0.update(move |s, tx| then(s, Ok(reply), tx));
+        self.frame();
+        json
+    }
+
     /// A key no control takes, as the shell gets it.
     fn shortcut(&mut self, text: &str, shift: bool) {
         let event = KeyEvent { key: Key::Text(text.into()), mods: Mods { shift, ..Mods::default() } };
@@ -4214,6 +4226,223 @@ fn linked_pages_show_with_their_capture_or_as_a_card_and_not_among_the_files() {
     let opened: Vec<String> = app.0.take_url_requests().iter().map(ToString::to_string).collect();
     assert_eq!(opened, ["https://pages.example/p/2"], "a press opens the page");
     assert!(app.0.find("attachment-f1").is_none(), "its capture is not listed among the files");
+}
+
+const MR: &str = "https://git.example/o/r/pulls/3";
+
+fn diff_file(id: &str, sha: &str) -> bento_api::Attachment {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "issue": "1", "comment": null, "file_name": format!("diff-{sha}.diff"), "content_type": "text/x-diff",
+        "size": 120, "uploaded_by": "u1", "created_at": "2026-12-25T10:00:00Z"
+    }))
+    .unwrap()
+}
+
+fn reviewed(author: &str, sha: &str, diff: &str) -> bento_api::Review {
+    bento_api::Review {
+        id: format!("review-{sha}"),
+        url: MR.into(),
+        session: None,
+        head: sha.into(),
+        diff: Some(diff.into()),
+        author: author.into(),
+        verdict: bento_api::Verdict::ChangesRequested,
+        text: "Not yet".into(),
+        notes: vec![],
+        created_at: "2026-12-25T10:00:00Z".into(),
+        outdated: true,
+        replaced: false,
+    }
+}
+
+fn pushed(sha: &str, attachment: Option<&str>) -> bento_api::ExternalLink {
+    bento_api::ExternalLink {
+        head: Some(sha.into()),
+        attachment: attachment.map(Into::into),
+        ..forge_link(MR, bento_api::LinkKind::MergeRequest, bento_api::CiStatus::Success)
+    }
+}
+
+impl App {
+    /// Opens the page of the review, up to the diffs it asks for.
+    fn reviewing(
+        link: bento_api::ExternalLink,
+        files: &[bento_api::Attachment],
+        reviews: &[bento_api::Review],
+    ) -> Self {
+        let route = Route::Review { workspace: "team-a".into(), identifier: "ENG-1".into(), url: MR.into() };
+        let mut app = Self::signed_in(route, account(false));
+        app.answer_any("GET /api/v1/workspaces/a/issues/ENG-1", &json(&issue("1", "eng-todo", Priority::None)));
+        app.answer_any(&format!("GET {ISSUE}/attachments"), &json(&files));
+        app.answer_any(&format!("GET {ISSUE}/external_links"), &json(&vec![link]));
+        app.answer_any(&format!("GET {ISSUE}/reviews"), &json(&reviews));
+        app
+    }
+
+    fn diff(&mut self, id: &str, text: &str) {
+        self.answer_any(&format!("GET /api/v1/workspaces/a/attachments/{id}"), text);
+    }
+}
+
+const ONE: &str = "diff --git a/src/a.rs b/src/a.rs\n@@ -1,2 +1,3 @@\n x\n+first\n y\n\
+                   diff --git a/src/b.rs b/src/b.rs\n@@ -7 +7 @@\n-old\n+new\n";
+const TWO: &str = "diff --git a/src/a.rs b/src/a.rs\n@@ -1,2 +1,4 @@\n x\n+zero\n+first\n y\n\
+                   diff --git a/src/b.rs b/src/b.rs\n@@ -7 +7 @@\n-old\n+new\n";
+
+#[test]
+fn a_merge_request_is_read_noted_and_sent_back_with_the_keyboard() {
+    use bento_api::{AttentionKind, AttentionPage};
+    let mut app = App::reviewing(pushed("aaaaaaa1", Some("f1")), &[diff_file("f1", "aaaaaaa1")], &[]);
+    app.0.find("review-approve").expect("the decision is in sight from the start");
+    assert!(app.focused().ends_with("/issue-page"), "{}", app.focused());
+    app.shortcut("j", false);
+    app.click("review-approve");
+    assert!(!app.0.state.client.sent.iter().any(|(r, _)| r.method == "POST"), "nothing to approve before it is read");
+    app.diff("f1", ONE);
+
+    // The file, its hunk, its three lines.
+    for _ in 0..3 {
+        app.shortcut("j", false);
+    }
+    assert!(app.focused().ends_with("/review-diff"), "{}", app.focused());
+    app.shortcut("c", false);
+    assert!(app.focused().ends_with("/review-note"), "{}", app.focused());
+    app.press(Key::Text("Why first?".into()));
+    app.click("review-note-keep");
+    assert!(app.0.find("review-note-0").is_some(), "under its line");
+    // Without a keyboard, and a note begun on another line stays.
+    app.click("review-line-0-3");
+    app.click("review-write-note");
+    app.press(Key::Text("For later".into()));
+    app.click("review-line-0-2");
+    app.shortcut("c", false);
+    assert_eq!(app.0.state.review_notes(), ["Why first?", "For later"]);
+    app.click("review-note-cancel");
+    app.click("review-line-0-3");
+    app.click("review-write-note");
+    app.0.key(KeyEvent { key: Key::Text("a".into()), mods: Mods { cmd: true, ..Mods::default() } });
+    app.press(Key::Backspace);
+    app.click("review-note-keep");
+    assert_eq!(app.0.state.review_notes(), ["Why first?"], "an empty note goes away");
+    assert!(app.focused().ends_with("/review-diff"));
+    // Of a line that was there before the change.
+    app.shortcut("J", true);
+    app.shortcut("j", false);
+    app.shortcut("j", false);
+    app.shortcut("c", false);
+    app.press(Key::Text("Keep it".into()));
+    app.0.key(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Mods::default() } });
+    app.frame();
+
+    app.click("review-ask");
+    let sent = app.answer_sent(&format!("POST {ISSUE}/reviews"));
+    let sent: bento_api::NewReview = serde_json::from_str(&sent).unwrap();
+    assert_eq!((sent.url.as_str(), sent.head.as_str()), (MR, "aaaaaaa1"));
+    let notes: Vec<_> = sent.notes.iter().map(|n| (n.path.as_str(), n.line, n.side, n.text.as_str())).collect();
+    use bento_api::Side::{New, Old};
+    assert_eq!(notes, [("src/a.rs", 2, New, "Why first?"), ("src/b.rs", 7, Old, "Keep it")]);
+    assert_eq!(app.route(), &Route::Attention, "nothing else waits");
+
+    // The next of the queue comes by itself.
+    let next = bento_api::AttentionItem {
+        id: "q".into(),
+        kind: AttentionKind::Failed,
+        since: "2026-12-25T10:00:00Z".into(),
+        issue: NotificationIssue {
+            identifier: "ENG-2".into(),
+            ..told("x", NotificationKind::Assigned, false).issue.unwrap()
+        },
+        session: None,
+        agent: None,
+        question: None,
+        choices: vec![],
+        summary: None,
+        review: None,
+        criteria: 0,
+        proved: 0,
+        cost_micros: 0,
+    };
+    app.0.update(move |s, tx| {
+        s.attention.page = Some(AttentionPage { items: vec![next], count: 1, next: None });
+        s.next_attention(MR, tx);
+    });
+    app.frame();
+    assert_eq!(app.route(), &Route::Issue { workspace: "team-a".into(), identifier: "ENG-2".into() });
+}
+
+#[test]
+fn a_second_round_opens_on_what_changed_since_the_first() {
+    let files = [diff_file("f1", "aaaaaaa1"), diff_file("f2", "bbbbbbb2")];
+    let me = account(false).workspaces[0].member.clone();
+    let mut app = App::reviewing(pushed("bbbbbbb2", Some("f2")), &files, &[reviewed(&me, "aaaaaaa1", "f1")]);
+    app.diff("f2", TWO);
+    app.diff("f1", ONE);
+    // Its file, the hunk, x, zero, first, y: the other file did not change.
+    assert!(app.0.find("review-line-0-4").is_some() && app.0.find("review-file-1").is_none());
+    app.click("review-since");
+    assert!(app.0.find("review-file-1").is_some(), "all of it");
+
+    // Someone else's review says nothing of what they read.
+    let mut app = App::reviewing(pushed("bbbbbbb2", Some("f2")), &files, &[reviewed("someone", "aaaaaaa1", "f1")]);
+    app.diff("f2", TWO);
+    assert!(app.0.find("review-since").is_none() && app.0.find("review-file-1").is_some());
+}
+
+#[test]
+fn a_push_blocks_the_decision_until_the_new_diff_is_read() {
+    let mut app = App::reviewing(pushed("aaaaaaa1", Some("f1")), &[diff_file("f1", "aaaaaaa1")], &[]);
+    app.diff("f1", ONE);
+    let note = |app: &mut App, down: usize, text: &str| {
+        for _ in 0..down {
+            app.shortcut("j", false);
+        }
+        app.shortcut("c", false);
+        app.press(Key::Text(text.into()));
+        app.click("review-note-keep");
+    };
+    note(&mut app, 3, "On first");
+    note(&mut app, 5, "On new");
+    let push = |app: &mut App, link: bento_api::ExternalLink| {
+        app.changes(9, vec![Change::Links { issue: "1".into() }]);
+        app.answer_any(&format!("GET {ISSUE}/external_links"), &json(&vec![link]));
+    };
+    let posts = |app: &App| app.0.state.client.sent.iter().filter(|(r, _)| r.method == "POST").count();
+
+    // The link moved, and its diff did not come yet.
+    push(&mut app, pushed("bbbbbbb2", Some("f1")));
+    assert!(app.0.find("review-load").is_some());
+    app.click("review-approve");
+    assert_eq!(posts(&app), 0);
+    app.click("review-load");
+    app.diff("f1", ONE);
+    assert!(app.0.find("review-load").is_none());
+    app.click("review-approve");
+    assert_eq!(posts(&app), 0, "what is shown is of the commit before");
+
+    let gone = "diff --git a/src/a.rs b/src/a.rs\n@@ -1,2 +1,4 @@\n x\n+zero\n+first\n y\n";
+    app.0.update(|s, _| s.detail.attachments.list.push(diff_file("f2", "bbbbbbb2")));
+    push(&mut app, pushed("bbbbbbb2", Some("f2")));
+    app.click("review-load");
+    app.diff("f2", gone);
+    app.click("review-approve");
+    let sent: bento_api::NewReview = serde_json::from_str(&app.answer_sent(&format!("POST {ISSUE}/reviews"))).unwrap();
+    assert_eq!((sent.head.as_str(), sent.notes.len()), ("bbbbbbb2", 1));
+    assert_eq!((sent.notes[0].line, sent.notes[0].text.as_str()), (3, "On first"), "it followed its line");
+    assert_eq!(sent.text, "`src/b.rs`:\n\n> new\n\nOn new", "its line is gone, not what was said");
+}
+
+#[test]
+fn a_diff_that_is_not_there_never_looks_complete_and_a_draft_is_kept() {
+    let large = "bento: too large, only its files are listed\ndiff --git a/x b/x\n";
+    let mut app = App::reviewing(pushed("aaaaaaa1", Some("f1")), &[diff_file("f1", "aaaaaaa1")], &[]);
+    app.diff("f1", large);
+    assert!(app.0.find("review-read").is_some() && app.0.find("review-file-0").is_some());
+    app.type_in("review-text", "Half a thought");
+    app.0.update(|s, tx| s.go(Route::Attention, tx));
+    app.frame();
+    assert!(app.0.state.review_drafts.contains_key(MR));
+    let app = App::reviewing(pushed("aaaaaaa1", None), &[], &[]);
+    assert!(app.0.find("review-read").is_some(), "no diff: the forge has it");
 }
 
 #[test]

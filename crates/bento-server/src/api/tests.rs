@@ -1470,7 +1470,7 @@ impl LinkStore for Memory {
         _: MemberId,
         link: &bento_domain::ExternalLink,
         commits: Option<&bento_domain::LinkCommits>,
-    ) -> Result<(bento_domain::ExternalLink, Option<AttachmentId>)> {
+    ) -> Result<(bento_domain::ExternalLink, Vec<AttachmentId>)> {
         let mut data = self.data();
         let attachment_at = match link.attachment {
             Some(id) => {
@@ -1492,12 +1492,13 @@ impl LinkStore for Memory {
             ..link.clone()
         };
         let replaced = old.and_then(|o| o.attachment).filter(|a| link.attachment.is_some_and(|new| new != *a));
+        let replaced = replaced.filter(|a| !data.reviews.iter().any(|review| review.diff == Some(*a)));
         data.attachments.retain(|(_, a)| Some(a.id) != replaced);
         data.external_links.push((workspace, new.clone()));
         if let Some(commits) = commits {
             data.link_commits.insert((link.issue, link.url.clone()), commits.clone());
         }
-        Ok((new, replaced))
+        Ok((new, replaced.into_iter().collect()))
     }
     async fn links_of_commit(
         &self,
@@ -1516,12 +1517,12 @@ impl LinkStore for Memory {
         _: MemberId,
         issue: IssueId,
         url: &str,
-    ) -> Result<Option<AttachmentId>> {
+    ) -> Result<Vec<AttachmentId>> {
         let mut data = self.data();
         let at = data.external_links.iter().position(|(w, l)| *w == workspace && l.issue == issue && l.url == url);
         let gone = data.external_links.remove(at.ok_or(StoreError::NotFound)?).1.attachment;
         data.attachments.retain(|(_, a)| Some(a.id) != gone);
-        Ok(gone)
+        Ok(gone.into_iter().collect())
     }
     async fn external_ref(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Option<bento_domain::ExternalRef>> {
         let data = self.data();
@@ -1598,6 +1599,7 @@ impl ReviewStore for Memory {
             author: by,
             session: link.session,
             said: new.clone(),
+            diff: link.attachment,
             created_at: DateTime::UNIX_EPOCH,
             outdated: false,
             replaced: false,

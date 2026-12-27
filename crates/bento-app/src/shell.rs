@@ -48,6 +48,8 @@ pub fn view(
         crate::insights::page(s, t)
     } else if matches!(s.route, Route::Project { issues: false, .. }) {
         crate::projects::page(s, t, window, narrow, layer)
+    } else if matches!(s.route, Route::Review { .. }) {
+        crate::review::view(s, t, window, narrow)
     } else if s.route.is_issue() {
         issue::view(s, t, window, narrow, layer)
     } else {
@@ -97,6 +99,9 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             _ => {}
         }
+        return true;
+    }
+    if matches!(s.route, Route::Review { .. }) && s.review_key(event, tx) {
         return true;
     }
     match text.as_str() {

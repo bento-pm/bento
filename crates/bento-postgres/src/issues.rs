@@ -1557,7 +1557,7 @@ mod tests {
             updated_at: Utc::now(),
         };
         let (written, replaced) = LinkStore::upsert(&f.pg, f.ws, f.root, &page, None).await.unwrap();
-        assert_eq!((written.attachment, replaced), (Some(shot.id), None));
+        assert_eq!((written.attachment, replaced), (Some(shot.id), vec![]));
         assert!(written.attachment_at.is_some(), "with its date");
         let said = f.events(issue).await.pop().unwrap();
         assert_eq!((said.name.as_str(), &said.payload["after"]["title"]), ("issue.link_changed", &json!("Dashboard")));
@@ -1574,7 +1574,7 @@ mod tests {
             LinkStore::upsert(&f.pg, f.ws, f.root, &ExternalLink { attachment: Some(newer.id), ..page.clone() }, None)
                 .await
                 .unwrap();
-        assert_eq!(replaced, Some(shot.id));
+        assert_eq!(replaced, [shot.id]);
         assert!(matches!(AttachmentStore::read(&f.pg, f.ws, shot.id).await, Err(StoreError::NotFound)));
         // Another issue's is refused, and a page has no state.
         let foreign = ExternalLink { attachment: Some(elsewhere.id), ..page.clone() };
@@ -1621,7 +1621,7 @@ mod tests {
         );
         let with = ExternalLink { attachment: Some(elsewhere.id), issue: other, ..mr.clone() };
         LinkStore::upsert(&f.pg, f.ws, f.root, &with, None).await.unwrap();
-        assert_eq!(LinkStore::delete(&f.pg, f.ws, f.root, other, &mr.url).await.unwrap(), Some(elsewhere.id));
+        assert_eq!(LinkStore::delete(&f.pg, f.ws, f.root, other, &mr.url).await.unwrap(), [elsewhere.id]);
         assert!(matches!(AttachmentStore::read(&f.pg, f.ws, elsewhere.id).await, Err(StoreError::NotFound)));
 
         // An issue's CI is the worst of its open merge requests: a merged one says nothing.

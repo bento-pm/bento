@@ -2016,6 +2016,8 @@ pub struct Review {
     pub session: Option<String>,
     /// The commit they read.
     pub head: String,
+    /// Id of the attachment they read, the diff at that commit. None once the merge request is merged or closed.
+    pub diff: Option<String>,
     /// Id of the member.
     pub author: String,
     pub verdict: Verdict,

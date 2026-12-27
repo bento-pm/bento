@@ -161,9 +161,9 @@ pub(super) async fn upsert(
         attachment_at: None,
         updated_at: chrono::Utc::now(),
     };
-    let (saved, replaced) = stores.links.upsert(id, workspace.member, &link, commits).await.map_err(refusal)?;
-    if let Some(replaced) = replaced {
-        files.delete(&attachment_key(id, replaced)).await;
+    let (saved, gone) = stores.links.upsert(id, workspace.member, &link, commits).await.map_err(refusal)?;
+    for attachment in gone {
+        files.delete(&attachment_key(id, attachment)).await;
     }
     Ok(Json(body(saved)?))
 }
@@ -240,7 +240,7 @@ pub async fn delete_external_link(
         StoreError::NotFound => not_found(),
         e => refusal(e),
     })?;
-    if let Some(attachment) = gone {
+    for attachment in gone {
         files.delete(&attachment_key(id, attachment)).await;
     }
     Ok(HttpResponse::NoContent().finish())

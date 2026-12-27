@@ -39,6 +39,12 @@ pub enum Route {
         workspace: String,
         identifier: String,
     },
+    /// Where a merge request of an issue is decided on (#308). An empty `url`: the first one open.
+    Review {
+        workspace: String,
+        identifier: String,
+        url: String,
+    },
     /// The projects of the teams they see.
     Projects,
     /// The goals above projects.
@@ -215,6 +221,11 @@ impl Route {
             [workspace, "issue", identifier] => {
                 Self::Issue { workspace: (*workspace).to_owned(), identifier: identifier.to_uppercase() }
             }
+            [workspace, "issue", identifier, "review"] => Self::Review {
+                workspace: (*workspace).to_owned(),
+                identifier: identifier.to_uppercase(),
+                url: query_value(url, "of").unwrap_or_default(),
+            },
             _ => Self::NotFound,
         }
     }
@@ -231,6 +242,7 @@ impl Route {
                 | Self::View { .. }
                 | Self::Person { .. }
                 | Self::Issue { .. }
+                | Self::Review { .. }
                 | Self::Projects
                 | Self::Project { .. }
                 | Self::Initiatives
@@ -243,8 +255,9 @@ impl Route {
         )
     }
 
+    /// Its page, or the one of a review of it.
     pub fn is_issue(&self) -> bool {
-        matches!(self, Self::Issue { .. })
+        matches!(self, Self::Issue { .. } | Self::Review { .. })
     }
 
     pub fn is_initiative(&self) -> bool {
@@ -262,6 +275,7 @@ impl Route {
             | Self::View { workspace, .. }
             | Self::Person { workspace, .. }
             | Self::Issue { workspace, .. }
+            | Self::Review { workspace, .. }
             | Self::Project { workspace, .. }
             | Self::Initiative { workspace, .. }
             | Self::Doc { workspace, .. }
@@ -305,6 +319,10 @@ impl Route {
                 return format!("/{workspace}/people/{member}{tab}");
             }
             Self::Issue { workspace, identifier } => return format!("/{workspace}/issue/{identifier}"),
+            Self::Review { workspace, identifier, url } => {
+                let of = if url.is_empty() { String::new() } else { format!("?of={}", encode(url)) };
+                return format!("/{workspace}/issue/{identifier}/review{of}");
+            }
             Self::Profile => "/settings/profile",
             Self::Preferences => "/settings/preferences",
             Self::Workspaces => "/settings/workspaces",
@@ -353,6 +371,7 @@ impl Route {
             Self::View { .. } => t!("route.view"),
             Self::Person { .. } => t!("common.member"),
             Self::Issue { .. } => t!("route.issue"),
+            Self::Review { .. } => t!("route.review"),
             Self::Profile => t!("route.profile"),
             Self::Preferences => t!("route.preferences"),
             Self::Workspaces => t!("route.workspaces"),
@@ -387,6 +406,7 @@ impl Route {
             }
             Self::Cycle { key, number, .. } => t!("route.window-cycle", key = key, number = number),
             Self::Issue { identifier, .. } => format!("{identifier} · Bento"),
+            Self::Review { identifier, .. } => format!("{title} {identifier} · Bento"),
             Self::Login
             | Self::ForgotPassword
             | Self::ResetPassword(_)
@@ -499,6 +519,10 @@ mod tests {
             assert_eq!(Route::parse(&route.url()), route);
             assert_eq!(Route::parse(&format!("https://bento.example{}?saved=1#top", route.url())), route);
         }
+        let url = "https://g.example/o/r/pull/4?a=b&c#d".to_owned();
+        let review = |url| Route::Review { workspace: "acme".into(), identifier: "ENG-123".into(), url };
+        assert_eq!(Route::parse(&review(url.clone()).url()), review(url));
+        assert_eq!(Route::parse("/acme/issue/eng-123/review"), review(String::new()));
         let consent = Route::Consent("ab12".into());
         assert_eq!(Route::parse(&consent.url()), consent);
         assert_eq!(Route::parse("https://bento.example/oauth/consent?x=1&request=ab12#top"), consent);

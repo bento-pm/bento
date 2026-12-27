@@ -624,7 +624,8 @@ pub trait LinkStore: Send + Sync {
     /// The oldest first.
     async fn list(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<ExternalLink>>;
     /// Adds it, or changes the one of the issue at its URL. Without an attachment it keeps the one it had; with a new
-    /// one it deletes the old, whose id it returns. `NotFound`: the issue is in the trash. `Invalid("attachment")` or
+    /// one it deletes the old, unless a review was made on it. Merged or closed, it deletes those kept for its reviews.
+    /// Returns the ids of those deleted. `NotFound`: the issue is in the trash. `Invalid("attachment")` or
     /// `Invalid("session")`: one of another issue. `commits` replace the ones it had; none: it keeps them.
     async fn upsert(
         &self,
@@ -632,17 +633,17 @@ pub trait LinkStore: Send + Sync {
         by: MemberId,
         link: &ExternalLink,
         commits: Option<&LinkCommits>,
-    ) -> Result<(ExternalLink, Option<AttachmentId>)>;
+    ) -> Result<(ExternalLink, Vec<AttachmentId>)>;
     /// The links that brought this commit, the oldest first, and whether only a part of their commits is known.
     async fn links_of_commit(&self, workspace: WorkspaceId, sha: &str) -> Result<Vec<(ExternalLink, bool)>>;
-    /// Deletes it with its attachment, whose id it returns. `NotFound` when it is not there.
+    /// Deletes it with its attachment and those kept for its reviews, whose ids it returns. `NotFound` when it is not there.
     async fn delete(
         &self,
         workspace: WorkspaceId,
         by: MemberId,
         issue: IssueId,
         url: &str,
-    ) -> Result<Option<AttachmentId>>;
+    ) -> Result<Vec<AttachmentId>>;
     async fn external_ref(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Option<ExternalRef>>;
     /// None takes it away. `NotFound`: the issue is in the trash. `Conflict`: another issue has it.
     async fn set_external_ref(
