@@ -21,6 +21,8 @@ steps, tokens, cost and pull request.
 
 3. Put the key in `~/.caffeine/runner.env` (`BENTO_AGENT_FIXER=bento_…`, Linux) or the keychain
    (`caffeine secret set BENTO_AGENT_FIXER`, macOS), then `caffeine-runner check` and `caffeine-runner install`.
+   They call with the agent's key: do not [register a runner](Agents#runners) for this agent, or its key takes no more
+   sessions.
 4. Assign an issue to the agent. The machine shows up in `GET …/runners`; **Cancel** on the issue stops the run.
 
 A question the run asks makes the session `waiting`, with the question. caffeine's docs (*Bento sessions*,

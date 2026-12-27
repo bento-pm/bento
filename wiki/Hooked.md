@@ -25,3 +25,9 @@ or on a label, and only the machines it names see the session.
 
 With **Start the sessions launched for this machine** on, in the extension's settings, a machine starts by itself the
 sessions launched on its name or labels. One launched on any runner always waits for a **Start**.
+
+## From a version with the agents' keys
+
+Register every machine of the agent, update the extension on each, and **Connect this machine** with its key. Set the
+projects again, then delete the old `agents.json` in `~/.claude/hooked/extension-data/bento/`: it still holds the agents'
+keys.
