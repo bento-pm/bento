@@ -23,7 +23,7 @@ a machine that still calls with the agent's key gets 403. Removing the last one 
 
 Assigning an issue to an agent opens a **session** for one of its runners. A runner calls with its key, or the agent's:
 `POST …/agent-sessions/claim` takes a session (waiting up to 30 s), and each later call (`heartbeat`, `steps`, `PATCH`,
-`finish`), with the `claim` it got (`?claim=`), holds it a minute more, or says it was canceled. A runner whose claim is
+`evidence`, `finish`), with the `claim` it got (`?claim=`), holds it a minute more, or says it was canceled. A runner whose claim is
 no longer the one holding the session gets 409, and stops. `runAgent` in the TypeScript SDK is that loop
 ([ADR-0034](https://github.com/bento-pm/bento/blob/main/docs/adr/0034-runners-an-admin-registers-pull-agent-sessions.md)). The runners seen are listed by
 `GET …/runners`. `GET …/agent-sessions` lists the open sessions the key may see, with their issues, for a runner where a
@@ -38,6 +38,38 @@ Under **Done when**, an issue says what must be true for it to be done: up to 20
 them with the issue (`GET …/issues/{issue}/criteria`, or `get_issue` and `get_session` over [MCP](MCP)). An agent may
 give some to an issue it creates, but only people change them afterwards: it would edit what it is judged by. A task
 list in the description turns into criteria with one press, and a recurring task gives its own to each issue it makes.
+
+## Evidence
+
+Before it finishes, a session says for each criterion whether it holds, and what shows it. The criteria come with the
+claim (`criteria`), and it sends `PUT …/agent-sessions/{session}/evidence?claim=…` (`prove` in `runAgent`, or over MCP):
+
+```json
+{ "evidence": [{
+  "criterion": "0198c5a2-…", "result": "met", "kind": "test",
+  "text": "cargo test saves\ntest result: ok. 3 passed; 0 failed", "head": "2f9c979"
+}] }
+```
+
+- `result` is `met`, `not_met` or `not_checked`; `kind` is `test`, `capture`, `page`, `output` or `note`.
+- `text` says what was done and seen, 4 KiB at most. `attachment` (a file uploaded to the issue first) and `url` (a
+  page, a CI run) are optional. A capture is read by whoever sees the issue.
+- `head` is the commit it was checked on. Without it, Bento cannot tell when a push leaves the proof behind.
+- Sent again for a criterion, it replaces what the session said of it; the others stay.
+
+It shows on the session's card under **Says the agent**: it is the agent's word, and Bento checks nothing. A proof is
+marked **Outdated** once the session's merge request is at another commit (which [bento-git](Forges) tells), and
+**Proved for an earlier wording** once the criterion was reworded. A session may succeed without any: its criteria then
+show **No proof**, so runners that know nothing of evidence work as before.
+
+What to add to the prompt of an agent whose runner sends its evidence:
+
+```text
+The issue lists criteria under "Done when". When your work is committed, check each one on that commit, and report for
+each its id, a result (met, not_met or not_checked), the command you ran with its last lines, and the commit
+(git rev-parse HEAD). A person reads it as your word and checks it. If you could not check one, say not_checked and why:
+never guess. If one is not met, say so. After another commit, check again.
+```
 
 ## Ways to run one
 

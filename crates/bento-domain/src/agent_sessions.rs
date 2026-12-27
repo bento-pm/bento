@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 
-use crate::{AgentSessionId, IssueId, MemberId};
+use crate::links::named;
+use crate::{AgentSessionId, AttachmentId, CriterionId, IssueId, MemberId};
 
 /// The most sessions of one agent listed at once.
 pub const AGENT_SESSIONS_MAX: u16 = 100;
@@ -82,6 +83,56 @@ pub struct AgentSession {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
+    /// What it says of the criteria of the issue, in their order. Empty in the answer to a claim.
+    pub evidence: Vec<Evidence>,
+}
+
+/// Whether a criterion holds, as the agent says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EvidenceResult {
+    Met,
+    NotMet,
+    NotChecked,
+}
+named!(EvidenceResult { Met => "met", NotMet => "not_met", NotChecked => "not_checked" });
+
+/// What shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EvidenceKind {
+    Test,
+    Capture,
+    Page,
+    Output,
+    Note,
+}
+named!(EvidenceKind { Test => "test", Capture => "capture", Page => "page", Output => "output", Note => "note" });
+
+/// What a run says of one criterion of its issue: a claim by the agent, never a check by Bento.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proof {
+    pub criterion: CriterionId,
+    pub result: EvidenceResult,
+    pub kind: EvidenceKind,
+    /// What was done and seen.
+    pub text: String,
+    /// One of the issue's attachments.
+    pub attachment: Option<AttachmentId>,
+    pub url: Option<String>,
+    /// The commit it was taken on.
+    pub head: Option<String>,
+}
+
+/// A proof as kept, against what the issue and the merge request are now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Evidence {
+    pub proof: Proof,
+    /// The criterion as it was worded.
+    pub wording: String,
+    /// The criterion was reworded since, or taken off.
+    pub reworded: bool,
+    /// The run's merge request is at another commit than its `head`.
+    pub outdated: bool,
+    pub updated_at: DateTime<Utc>,
 }
 
 /// Who claims: a runner of an agent, by the name it gives itself and its labels.

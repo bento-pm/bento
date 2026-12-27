@@ -2,7 +2,7 @@
 //! made. Members of its team launch an agent, on any of its runners or on one. Its owner or an admin cancels a run;
 //! they, or those they invited, answer it when it waits for them (#137, ADR-0015).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use bento_api::{
     AgentSession, NewAgentSession, Runner, SessionAnswer, SessionInvite, SessionLogEntry, SessionLogPage, SessionStatus,
@@ -37,6 +37,8 @@ pub struct Sessions {
     invite_menus: HashMap<String, MenuState>,
     /// What they type to a run that waits for any text, per run.
     replies: HashMap<String, TextEdit>,
+    /// The proofs unfolded, by the key of their line.
+    pub proofs: BTreeSet<String>,
     error: Option<String>,
 }
 
@@ -112,6 +114,7 @@ impl State {
                     for id in sessions.shown.clone() {
                         s.load_log(&id);
                     }
+                    s.load_proof_files();
                 }
                 Err(failure) => s.detail.sessions.error = Some(failure.message),
             }
@@ -433,6 +436,7 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
     if let Some(summary) = &session.summary {
         card = card.child(label(summary.clone(), UI, t.text).wrap());
     }
+    card = card.children(crate::evidence::view(s, t, session));
     let made: Vec<String> = [session.branch.as_ref().map(|b| t!("sessions.branch", branch = b)), usage(session)]
         .into_iter()
         .flatten()
@@ -641,6 +645,7 @@ mod tests {
             created_at: "2026-12-23T10:00:00.000Z".into(),
             updated_at: "2026-12-23T10:00:00.000Z".into(),
             ended_at: None,
+            evidence: vec![],
         }
     }
 

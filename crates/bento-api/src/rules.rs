@@ -145,6 +145,8 @@ pub const STEP_TEXT_MAX: usize = 16 * 1024;
 pub const SESSION_TEXT_MAX: usize = 4096;
 pub const STEPS_INVALID: &str = "Send 1 to 100 steps, each with a kind and at most 16 KiB of text.";
 pub const SESSION_REPORT_INVALID: &str = "A field is too long, or not valid.";
+pub const EVIDENCE_INVALID: &str = "Send 1 to 20 proofs, each about another criterion, with at most 4 KiB of text that \
+                                    says what was done and seen, an http or https URL, and a commit without spaces.";
 /// Choices a waiting session offers, and the length of one.
 pub const CHOICES_MAX: usize = 16;
 pub const CHOICE_MAX: usize = 200;

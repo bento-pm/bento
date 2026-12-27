@@ -65,6 +65,28 @@ test("a runner takes a session, reports on it and finishes it", async () => {
   bento.close();
 });
 
+test("a runner proves the criteria it was given", async () => {
+  const criteria = [{ id: "c1", text: "It saves" }];
+  const bento = await fake((call) =>
+    call === "POST /agent-sessions/claim"
+      ? { json: { ...taken(60), criteria } }
+      : { json: { status: "running", lease_seconds: 60 } },
+  );
+  const proof = { result: "met", kind: "test", text: "1 passed", head: "abc1234" } as const;
+  await runOnce({
+    client: bento.client,
+    workspace: "w1",
+    name: "laptop",
+    handle: async (run) => run.prove(run.criteria!.map(({ id }) => ({ criterion: id, ...proof }))),
+  });
+  assert.deepEqual(bento.calls[1], [
+    "PUT /agent-sessions/s1/evidence?claim=c1",
+    { evidence: [{ criterion: "c1", ...proof }] },
+  ]);
+  assert.equal(bento.calls[2]?.[0], "POST /agent-sessions/s1/finish?claim=c1");
+  bento.close();
+});
+
 test("nothing to take is no run", async () => {
   const bento = await fake(() => ({ status: 204 }));
   const handle = async () => assert.fail("no session");

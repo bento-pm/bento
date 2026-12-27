@@ -34,10 +34,22 @@ connects from Anthropic's cloud: the server must be reachable from the internet,
 Instead of mapping the agent's events, a runner can claim a session, then start Claude Code with Bento's `/mcp` and the
 agent's key in its config (`claude mcp add --transport http bento https://bento.example.com/mcp --header
 "Authorization: Bearer bento_…"`), and the session id and the `claim` in its prompt. The agent then calls
-`get_session`, `report_step`, `ask`, `get_answer` and `finish` itself, each one a [runner call](Agents#sessions) with that claim.
+`get_session`, `report_step`, `prove`, `ask`, `get_answer` and `finish` itself, each one a [runner call](Agents#sessions) with that claim.
 The runner still holds the lease with `heartbeat` while the agent thinks. With a
 [registered runner](Agents#runners), the runner claims with its own key, which does not open `/mcp`: the coding agent
 still needs the agent's.
+
+Before `finish`, `prove` says for each criterion of the issue whether it holds and what shows it
+([Evidence](Agents#evidence)). A prompt to copy, with what the runner fills in:
+
+```text
+You run session SESSION of Bento, with the claim CLAIM: send both with each session tool.
+1. get_session gives the issue, and its criteria under "Done when".
+2. Do the work, telling what you do with report_step. If you need a decision, use ask, then get_answer.
+3. Commit, then check each criterion on that commit and call prove: its id, the result, the command you ran with its
+   last lines, and the commit. Say not_checked, and why, for what you could not check: never guess.
+4. If you commit again, prove again. Then call finish with a summary, the branch and the pull request.
+```
 
 What it publishes elsewhere, such as a page on Vitrine, it links to the issue with `link_issue`, and with the session
 and claim the link shows on the session too. The capture of the page is uploaded first, as an attachment of the issue,

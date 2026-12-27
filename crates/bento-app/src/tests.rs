@@ -2841,6 +2841,62 @@ fn a_newer_desktop_app_is_offered_above_who_is_signed_in() {
 }
 
 #[test]
+fn what_an_agent_says_of_the_criteria_shows_on_its_run() {
+    use bento_api::{Criterion, Evidence, EvidenceKind, EvidenceResult};
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    let run = |id: &str, evidence: Vec<Evidence>| -> bento_api::AgentSession {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "issue": "1", "agent": "a1", "invited": [], "status": "succeeded", "runs_on": [],
+            "input_tokens": 0, "output_tokens": 0, "cost_micros": 0, "created_at": "2026-12-23T10:00:00.000Z",
+            "updated_at": "2026-12-23T10:01:00.000Z", "evidence": evidence,
+        }))
+        .unwrap()
+    };
+    let said = |criterion: &str, result, outdated| Evidence {
+        criterion: criterion.into(),
+        wording: "It saves".into(),
+        result,
+        kind: EvidenceKind::Test,
+        text: "3 passed".into(),
+        attachment: None,
+        url: Some("https://ci.example/1".into()),
+        head: Some("abc1234def".into()),
+        reworded: false,
+        outdated,
+        updated_at: "2026-12-23T10:01:00.000Z".into(),
+    };
+    let criterion = |id: &str, text: &str| Criterion { id: id.into(), text: text.into(), author: None };
+    let show = |app: &mut App, runs: Vec<bento_api::AgentSession>| {
+        app.0.update(|s, _| {
+            s.detail.criteria.list = Some(vec![criterion("c1", "It saves"), criterion("c2", "It says so")]);
+            s.detail.sessions.list = runs;
+        });
+        app.frame();
+    };
+
+    // The last run succeeded and proved nothing: each criterion says so. An older one stays as it was.
+    show(&mut app, vec![run("s2", vec![]), run("s1", vec![])]);
+    assert!(app.0.find("proof-s2-c1").is_some() && app.0.find("proof-s2-c2").is_some());
+    assert!(app.0.find("proofs-s1").is_none());
+    assert!(app.0.find("proof-s2-c1-toggle").is_none(), "nothing to unfold");
+
+    // Each proof unfolds on its line; the one of a criterion taken off stays.
+    let proofs = vec![said("c1", EvidenceResult::Met, true), said("gone", EvidenceResult::NotMet, false)];
+    show(&mut app, vec![run("s2", vec![]), run("s1", proofs)]);
+    assert!(app.0.find("proof-s1-c2").is_some() && app.0.find("proof-s1-gone").is_some());
+    app.click("proof-s1-c1-toggle");
+    assert!(app.0.find("proof-s1-c1-details").is_some() && app.0.find("proof-s1-c1-open").is_some());
+    app.click("proof-s1-c1-toggle");
+    assert!(app.0.find("proof-s1-c1-details").is_none());
+
+    // A push may leave it behind: the runs are read again with the links.
+    app.changes(9, vec![Change::Links { issue: "1".into() }]);
+    app.answer(&format!("GET {ISSUE}/external_links"), Ok("[]"));
+    app.answer(&format!("GET {ISSUE}/agent-sessions"), Ok("[]"));
+    assert!(app.0.find("proofs-s1").is_none());
+}
+
+#[test]
 fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
     let mut app = App::signed_in(issue_route("ENG-1"), account(false));
     let open = issue("1", "eng-todo", Priority::None);
@@ -2879,6 +2935,7 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         created_at: "2026-12-23T10:00:00.000Z".into(),
         updated_at: "2026-12-23T10:01:00.000Z".into(),
         ended_at: None,
+        evidence: vec![],
     };
     let runner = bento_api::Runner {
         agent: "a1".into(),
@@ -3121,6 +3178,7 @@ fn its_owner_an_admin_or_who_they_invited_answers_a_run() {
         created_at: "2026-12-23T10:00:00.000Z".into(),
         updated_at: "2026-12-23T10:00:00.000Z".into(),
         ended_at: None,
+        evidence: vec![],
     };
     // `m1` is who signs in.
     for (role, admin) in [(Role::Admin, true), (Role::Member, false), (Role::Guest, false)] {
@@ -3165,6 +3223,7 @@ fn only_its_owner_or_an_admin_sees_cancel_on_a_run() {
         created_at: "2026-12-23T10:00:00.000Z".into(),
         updated_at: "2026-12-23T10:00:00.000Z".into(),
         ended_at: None,
+        evidence: vec![],
     };
     // `m1` signs in, a plain member of the team, invited to answer a run of `m2`'s.
     for (role, owner, shown) in [(Role::Member, "m2", false), (Role::Member, "m1", true), (Role::Admin, "m2", true)] {
