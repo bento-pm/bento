@@ -1236,11 +1236,19 @@ fn two_people_write_in_the_same_block() {
     assert!(app.0.state.client.said.is_empty());
 
     // The caret stays where they write, whatever is written before it or after it.
+    // Both parts at the same time: on a busy machine, the real one would put a pause between them.
+    // Rune adds the time of the frame to the one it is given.
+    let same_time = |app: &mut App| {
+        let hour = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3600);
+        app.0.set_wall_time(hour - std::time::Duration::from_secs_f64(app.1));
+    };
+    same_time(&mut app);
     app.press(Key::Text(" Now".into()));
     assert_eq!(room.read(&mut app), "# Plan\n\nShip it. Now\n\nThe end.");
     room.edit(&mut app, "# Plan B\n\nPlease: ship it. Now\n\nThe end.");
     room.edit(&mut app, "# Plan B\n\nPlease: ship it. Now!\n\nThe end.");
     assert_eq!(app.draft(), "Please: ship it. Now!");
+    same_time(&mut app);
     app.press(Key::Text(" or never".into()));
     assert_eq!(room.read(&mut app), "# Plan B\n\nPlease: ship it. Now or never!\n\nThe end.");
 
