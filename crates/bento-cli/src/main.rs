@@ -1,0 +1,655 @@
+//! `bt`: Bento in the terminal (ADR-0036).
+
+mod config;
+mod login;
+mod out;
+
+use std::collections::HashMap;
+use std::io::{self, IsTerminal, Read, Write};
+use std::process::{Command, ExitCode};
+
+use bento_sdk::types::rules::issue_keys;
+use bento_sdk::types::{
+    AttentionKind, AttentionPage, Issue, IssueChange, IssuePage, NewComment, NewIssue, Priority, StateCategory, Team,
+    WorkflowState,
+};
+use bento_sdk::{Client, Error};
+use clap::{CommandFactory, Parser, Subcommand};
+use config::{Profile, Secret};
+use out::{bold, dim, one, say, tell};
+use serde_json::json;
+
+/// Why it stops, which its exit code says.
+#[derive(Debug)]
+pub enum Stop {
+    /// 1
+    Refused(String),
+    /// 2
+    Usage(String),
+    /// 3
+    SignedOut(String),
+    /// 1: the server said something this version does not know.
+    NotUnderstood,
+}
+
+impl Stop {
+    /// The deepest cause: the ones above only say that a request failed.
+    pub fn unreachable(e: &reqwest::Error) -> Self {
+        let mut cause: &dyn std::error::Error = e;
+        while let Some(next) = cause.source() {
+            cause = next;
+        }
+        Self::Refused(format!("Cannot reach the server: {cause}"))
+    }
+}
+
+impl From<Error> for Stop {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::Api { status, message } if status.as_u16() == 401 => Self::SignedOut(message),
+            Error::Api { message, .. } => Self::Refused(message),
+            Error::Http(e) if e.is_decode() => Self::NotUnderstood,
+            Error::Http(e) => Self::unreachable(&e),
+        }
+    }
+}
+
+/// Bento in the terminal. Without a command: what needs you, and your issues.
+///
+/// Where an issue is left out, it is the one the current git branch names, such as eng-42-fix-login.
+/// Exit codes: 0 done, 1 refused or failed, 2 wrong usage, 3 not signed in.
+#[derive(Parser)]
+#[command(name = "bt", version, verbatim_doc_comment)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Do>,
+    /// Answer in JSON, with the names of the API
+    #[arg(long, global = true)]
+    json: bool,
+    /// Another workspace than the current one, as `bt use` names it
+    #[arg(short, long, global = true, value_name = "NAME")]
+    workspace: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum Do {
+    /// Sign in to a workspace, in your browser
+    Login {
+        /// Such as https://bento.example.com
+        server: String,
+        /// Read an API key from standard input instead, for a machine without a browser
+        #[arg(long)]
+        key: bool,
+    },
+    /// Forget a workspace and its token
+    Logout,
+    /// Change the current workspace, or list those you are signed in to
+    Use { name: Option<String> },
+    /// List open issues
+    List {
+        /// Only those of this team, by its key
+        #[arg(long, value_name = "KEY")]
+        team: Option<String>,
+        /// Only those assigned to you
+        #[arg(long)]
+        mine: bool,
+        /// Only those in this state, closed or not
+        #[arg(long, value_name = "NAME")]
+        state: Option<String>,
+        /// How many at most
+        #[arg(short = 'n', long, default_value_t = 50, value_name = "COUNT")]
+        limit: usize,
+    },
+    /// Show an issue, its criteria and its agent sessions
+    Show { issue: Option<String> },
+    /// Create an issue
+    New {
+        title: String,
+        /// The key of its team. Needed when you are in several
+        #[arg(long, value_name = "KEY")]
+        team: Option<String>,
+        /// Its description, in Markdown. `-` reads standard input
+        #[arg(short, long, value_name = "TEXT")]
+        message: Option<String>,
+        /// Write its description in $EDITOR
+        #[arg(long, conflicts_with = "message")]
+        edit: bool,
+    },
+    /// Move an issue to another state: bt move [ENG-42] "In Review"
+    #[command(override_usage = "bt move [OPTIONS] [ISSUE] <STATE>")]
+    Move {
+        #[arg(required = true, num_args = 1..=2, value_name = "[ISSUE] STATE", help = "The issue, unless the branch names it, then the state")]
+        to: Vec<String>,
+    },
+    /// Comment on an issue: with -m, standard input, or $EDITOR
+    Comment {
+        issue: Option<String>,
+        /// In Markdown. `-` reads standard input
+        #[arg(short, long, value_name = "TEXT")]
+        message: Option<String>,
+    },
+    /// Open an issue in the app
+    Open { issue: Option<String> },
+    /// Print the completions of a shell
+    Completions { shell: clap_complete::Shell },
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let wanted = cli.workspace.clone();
+    match run(cli).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Stop::Refused(why)) => stop(&why, 1),
+        Err(Stop::Usage(why)) => stop(&why, 2),
+        Err(Stop::SignedOut(why)) => stop(&format!("{why} Sign in with: bt login <server>"), 3),
+        Err(Stop::NotUnderstood) => stop(&misunderstood(wanted.as_deref()).await, 1),
+    }
+}
+
+fn stop(why: &str, code: u8) -> ExitCode {
+    tell(&format!("bt: {why}"));
+    ExitCode::from(code)
+}
+
+/// A client one version behind works: when it does not, who is behind is what to say.
+async fn misunderstood(wanted: Option<&str>) -> String {
+    let own = env!("CARGO_PKG_VERSION");
+    let known = async {
+        let config = config::read().ok()?;
+        let url = format!("{}/api/v1/instance", config.find(wanted).ok()?.server);
+        let said: serde_json::Value = reqwest::get(url).await.ok()?.json().await.ok()?;
+        said.get("version")?.as_str().map(str::to_owned)
+    };
+    match known.await {
+        Some(version) if version != own => {
+            format!(
+                "The server is at version {version} and bt at {own}, and they do not understand each other: update the older one."
+            )
+        }
+        _ => "The server gave an answer bt does not understand.".into(),
+    }
+}
+
+async fn run(cli: Cli) -> Result<(), Stop> {
+    let json = cli.json;
+    let wanted = cli.workspace.as_deref();
+    match cli.command {
+        Some(Do::Login { server, key }) => sign_in(&server, key).await,
+        Some(Do::Logout) => {
+            let gone = config::forget(wanted)?;
+            say(&format!(
+                "Forgot {}. To end its access too, revoke bt in Settings → Connected apps, or its key.",
+                gone.name
+            ));
+            Ok(())
+        }
+        Some(Do::Use { name }) => choose(name.as_deref(), json),
+        Some(Do::Completions { shell }) => {
+            let mut script = Vec::new();
+            clap_complete::generate(shell, &mut Cli::command(), "bt", &mut script);
+            // Not through `say`: it is ours, and must stay as it is.
+            drop(io::stdout().write_all(&script));
+            Ok(())
+        }
+        other => {
+            let bt = Bt::open(wanted, json).await?;
+            match other {
+                Some(Do::List { team, mine, state, limit }) => {
+                    bt.list(team.as_deref(), mine, state.as_deref(), limit).await
+                }
+                Some(Do::Show { issue }) => bt.show(issue.as_deref()).await,
+                Some(Do::New { title, team, message, edit }) => bt.create(title, team.as_deref(), message, edit).await,
+                Some(Do::Move { to }) => bt.shift(&to).await,
+                Some(Do::Comment { issue, message }) => bt.comment(issue.as_deref(), message).await,
+                Some(Do::Open { issue }) => bt.browse(issue.as_deref()).await,
+                _ => bt.home().await,
+            }
+        }
+    }
+}
+
+async fn sign_in(server: &str, key: bool) -> Result<(), Stop> {
+    let server = login::server(server)?;
+    let secret = if key {
+        let typed = if io::stdin().is_terminal() {
+            rpassword::prompt_password("API key: ")
+        } else {
+            io::read_to_string(io::stdin())
+        };
+        let typed = typed.map_err(|e| Stop::Refused(format!("Cannot read the key: {e}")))?;
+        Secret { token: typed.trim().to_owned(), refresh: None }
+    } else {
+        login::browser(&server).await?
+    };
+    let me = Client::new(&server, &secret.token)?.read_account().await?;
+    let workspace = me.current().ok_or_else(|| Stop::Refused("This opens no workspace.".into()))?;
+    let host = server.strip_prefix("https://").unwrap_or(&server);
+    let name = format!("{host}/{}", workspace.url_key);
+    let profile = Profile { name, server: server.clone(), workspace: workspace.id.clone(), in_keychain: true };
+    let place = config::keep(profile, &secret)?;
+    say(&format!("Signed in to {} as {}. The token is in {place}.", bold(&one(&workspace.name)), one(&me.name)));
+    Ok(())
+}
+
+fn choose(name: Option<&str>, json: bool) -> Result<(), Stop> {
+    if let Some(name) = name {
+        let profile = config::choose(name)?;
+        say(&format!("Now in {}.", bold(&profile.name)));
+        return Ok(());
+    }
+    let config = config::read()?;
+    if json {
+        say(&out::json(&config));
+        return Ok(());
+    }
+    if config.profiles.is_empty() {
+        return Err(Stop::SignedOut("You are not signed in.".into()));
+    }
+    let mark = |p: &Profile| if config.current.as_ref() == Some(&p.name) { "*" } else { " " };
+    say(&config.profiles.iter().map(|p| format!("{} {}\n", mark(p), p.name)).collect::<String>());
+    Ok(())
+}
+
+/// One workspace, and how to answer.
+struct Bt {
+    api: Client,
+    server: String,
+    /// Id of the workspace.
+    ws: String,
+    json: bool,
+}
+
+/// The states of the teams met so far.
+type States = HashMap<String, Vec<WorkflowState>>;
+
+fn state_of<'a>(states: &'a States, issue: &Issue) -> Option<&'a WorkflowState> {
+    states.get(&issue.team)?.iter().find(|state| state.id == issue.state)
+}
+
+fn is_open(state: Option<&WorkflowState>) -> bool {
+    state.is_none_or(|state| !matches!(state.category, StateCategory::Completed | StateCategory::Canceled))
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// The state someone names: its whole name, or a beginning only one has.
+fn named<'a>(states: &'a [WorkflowState], wanted: &str) -> Option<&'a WorkflowState> {
+    if let Some(state) = states.iter().find(|state| same(&state.name, wanted)) {
+        return Some(state);
+    }
+    let wanted = wanted.trim().to_lowercase();
+    let mut close = states.iter().filter(|state| !wanted.is_empty() && state.name.to_lowercase().starts_with(&wanted));
+    close.next().filter(|_| close.next().is_none())
+}
+
+fn names<'a>(of: impl Iterator<Item = &'a String>) -> String {
+    let mut names: Vec<_> = of.map(|name| one(name)).collect();
+    names.sort();
+    names.dedup();
+    names.join(", ")
+}
+
+fn row(states: &States, issue: &Issue) -> Vec<String> {
+    let state = state_of(states, issue).map(|state| one(&state.name)).unwrap_or_default();
+    let urgency = match issue.priority {
+        Priority::Urgent => "urgent",
+        Priority::High => "high",
+        _ => "",
+    };
+    vec![bold(&issue.identifier), state, urgency.into(), one(&issue.title)]
+}
+
+/// `2026-12-31T08:05:00Z` → `2026-12-31 08:05`, in UTC as sent.
+fn date(at: &str) -> String {
+    at.get(..16).unwrap_or(at).replace('T', " ")
+}
+
+fn word(value: &impl serde::Serialize) -> String {
+    json!(value).as_str().unwrap_or_default().replace('_', " ")
+}
+
+impl Bt {
+    async fn open(wanted: Option<&str>, json: bool) -> Result<Self, Stop> {
+        let config = config::read()?;
+        let profile = config.find(wanted)?;
+        let api = Client::new(&profile.server, config::token(profile).await?)?;
+        Ok(Self { api, server: profile.server.clone(), ws: profile.workspace.clone(), json })
+    }
+
+    fn answer(&self, value: &impl serde::Serialize, text: impl FnOnce() -> String) {
+        if self.json { say(&out::json(value)) } else { say(&text()) }
+    }
+
+    async fn meet(&self, states: &mut States, team: &str) -> Result<(), Stop> {
+        if !states.contains_key(team) {
+            states.insert(team.to_owned(), self.api.read_states(&self.ws, team).await?);
+        }
+        Ok(())
+    }
+
+    /// The issue named, or the one of the current branch: the first of its keys there is, as `bento-git` reads it.
+    async fn issue(&self, named: Option<&str>) -> Result<Issue, Stop> {
+        if let Some(named) = named {
+            return Ok(self.api.read_issue(&self.ws, named).await?);
+        }
+        let git = Command::new("git").args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output();
+        let branch = git
+            .ok()
+            .filter(|git| git.status.success())
+            .map(|git| String::from_utf8_lossy(&git.stdout).trim().to_owned());
+        let Some(branch) = branch else {
+            return Err(Stop::Usage("Say which issue: there is no git branch here.".into()));
+        };
+        for key in issue_keys(&branch) {
+            match self.api.read_issue(&self.ws, &key).await {
+                Err(Error::Api { status, .. }) if status.as_u16() == 404 => {}
+                found => return Ok(found?),
+            }
+        }
+        Err(Stop::Usage(format!("Say which issue: the branch {branch} names none of this workspace.")))
+    }
+
+    async fn team(&self, teams: &[Team], wanted: Option<&str>) -> Result<Team, Stop> {
+        let all = || names(teams.iter().map(|team| &team.key));
+        if let Some(wanted) = wanted {
+            let found = teams.iter().find(|team| same(&team.key, wanted) || same(&team.name, wanted));
+            return found.cloned().ok_or_else(|| Stop::Usage(format!("No team {wanted}. There are {}.", all())));
+        }
+        let mut joined = teams.iter().filter(|team| team.joined);
+        match (joined.next(), joined.next()) {
+            (Some(only), None) => Ok(only.clone()),
+            _ => Err(Stop::Usage(format!("Say which team, with --team: {}.", all()))),
+        }
+    }
+
+    /// Where a person reads it. The key of the workspace may have changed since they signed in.
+    async fn link(&self, issue: &Issue) -> Result<String, Stop> {
+        let me = self.api.read_account().await?;
+        let workspace = me.workspaces.iter().find(|w| w.id == self.ws).map(|w| w.url_key.as_str()).unwrap_or_default();
+        Ok(format!("{}/{workspace}/issue/{}", self.server, issue.identifier))
+    }
+
+    async fn home(&self) -> Result<(), Stop> {
+        let waits = self.api.read_attention(&self.ws, None).await?;
+        let mut states = States::new();
+        let (mine, more) = self.find(&[], true, None, 50, &mut states).await?;
+        self.answer(&json!({ "needs_me": waits, "issues": mine }), || {
+            let mut text = format!("{}\n", bold("Needs you"));
+            text.push_str(&waiting(&waits));
+            text.push_str(&format!("\n{}\n", bold("Your issues")));
+            text.push_str(if mine.is_empty() { "None is open.\n" } else { "" });
+            text + &out::table(&mine.iter().map(|issue| row(&states, issue)).collect::<Vec<_>>())
+        });
+        self.cut(more, "bt list --mine -n 200");
+        Ok(())
+    }
+
+    fn cut(&self, more: bool, next: &str) {
+        if more {
+            tell(&dim(&format!("There are more: {next}")));
+        }
+    }
+
+    /// The issues of these teams, or the person's: the open ones, or those in a state. And whether there are more.
+    async fn find(
+        &self,
+        teams: &[Team],
+        mine: bool,
+        state: Option<&str>,
+        limit: usize,
+        states: &mut States,
+    ) -> Result<(Vec<Issue>, bool), Stop> {
+        let mut found: Vec<Issue> = Vec::new();
+        // Theirs come in one list, whatever the team.
+        let sources: Vec<Option<&Team>> = if mine { vec![None] } else { teams.iter().map(Some).collect() };
+        for source in sources {
+            let mut before: Option<String> = None;
+            loop {
+                let before_id = before.as_deref();
+                let page: IssuePage = match source {
+                    None => self.api.read_my_issues(&self.ws, "assignee", before_id).await?,
+                    Some(team) => self.api.read_issues(&self.ws, &team.id, None, before_id, None, None, None).await?,
+                };
+                for issue in page.issues {
+                    if mine && !teams.is_empty() && !teams.iter().any(|team| team.id == issue.team) {
+                        continue;
+                    }
+                    self.meet(states, &issue.team).await?;
+                    let at = state_of(states, &issue);
+                    let kept = state.map_or_else(|| is_open(at), |wanted| at.is_some_and(|at| same(&at.name, wanted)));
+                    if kept && found.len() >= limit {
+                        return Ok((found, true));
+                    }
+                    if kept {
+                        found.push(issue);
+                    }
+                }
+                before = page.next;
+                if before.is_none() {
+                    break;
+                }
+            }
+        }
+        Ok((found, false))
+    }
+
+    async fn list(&self, team: Option<&str>, mine: bool, state: Option<&str>, limit: usize) -> Result<(), Stop> {
+        let all = self.api.read_teams(&self.ws).await?;
+        let teams = match team {
+            Some(_) => vec![self.team(&all, team).await?],
+            // Theirs may be in a team they are not in.
+            None if mine => Vec::new(),
+            None => all.iter().filter(|team| team.joined).cloned().collect(),
+        };
+        let mut states = States::new();
+        let state = match state {
+            None => None,
+            Some(wanted) => {
+                for team in if teams.is_empty() { &all } else { &teams } {
+                    self.meet(&mut states, &team.id).await?;
+                }
+                let known: Vec<_> = states.values().flatten().collect();
+                let found = known.iter().find(|state| same(&state.name, wanted));
+                let there = || names(known.iter().map(|state| &state.name));
+                Some(
+                    found
+                        .ok_or_else(|| Stop::Usage(format!("No state {wanted}. There are {}.", there())))?
+                        .name
+                        .clone(),
+                )
+            }
+        };
+        let (found, more) = self.find(&teams, mine, state.as_deref(), limit, &mut states).await?;
+        self.answer(&found, || {
+            if found.is_empty() {
+                return "No issue.".into();
+            }
+            out::table(&found.iter().map(|issue| row(&states, issue)).collect::<Vec<_>>())
+        });
+        self.cut(more, &format!("-n {}", limit.saturating_mul(4).max(1)));
+        Ok(())
+    }
+
+    async fn show(&self, named: Option<&str>) -> Result<(), Stop> {
+        let issue = self.issue(named).await?;
+        let criteria = self.api.read_criteria(&self.ws, &issue.id).await?;
+        let sessions = self.api.read_agent_sessions(&self.ws, &issue.id).await?;
+        if self.json {
+            say(&out::json(&json!({ "issue": issue, "criteria": criteria, "sessions": sessions })));
+            return Ok(());
+        }
+        let mut states = States::new();
+        self.meet(&mut states, &issue.team).await?;
+        let people = self.api.read_people(&self.ws, &issue.team).await?;
+        let who = |id: &str| people.iter().find(|p| p.id == id).map_or_else(|| "someone".into(), |p| one(&p.name));
+
+        let state = state_of(&states, &issue).map(|state| one(&state.name)).unwrap_or_default();
+        let mut facts = vec![state, issue.assignee.as_deref().map_or_else(|| "no assignee".into(), who)];
+        if issue.priority != Priority::None {
+            facts.push(format!("{} priority", word(&issue.priority)));
+        }
+        facts.extend(issue.due_date.as_ref().map(|due| format!("due {due}")));
+        let mut text = format!("{} {}\n{}\n", bold(&issue.identifier), bold(&one(&issue.title)), facts.join(" · "));
+        if let Some(description) = issue.description.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+            text.push_str(&format!("\n{description}\n"));
+        }
+        if !criteria.is_empty() {
+            text.push_str(&format!("\n{}\n", bold("Done when")));
+            text.extend(criteria.iter().map(|criterion| format!("- {}\n", one(&criterion.text))));
+        }
+        if !sessions.is_empty() {
+            text.push_str(&format!("\n{}\n", bold("Agents")));
+        }
+        for run in &sessions {
+            text.push_str(&format!("{} {} · {}\n", who(&run.agent), word(&run.status), date(&run.created_at)));
+            let said = [run.waiting_for.as_ref().map(|asks| format!("asks: {asks}")), run.summary.clone()];
+            text.extend(said.iter().flatten().map(|said| format!("  {}\n", one(said))));
+            text.extend(run.pull_request.iter().map(|url| format!("  {}\n", one(url))));
+        }
+        say(&text);
+        Ok(())
+    }
+
+    async fn create(&self, title: String, team: Option<&str>, message: Option<String>, edit: bool) -> Result<(), Stop> {
+        let team = self.team(&self.api.read_teams(&self.ws).await?, team).await?;
+        let description = match message {
+            Some(text) => given(text)?,
+            None if edit => editor()?,
+            None => String::new(),
+        };
+        let issue = NewIssue { title, description, ..NewIssue::default() };
+        let made = self.api.create_issue(&self.ws, &team.id, &issue).await?;
+        let link = self.link(&made).await?;
+        self.answer(&made, || format!("{} {}\n{link}", bold(&made.identifier), one(&made.title)));
+        Ok(())
+    }
+
+    async fn shift(&self, to: &[String]) -> Result<(), Stop> {
+        let (issue, wanted) = match to {
+            [state] => (None, state),
+            [issue, state] => (Some(issue.as_str()), state),
+            _ => return Err(Stop::Usage("bt move [ISSUE] STATE".into())),
+        };
+        let issue = self.issue(issue).await?;
+        let states = self.api.read_states(&self.ws, &issue.team).await?;
+        let state = named(&states, wanted).ok_or_else(|| {
+            Stop::Usage(format!("Not one state: {wanted}. There are {}.", names(states.iter().map(|s| &s.name))))
+        })?;
+        let change = IssueChange { state: Some(state.id.clone()), ..IssueChange::default() };
+        let moved = self.api.change_issue(&self.ws, &issue.id, &change).await?;
+        self.answer(&moved, || format!("{} is in {}.", bold(&moved.identifier), one(&state.name)));
+        Ok(())
+    }
+
+    async fn comment(&self, named: Option<&str>, message: Option<String>) -> Result<(), Stop> {
+        let issue = self.issue(named).await?;
+        let body = match message {
+            Some(text) => given(text)?,
+            None if io::stdin().is_terminal() => editor()?,
+            None => given("-".into())?,
+        };
+        if body.trim().is_empty() {
+            return Err(Stop::Refused("Nothing was written: no comment.".into()));
+        }
+        let kept = self.api.create_comment(&self.ws, &issue.id, &NewComment { body, parent: None }).await?;
+        self.answer(&kept, || format!("Commented on {}.", bold(&issue.identifier)));
+        Ok(())
+    }
+
+    async fn browse(&self, named: Option<&str>) -> Result<(), Stop> {
+        let link = self.link(&self.issue(named).await?).await?;
+        self.answer(&json!({ "url": link }), || link.clone());
+        login::open(&link);
+        Ok(())
+    }
+}
+
+fn waiting(page: &AttentionPage) -> String {
+    if page.items.is_empty() {
+        return "Nothing.\n".into();
+    }
+    let rows: Vec<_> = page
+        .items
+        .iter()
+        .map(|item| {
+            let (what, said) = match item.kind {
+                AttentionKind::Answer => ("answer", item.question.as_deref()),
+                AttentionKind::Review => ("review", item.review.as_ref().map(|review| review.url.as_str())),
+                AttentionKind::Failed => ("failed", item.summary.as_deref()),
+            };
+            let said =
+                said.map(|said| format!(" · {}", one(said).chars().take(200).collect::<String>())).unwrap_or_default();
+            vec![bold(&item.issue.identifier), what.into(), format!("{}{said}", one(&item.issue.title))]
+        })
+        .collect();
+    let mut text = out::table(&rows);
+    if page.count > page.items.len() {
+        text.push_str(&format!("{} in all.\n", page.count));
+    }
+    text
+}
+
+/// What `-m` gives: `-` is standard input.
+fn given(text: String) -> Result<String, Stop> {
+    if text != "-" {
+        return Ok(text);
+    }
+    let mut read = String::new();
+    io::stdin().read_to_string(&mut read).map_err(|e| Stop::Refused(format!("Cannot read standard input: {e}")))?;
+    Ok(read.trim_end().to_owned())
+}
+
+/// What the person writes in their editor.
+fn editor() -> Result<String, Stop> {
+    let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    let program =
+        set("VISUAL").or_else(|| set("EDITOR")).unwrap_or_else(|| if cfg!(windows) { "notepad" } else { "vi" }.into());
+    let failed = |e: io::Error| Stop::Refused(format!("Cannot write with {program}: {e}"));
+    let path = std::env::temp_dir().join(format!("bt-{}-{}.md", std::process::id(), config::now()));
+    drop(config::private(&path).map_err(failed)?);
+    // `code --wait` is a program and its argument.
+    let mut words = program.split_whitespace();
+    let ended = Command::new(words.next().unwrap_or_default()).args(words).arg(&path).status();
+    let text = std::fs::read_to_string(&path);
+    let removed = std::fs::remove_file(&path);
+    if !ended.map_err(failed)?.success() {
+        return Err(Stop::Refused(format!("{program} did not end well: nothing was sent.")));
+    }
+    removed.map_err(failed)?;
+    Ok(text.map_err(failed)?.trim_end().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_commands_hold_together() {
+        Cli::command().debug_assert();
+        assert!(Cli::try_parse_from(["bt", "move"]).is_err());
+        assert!(Cli::try_parse_from(["bt", "new", "A", "--edit", "-m", "b"]).is_err());
+        assert!(
+            Cli::try_parse_from(["bt", "login", "b.example", "--key", "bento_secret"]).is_err(),
+            "never an argument"
+        );
+    }
+
+    #[test]
+    fn a_state_is_named_in_full_or_by_a_beginning_only_it_has() {
+        let state = |name: &str| WorkflowState {
+            id: name.into(),
+            name: name.into(),
+            category: StateCategory::Started,
+            color: String::new(),
+        };
+        let states = [state("In Progress"), state("In Review"), state("Done"), state("Done later")];
+        let found = |wanted| named(&states, wanted).map(|state| state.name.as_str());
+        assert_eq!(found("in review"), Some("In Review"));
+        assert_eq!(found("in r"), Some("In Review"));
+        assert_eq!(found("done"), Some("Done"), "the whole name wins");
+        assert_eq!((found("in"), found(""), found("Todo")), (None, None, None));
+    }
+}

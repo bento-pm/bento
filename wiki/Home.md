@@ -28,6 +28,7 @@ Self-hosted issue tracker, Linear-style, for people and coding agents. New here?
 
 | Page | |
 |---|---|
+| [Terminal](Terminal) | `bt`: your issues from a shell, a script or a git hook |
 | [Forges](Forges) | GitHub, GitLab, Forgejo and Gitea: merge requests, CI, issues in sync |
 | [Slack](Slack) | Events in a channel, `/bento` to file an issue |
 | [Discord](Discord) | Issues in a channel, with buttons and `/bento` |
