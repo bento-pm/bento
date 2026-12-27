@@ -89,7 +89,8 @@ discord:
     # Empty: the chart's appVersion.
     tag: ""
   # A Secret with BENTO_DISCORD__BENTO__API_KEY, BENTO_DISCORD__BENTO__WEBHOOK_SECRET,
-  # BENTO_DISCORD__DISCORD__PUBLIC_KEY and BENTO_DISCORD__DISCORD__BOT_TOKEN.
+  # BENTO_DISCORD__DISCORD__PUBLIC_KEY, BENTO_DISCORD__DISCORD__BOT_TOKEN and BENTO_DISCORD__DATABASE__KEY (32 bytes in
+  # base64, `openssl rand -base64 32`, which the linked members' tokens are sealed with).
   existingSecret: ""
   applicationId: ""
   # The Discord servers its commands are registered in.
@@ -99,10 +100,12 @@ discord:
   # address only if you route it yourself.
   publicUrl: ""
   requireLink: false
-  # Its subscriptions and the tokens of linked members.
-  persistence:
-    size: 100Mi
-    storageClass: ""
+  # Its subscriptions and the linked members, in a schema of their own of Bento's database (ADR-0033).
+  database:
+    # true: as Bento's own database URL. false: BENTO_DISCORD__DATABASE__URL in existingSecret, such as a role of its
+    # own given a schema made for it (docs/discord.md).
+    shared: true
+    schema: discord
   env: {}
   resources:
     requests: { cpu: 10m, memory: 32Mi }

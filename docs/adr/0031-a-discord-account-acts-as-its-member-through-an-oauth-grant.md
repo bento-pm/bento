@@ -43,4 +43,4 @@ once (RFC 7591) with `<public_url>/discord/oauth/callback` as its redirect URI, 
   month, as a token cannot revoke itself yet.
 - Whoever follows a `/bento link` link links their Bento account to the Discord user who asked for it: the link is shown
   only to them, and the page says which account was linked.
-- The links file holds refresh tokens: it is on a volume, and backed up as a secret.
+- The refresh tokens are kept sealed in its schema of Bento's database (ADR-0033).

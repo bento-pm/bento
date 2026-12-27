@@ -5,10 +5,6 @@
 # Everything is under /discord, so it can share Bento's address (ADR-0032): Discord sends its interactions to
 # https://<this host>/discord/interactions, Bento its webhook to /discord/bento.
 listen = "0.0.0.0:8092"
-# Which team goes to which channel, as `/bento subscribe ENG` sets it in a channel. Keep it on a volume.
-subscriptions = "/var/lib/bento-discord/subscriptions.json"
-# Members who run `/bento link` act as themselves in Bento: their tokens are kept here, readable by this user only.
-links = "/var/lib/bento-discord/links.json"
 # Its own address, which Bento sends a member back to once they allowed it (`<public_url>/discord/oauth/callback`).
 # Without it, `/bento link` is off and everything is done as the agent.
 public_url = "https://bento.example.com"
@@ -31,3 +27,12 @@ public_key = "env:DISCORD_PUBLIC_KEY"
 bot_token = "env:DISCORD_BOT_TOKEN"
 # The servers (guilds) it registers its commands in, at each start.
 guilds = ["1234567890123456780"]
+
+[database]
+# Bento's own database: it keeps what it must remember in a schema of its own, which it makes if it may (ADR-0033).
+# Best as a role of its own, given a schema made for it: `CREATE ROLE bento_discord LOGIN PASSWORD '…';
+# CREATE SCHEMA discord AUTHORIZATION bento_discord;`.
+url = "env:BENTO_DISCORD_DATABASE_URL"
+schema = "discord"
+# 32 bytes in base64 (`openssl rand -base64 32`), which the members' tokens are sealed with. Lost, they link again.
+key = "env:BENTO_DISCORD_DATABASE_KEY"

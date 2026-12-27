@@ -20,6 +20,7 @@ config = { version = "0.15", default-features = false, features = ["toml"] }
 hex = "0.4.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "form"] }
 serde.workspace = true
+sqlx.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
