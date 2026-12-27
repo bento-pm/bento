@@ -1,14 +1,18 @@
 //! The page where a merge request is decided on (#308): what was asked, the proof of each criterion, what to look at,
-//! the diff with its notes, and the decision, always in sight. J and K go through the diff, C writes a note.
+//! the diff with its notes, and the decision, always in sight. On a wide window the diff has
+//! the height of the page and the rest is beside it. J and K go through the diff, C writes a note.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use bento_api::{ExternalLink, LinkKind, LinkState, NewReview, NotSentBack, Review, ReviewNote, ReviewSubmitted};
 use bento_api::{Verdict, rules};
 use rune::{El, GrowthSpec, Key, KeyEvent, Mods, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
+use rune_kit::ScrollBarStyle;
+use rune_kit::syntax::Highlight;
 
-use crate::changes::{Kind, Line, Mark, Shown, between, mark, whole};
+use crate::changes::{Kind, Line, Mark, Passages, Shown, between, mark, passages, whole};
 use crate::client::{Body, Failure};
 use crate::code::{Diff, commit, parse};
 use crate::route::Route;
@@ -63,6 +67,8 @@ impl Row {
     }
 }
 
+type Colors = (u64, Rc<[Highlight]>);
+
 /// A diff being read, then read.
 struct Read {
     attachment: String,
@@ -85,6 +91,10 @@ pub struct Reviewing {
     /// How many files did not change since.
     same: usize,
     files: Vec<Shown>,
+    /// Of each file.
+    passages: Vec<Passages>,
+    /// Those of the passages shown so far, by file and passage, with the version of `Prose` they come from.
+    colors: RefCell<BTreeMap<(usize, usize), Colors>>,
     folded: BTreeSet<String>,
     rows: Vec<(String, Row)>,
     /// Goes up with `rows`.
@@ -117,6 +127,8 @@ impl Reviewing {
             Some(None) => return,
             None => (whole(now), 0),
         };
+        self.passages = self.files.iter().map(|file| passages(&file.lines)).collect();
+        self.colors.borrow_mut().clear();
         let long = self.files.iter().filter(|file| file.lines.len() > FOLD).map(|file| file.path.clone());
         self.folded = long.collect();
         self.at = 0;
@@ -352,6 +364,32 @@ impl State {
         });
     }
 
+    /// The colors of the code of a line.
+    fn code_colors(&self, t: &Theme, row: Row) -> Vec<rune::Span> {
+        let page = &self.detail.review;
+        let find = || {
+            let Row::Line(file, at) = row else { return None };
+            let (shown, line) = page.line(row)?;
+            let read = page.passages.get(file)?;
+            let (passage, start) = (*read.places.get(at)?)?;
+            let version = self.prose.version();
+            let mut known = page.colors.borrow_mut();
+            if known.get(&(file, passage)).is_none_or(|(of, _)| *of != version) {
+                let colors = self.prose.highlight(&shown.path, read.texts.get(passage)?)?;
+                known.insert((file, passage), (version, colors));
+            }
+            let (_, colors) = known.get(&(file, passage))?;
+            let end = start.saturating_add(line.text.len());
+            let first = colors.partition_point(|(range, _)| range.end <= start);
+            let here = colors.iter().skip(first).take_while(|(range, _)| range.start < end);
+            let here = here.map(|(range, paint)| {
+                (range.start.saturating_sub(start)..range.end.min(end).saturating_sub(start), *paint)
+            });
+            Some(t.syntax.spans(&here.collect::<Vec<_>>(), 0))
+        };
+        find().unwrap_or_default()
+    }
+
     fn blocked(&self) -> Option<Block> {
         let page = &self.detail.review;
         let Some(link) = self.reviewed_link() else { return Some(Block::Loading) };
@@ -500,9 +538,17 @@ impl State {
 
 /// A window lower than this scrolls the decision with the page: it would leave no room for the rest.
 const SHORT: f32 = 480.0;
+/// From this width on, there is room for the code and the rest side by side.
+const BESIDE: f32 = 1100.0;
+const ASIDE: f32 = 340.0;
 
 #[cfg(test)]
 impl State {
+    pub fn review_colored(&self, t: &Theme) -> Vec<Vec<(u32, u32)>> {
+        let rows = self.detail.review.rows.iter().map(|(_, row)| self.code_colors(t, *row));
+        rows.map(|spans| spans.iter().map(|span| (span.start, span.end)).collect()).collect()
+    }
+
     pub fn review_notes(&self) -> Vec<&str> {
         self.detail.review.draft.notes.iter().map(|noted| noted.note.text.as_str()).collect()
     }
@@ -536,25 +582,47 @@ pub fn view(s: &State, t: &Rc<Theme>, window: (f32, f32), narrow: bool) -> El {
         return frame.child(col().key(crate::issue::PAGE).grow(1.0).center().px(16.0).child(words));
     };
     let title = label(issue.title.clone(), SECTION, t.title).wrap().role("heading").level(2);
-    let mut content = col().w_full().gap(20.0).child(asked(s, t, issue.description.as_deref(), title));
     let run = link.session.as_ref().and_then(|id| s.detail.sessions.list.iter().find(|run| &run.id == id));
-    content = content.children(crate::evidence::beside(s, t, run)).child(look_at(s, t, link, run));
-    content = content.child(diff(s, t, link, narrow));
-    let short = window.1 < SHORT;
+    let about = col()
+        .w_full()
+        .gap(20.0)
+        .child(asked(s, t, issue.description.as_deref(), title))
+        .children(crate::evidence::beside(s, t, run))
+        .child(look_at(s, t, link, run));
+    let code = diff(s, t, link, narrow);
+    // On a short window, the decision scrolls with the rest.
+    let (last, below) = if window.1 < SHORT { (Some(decision(s, t)), None) } else { (None, Some(decision(s, t))) };
+    let below = below.map(|decision| col().w_full().child(el().h(HAIRLINE).fill(t.border)).child(decision));
     // As the page of an issue: the arrows scroll it, and opening it brings the keyboard here.
-    let body = col()
+    let page = col()
         .key(crate::issue::PAGE)
         .focusable(true)
         .role("region")
         .label(format!("{} {}", t!("route.review"), issue.identifier))
+        .scroll(ScrollSpec { stick_bottom: false });
+    if window.0 < BESIDE {
+        let content = col().w_full().gap(20.0).child(about).child(code);
+        let content = col().w_full().padding(if narrow { 12.0 } else { 24.0 }).child(content);
+        return frame.child(scroll_bar(t, page.child(content).children(last))).children(below);
+    }
+    let code = scroll_bar(t, page.child(col().w_full().padding(16.0).child(code)));
+    // It takes the keyboard too: a long list of criteria has nothing else to stop on, and the arrows scroll it.
+    let about = col()
+        .key("review-about")
+        .focusable(true)
+        .role("region")
+        .label(issue.title.clone())
+        .focus_ring(1.0, -1.0, t.accent)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(col().w_full().child(col().w_full().padding(16.0).child(about)).children(last));
+    let beside = row()
         .grow(1.0)
         .min_h(0.0)
         .w_full()
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().padding(if narrow { 12.0 } else { 24.0 }).child(content))
-        .children(short.then(|| decision(s, t)));
-    let frame = frame.child(body);
-    if short { frame } else { frame.child(el().h(HAIRLINE).fill(t.border)).child(decision(s, t)) }
+        .child(col().grow(1.0).min_w(0.0).h_full().child(code))
+        .child(el().w(HAIRLINE).h_full().fill(t.border))
+        .child(col().w(ASIDE).h_full().child(scroll_bar(t, about)).children(below));
+    frame.child(beside)
 }
 
 fn forge(t: &Theme, link: &ExternalLink, key: &str) -> El {
@@ -667,7 +735,7 @@ fn diff(s: &State, t: &Rc<Theme>, link: &ExternalLink, narrow: bool) -> El {
             |s: &State, at| s.detail.review.rows.get(at).map_or("", |(key, _)| key.as_str()).into(),
             move |s: &State, at| line(s, &colors, at, narrow),
         )
-        .virtual_rows_version(page.revision)
+        .virtual_rows_version(page.revision.wrapping_add(s.prose.version()))
         .reveal_selected(true)
         .virtual_selected_row(Some(selected.as_str()));
     // One Tab stop: the keys move inside. The lines are filled: they leave its focus ring some room.
@@ -685,6 +753,14 @@ fn diff(s: &State, t: &Rc<Theme>, link: &ExternalLink, narrow: bool) -> El {
         .focus_ring(1.0, -1.0, t.accent)
         .child(rows);
     part.child(label(t!("review.keys"), MINI, t.text_secondary).wrap()).child(list)
+}
+
+/// Always there when there is more to see: it tells where in the page they are.
+fn scroll_bar(t: &Theme, page: El) -> El {
+    let bar = ScrollBarStyle::from_kit(&t.kit).thumb(t.field_border).thumb_hover(t.field_border_hover);
+    // The bar is sized by a box of its own: not by what scrolls.
+    let area = col().grow(1.0).min_h(0.0).w_full();
+    area.child(bar.always_visible().fill_viewport(page).grow(1.0).min_h(0.0).w_full())
 }
 
 fn mark_name(mark: Mark) -> &'static str {
@@ -775,7 +851,14 @@ fn line(s: &State, t: &Theme, at: usize, narrow: bool) -> El {
                 .child(fresh.a11y_hidden())
                 .child(row().w(if narrow { 34.0 } else { 48.0 }).justify_end().child(gutter))
                 .child(row().w(20.0).justify_center().child(label(sign, CODE, ink)))
-                .child(label(line.text.clone(), CODE, ink).wrap().grow(1.0).min_w(0.0).pr(8.0))
+                .child(
+                    label(line.text.clone(), CODE, ink)
+                        .spans(s.code_colors(t, *of))
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .pr(8.0),
+                )
                 .on_press(choose)
         }
         Row::Note(n) => {
@@ -793,7 +876,7 @@ fn line(s: &State, t: &Theme, at: usize, narrow: bool) -> El {
     }
 }
 
-/// The decision, or the note being written, under the page and always in sight.
+/// The decision, or the note being written, always in sight.
 fn decision(s: &State, t: &Theme) -> El {
     let page = &s.detail.review;
     let bar = col().key("review-decision").w_full().px(16.0).py(12.0).gap(8.0).role("region");

@@ -2,6 +2,7 @@
 //! never writes a color itself. Every text keeps a contrast of 4.5:1 with the surfaces it is written on. Where they come from is in `docs/design/linear-style.md`.
 
 use rune::{Color, El, Shadow, TextStyle};
+use rune_kit::syntax::{Syntax, SyntaxTheme};
 use rune_kit::{Kit, MenuMetrics, PaletteFocus, PaletteSeed, PopupRowMetrics};
 
 const FEATURES: &str = "'cv01' 1, 'ss03' 1";
@@ -103,7 +104,33 @@ pub struct Theme {
     shadow_high: &'static [(f32, f32, u32)],
     shadow_low: &'static [Shadow2],
     pub kit: Kit,
+    /// The colors of code, on the page as on an added or a removed line.
+    pub syntax: SyntaxTheme,
 }
+
+/// Every kind of token that has a color.
+const SYNTAX: [Syntax; 17] = {
+    use Syntax::*;
+    [
+        Keyword,
+        String,
+        Number,
+        Comment,
+        Type,
+        Function,
+        Property,
+        Punctuation,
+        Inserted,
+        Deleted,
+        Parameter,
+        Heading,
+        Link,
+        Operator,
+        Regex,
+        Attribute,
+        Variable,
+    ]
+};
 
 /// (y, blur, spread, rgba)
 type Shadow2 = (f32, f32, f32, u32);
@@ -158,6 +185,7 @@ impl Theme {
                 ],
                 shadow_low: &[(0.5, 1.0, 1.0, 0x0000004c)],
                 kit: Kit::neutral(dark),
+                syntax: SyntaxTheme::neutral(dark),
             }
         } else {
             Self {
@@ -199,9 +227,11 @@ impl Theme {
                 shadow_high: &[(9.0, 48.0, 0x00000014), (6.0, 24.0, 0x00000019), (1.0, 1.0, 0x0000000a)],
                 shadow_low: &[(3.0, 6.0, -2.0, 0x00000005), (1.0, 1.0, 0.0, 0x0000000a)],
                 kit: Kit::neutral(dark),
+                syntax: SyntaxTheme::neutral(dark),
             }
         };
         theme.kit = theme.build_kit();
+        theme.syntax = theme.build_syntax();
         theme
     }
 
@@ -236,6 +266,20 @@ impl Theme {
             ..MenuMetrics::kit(&kit)
         });
         kit
+    }
+
+    /// Rune's, each color brought nearer to the text until it reads on the tint of a changed line.
+    fn build_syntax(&self) -> SyntaxTheme {
+        let papers = [self.base, self.success_tint, self.danger_tint].map(Color::luminance);
+        let reads = |ink: &Color| {
+            let ink = ink.luminance();
+            papers.iter().all(|&paper| (ink.max(paper) + 0.05) / (ink.min(paper) + 0.05) >= 4.55)
+        };
+        SYNTAX.into_iter().fold(SyntaxTheme::from_kit(&self.kit), |syntax, kind| {
+            let color = syntax.color(kind);
+            let ink = (0u8..=10).map(|step| color.mix(self.text, f32::from(step) / 10.0)).find(reads);
+            syntax.with(kind, ink.unwrap_or(self.text))
+        })
     }
 
     fn high(&self) -> Vec<Shadow> {
@@ -341,6 +385,11 @@ mod tests {
                 ("number of an added line", t.text_secondary, t.success_tint, t.base),
                 ("number of a removed line", t.text_secondary, t.danger_tint, t.base),
             ];
+            for kind in SYNTAX {
+                for paper in [t.base, t.success_tint, t.danger_tint] {
+                    pairs.push(("code", t.syntax.color(kind), none, paper));
+                }
+            }
             let texts = [
                 ("title", t.title),
                 ("text", t.text),
