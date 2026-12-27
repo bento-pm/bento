@@ -18989,6 +18989,13 @@
             "type": "string",
             "description": "RFC 3339, in UTC."
           },
+          "diff": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the attachment they read, the diff at that commit. None once the merge request is merged or closed."
+          },
           "head": {
             "type": "string",
             "description": "The commit they read."

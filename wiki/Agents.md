@@ -65,8 +65,19 @@ page. `DELETE …/attention/{session}` dismisses a run that failed.
 
 ## Review what an agent did
 
-When a run ends with a merge request, whoever started it gets *has changes ready for your review* in their inbox. A
-review is sent with `POST /api/v1/workspaces/{id}/issues/{issue}/reviews`; the app has no screen for it yet.
+When a run ends with a merge request, whoever started it gets *has changes ready for your review* in their inbox. Open it
+from **Needs you**, or with **Review** in the issue's Code section. One page has what was asked, each criterion with its
+proof (those without one first), the CI, the size, the rounds and their cost, the diff, and the decision.
+
+- `J` and `K` go through the diff line by line, `Shift` with them file by file. `C` writes a note on the line.
+- After a push, the page shows **only what changed since your last review**. The diff you read then is kept until the
+  merge request is merged or closed. A push while you read blocks the decision until you load the new diff: your notes
+  follow their lines, and one whose line is gone moves to the message.
+- A diff past 1 MiB or 300 files is only a list of files: read it on the forge.
+- Once you decide, the next item of **Needs you** opens.
+
+Over the API, a review is sent with `POST /api/v1/workspaces/{id}/issues/{issue}/reviews`; its `diff` is the attachment
+that was read.
 
 - **It is of one commit**: `head`, as the issue's links give it. If the merge request has moved on, the answer is a 409. A
   push after an approval makes it `outdated`, and it no longer counts.

@@ -75,6 +75,8 @@ pub struct State {
     pub compose: Compose,
     pub inbox: crate::inbox::Inbox,
     pub attention: crate::attention::Attention,
+    /// The reviews they began and left, by merge request.
+    pub review_drafts: HashMap<String, crate::review::Draft>,
     pub projects: crate::projects::Projects,
     pub cycles: crate::cycles::Cycles,
     pub insights: crate::insights::Insights,
@@ -132,6 +134,7 @@ impl Default for State {
             compose: Compose::default(),
             inbox: crate::inbox::Inbox::default(),
             attention: crate::attention::Attention::default(),
+            review_drafts: HashMap::new(),
             projects: crate::projects::Projects::default(),
             cycles: crate::cycles::Cycles::default(),
             insights: crate::insights::Insights::default(),
@@ -377,6 +380,7 @@ impl State {
             | Route::View { .. }
             | Route::Person { .. }
             | Route::Issue { .. }
+            | Route::Review { .. }
             | Route::Cycles { .. }
             | Route::Cycle { .. }
             | Route::Insights { .. } => {

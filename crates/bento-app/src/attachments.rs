@@ -224,10 +224,11 @@ pub fn files<'a>(
 /// The files added to the issue itself. Dropping files anywhere on the page adds them here.
 pub fn view(s: &State, t: &Theme, editable: bool) -> El {
     let page = &s.detail.attachments;
-    // A merge request's diff shows under it, in the code (#187), and a proof on its run (#303).
+    // A merge request's diff shows under it, in the code (#187), one kept for a review on its page, and a proof on its run (#303).
     let held = |file: &Attachment| {
         s.detail.code.list.iter().any(|link| link.attachment.as_deref() == Some(file.id.as_str()))
             || crate::evidence::holds(s, &file.id)
+            || crate::code::commit(&file.file_name).is_some()
     };
     let own: Vec<&Attachment> = page.list.iter().filter(|file| file.comment.is_none() && !held(file)).collect();
     let mut heading = row()

@@ -8,6 +8,7 @@ use bento_api::{CiStatus, ExternalLink, LinkKind, LinkState};
 use rune::{Color, El, Tx, col, el, row};
 
 use crate::client::{Body, Failure};
+use crate::route::Route;
 use crate::state::{State, request};
 use crate::theme::{CODE, MINI, SECTION, Theme, UI, hue};
 use crate::ui::{Tone, label, small_button};
@@ -16,6 +17,8 @@ use crate::ui::{Tone, label, small_button};
 #[derive(Default)]
 pub struct Code {
     pub list: Vec<ExternalLink>,
+    /// The server answered.
+    pub read: bool,
     /// The diff open under one of them.
     pub changes: Option<Changes>,
 }
@@ -78,8 +81,9 @@ pub fn parse(text: &str) -> Diff {
 }
 
 /// The commit a diff was taken at, from the name `bento-git` gives its file: `diff-<sha>.diff`.
-fn commit(name: &str) -> Option<&str> {
-    name.strip_prefix("diff-")?.strip_suffix(".diff")
+pub fn commit(name: &str) -> Option<&str> {
+    let sha = name.strip_prefix("diff-")?.strip_suffix(".diff")?;
+    (sha.len() >= 7 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then_some(sha)
 }
 
 impl Code {
@@ -100,6 +104,8 @@ impl State {
             match list {
                 Ok(list) => {
                     s.detail.code.list = list;
+                    s.detail.code.read = true;
+                    s.begin_review();
                     s.reload_changes();
                     s.load_captures();
                 }
@@ -206,15 +212,33 @@ fn state_name(state: LinkState) -> &'static str {
 /// One link: what it is, its title, its state and CI. Pressing it opens the forge. A merge request with a diff has
 /// a button that shows it below.
 pub fn line(s: &State, t: &Theme, link: &ExternalLink, key: String) -> El {
-    let Some(attachment) = &link.attachment else { return link_row(t, link, key) };
+    let review = crate::review::reviewable(link).then(|| s.account()?.current()).flatten().zip(s.detail.issue());
+    let review = review.map(|(workspace, issue)| {
+        let to = Route::Review {
+            workspace: workspace.url_key.clone(),
+            identifier: issue.identifier.clone(),
+            url: link.url.clone(),
+        };
+        crate::ui::link(small_button(t, t!("route.review"), Tone::Secondary).key(format!("{key}-review")), to)
+    });
+    let Some(attachment) = &link.attachment else {
+        let Some(review) = review else { return link_row(t, link, key) };
+        let top = row().w_full().gap(4.0).center_y();
+        return top.child(link_row(t, link, key).grow(1.0).min_w(0.0)).child(review);
+    };
     let open = s.detail.code.changes.as_ref().filter(|open| open.url == link.url);
     let url = link.url.clone();
     let toggle = small_button(t, t!("code.changes"), Tone::Ghost)
         .key(format!("{key}-changes"))
         .expanded(open.is_some())
         .on_press(move |s: &mut State| s.toggle_changes(&url));
-    let top =
-        row().w_full().gap(4.0).center_y().child(link_row(t, link, key.clone()).grow(1.0).min_w(0.0)).child(toggle);
+    let top = row()
+        .w_full()
+        .gap(4.0)
+        .center_y()
+        .child(link_row(t, link, key.clone()).grow(1.0).min_w(0.0))
+        .child(toggle)
+        .children(review);
     let mut line = col().w_full().gap(4.0).child(top);
     if let Some(open) = open {
         let name = s.detail.attachments.list.iter().find(|file| &file.id == attachment).map(|f| f.file_name.as_str());

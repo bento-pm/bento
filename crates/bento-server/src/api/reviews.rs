@@ -40,6 +40,7 @@ fn body(review: bento_domain::Review) -> Result<Review, Refusal> {
         url: said.url,
         session: review.session.map(|s| s.to_string()),
         head: said.head,
+        diff: review.diff.map(|a| a.to_string()),
         author: review.author.to_string(),
         verdict: to_api(said.verdict.as_str())?,
         text: said.text,

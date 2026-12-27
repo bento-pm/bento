@@ -74,6 +74,7 @@ pub struct Detail {
     /// What its recurring task made before it; `None` until the server answers.
     pub occurrences: Option<Vec<Issue>>,
     pub assist: crate::assist::Assist,
+    pub review: crate::review::Reviewing,
 }
 
 impl Detail {
@@ -125,6 +126,11 @@ impl State {
             match issue {
                 Ok(issue) => {
                     s.show_issue(issue, tx);
+                    if let Route::Review { .. } = s.route {
+                        s.load_links();
+                        s.load_sessions();
+                        return s.load_reviews();
+                    }
                     s.load_activity(None);
                     s.load_comments();
                     s.load_subscription();
@@ -156,8 +162,10 @@ impl State {
                     s.issues.put(issue.clone());
                     s.refresh_issues();
                     s.show_issue(issue, tx);
-                    let last = s.detail.activity.last().map(|known| known.id.clone());
-                    s.load_activity(last);
+                    if let Route::Issue { .. } = s.route {
+                        let last = s.detail.activity.last().map(|known| known.id.clone());
+                        s.load_activity(last);
+                    }
                     s.load_links();
                 }
                 Err(failure) if failure.status == 401 => s.sign_out(tx),
@@ -185,7 +193,13 @@ impl State {
             }
         }
         // It moved since the link was made, or just now; or the link was typed in lower case.
-        if let Some(route) = self.issue_route(&issue).filter(|route| old.is_none() || *route != self.route) {
+        let route = self.issue_route(&issue).map(|route| match (&self.route, route) {
+            (Route::Review { url, .. }, Route::Issue { workspace, identifier }) => {
+                Route::Review { workspace, identifier, url: url.clone() }
+            }
+            (_, route) => route,
+        });
+        if let Some(route) = route.filter(|route| old.is_none() || *route != self.route) {
             preference::follow(tx.replace_url(&route.url()));
             self.route = route;
         }
@@ -285,7 +299,7 @@ impl State {
     }
 
     /// Only the members of its team change an issue, and not in the trash.
-    fn may_edit(&self, issue: &Issue) -> bool {
+    pub fn may_edit(&self, issue: &Issue) -> bool {
         issue.trashed_at.is_none() && self.own_teams().any(|team| team.id == issue.team)
     }
 
@@ -335,6 +349,7 @@ impl State {
             }
             self.close_block(false, tx);
         }
+        self.review_drafts.extend(self.detail.review.take_draft());
         if let Some(id) = self.detail.issue().map(|issue| issue.id.clone()) {
             self.leave_document(&id);
         }

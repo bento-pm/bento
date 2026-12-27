@@ -191,6 +191,9 @@ impl State {
                 Change::Links { issue } => {
                     if self.detail.issue().is_some_and(|open| open.id == issue) {
                         self.load_code();
+                        if let Route::Review { .. } = self.route {
+                            self.load_reviews();
+                        }
                         // A push may leave a proof behind.
                         sessions_changed |= self.detail.sessions.list.iter().any(|run| !run.evidence.is_empty());
                     }

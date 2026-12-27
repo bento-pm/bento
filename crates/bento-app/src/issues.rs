@@ -963,7 +963,9 @@ impl State {
                     None => return self.show(Route::NotFound, tx),
                 }
             }
-            Route::Issue { identifier, .. } => return self.open_issue(&identifier.clone(), tx),
+            Route::Issue { identifier, .. } | Route::Review { identifier, .. } => {
+                return self.open_issue(&identifier.clone(), tx);
+            }
             Route::Project { id, issues: true, .. } => Scope::Project(id.clone()),
             Route::Person { member, tab, .. } => {
                 let scope = Scope::Member(member.clone(), *tab);

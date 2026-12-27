@@ -99,24 +99,39 @@ pub(crate) async fn told(
     log::change(tx, workspace, ("links", issue.0), ChangeOp::Upsert, &json!({ "team": team, "issue": issue })).await
 }
 
-async fn forget(tx: &mut PgConnection, attachment: Option<AttachmentId>) -> Result<()> {
-    if let Some(attachment) = attachment {
-        sqlx::query("DELETE FROM attachments WHERE id = $1")
-            .bind(attachment.0)
-            .execute(&mut *tx)
-            .await
-            .map_err(error)?;
-    }
-    Ok(())
+/// Deletes `old`, which the link at `url` no longer shows, unless a review was made on it. `closed`: those kept for its
+/// reviews too. Returns the ids of those deleted.
+async fn forget(
+    tx: &mut PgConnection,
+    (issue, url): (IssueId, &str),
+    old: Option<AttachmentId>,
+    closed: bool,
+) -> Result<Vec<AttachmentId>> {
+    let gone: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM attachments a
+         WHERE a.issue_id = $1
+           AND (a.id = $3 OR a.id IN (SELECT r.attachment_id FROM reviews r WHERE r.issue_id = $1 AND r.url = $2))
+           AND ($4 OR NOT EXISTS (SELECT 1 FROM reviews r WHERE r.attachment_id = a.id))
+           AND NOT EXISTS (SELECT 1 FROM external_links l WHERE l.attachment_id = a.id)
+         RETURNING a.id",
+    )
+    .bind(issue.0)
+    .bind(url)
+    .bind(old.map(|a| a.0))
+    .bind(closed)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(error)?;
+    Ok(gone.into_iter().map(AttachmentId).collect())
 }
 
-/// Writes a link in the caller's transaction, which holds its issue. Returns it and the attachment it replaced.
+/// Writes a link in the caller's transaction, which holds its issue. Returns it and the attachments it deleted.
 pub(crate) async fn write(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
     by: MemberId,
     new: &ExternalLink,
-) -> Result<(ExternalLink, Option<AttachmentId>)> {
+) -> Result<(ExternalLink, Vec<AttachmentId>)> {
     let old = one(tx, new.issue, &new.url).await?;
     sqlx::query(
         "INSERT INTO external_links (id, workspace_id, issue_id, session_id, kind, provider, url, title, state,
@@ -150,10 +165,11 @@ pub(crate) async fn write(
     })?;
     let old_attachment = old.as_ref().and_then(|old| old.attachment);
     let replaced = old_attachment.filter(|_| new.attachment.is_some() && new.attachment != old_attachment);
-    forget(tx, replaced).await?;
+    let closed = matches!(new.state, Some(LinkState::Merged | LinkState::Closed));
+    let gone = forget(tx, (new.issue, &new.url), replaced, closed).await?;
     let now = one(tx, new.issue, &new.url).await?.ok_or(StoreError::NotFound)?;
     told(tx, workspace, by, new.issue, (old.as_ref(), Some(&now))).await?;
-    Ok((now, replaced))
+    Ok((now, gone))
 }
 
 /// Makes these the commits of the link, in the caller's transaction, which wrote it.
@@ -287,7 +303,7 @@ impl LinkStore for Postgres {
         by: MemberId,
         link: &ExternalLink,
         commits: Option<&LinkCommits>,
-    ) -> Result<(ExternalLink, Option<AttachmentId>)> {
+    ) -> Result<(ExternalLink, Vec<AttachmentId>)> {
         let mut tx = self.0.begin().await.map_err(error)?;
         lock_open(&mut tx, workspace, link.issue).await?;
         let written = write(&mut tx, workspace, by, link).await?;
@@ -320,7 +336,7 @@ impl LinkStore for Postgres {
         by: MemberId,
         issue: IssueId,
         url: &str,
-    ) -> Result<Option<AttachmentId>> {
+    ) -> Result<Vec<AttachmentId>> {
         let mut tx = self.0.begin().await.map_err(error)?;
         lock_open(&mut tx, workspace, issue).await?;
         let old = one(&mut tx, issue, url).await?.ok_or(StoreError::NotFound)?;
@@ -330,10 +346,10 @@ impl LinkStore for Postgres {
             .execute(&mut *tx)
             .await
             .map_err(error)?;
-        forget(&mut tx, old.attachment).await?;
+        let gone = forget(&mut tx, (issue, url), old.attachment, true).await?;
         told(&mut tx, workspace, by, issue, (Some(&old), None)).await?;
         tx.commit().await.map_err(error)?;
-        Ok(old.attachment)
+        Ok(gone)
     }
 
     async fn external_ref(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Option<ExternalRef>> {
