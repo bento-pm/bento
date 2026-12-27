@@ -367,17 +367,22 @@ fn without_accent(c: char) -> char {
 
 /// "My Team!" → "my-team". Falls back to "workspace" when nothing usable is left.
 pub fn slugify(name: &str) -> String {
+    let slug = dashed(name, 32);
+    if slug.len() < 2 { "workspace".into() } else { slug }
+}
+
+/// "Réparer l'accès!" → "reparer-l-acces": lowercase letters, digits and dashes, `max` at most. Maybe empty.
+pub fn dashed(text: &str, max: usize) -> String {
     let mut slug = String::new();
-    for c in name.to_lowercase().chars().map(without_accent) {
+    for c in text.to_lowercase().chars().map(without_accent) {
         if c.is_ascii_alphanumeric() {
             slug.push(c);
         } else if !slug.ends_with('-') && !slug.is_empty() {
             slug.push('-');
         }
     }
-    let slug: String = slug.trim_end_matches('-').chars().take(32).collect();
-    let slug = slug.trim_end_matches('-').to_string();
-    if slug.len() < 2 { "workspace".into() } else { slug }
+    slug.truncate(max);
+    slug.trim_end_matches('-').to_owned()
 }
 
 /// What stands in for a missing photo or logo.
@@ -428,6 +433,20 @@ pub fn issue_keys(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_makes_a_harmless_name() {
+        for (title, name) in [
+            ("\"; rm -rf ~ #", "eng-42-rm-rf"),
+            ("Réparer l'accès", "eng-42-reparer-l-acces"),
+            ("../../etc/passwd", "eng-42-etc-passwd"),
+            ("修正", "eng-42"),
+        ] {
+            assert_eq!(dashed(&format!("ENG-42 {title}"), 50), name);
+        }
+        let long = dashed(&"a b ".repeat(40), 50);
+        assert!(long.len() <= 50 && !long.ends_with('-'), "{long}");
+    }
 
     #[test]
     fn a_sign_in_comes_back_only_to_a_path_of_this_site() {

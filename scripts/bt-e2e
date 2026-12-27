@@ -2,7 +2,7 @@
 # `bt` against two real Bento servers (#312): signing in with the browser, which a stub answers over HTTP, and with an
 # API key; every command; the issue of the branch; an expired token renewed by several `bt` at once; a grant revoked;
 # the exit codes; an agent launched, followed through a restart of the server, answered, reviewed, sent back, approved
-# and merged; `bt watch` in tmux when there is one; and no token in what it prints. Tears everything down.
+# and merged; work taken over from an agent and handed back, on a git remote; `bt watch` in tmux when there is one; and no token in what it prints. Tears everything down.
 # Needs curl, jq, git, and DATABASE_URL: a Postgres whose user may create databases.
 set -euo pipefail
 [ -n "${TRACE:-}" ] && set -x
@@ -210,6 +210,62 @@ for end in succeeded failed; do
     [ "$end:$got" = succeeded:0 ] || [ "$end:$got" = failed:1 ] || fail "$end gave $got"
     has "$(cat "$WORK/waited")" "Over."
 done
+
+echo "From the agent to a person, and back…"
+# A forge over SSH, which this stub is: what git asks to run there runs here.
+mkdir -p "$WORK/forge/acme"
+git init -q --bare -b main "$WORK/forge/acme/shop.git"
+printf '#!/bin/sh\nfor last; do :; done\ncd "%s" && eval "$last"\n' "$WORK/forge" >"$WORK/bin/ssh"; chmod +x "$WORK/bin/ssh"
+export GIT_SSH_COMMAND="$WORK/bin/ssh" GIT_CONFIG_GLOBAL="$WORK/gitconfig"
+git config --global user.name E2E; git config --global user.email e2e@example.com
+SHOP=git@git.example.com:acme/shop.git
+save() { # folder, file
+    echo "$2" >"$1/$2"; git -C "$1" add -A; git -C "$1" commit -qm "Add $2"
+}
+git clone -q "$SHOP" "$WORK/shop" 2>/dev/null; save "$WORK/shop" readme; git -C "$WORK/shop" push -q origin HEAD:main
+git clone -q "$SHOP" "$WORK/box"
+cd "$WORK/shop"
+EVIL=$(bt new '"; rm -rf ~ #' --json | jq -r .identifier)
+bt take "$EVIL" >/dev/null
+[ -f "$WORK/shop-${EVIL,,}-rm-rf/readme" ] || fail "no worktree of its own: $(ls "$WORK")"
+[ -z "$(git -C "$WORK/shop-${EVIL,,}-rm-rf" config "branch.${EVIL,,}-rm-rf.merge")" ] || fail "it follows the default branch"
+
+CIRCLE=$(bt new "Full circle" --json | jq -r .identifier)
+bt run "$CIRCLE" >/dev/null; take
+git -C "$WORK/box" switch -qc basket; save "$WORK/box" agent-1; git -C "$WORK/box" push -q origin basket
+has "$(bt take "$CIRCLE" || true)" "bt take $CIRCLE --stop-agent"
+at POST /finish '{"status":"succeeded","summary":"Half of it.","branch":"basket","pull_request":"https://git.example.com/acme/shop/pulls/7"}'
+agent PUT "/issues/$CIRCLE/external_links" -d '{"kind":"merge_request","url":"https://git.example.com/acme/shop/pulls/7","state":"open"}' >/dev/null
+git init -q "$WORK/elsewhere"; git -C "$WORK/elsewhere" remote add origin git@git.example.com:acme/other.git
+cd "$WORK/elsewhere"; has "$(bt take "$CIRCLE" || true)" "no remote here is that repository"; cd "$WORK/shop"
+printf '#!/bin/sh\npwd >"%s"; printf "%%s" "$2" >>"%s"\n' "$WORK/started" "$WORK/started" >"$WORK/bin/claude"; chmod +x "$WORK/bin/claude"
+has "$(bt take "$CIRCLE" --with "claude --here")" "$CIRCLE is yours, on basket"
+for part in "$WORK/shop-basket" "$CIRCLE: Full circle" "Half of it."; do has "$(cat "$WORK/started")" "$part"; done
+api $ONE GET "/workspaces/$WS1/issues/$CIRCLE" | jq -e --arg me "$(api $ONE GET /me | jq -r '.workspaces[0].member')" '.assignee == $me' >/dev/null || fail "it is not mine"
+
+cd "$WORK/shop-basket"
+echo mine >mine
+has "$(bt handoff -m "The rest" || true)" "not committed"
+save . mine
+save "$WORK/box" agent-2; git -C "$WORK/box" push -q origin basket
+has "$(bt handoff -m "The rest" || true)" "git pull --rebase origin basket"
+has "$(bt take || true)" "git pull --rebase origin basket"
+git pull -q --rebase origin basket
+code 2 bt handoff </dev/null
+has "$(bt handoff -m "The rest")" "Fixer goes on with $CIRCLE, on basket"
+[ "$(git -C "$WORK/forge/acme/shop.git" rev-parse basket)" = "$(git rev-parse HEAD)" ] || fail "it was not pushed"
+take
+jq -e '.session.from_branch == "basket" and .session.instructions == "The rest" and .follows.pull_request == "https://git.example.com/acme/shop/pulls/7"' \
+    <<<"$TAKEN" >/dev/null || fail "the agent does not go on from there: $TAKEN"
+has "$(bt handoff -m "Again" || true)" "bt stop $CIRCLE"
+git -C "$WORK/box" pull -q --rebase origin basket; save "$WORK/box" agent-3; git -C "$WORK/box" push -q origin basket
+at POST /finish '{"status":"succeeded","summary":"All of it.","branch":"basket","pull_request":"https://git.example.com/acme/shop/pulls/7"}'
+bt take >/dev/null
+[ -f agent-3 ] || fail "what the agent did last is not here"
+agent PUT "/issues/$CIRCLE/external_links" -d '{"kind":"merge_request","url":"https://git.example.com/acme/shop/pulls/7","state":"merged"}' >/dev/null
+has "$(bt take --list)" "merged, can go: git worktree remove \"$WORK/shop-basket\""
+cd "$WORK/shop"; has "$(bt handoff "$CIRCLE" -m "Main" || true)" "is not a branch to hand off"
+cd "$WORK/repo"
 
 if command -v tmux >/dev/null; then
     echo "bt watch, at 80 columns in tmux…"

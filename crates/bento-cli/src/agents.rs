@@ -90,6 +90,26 @@ impl Bt {
         Ok(())
     }
 
+    /// The agent they mean: the one named, else the one that ran `before`, else the only one they may start.
+    pub async fn starter(&self, named: Option<&str>, before: Option<&str>) -> Result<Agent, Stop> {
+        let mut mine = self.api.read_agents(&self.ws).await?;
+        mine.retain(|agent| agent.may_start);
+        let there = || names(mine.iter().map(|agent| &agent.name));
+        if let Some(wanted) = named {
+            return mine.iter().find(|agent| same(&agent.name, wanted)).cloned().ok_or_else(|| {
+                Stop::Usage(format!("No agent {} that you may start. There are {}.", one(wanted), there()))
+            });
+        }
+        if let Some(again) = mine.iter().find(|agent| Some(agent.id.as_str()) == before) {
+            return Ok(again.clone());
+        }
+        match mine.as_slice() {
+            [only] => Ok(only.clone()),
+            [] => Err(Stop::Refused("You may start no agent.".into())),
+            _ => Err(Stop::Usage(format!("Say which agent, with --agent: {}.", there()))),
+        }
+    }
+
     pub async fn launch(
         &mut self,
         issue: Option<&str>,
@@ -99,17 +119,7 @@ impl Bt {
         wait: bool,
     ) -> Result<(), Stop> {
         let issue = self.issue(issue).await?;
-        let mine: Vec<Agent> =
-            self.api.read_agents(&self.ws).await?.into_iter().filter(|agent| agent.may_start).collect();
-        let there = || names(mine.iter().map(|agent| &agent.name));
-        let agent = match (agent, mine.as_slice()) {
-            (Some(wanted), _) => mine.iter().find(|agent| same(&agent.name, wanted)).ok_or_else(|| {
-                Stop::Usage(format!("No agent {} that you may start. There are {}.", one(wanted), there()))
-            })?,
-            (None, [only]) => only,
-            (None, []) => return Err(Stop::Refused("You may start no agent.".into())),
-            _ => return Err(Stop::Usage(format!("Say which agent, with --agent: {}.", there()))),
-        };
+        let agent = self.starter(agent, None).await?;
         let order = NewAgentSession {
             agent: agent.id.clone(),
             runs_on: on,

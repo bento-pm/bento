@@ -28,6 +28,11 @@ is run many times at once, by programs too.
 8. **`bt watch` is a board, not a client.** Whatever takes more room is another command, which it opens. It hears of a
    change over the app's WebSocket and asks again over HTTP; without the first, it asks every 5 seconds.
 
+9. **`bt take` and `bt handoff` move a branch, nothing else** (#314). Uncommitted changes do not travel: a patch breaks on
+   binary files, and could carry a secret left out on purpose. A branch only has to name its issue: hooked's
+   `bento/eng-42` and bt's `eng-42-fix-login` both do, so neither had to change. For one that does not, `bt take` notes the
+   issue in the branch's git configuration.
+
 ## Alternatives considered
 
 - **A full-screen interface**: a second client to keep up with, when the app is one. Commands compose.

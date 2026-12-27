@@ -2,6 +2,7 @@
 
 mod agents;
 mod config;
+mod hand;
 mod live;
 mod login;
 mod out;
@@ -184,6 +185,41 @@ enum Do {
     Answer { issue: Option<String>, answer: Option<String> },
     /// Stop the session open on an issue
     Stop { issue: Option<String> },
+    /// Take an issue over from its agent: its branch in a worktree of its own, next to this repository
+    Take {
+        issue: Option<String>,
+        /// Stop the agent first, when one runs on it
+        #[arg(long)]
+        stop_agent: bool,
+        /// The branch, when it is not the one of the last session. A new one starts from the default branch
+        #[arg(long, value_name = "NAME")]
+        branch: Option<String>,
+        /// The git remote, when bt cannot tell
+        #[arg(long, value_name = "NAME")]
+        remote: Option<String>,
+        /// Start this there, such as claude, with the issue as its first message. Without a value: `with` in config.json
+        #[arg(long, value_name = "COMMAND", num_args = 0..=1)]
+        with: Option<Option<String>>,
+        /// List the worktrees of this repository on an issue, and those that can go
+        #[arg(long, exclusive = true)]
+        list: bool,
+    },
+    /// Push your branch and launch an agent on it
+    Handoff {
+        issue: Option<String>,
+        /// Its name. Without it: the one that ran last, or the only one you may start
+        #[arg(long, value_name = "NAME")]
+        agent: Option<String>,
+        /// The machine, or a label one of them has
+        #[arg(long, value_name = "LABEL")]
+        on: Vec<String>,
+        /// What is left to do. `-` reads standard input. Without it: your $EDITOR
+        #[arg(short, long, value_name = "TEXT")]
+        message: Option<String>,
+        /// The git remote, when bt cannot tell
+        #[arg(long, value_name = "NAME")]
+        remote: Option<String>,
+    },
     /// Follow what needs you and what runs, live, in one screen
     Watch {
         /// Do not ring when something starts to wait for you
@@ -315,6 +351,13 @@ async fn run(cli: Cli) -> Result<(), Stop> {
                 Some(Do::Log { issue, follow }) => bt.log(issue.as_deref(), follow).await,
                 Some(Do::Answer { issue, answer }) => bt.reply(issue.as_deref(), answer).await,
                 Some(Do::Stop { issue }) => bt.halt(issue.as_deref()).await,
+                Some(Do::Take { list: true, .. }) => bt.taken().await,
+                Some(Do::Take { issue, stop_agent, branch, remote, with, .. }) => {
+                    bt.take(issue.as_deref(), stop_agent, branch, remote.as_deref(), with).await
+                }
+                Some(Do::Handoff { issue, agent, on, message, remote }) => {
+                    bt.handoff(issue.as_deref(), agent.as_deref(), on, message, remote.as_deref()).await
+                }
                 Some(Do::Watch { quiet }) => bt.watch(quiet).await,
                 Some(Do::Review { which, edit }) => bt.review(&which, edit).await,
                 Some(Do::Approve { which, head, merge }) => bt.approve(&which, head.as_deref(), merge).await,
@@ -464,15 +507,11 @@ impl Bt {
         if let Some(named) = named {
             return Ok(self.api.read_issue(&self.ws, named).await?);
         }
-        let git = Command::new("git").args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output();
-        let branch = git
-            .ok()
-            .filter(|git| git.status.success())
-            .map(|git| String::from_utf8_lossy(&git.stdout).trim().to_owned());
-        let Some(branch) = branch else {
+        let Some(branch) = hand::branch() else {
             return Err(Stop::Usage("Say which issue: there is no git branch here.".into()));
         };
-        for key in issue_keys(&branch) {
+        // An agent names its branch as it likes: `bt take` wrote down what it is for.
+        for key in hand::noted(&branch).into_iter().chain(issue_keys(&branch)) {
             match self.api.read_issue(&self.ws, &key).await {
                 Err(Error::Api { status, .. }) if status.as_u16() == 404 => {}
                 found => return Ok(found?),

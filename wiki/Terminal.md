@@ -56,6 +56,22 @@ API key never has it.
 **You approve the commit you read.** If the agent pushed since `bt review`, `bt approve` refuses and shows the files that
 changed; run it again to approve them. When you read it elsewhere, say which commit with `--head`.
 
+## Between you and an agent
+
+| | |
+|---|---|
+| `bt take [ENG-42]` | Takes an issue over: its branch in a worktree next to this repository, the issue assigned to you and started |
+| `bt take ENG-42 --with claude` | The same, then starts that command there, with the issue, its criteria, what the agents said and the notes left as its first message. Put `"with": "claude"` in `~/.config/bt/config.json` to write `--with` alone |
+| `bt take --list` | Your worktrees on an issue, and the command that removes those already merged |
+| `bt handoff [ENG-42] [--agent fixer] [-m "what is left"]` | Pushes your branch, never by force, and launches the agent on it. Without `-m`, your `$EDITOR` opens on the criteria left |
+
+- **One writer at a time.** `bt take` refuses while an agent runs on the issue; `--stop-agent` stops it first.
+- **Commit first.** `bt handoff` refuses with changes not committed, and when the branch moved on the remote.
+- **The right repository.** The remote must be the one of the issue's merge request. When `bt` cannot tell, such as with an
+  SSH alias or a fork, say which with `--remote`.
+- The branch is the one of the last session. If there is none, a new one is made from the default branch, such as
+  `eng-42-fix-login`. A branch made by [hooked](Hooked), `bento/eng-42`, is found the same way.
+
 ## The issue of your branch
 
 **Without an issue, it is the one your branch names**, such as `eng-42-fix-login`, read as [bento-git](Forges) reads it.
