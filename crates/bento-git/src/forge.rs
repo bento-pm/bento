@@ -49,7 +49,7 @@ pub enum Told {
 }
 
 /// What two-way sync carries of an issue (#190).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Field {
     Title,
     Body,
