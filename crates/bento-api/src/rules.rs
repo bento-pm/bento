@@ -24,6 +24,14 @@ pub const NAME_INVALID: &str = "Name must be between 1 and 64 characters.";
 pub const TITLE_INVALID: &str = "Title must be between 1 and 255 characters, on one line.";
 pub const URL_KEY_INVALID: &str =
     "URL can use 2 to 32 lowercase letters, digits and dashes, and must start with a letter or digit.";
+pub const URL_KEY_RESERVED: &str = "This URL is taken by one of Bento's own pages: pick another.";
+/// The first part of the paths of Bento's own pages, and of the services that may share its address (ADR-0032): a
+/// workspace's pages start with its URL, so none may be one of these.
+pub const RESERVED_URL_KEYS: [&str; 25] = [
+    "api", "app", "assets", "auth", "discord", "docs", "forgot-password", "git", "health", "inbox", "initiatives",
+    "invite", "login", "mcp", "metrics", "my-issues", "oauth", "projects", "ready", "reset-password", "settings",
+    "sign-up", "slack", "users", "workspaces",
+];
 pub const TEAM_KEY_INVALID: &str = "Key can use 1 to 7 letters and digits, and must start with a letter.";
 pub const COLOR_INVALID: &str = "A color must look like #5e6ad2.";
 pub const COMMENT_INVALID: &str = "A comment must be between 1 and 10,000 characters.";
@@ -252,6 +260,16 @@ pub fn valid_url_key(key: &str) -> bool {
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
+pub fn reserved_url_key(key: &str) -> bool {
+    RESERVED_URL_KEYS.contains(&key)
+}
+
+/// The URL of a workspace named `name`, when none is typed: never a reserved one.
+pub fn url_key_of(name: &str) -> String {
+    let slug = slugify(name);
+    if reserved_url_key(&slug) { format!("{slug}-workspace") } else { slug }
+}
+
 /// `key` is already in capitals.
 pub fn valid_team_key(key: &str) -> bool {
     key.len() <= 7
@@ -428,6 +446,9 @@ mod tests {
         for bad in ["-bento", "Bento", "b", "a/b"] {
             assert!(!valid_url_key(bad), "{bad}");
         }
+        assert!(reserved_url_key("settings") && reserved_url_key("discord") && !reserved_url_key("bento"));
+        assert_eq!((url_key_of("Docs").as_str(), url_key_of("Acme").as_str()), ("docs-workspace", "acme"));
+        assert!(RESERVED_URL_KEYS.iter().all(|key| valid_url_key(key)), "only what a workspace could take");
     }
 
     #[test]

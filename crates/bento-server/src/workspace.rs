@@ -29,17 +29,21 @@ pub fn public_host() -> String {
 pub fn details(name: &str, url_key: &str, color: &str, join_domains: Vec<String>) -> WorkspaceDetails {
     let name = name.trim().to_string();
     let typed_key = url_key.trim().to_lowercase();
-    let url_key = if typed_key.is_empty() { rules::slugify(&name) } else { typed_key };
+    let url_key = if typed_key.is_empty() { rules::url_key_of(&name) } else { typed_key };
     let color = if COLORS.contains(&color) { color } else { "indigo" }.to_string();
     WorkspaceDetails { name, url_key, color, join_domains }
 }
 
-pub fn check(details: &WorkspaceDetails) -> Result<(), &'static str> {
+/// `kept`: the workspace's URL now, which it may keep even if it became reserved.
+pub fn check(details: &WorkspaceDetails, kept: Option<&str>) -> Result<(), &'static str> {
     if !rules::valid_name(&details.name) {
         return Err(rules::NAME_INVALID);
     }
     if !rules::valid_url_key(&details.url_key) {
         return Err(rules::URL_KEY_INVALID);
+    }
+    if rules::reserved_url_key(&details.url_key) && kept != Some(details.url_key.as_str()) {
+        return Err(rules::URL_KEY_RESERVED);
     }
     Ok(())
 }
@@ -62,4 +66,17 @@ async fn icon_file(req: HttpRequest, stores: web::Data<Stores>, files: web::Data
         return HttpResponse::NotFound().finish();
     };
     image_response(files.get(&image.key).await, &image.content_type)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reserved_url_is_refused_unless_kept() {
+        let git = details("Git", "git", "red", vec![]);
+        assert_eq!(check(&git, None), Err(rules::URL_KEY_RESERVED));
+        assert_eq!(check(&git, Some("git")), Ok(()), "a workspace made before the rule keeps its URL");
+        assert_eq!(check(&details("Git", "", "red", vec![]), None), Ok(()), "the suggested URL is never reserved");
+    }
 }
