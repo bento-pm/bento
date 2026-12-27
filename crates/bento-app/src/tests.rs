@@ -4292,6 +4292,20 @@ const TWO: &str = "diff --git a/src/a.rs b/src/a.rs\n@@ -1,2 +1,4 @@\n x\n+zero\
                    diff --git a/src/b.rs b/src/b.rs\n@@ -7 +7 @@\n-old\n+new\n";
 
 #[test]
+fn the_code_of_a_merge_request_is_colored() {
+    let mut app = App::reviewing(pushed("aaaaaaa1", Some("f1")), &[diff_file("f1", "aaaaaaa1")], &[]);
+    let diff = "diff --git a/a.rs b/a.rs\n@@ -1,2 +1,4 @@\n /* long\n+still */ fn x() {}\n-gone */\n y\n\
+                diff --git a/LICENSE b/LICENSE\n@@ -1 +1 @@\n+fn\n";
+    app.diff("f1", diff);
+    let colored = app.0.state.review_colored(&crate::theme::Theme::new(true));
+    // The comment goes on from one line to the next, each with its own part of it.
+    assert_eq!(colored[2], [(0, 7)]);
+    assert_eq!(colored[3][..2], [(0, 9), (9, 12)], "{colored:?}");
+    assert_eq!(colored[4], [(0, 7)], "before the change, the comment ended here");
+    assert_eq!(colored[8], [], "not a language");
+}
+
+#[test]
 fn a_merge_request_is_read_noted_and_sent_back_with_the_keyboard() {
     use bento_api::{AttentionKind, AttentionPage};
     let mut app = App::reviewing(pushed("aaaaaaa1", Some("f1")), &[diff_file("f1", "aaaaaaa1")], &[]);

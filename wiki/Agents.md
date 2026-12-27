@@ -70,6 +70,8 @@ from **Needs you**, or with **Review** in the issue's Code section. One page has
 proof (those without one first), the CI, the size, the rounds and their cost, the diff, and the decision.
 
 - `J` and `K` go through the diff line by line, `Shift` with them file by file. `C` writes a note on the line.
+- On a wide window the code has the height of the page, with everything else beside it. It is colored by language, from
+  the name of the file.
 - After a push, the page shows **only what changed since your last review**. The diff you read then is kept until the
   merge request is merged or closed. A push while you read blocks the decision until you load the new diff: your notes
   follow their lines, and one whose line is gone moves to the message.

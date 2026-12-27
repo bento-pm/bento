@@ -92,6 +92,7 @@ pub fn beside(s: &State, t: &Theme, run: Option<&AgentSession>) -> Option<El> {
     let met = criteria.iter().filter(|criterion| holds(criterion)).count();
     let heading = row()
         .gap(8.0)
+        .flex_wrap()
         .center_y()
         .child(label(t!("criteria.done-when"), SECTION, t.title).role("heading").level(2))
         .child(label(t!("attention.proved", proved = met, all = criteria.len()), MINI, t.text_secondary));

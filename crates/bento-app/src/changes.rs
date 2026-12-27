@@ -231,6 +231,48 @@ impl Shown {
     }
 }
 
+/// The code of a file as it can be read for its colors: each hunk on its own, before the change and after it.
+#[derive(Default)]
+pub struct Passages {
+    pub texts: Vec<String>,
+    /// For each line of the file: which text it is in, and the byte it starts at.
+    pub places: Vec<Option<(usize, usize)>>,
+}
+
+pub fn passages(lines: &[Line]) -> Passages {
+    let mut read = Passages::default();
+    // Where the hunk is written: its text after the change, then the one before.
+    let (mut new, mut old) = (None, None);
+    for line in lines {
+        let mut write = |at: &mut Option<usize>| {
+            let at = *at.get_or_insert_with(|| {
+                read.texts.push(String::new());
+                read.texts.len().saturating_sub(1)
+            });
+            let text = read.texts.get_mut(at)?;
+            let start = text.len();
+            text.push_str(&line.text);
+            text.push('\n');
+            Some((at, start))
+        };
+        let place = match line.kind {
+            Kind::Hunk => {
+                (new, old) = (None, None);
+                None
+            }
+            Kind::Same => {
+                write(&mut old);
+                write(&mut new)
+            }
+            Kind::Added => write(&mut new),
+            Kind::Removed => write(&mut old),
+            Kind::Undone => None,
+        };
+        read.places.push(place);
+    }
+    read
+}
+
 pub fn whole(diff: &Diff) -> Vec<Shown> {
     let shown = |file: &DiffFile| Shown { path: file.path.clone(), binary: file.binary, lines: lines(file) };
     diff.files.iter().map(shown).collect()
@@ -275,6 +317,17 @@ mod tests {
             format!("{sign}{}{}{}", line.number, if line.fresh { "*" } else { ":" }, line.text)
         };
         files.iter().flat_map(|file| std::iter::once(file.path.clone()).chain(file.lines.iter().map(line))).collect()
+    }
+
+    #[test]
+    fn code_is_read_by_hunk_before_and_after_the_change() {
+        let diff = parse("diff --git a/a b/a\n@@ -1,3 +1,3 @@\n é\n-old\n+new\n end\n@@ -50 +50 @@\n+c\n");
+        let files = whole(&diff);
+        let read = passages(&files[0].lines);
+        let at = |place: Option<(usize, usize)>| place.map(|(text, start)| &read.texts[text][start..]);
+        let places: Vec<_> = read.places.iter().map(|place| at(*place)).collect();
+        let new = "é\nnew\nend\n";
+        assert_eq!(places, [None, Some(new), Some("old\nend\n"), Some(&new[3..]), Some("end\n"), None, Some("c\n")]);
     }
 
     #[test]
