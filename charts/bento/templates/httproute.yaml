@@ -8,6 +8,12 @@ spec:
   parentRefs: {{- required "httpRoute.parentRefs names the Gateway" .Values.httpRoute.parentRefs | toYaml | nindent 4 }}
   hostnames: {{- toYaml .Values.httpRoute.hostnames | nindent 4 }}
   rules:
+    {{- if .Values.discord.enabled }}
+    # ADR-0032: the bot shares Bento's address, under its own path.
+    - matches: [{ path: { type: PathPrefix, value: /discord } }]
+      backendRefs:
+        - { name: {{ include "bento.name" . }}-discord, port: 8092 }
+    {{- end }}
     - backendRefs:
         - { name: {{ include "bento.name" . }}, port: {{ .Values.service.port }} }
       # Live connections stay open: no request timeout.

@@ -14,7 +14,7 @@ Bento's rights, without the bot holding a key per person that someone made and p
 ## Decision
 
 `bento-discord` is an OAuth client of Bento's own authorization server (ADR-0013). With `public_url` set, it registers
-once (RFC 7591) with `<public_url>/oauth/callback` as its redirect URI, and keeps its client id.
+once (RFC 7591) with `<public_url>/discord/oauth/callback` as its redirect URI, and keeps its client id.
 
 - `/bento link` answers whoever asked, only them, with a link to `/oauth/authorize`: PKCE S256, and a `state` bound to
   their Discord id, which works once and for ten minutes. The member signs in and allows it on Bento's consent page.

@@ -31,3 +31,4 @@
 | [0029](0029-words-in-catalogues-checked-at-build-time.md) | The app's words are in one catalogue per language, checked at build time | 2026-12-26 |
 | [0030](0030-discord-through-signed-interactions-from-a-service-of-its-own.md) | Discord is reached through signed HTTP interactions, from a service of its own | 2026-12-26 |
 | [0031](0031-a-discord-account-acts-as-its-member-through-an-oauth-grant.md) | A linked Discord account acts as its Bento member through an OAuth grant of their own | 2026-12-26 |
+| [0032](0032-each-service-beside-bento-serves-under-a-path-of-its-own.md) | Each service beside Bento serves under a path of its own, so that all can share one address | 2026-12-26 |

@@ -827,7 +827,7 @@ async fn interactions(service: Data<Service>, req: HttpRequest, body: Bytes) -> 
 }
 
 /// Where Bento sends the events of the workspace.
-#[post("/bento")]
+#[post("/discord/bento")]
 async fn bento_webhook(service: Data<Service>, req: HttpRequest, body: Bytes) -> HttpResponse {
     let now = chrono::Utc::now().timestamp();
     if !bento_signed(&service.bento_secret, header(&req, "Bento-Signature"), &body, now) {
@@ -856,7 +856,7 @@ fn html_text(text: &str) -> String {
 }
 
 /// Where Bento's consent page sends the member back (`redirect_uri`).
-#[get("/oauth/callback")]
+#[get("/discord/oauth/callback")]
 async fn oauth_callback(service: Data<Service>, back: actix_web::web::Query<Callback>) -> HttpResponse {
     let (title, said) = match service.linked(&back).await {
         Ok(name) => ("Linked", format!("Your Discord account now acts as {name} in Bento. You can close this page.")),
@@ -933,7 +933,7 @@ async fn main() -> Result<(), StartError> {
     let bento_url = config.bento.url.trim_end_matches('/').to_owned();
     let accounts: Option<Box<dyn Accounts>> = match &config.public_url {
         Some(public) => {
-            let redirect_uri = format!("{}/oauth/callback", public.trim_end_matches('/'));
+            let redirect_uri = format!("{}/discord/oauth/callback", public.trim_end_matches('/'));
             let mut client = links.client();
             if client.redirect_uri != redirect_uri {
                 client = OAuth::register(&http, &bento_url, &redirect_uri).await?;
@@ -1191,7 +1191,7 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         let signature = format!("t={now},v1={}", sign("whsec", &format!("{now}.{body}")));
         TestRequest::post()
-            .uri("/bento")
+            .uri("/discord/bento")
             .insert_header(("Bento-Signature", signature))
             .set_payload(body.to_owned())
             .to_request()
@@ -1440,7 +1440,7 @@ mod tests {
         let back = |query: String| {
             let app = &app;
             async move {
-                let request = TestRequest::get().uri(&format!("/oauth/callback?{query}")).to_request();
+                let request = TestRequest::get().uri(&format!("/discord/oauth/callback?{query}")).to_request();
                 String::from_utf8(read_body(call_service(app, request).await).await.to_vec()).unwrap()
             }
         };

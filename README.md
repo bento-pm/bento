@@ -324,8 +324,8 @@ issue's **Code** section, as a dot in the lists, and on the run of the agent tha
 2. Write `bento-git.toml` from [the example](crates/bento-git/bento-git.example.toml): Bento's URL and the key, then
    each repository with a forge token (`read:repository`) and a webhook secret.
 3. Run it: `ghcr.io/bento-pm/bento-git`, with the file at `/etc/bento-git/bento-git.toml`, or `cargo run -p
-   bento-git`.
-4. On each repository, add a webhook to `http://<bento-git>:8090/webhooks`, as JSON, with the secret (see below).
+   bento-git`. Everything it serves is under `/git` (ADR-0032), so it can share Bento's address.
+4. On each repository, add a webhook to `http://<bento-git>:8090/git/webhooks`, as JSON, with the secret (see below).
 
 | Forge | `forge` | Token | Webhook events |
 |---|---|---|---|

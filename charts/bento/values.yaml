@@ -94,8 +94,9 @@ discord:
   applicationId: ""
   # The Discord servers its commands are registered in.
   guilds: []
-  # Its own https address, routed to the Service `<release>-discord` port 8092 by your Ingress or Gateway: Discord
-  # sends its interactions there, and Bento sends members back there once they linked. Empty: no account linking.
+  # Where Discord sends its interactions (`<publicUrl>/discord/interactions`) and Bento sends members back once they
+  # linked. Empty: Bento's own `publicUrl`, whose Ingress or HTTPRoute then sends `/discord` to the bot; give another
+  # address only if you route it yourself.
   publicUrl: ""
   requireLink: false
   # Its subscriptions and the tokens of linked members.

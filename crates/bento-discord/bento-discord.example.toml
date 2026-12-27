@@ -2,15 +2,16 @@
 # Any setting can also come from a variable, `BENTO_DISCORD__<SECTION>__<NAME>`, such as BENTO_DISCORD__DISCORD__BOT_TOKEN.
 # A secret is `env:NAME` (an environment variable), `file:/path` (a mounted secret), or the value itself.
 
-# Discord sends its interactions to https://<this host>/discord/interactions, Bento its webhook to /bento.
+# Everything is under /discord, so it can share Bento's address (ADR-0032): Discord sends its interactions to
+# https://<this host>/discord/interactions, Bento its webhook to /discord/bento.
 listen = "0.0.0.0:8092"
 # Which team goes to which channel, as `/bento subscribe ENG` sets it in a channel. Keep it on a volume.
 subscriptions = "/var/lib/bento-discord/subscriptions.json"
 # Members who run `/bento link` act as themselves in Bento: their tokens are kept here, readable by this user only.
 links = "/var/lib/bento-discord/links.json"
-# Its own address, which Bento sends a member back to once they allowed it (`<public_url>/oauth/callback`).
+# Its own address, which Bento sends a member back to once they allowed it (`<public_url>/discord/oauth/callback`).
 # Without it, `/bento link` is off and everything is done as the agent.
-public_url = "https://discord-bot.example.com"
+public_url = "https://bento.example.com"
 # true: who has not linked their account cannot file, show or search issues.
 require_link = false
 

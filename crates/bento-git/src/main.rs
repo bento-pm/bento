@@ -14,7 +14,7 @@ mod track;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use actix_web::web::{Bytes, Data};
+use actix_web::web::{Bytes, Data, ServiceConfig, scope};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, get, post};
 
 use crate::config::{Config, ForgeKind};
@@ -249,12 +249,7 @@ async fn main() -> Result<(), StartError> {
         }
     });
     tracing::info!(repositories = config.repositories.len(), "bento-git listening on {}", config.listen);
-    HttpServer::new(move || {
-        App::new().app_data(service.clone()).service(webhook).service(bento_webhook).service(health)
-    })
-    .bind(&config.listen)?
-    .run()
-    .await?;
+    HttpServer::new(move || App::new().app_data(service.clone()).configure(routes)).bind(&config.listen)?.run().await?;
     Ok(())
 }
 
@@ -320,6 +315,15 @@ async fn synced(
     ))
 }
 
+/// Under `/git`, so that it can share Bento's address (ADR-0032). The paths without it stay for the webhooks that
+/// forges and Bento were given before.
+fn routes(cfg: &mut ServiceConfig) {
+    cfg.service(scope("/git").service(webhook).service(bento_webhook))
+        .service(webhook)
+        .service(bento_webhook)
+        .service(health);
+}
+
 #[cfg(test)]
 mod tests {
     use actix_web::test::{TestRequest, call_service, init_service};
@@ -337,11 +341,11 @@ mod tests {
             bento_secret: None,
             me: "agent".into(),
         });
-        let app = init_service(App::new().app_data(service).service(webhook)).await;
+        let app = init_service(App::new().app_data(service).configure(routes)).await;
         let body = r#"{"action":"opened","repository":{"full_name":"acme/other"},"pull_request":null}"#;
         let request = |body: &str, signature: &str| {
             TestRequest::post()
-                .uri("/webhooks")
+                .uri("/git/webhooks")
                 .insert_header(("X-Forgejo-Event", "issues"))
                 .insert_header(("X-Forgejo-Signature", signature.to_owned()))
                 .set_payload(body.to_owned())
@@ -354,6 +358,9 @@ mod tests {
         let signature = hex::encode(aws_lc_rs::hmac::sign(&key, ours.as_bytes()).as_ref());
         assert_eq!(call_service(&app, request(&ours, &signature)).await.status(), 202);
         assert_eq!(call_service(&app, request("not json", &signature)).await.status(), 400);
+        let before = TestRequest::post().uri("/webhooks").insert_header(("X-Forgejo-Event", "issues"));
+        let before = before.insert_header(("X-Forgejo-Signature", signature)).set_payload(ours).to_request();
+        assert_eq!(call_service(&app, before).await.status(), 202, "the path without /git still works");
     }
 
     #[actix_web::test]

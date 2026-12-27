@@ -1,7 +1,8 @@
 # bento-slack: Bento events in a Slack channel, and a /bento slash command that files issues. Copy to bento-slack.toml.
 # A secret is `env:NAME` (an environment variable), `file:/path` (a mounted secret), or the value itself.
 
-# Bento sends its webhook to http://<this host>:8091/bento, Slack its slash command to /slack/command.
+# Bento sends its webhook to http://<this host>:8091/slack/bento (/bento still works), Slack its slash command to
+# /slack/command: all under /slack, so it can share Bento's address (ADR-0032).
 listen = "0.0.0.0:8091"
 
 [bento]

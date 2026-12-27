@@ -51,7 +51,7 @@ AGENT_ID=$(echo "$AGENT" | jq -r .agent.id)
 bento PUT "/workspaces/$WS/teams/$TEAM/members/$AGENT_ID" >/dev/null
 ADMIN_ID=$(bento GET "/workspaces/$WS/members" | jq -r '.[] | select(.email=="admin@bento.local") | .id')
 BENTO_SECRET=$(bento POST "/workspaces/$WS/webhooks" \
-    -d "{\"url\":\"$BOT/bento\",\"events\":[\"issue.created\",\"issue.updated\",\"comment.created\",\"agent_session.updated\"]}" \
+    -d "{\"url\":\"$BOT/discord/bento\",\"events\":[\"issue.created\",\"issue.updated\",\"comment.created\",\"agent_session.updated\"]}" \
     | jq -r .secret)
 
 echo "A stub of Discord…"
