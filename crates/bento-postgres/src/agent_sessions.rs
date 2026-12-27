@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AgentSessionStore, Result, StoreError};
 use bento_domain::{
-    AgentSession, AgentSessionId, ChangeOp, Held, IssueChange, IssueId, Kind, MemberId, NewNotification,
-    RegisteredRunner, Runner, RunnerSign, SessionEnd, SessionReport, SessionStatus, Step, TeamId, Usage,
-    WorkflowStateId, WorkspaceId,
+    AgentSession, AgentSessionId, AttachmentId, ChangeOp, CriterionId, Evidence, EvidenceKind, EvidenceResult, Held,
+    IssueChange, IssueId, Kind, MemberId, NewNotification, Proof, RegisteredRunner, Runner, RunnerSign, SessionEnd,
+    SessionReport, SessionStatus, Step, TeamId, Usage, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -71,7 +71,72 @@ fn session(row: Row) -> Result<AgentSession> {
         created_at: row.created_at,
         updated_at: row.updated_at,
         ended_at: row.ended_at,
+        evidence: Vec::new(),
     })
+}
+
+#[derive(sqlx::FromRow)]
+struct EvidenceRow {
+    session_id: Uuid,
+    criterion_id: Uuid,
+    criterion: String,
+    result: String,
+    kind: String,
+    text: String,
+    attachment_id: Option<Uuid>,
+    url: Option<String>,
+    head: Option<String>,
+    updated_at: DateTime<Utc>,
+    reworded: bool,
+    outdated: bool,
+}
+
+/// The sessions, each with what it says of the criteria of its issue. A proof is outdated once the merge request its
+/// session made or worked on is at a commit that is not its own, given in full or by its first characters.
+async fn with_evidence(pool: &sqlx::PgPool, rows: Vec<Row>) -> Result<Vec<AgentSession>> {
+    let mut sessions = rows.into_iter().map(session).collect::<Result<Vec<_>>>()?;
+    let ids: Vec<Uuid> = sessions.iter().map(|s| s.id.0).collect();
+    if ids.is_empty() {
+        return Ok(sessions);
+    }
+    let rows: Vec<EvidenceRow> = sqlx::query_as(
+        "SELECT e.session_id, e.criterion_id, e.criterion, e.result, e.kind, e.text, e.attachment_id, e.url, e.head,
+                e.updated_at, c.text IS DISTINCT FROM e.criterion AS reworded,
+                coalesce((SELECT NOT bool_or(l.head = e.head
+                                             OR (length(e.head) >= 7 AND starts_with(l.head, e.head)))
+                          FROM external_links l
+                          WHERE l.issue_id = e.issue_id AND l.kind = 'merge_request' AND l.head IS NOT NULL
+                            AND (l.session_id = e.session_id OR l.url = s.pull_request)), false) AS outdated
+         FROM session_evidence e JOIN agent_sessions s ON s.id = e.session_id
+         LEFT JOIN issue_criteria c ON c.issue_id = e.issue_id AND c.id = e.criterion_id
+         WHERE e.session_id = ANY($1) ORDER BY c.position, e.criterion_id",
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await
+    .map_err(error)?;
+    for row in rows {
+        let unknown = |what: &str| StoreError::backend(format!("unknown evidence {what}"));
+        let evidence = Evidence {
+            proof: Proof {
+                criterion: CriterionId(row.criterion_id),
+                result: EvidenceResult::parse(&row.result).ok_or_else(|| unknown(&row.result))?,
+                kind: EvidenceKind::parse(&row.kind).ok_or_else(|| unknown(&row.kind))?,
+                text: row.text,
+                attachment: row.attachment_id.map(AttachmentId),
+                url: row.url,
+                head: row.head,
+            },
+            wording: row.criterion,
+            reworded: row.reworded,
+            outdated: row.outdated,
+            updated_at: row.updated_at,
+        };
+        if let Some(session) = sessions.iter_mut().find(|s| s.id.0 == row.session_id) {
+            session.evidence.push(evidence);
+        }
+    }
+    Ok(sessions)
 }
 
 /// The columns of a session `s`, with who owns it (ADR-0015) and who was invited to answer it.
@@ -156,7 +221,7 @@ pub(crate) async fn sessions_for(pool: &sqlx::PgPool, by: &Taker<'_>) -> Result<
     .fetch_all(pool)
     .await
     .map_err(error)?;
-    rows.into_iter().map(session).collect()
+    with_evidence(pool, rows).await
 }
 
 /// Takes the oldest pending session it may, or `only` that one, with the token of this claim.
@@ -468,7 +533,7 @@ impl AgentSessionStore for Postgres {
                 .fetch_all(&self.0)
                 .await
                 .map_err(error)?;
-        rows.into_iter().map(session).collect()
+        with_evidence(&self.0, rows).await
     }
 
     async fn agent_sessions(
@@ -489,7 +554,7 @@ impl AgentSessionStore for Postgres {
         .fetch_all(&self.0)
         .await
         .map_err(error)?;
-        rows.into_iter().map(session).collect()
+        with_evidence(&self.0, rows).await
     }
 
     async fn launch(
@@ -768,6 +833,68 @@ impl AgentSessionStore for Postgres {
         }
         add_usage(&mut tx, session, usage).await?;
         let payload = json!({ "issue": issue, "agent": agent, "steps": steps.len() });
+        changed(&mut tx, workspace, session.0, payload).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn prove(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: AgentSessionId,
+        claim: Uuid,
+        proofs: &[Proof],
+    ) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let issue = running(&mut tx, workspace, agent, session, claim).await?;
+        for proof in proofs {
+            let attachment = proof.attachment.map(|a| a.0);
+            let own: bool = sqlx::query_scalar(
+                "SELECT $2::uuid IS NULL OR EXISTS (SELECT 1 FROM attachments WHERE issue_id = $1 AND id = $2)",
+            )
+            .bind(issue)
+            .bind(attachment)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(error)?;
+            if !own {
+                return Err(StoreError::Invalid("attachment".into()));
+            }
+            // The wording comes from the criterion as it is now.
+            let kept = sqlx::query(
+                "INSERT INTO session_evidence (workspace_id, issue_id, session_id, criterion_id, criterion, result,
+                                               kind, text, attachment_id, url, head)
+                 SELECT $1, $2, $3, id, text, $5, $6, $7, $8, $9, $10 FROM issue_criteria
+                 WHERE issue_id = $2 AND id = $4
+                 ON CONFLICT (session_id, criterion_id) DO UPDATE
+                 SET criterion = excluded.criterion, result = excluded.result, kind = excluded.kind,
+                     text = excluded.text, attachment_id = excluded.attachment_id, url = excluded.url,
+                     head = excluded.head, updated_at = now()",
+            )
+            .bind(workspace.0)
+            .bind(issue)
+            .bind(session.0)
+            .bind(proof.criterion.0)
+            .bind(proof.result.as_str())
+            .bind(proof.kind.as_str())
+            .bind(&proof.text)
+            .bind(attachment)
+            .bind(&proof.url)
+            .bind(&proof.head)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+            if kept.rows_affected() == 0 {
+                return Err(StoreError::Invalid("criterion".into()));
+            }
+        }
+        // Their texts stay in the table: the event says what was claimed of what.
+        let said: Vec<Value> = proofs
+            .iter()
+            .map(|p| json!({ "criterion": p.criterion, "result": p.result.as_str(), "head": p.head }))
+            .collect();
+        let payload = json!({ "issue": issue, "agent": agent, "evidence": said });
+        log::event(&mut tx, workspace, agent, "agent_session.proved", ("agent_session", session.0), &payload).await?;
         changed(&mut tx, workspace, session.0, payload).await?;
         tx.commit().await.map_err(error)
     }
@@ -1268,5 +1395,93 @@ mod tests {
         // Still waiting, or saying more of it, tells no one again.
         pg.report(ws, agent, session, claim, &waiting).await.unwrap();
         assert_eq!([told(bob).await, told(cy).await], [1, 1]);
+    }
+
+    #[sqlx::test]
+    async fn a_proof_says_when_it_is_for_another_commit_or_wording(pool: PgPool) {
+        use bento_domain::ports::LinkStore;
+        use bento_domain::{CiStatus, ExternalLink, LinkKind, LinkProvider};
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0).id;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
+        let details = AgentDetails {
+            name: "R".into(),
+            mode: LaunchMode::Headless,
+            settings: Default::default(),
+            on_owner_leave: Default::default(),
+        };
+        let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
+        let agent = pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap();
+        let new = |criteria: &[&str]| NewIssue {
+            title: "T".into(),
+            criteria: criteria.iter().map(|c| (*c).to_owned()).collect(),
+            ..NewIssue::default()
+        };
+        let issue = IssueStore::create(&pg, ws, admin, team, &new(&["It saves", "It says so"])).await.unwrap();
+        let other = IssueStore::create(&pg, ws, admin, team, &new(&["Else"])).await.unwrap();
+        let ids: Vec<_> = pg.criteria(ws, issue).await.unwrap().into_iter().map(|c| c.id).collect();
+        let elses = pg.criteria(ws, other).await.unwrap()[0].id;
+
+        let run = pg.launch(ws, admin, issue, agent, &[]).await.unwrap();
+        let sign = RunnerSign { name: "box".into(), labels: vec![] };
+        let (_, claim) = pg.claim(ws, agent, &sign, Some(run), 60).await.unwrap().unwrap();
+        let proof = |criterion, head: Option<&str>| Proof {
+            criterion,
+            result: EvidenceResult::Met,
+            kind: EvidenceKind::Test,
+            text: "ok".into(),
+            attachment: None,
+            url: None,
+            head: head.map(str::to_owned),
+        };
+        // All or nothing, by the claim that holds the session.
+        let refused = |r: Result<()>, what: &str| matches!(r, Err(StoreError::Invalid(w)) if w == what);
+        let mixed = [proof(ids[0], None), proof(elses, None)];
+        assert!(refused(pg.prove(ws, agent, run, claim, &mixed).await, "criterion"));
+        let lost = Proof { attachment: Some(AttachmentId::new()), ..proof(ids[0], None) };
+        assert!(refused(pg.prove(ws, agent, run, claim, &[lost]).await, "attachment"));
+        assert!(refused(pg.prove(ws, agent, run, Uuid::new_v4(), &[proof(ids[0], None)]).await, "claim"));
+        assert!(pg.sessions(ws, issue).await.unwrap()[0].evidence.is_empty());
+
+        pg.prove(ws, agent, run, claim, &[proof(ids[1], None), proof(ids[0], Some("aaaaaaa"))]).await.unwrap();
+        // The criterion of each, whether reworded, whether outdated.
+        let marks = async || -> Vec<_> {
+            let session = pg.sessions(ws, issue).await.unwrap().remove(0);
+            session.evidence.iter().map(|e| (e.proof.criterion, e.reworded, e.outdated)).collect()
+        };
+        assert_eq!(marks().await, [(ids[0], false, false), (ids[1], false, false)], "in the order of the issue");
+
+        let push = async |head: &str| {
+            let link = ExternalLink {
+                issue,
+                session: Some(run),
+                kind: LinkKind::MergeRequest,
+                provider: LinkProvider::Github,
+                url: "https://github.com/o/r/pull/1".into(),
+                title: None,
+                state: None,
+                head: Some(head.into()),
+                ci_status: CiStatus::None,
+                ci_url: None,
+                attachment: None,
+                attachment_at: None,
+                updated_at: Utc::now(),
+            };
+            pg.upsert(ws, admin, &link, None).await.unwrap();
+        };
+        push("aaaaaaaaaa").await;
+        assert!(!marks().await[0].2, "the same commit, in short");
+        push("bbbbbbbbbb").await;
+        assert_eq!(marks().await, [(ids[0], false, true), (ids[1], false, false)], "one without a commit cannot tell");
+        pg.prove(ws, agent, run, claim, &[proof(ids[0], Some("bbbbbbbbbb"))]).await.unwrap();
+        assert_eq!(marks().await, [(ids[0], false, false), (ids[1], false, false)], "proved again");
+
+        let reworded = [(Some(ids[1]), "It says so".to_owned()), (Some(ids[0]), "It saves twice".to_owned())];
+        pg.set_criteria(ws, admin, issue, &reworded).await.unwrap();
+        assert_eq!(marks().await, [(ids[1], false, false), (ids[0], true, false)]);
+        assert_eq!(pg.sessions(ws, issue).await.unwrap()[0].evidence[1].wording, "It saves");
+        pg.set_criteria(ws, admin, issue, &reworded[1..]).await.unwrap();
+        assert_eq!(marks().await, [(ids[0], true, false), (ids[1], true, false)], "kept once its criterion is gone");
     }
 }

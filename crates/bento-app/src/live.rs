@@ -184,6 +184,8 @@ impl State {
                 Change::Links { issue } => {
                     if self.detail.issue().is_some_and(|open| open.id == issue) {
                         self.load_code();
+                        // A push may leave a proof behind.
+                        sessions_changed |= self.detail.sessions.list.iter().any(|run| !run.evidence.is_empty());
                     }
                 }
                 Change::Suggestion { issue } => {

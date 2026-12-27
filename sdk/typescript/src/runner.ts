@@ -1,8 +1,8 @@
 // The loop of a runner (#135, ADR-0034): claim a session of the agent, hold it while `handle` runs, report what it
 // does, finish it. The caffeine and hooked runners use it, or copy it.
 import type { Client } from "./client/client/index.ts";
-import { addSessionSteps, claimAgentSession, finishAgentSession, holdAgentSession, reportAgentSession } from "./client/sdk.gen.ts";
-import type { ClaimedSession, SessionEnd, SessionReport, SessionState, SessionStep, SessionUsage } from "./client/types.gen.ts";
+import { addSessionSteps, claimAgentSession, finishAgentSession, holdAgentSession, proveAgentSession, reportAgentSession } from "./client/sdk.gen.ts";
+import type { ClaimedSession, Proof, SessionEnd, SessionReport, SessionState, SessionStep, SessionUsage } from "./client/types.gen.ts";
 
 /** What `handle` gets: the session, its issue, the agent's settings, and how to report. */
 export interface RunContext extends ClaimedSession {
@@ -10,6 +10,11 @@ export interface RunContext extends ClaimedSession {
   signal: AbortSignal;
   steps(steps: SessionStep[], usage?: SessionUsage): Promise<void>;
   report(report: SessionReport): Promise<void>;
+  /**
+   * Says of each of `criteria` whether it holds, and what shows it. It shows as the agent's word. Sent again for a
+   * criterion, it replaces what was said of it.
+   */
+  prove(evidence: Proof[]): Promise<void>;
   /**
    * Waits for a person to answer in Bento (#137): `waiting`, with what for and the `choices` they may pick (left out:
    * any text), then `running` again once they did. Rejects if the session is canceled meanwhile.
@@ -62,6 +67,9 @@ export async function runOnce(options: RunnerOptions & { wait?: number }): Promi
         heard((await addSessionSteps({ client, path, query, body: { steps, usage } })).data);
       },
       report,
+      prove: async (evidence) => {
+        heard((await proveAgentSession({ client, path, query, body: { evidence } })).data);
+      },
       ask: async (waiting_for, choices) => {
         const answer = new Promise<string>((resolve, reject) => {
           answered = resolve;

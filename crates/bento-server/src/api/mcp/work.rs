@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{Ctx, Done, Tool};
+use crate::api::agent_sessions::body as session_body;
 use crate::api::teams::{not_found, seen};
 use crate::api::{Refusal, agents, comments, cycles, inbox, initiatives, issues, labels, members, projects, teams};
 
@@ -354,9 +355,23 @@ async fn issue_criteria(ctx: &Ctx, id: &str) -> Result<Vec<Criterion>, Refusal> 
 async fn get_issue(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
     let Named { issue } = args(given)?;
     let (issue, description, _) = issues::find(&ctx.stores, &ctx.workspace, &issue).await?;
+    let issue_id = issue.id;
     let links = ctx.stores.links.list(ctx.workspace.id, issue.id).await.map_err(|e| Refusal::failed(&e))?;
     let criteria = issues::criteria_of(&ctx.stores, &ctx.workspace, issue.id).await?.0;
     let mut done = with_criteria(issue_done("", issues::full(issue, description))?, &criteria);
+    let sessions = ctx.stores.sessions.sessions(ctx.workspace.id, issue_id).await.map_err(|e| Refusal::failed(&e))?;
+    if let Some(run) = sessions.into_iter().map(session_body).find(|run| !run.evidence.is_empty()) {
+        let rows = run.evidence.iter().map(|e| {
+            let old = if e.reworded { ", for an earlier wording" } else { "" };
+            let late = if e.outdated { ", on an earlier commit" } else { "" };
+            let result = json!(e.result);
+            format!("- {}: {}{old}{late}. {}", e.wording, result.as_str().unwrap_or_default(), e.text)
+        });
+        done.text = lines(format!("{}\nThe last run says, not checked by anyone:", done.text), rows);
+        if let Some(data) = done.data.as_object_mut() {
+            data.insert("evidence".into(), json!({ "session": run.id, "agent": run.agent, "proofs": run.evidence }));
+        }
+    }
     let rows = links.iter().map(|l| {
         let title = l.title.as_deref().map(|t| format!(" {t}")).unwrap_or_default();
         let state =

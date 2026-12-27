@@ -653,6 +653,90 @@ pub struct AgentSession {
     pub created_at: String,
     pub updated_at: String,
     pub ended_at: Option<String>,
+    /// What the agent says of the criteria of the issue, in their order. A criterion without any has no proof. Empty in
+    /// the answer to a claim.
+    #[serde(default)]
+    pub evidence: Vec<Evidence>,
+}
+
+/// Whether a criterion holds, as the agent says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceResult {
+    Met,
+    NotMet,
+    NotChecked,
+}
+
+/// What shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    /// A test that ran.
+    Test,
+    /// A capture of the screen.
+    Capture,
+    /// A page, such as one published on Vitrine.
+    Page,
+    /// What a command wrote.
+    Output,
+    Note,
+}
+
+/// What an agent says of one criterion of its issue. It is its word: Bento checked nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Evidence {
+    /// Id of the criterion.
+    pub criterion: String,
+    /// The criterion as it was worded when this was sent.
+    pub wording: String,
+    pub result: EvidenceResult,
+    pub kind: EvidenceKind,
+    pub text: String,
+    /// Id of one of the issue's attachments.
+    pub attachment: Option<String>,
+    pub url: Option<String>,
+    /// The commit it was taken on.
+    pub head: Option<String>,
+    /// The criterion was reworded since, or taken off: this is for an earlier wording.
+    pub reworded: bool,
+    /// The merge request of the session is at another commit than `head` now.
+    pub outdated: bool,
+    /// RFC 3339, in UTC.
+    pub updated_at: String,
+}
+
+/// What a run says of one criterion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Proof {
+    /// Id of the criterion.
+    pub criterion: String,
+    /// `not_checked` rather than a guess.
+    pub result: EvidenceResult,
+    pub kind: EvidenceKind,
+    /// What was done and seen, such as the command and its last lines: 1 byte to 4 KiB.
+    pub text: String,
+    /// Id of one of the issue's attachments, such as a capture uploaded first.
+    #[serde(default)]
+    pub attachment: Option<String>,
+    /// A page or a CI run, http or https.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// The commit it was taken on, in full or its first 7 characters at least.
+    #[serde(default)]
+    pub head: Option<String>,
+}
+
+/// What a run says of the criteria of its issue: each replaces what it said of the same criterion, the others stay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionEvidence {
+    /// 1 to 20, each about another criterion.
+    pub evidence: Vec<Proof>,
 }
 
 /// What happened in a session: its steps, and where it went.
@@ -706,6 +790,9 @@ pub struct ClaimedSession {
     pub claim: String,
     pub session: AgentSession,
     pub issue: Issue,
+    /// What must be true for the issue to be done, in order: what the agent proves.
+    #[serde(default)]
+    pub criteria: Vec<Criterion>,
     /// The agent's settings, for the runner.
     #[cfg_attr(feature = "openapi", schema(value_type = Object))]
     pub settings: serde_json::Map<String, serde_json::Value>,

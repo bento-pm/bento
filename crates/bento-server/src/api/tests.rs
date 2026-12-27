@@ -3793,6 +3793,7 @@ impl AgentSessionStore for Memory {
                 created_at: DateTime::UNIX_EPOCH,
                 updated_at: DateTime::UNIX_EPOCH,
                 ended_at: None,
+                evidence: vec![],
             },
         ));
         Ok(id)
@@ -3953,6 +3954,38 @@ impl AgentSessionStore for Memory {
             s.input_tokens = s.input_tokens.saturating_add(usage.input_tokens);
             s.output_tokens = s.output_tokens.saturating_add(usage.output_tokens);
             s.cost_micros = s.cost_micros.saturating_add(usage.cost_micros);
+        })
+    }
+    async fn prove(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: bento_domain::AgentSessionId,
+        claim: uuid::Uuid,
+        proofs: &[bento_domain::Proof],
+    ) -> Result<()> {
+        let issue = self.data().runs.iter().find(|(_, s)| s.id == session).map(|(_, s)| s.issue);
+        let known = issue.and_then(|issue| self.data().criteria.get(&issue).cloned()).unwrap_or_default();
+        let own = |id| self.data().attachments.iter().any(|(_, a)| a.id == id && Some(a.issue) == issue);
+        let mut kept = Vec::with_capacity(proofs.len());
+        for proof in proofs {
+            if proof.attachment.is_some_and(|id| !own(id)) {
+                return Err(StoreError::Invalid("attachment".into()));
+            }
+            let Some(criterion) = known.iter().find(|c| c.id == proof.criterion) else {
+                return Err(StoreError::Invalid("criterion".into()));
+            };
+            kept.push(bento_domain::Evidence {
+                proof: proof.clone(),
+                wording: criterion.text.clone(),
+                reworded: false,
+                outdated: false,
+                updated_at: DateTime::UNIX_EPOCH,
+            });
+        }
+        self.running(workspace, agent, session, claim, |s| {
+            s.evidence.retain(|e| !kept.iter().any(|new| new.proof.criterion == e.proof.criterion));
+            s.evidence.extend(kept);
         })
     }
     async fn finish(
@@ -5306,6 +5339,7 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
 }
 
 mod criteria;
+mod evidence;
 mod exports;
 mod links;
 mod mcp;
@@ -5372,6 +5406,7 @@ impl SuggestionStore for Memory {
                     created_at: DateTime::UNIX_EPOCH,
                     updated_at: DateTime::UNIX_EPOCH,
                     ended_at: None,
+                    evidence: vec![],
                 },
             ));
         }

@@ -89,6 +89,21 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Send what shows that the criteria of the issue hold
+    ///
+    /// With the agent's key, on the session it runs. Each proof replaces what the session said of the same criterion; the
+    /// others stay. They show as the agent's word, not as checked. A session may finish without any.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `session`: Id of the session
+    /// - `claim`: The `claim` the session was taken with
+    ///
+    /// `PUT /api/v1/workspaces/{id}/agent-sessions/{session}/evidence`
+    pub async fn prove_agent_session(&self, id: &str, session: &str, claim: &str, body: &bento_api::SessionEvidence) -> Result<bento_api::SessionState> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/evidence", id = segment(id), session = segment(session))).query(&[Some(("claim", claim.to_string()))].into_iter().flatten().collect::<Vec<_>>()).json(body);
+        Self::json(request).await
+    }
+
     /// Finish a session
     ///
     /// With the agent's key: `succeeded` or `failed`, what it did, and the branch and pull request it made.

@@ -7,17 +7,19 @@ use std::collections::hash_map::Entry;
 use actix_web::HttpRequest;
 use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
-use actix_web::{delete, get, patch, post};
+use actix_web::{delete, get, patch, post, put};
 use bento_api::{
-    AgentSession, Claim, ClaimedSession, NewAgentSession, Problem, Runner, RunnerPresence, SessionAnswer, SessionEnd,
-    SessionInvite, SessionLogEntry, SessionLogPage, SessionReport, SessionState, SessionStatus, SessionSteps,
-    SessionWithIssue, rules,
+    AgentSession, Claim, ClaimedSession, Evidence, EvidenceKind, EvidenceResult, NewAgentSession, Problem, Runner,
+    RunnerPresence, SessionAnswer, SessionEnd, SessionEvidence, SessionInvite, SessionLogEntry, SessionLogPage,
+    SessionReport, SessionState, SessionStatus, SessionSteps, SessionWithIssue, rules,
 };
 use bento_domain::ports::StoreError;
-use bento_domain::{AgentSessionId, IssueId, IssueRef, MemberId, TeamId, Workspace, WorkspaceId};
+use bento_domain::{
+    AgentSessionId, AttachmentId, CriterionId, IssueId, IssueRef, MemberId, TeamId, Workspace, WorkspaceId,
+};
 use chrono::{DateTime, Utc};
 
-use super::issues::{body as issue_body, date, find, full, own};
+use super::issues::{body as issue_body, criteria_of, date, find, full, own};
 use super::runners::{calling, reporter};
 use super::teams::{not_found, own_workspace};
 use super::{Answer, Refusal};
@@ -26,6 +28,8 @@ use crate::Stores;
 const AGENT_INVALID: &str = "Pick an agent of this workspace that sees this issue: add it to the team first.";
 const OPEN: &str = "This agent already has a session open on this issue.";
 pub(super) const NOT_GRANTED: &str = "Only its owner, an admin, or those it is granted to start this agent.";
+const CRITERION_INVALID: &str = "A criterion is no longer one of this issue: read them again.";
+const ATTACHMENT_INVALID: &str = "An attachment is not one of this issue.";
 const ENDED: &str = "This session has already ended.";
 pub(super) const NOT_RUNNING: &str =
     "This session is not running: canceled, ended, or taken back after its lease ran out.";
@@ -110,7 +114,74 @@ pub(super) fn body(s: bento_domain::AgentSession) -> AgentSession {
         created_at: date(s.created_at),
         updated_at: date(s.updated_at),
         ended_at: s.ended_at.map(date),
+        evidence: s.evidence.into_iter().map(evidence).collect(),
     }
+}
+
+fn evidence(e: bento_domain::Evidence) -> Evidence {
+    use bento_domain::{EvidenceKind as Kind, EvidenceResult as Said};
+    Evidence {
+        criterion: e.proof.criterion.to_string(),
+        wording: e.wording,
+        result: match e.proof.result {
+            Said::Met => EvidenceResult::Met,
+            Said::NotMet => EvidenceResult::NotMet,
+            Said::NotChecked => EvidenceResult::NotChecked,
+        },
+        kind: match e.proof.kind {
+            Kind::Test => EvidenceKind::Test,
+            Kind::Capture => EvidenceKind::Capture,
+            Kind::Page => EvidenceKind::Page,
+            Kind::Output => EvidenceKind::Output,
+            Kind::Note => EvidenceKind::Note,
+        },
+        text: e.proof.text,
+        attachment: e.proof.attachment.map(|a| a.to_string()),
+        url: e.proof.url,
+        head: e.proof.head,
+        reworded: e.reworded,
+        outdated: e.outdated,
+        updated_at: date(e.updated_at),
+    }
+}
+
+/// A proof as sent, checked; its criterion and its attachment are checked against the issue as it is kept.
+fn proof(sent: bento_api::Proof) -> Result<bento_domain::Proof, Refusal> {
+    use bento_domain::{EvidenceKind as Kind, EvidenceResult as Said};
+    let invalid = || Refusal::invalid(rules::EVIDENCE_INVALID);
+    let text = sent.text.trim().to_owned();
+    let url = sent.url.map(|url| url.trim().to_owned()).filter(|url| !url.is_empty());
+    let head = sent.head.map(|head| head.trim().to_owned()).filter(|head| !head.is_empty());
+    if text.is_empty()
+        || text.len() > rules::SESSION_TEXT_MAX
+        || url.as_deref().is_some_and(|url| !rules::valid_link_url(url))
+        || head.as_deref().is_some_and(|head| !rules::valid_commit(head))
+    {
+        return Err(invalid());
+    }
+    Ok(bento_domain::Proof {
+        criterion: sent.criterion.parse().map(CriterionId).map_err(|_| Refusal::invalid(CRITERION_INVALID))?,
+        result: match sent.result {
+            EvidenceResult::Met => Said::Met,
+            EvidenceResult::NotMet => Said::NotMet,
+            EvidenceResult::NotChecked => Said::NotChecked,
+        },
+        kind: match sent.kind {
+            EvidenceKind::Test => Kind::Test,
+            EvidenceKind::Capture => Kind::Capture,
+            EvidenceKind::Page => Kind::Page,
+            EvidenceKind::Output => Kind::Output,
+            EvidenceKind::Note => Kind::Note,
+        },
+        text,
+        attachment: sent
+            .attachment
+            .map(|a| a.parse().map(AttachmentId))
+            .transpose()
+            .map_err(|_| Refusal::invalid(ATTACHMENT_INVALID))?,
+        url,
+        head,
+    })
 }
 
 async fn list(stores: &Stores, workspace: &Workspace, issue: IssueId) -> Answer<Vec<AgentSession>> {
@@ -268,9 +339,10 @@ pub async fn read_session_log(
             (events, None, earlier)
         }
     };
-    // Who may answer is not something the run did.
-    let done =
-        events.into_iter().filter(|e| !matches!(e.name.as_str(), "agent_session.invited" | "agent_session.uninvited"));
+    // Who may answer is not something the run did, and its proofs show with the session.
+    let done = events.into_iter().filter(|e| {
+        !matches!(e.name.as_str(), "agent_session.invited" | "agent_session.uninvited" | "agent_session.proved")
+    });
     Ok(Json(SessionLogPage { entries: done.map(entry).collect(), next, earlier }))
 }
 
@@ -514,6 +586,8 @@ fn running(e: &StoreError) -> Refusal {
     match e {
         StoreError::Invalid(what) if what == "status" => Refusal::new(StatusCode::CONFLICT, NOT_RUNNING),
         StoreError::Invalid(what) if what == "claim" => Refusal::new(StatusCode::CONFLICT, LOST),
+        StoreError::Invalid(what) if what == "criterion" => Refusal::invalid(CRITERION_INVALID),
+        StoreError::Invalid(what) if what == "attachment" => Refusal::invalid(ATTACHMENT_INVALID),
         e => refusal(e),
     }
 }
@@ -626,10 +700,12 @@ pub async fn claim_agent_session(
     let workspace = workspace.ok_or_else(not_found)?;
     let agent = agent(&stores, &workspace).await?;
     let (issue, description, _) = find(&stores, &workspace, &claimed.issue.to_string()).await?;
+    let Json(criteria) = criteria_of(&stores, &workspace, issue.id).await?;
     let taken = ClaimedSession {
         claim: claim.to_string(),
         session: body(claimed),
         issue: full(issue, description),
+        criteria,
         settings: agent.settings,
         lease_seconds: LEASE_SECONDS,
     };
@@ -767,6 +843,52 @@ pub(super) async fn report(
         external_url: link(sent.external_url.as_ref())?,
     };
     stores.sessions.report(workspace.id, workspace.member, session, claim, &report).await.map_err(|e| running(&e))?;
+    state(stores, workspace, session, claim).await
+}
+
+/// Send what shows that the criteria of the issue hold
+///
+/// With the agent's key, on the session it runs. Each proof replaces what the session said of the same criterion; the
+/// others stay. They show as the agent's word, not as checked. A session may finish without any.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("session" = String, Path, description = "Id of the session"),
+    ("claim" = String, Query, description = "The `claim` the session was taken with"),
+), responses(
+    (status = 200, description = "Kept, and the session held", body = SessionState),
+    (status = 403, description = "Not an agent's key nor a runner's, or one that only reads", body = Problem),
+    (status = 404, description = "Not a session of this agent, or of this runner", body = Problem),
+    (status = 409, description = "Not this claim's any more, or not running", body = Problem),
+    (status = 422, description = "A proof is not valid, or its criterion or attachment is not of this issue", body = Problem),
+), security(("api_key" = [])))]
+#[put("/api/v1/workspaces/{id}/agent-sessions/{session}/evidence")]
+pub async fn prove_agent_session(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, AgentSessionId)>,
+    claim: actix_web::web::Query<ClaimQuery>,
+    sent: Json<SessionEvidence>,
+) -> Answer<SessionState> {
+    let (id, session) = path.into_inner();
+    let workspace = reporter(&req, &stores, id, session).await?;
+    prove(&stores, &workspace, session, claim.claim, sent.into_inner()).await
+}
+
+/// What the evidence route does once it knows who calls; MCP's `prove` too.
+pub(super) async fn prove(
+    stores: &Stores,
+    workspace: &Workspace,
+    session: AgentSessionId,
+    claim: uuid::Uuid,
+    sent: SessionEvidence,
+) -> Answer<SessionState> {
+    let count = sent.evidence.len();
+    let proofs = sent.evidence.into_iter().map(proof).collect::<Result<Vec<_>, _>>()?;
+    let about: std::collections::HashSet<_> = proofs.iter().map(|p| p.criterion).collect();
+    if !(1..=rules::CRITERIA_MAX).contains(&count) || about.len() != count {
+        return Err(Refusal::invalid(rules::EVIDENCE_INVALID));
+    }
+    stores.sessions.prove(workspace.id, workspace.member, session, claim, &proofs).await.map_err(|e| running(&e))?;
     state(stores, workspace, session, claim).await
 }
 

@@ -20,6 +20,7 @@ macro_rules! named {
         }
     };
 }
+pub(crate) use named;
 
 /// What a link points to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

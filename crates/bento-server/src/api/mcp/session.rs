@@ -2,7 +2,7 @@
 //! hands it.
 
 use actix_web::http::StatusCode;
-use bento_api::{SessionEnd, SessionReport, SessionState, SessionStatus, SessionSteps, rules};
+use bento_api::{SessionEnd, SessionEvidence, SessionReport, SessionState, SessionStatus, SessionSteps, rules};
 use bento_domain::AgentSessionId;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -89,6 +89,30 @@ pub fn tools() -> Vec<Tool> {
             run: |ctx, args| Box::pin(report_step(ctx, args)),
         },
         Tool {
+            name: "prove",
+            description: "Before finish, say for each criterion of the issue whether it holds and what shows it: the \
+                          command you ran and its last lines, a capture you attached, a page, a CI run. A person reads \
+                          it as your word and checks it. Say not_checked, and why, rather than guess; say not_met when \
+                          it is not. Prove again after a new commit: it replaces what you said of the same criterion.",
+            writes: true,
+            input: || {
+                let proof = json!({ "type": "object", "required": ["criterion", "result", "kind", "text"], "properties": {
+                    "criterion": { "type": "string", "description": "Its id, from get_session" },
+                    "result": { "type": "string", "enum": ["met", "not_met", "not_checked"] },
+                    "kind": { "type": "string", "enum": ["test", "capture", "page", "output", "note"] },
+                    "text": { "type": "string", "description": "What you did and saw: the command, then its last lines. \
+                                                                4 KiB at most" },
+                    "attachment": { "type": "string", "description": "The id of an attachment of the issue, such as a \
+                                                                      capture" },
+                    "url": { "type": "string", "description": "A page or a CI run" },
+                    "head": { "type": "string", "description": "The commit you checked: git rev-parse HEAD" },
+                }});
+                let list = json!({ "type": "array", "items": proof, "minItems": 1, "maxItems": rules::CRITERIA_MAX });
+                input(json!({ "evidence": list }), &["evidence"])
+            },
+            run: |ctx, args| Box::pin(prove(ctx, args)),
+        },
+        Tool {
             name: "ask",
             description: "Ask the person who started the session a question: the session waits for them. Then call \
                           get_answer until it gives an answer.",
@@ -109,7 +133,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "finish",
-            description: "End the session: succeeded or failed, what you did, and the branch and pull request you made.",
+            description: "End the session, once you called prove: succeeded or failed, what you did, and the branch and pull request you made.",
             writes: true,
             input: || {
                 input(
@@ -149,6 +173,12 @@ async fn report_step(ctx: &Ctx, args: Value) -> Result<Done, Refusal> {
     let (session, claim) = claimed(ctx, &args)?;
     let now = runs::add_steps(&ctx.stores, &ctx.workspace, session, claim, sent::<SessionSteps>(args)?).await?.0;
     Ok(said(now, "Shown on the issue.".to_owned()))
+}
+
+async fn prove(ctx: &Ctx, args: Value) -> Result<Done, Refusal> {
+    let (session, claim) = claimed(ctx, &args)?;
+    let now = runs::prove(&ctx.stores, &ctx.workspace, session, claim, sent::<SessionEvidence>(args)?).await?.0;
+    Ok(said(now, "Kept as your word, for a person to check.".to_owned()))
 }
 
 async fn ask(ctx: &Ctx, args: Value) -> Result<Done, Refusal> {

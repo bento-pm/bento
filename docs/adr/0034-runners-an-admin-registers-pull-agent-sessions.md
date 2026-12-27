@@ -33,7 +33,7 @@ How a runner works, whichever key it has:
 
 - `POST /agent-sessions/claim` takes the oldest pending session whose `runs_on` the runner matches (its labels, or its
   name), waiting up to 30 seconds for one, woken by Postgres when one is opened. The session is held for a 60-second lease.
-- Every later call (`heartbeat`, `steps`, `PATCH`, `finish`) holds it one more lease, and answers its status:
+- Every later call (`heartbeat`, `steps`, `PATCH`, `evidence`, `finish`) holds it one more lease, and answers its status:
   `canceled` tells the runner to stop.
 - Each claim gets a token, and every later call sends it (`?claim=`). Bento only takes the calls of the claim that
   holds the session: a runner whose lease ran out gets 409 and stops, even once another runner took the session, and
@@ -50,6 +50,10 @@ How a runner works, whichever key it has:
   `started` one, as a change by the agent in the same transaction, unless it is there already or closed: what is left
   is a review.
 
+- A runner says of each criterion of the issue whether it holds and what shows it (`PUT …/evidence`). It is a claim by
+  the agent, kept with the commit and the wording it is about, and never shown as checked. A session may succeed without
+  any.
+
 Claims use `FOR UPDATE SKIP LOCKED`, so runners of the same agent never take the same session. Steps are
 `agent_session.step` events of the session, in the transaction that keeps them (ADR-0004). They are many, so they go
 only to the webhooks that name them (ADR-0020). Bento keeps every runner that claimed, with its labels and when it was
@@ -65,6 +69,9 @@ last seen, so people pick a machine that is online.
   with it reads all that the agent sees and takes any of its sessions, and revoking one machine revokes them all.
 - **Labels set by an admin, on runners that still call with the agent's key**: a machine would only have to say another
   name.
+- **A session that succeeds only with evidence**: every runner in use would break on the day of the upgrade, and agents
+  would write anything to get through.
+- **Bento runs the checks itself**: no word to take, but Bento becomes a CI, with machines and secrets (ADR-0015).
 - **Agent keys refused at once**: one rule instead of two, but every runner in use would stop until it is registered.
 
 ## Consequences

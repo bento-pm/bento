@@ -19,6 +19,7 @@ mod consent;
 mod criteria;
 mod cycles;
 mod documents;
+mod evidence;
 mod exports;
 mod forms;
 mod icons;

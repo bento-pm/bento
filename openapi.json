@@ -2128,6 +2128,112 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/agent-sessions/{session}/evidence": {
+      "put": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Send what shows that the criteria of the issue hold",
+        "description": "With the agent's key, on the session it runs. Each proof replaces what the session said of the same criterion; the\nothers stay. They show as the agent's word, not as checked. A session may finish without any.",
+        "operationId": "prove_agent_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "claim",
+            "in": "query",
+            "description": "The `claim` the session was taken with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionEvidence"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kept, and the session held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionState"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an agent's key nor a runner's, or one that only reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a session of this agent, or of this runner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not this claim's any more, or not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A proof is not valid, or its criterion or attachment is not of this issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/agent-sessions/{session}/finish": {
       "post": {
         "tags": [
@@ -13940,6 +14046,13 @@
               "null"
             ]
           },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "description": "What the agent says of the criteria of the issue, in their order. A criterion without any has no proof. Empty in\nthe answer to a claim."
+          },
           "external_url": {
             "type": [
               "string",
@@ -14444,6 +14557,13 @@
           "claim": {
             "type": "string",
             "description": "Send it as `claim` with every call about the session: only this claim may report on it."
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Criterion"
+            },
+            "description": "What must be true for the issue to be done, in order: what the agent proves."
           },
           "issue": {
             "$ref": "#/components/schemas/Issue"
@@ -15048,6 +15168,91 @@
           "hourly",
           "daily",
           "none"
+        ]
+      },
+      "Evidence": {
+        "type": "object",
+        "description": "What an agent says of one criterion of its issue. It is its word: Bento checked nothing.",
+        "required": [
+          "criterion",
+          "wording",
+          "result",
+          "kind",
+          "text",
+          "reworded",
+          "outdated",
+          "updated_at"
+        ],
+        "properties": {
+          "attachment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of one of the issue's attachments."
+          },
+          "criterion": {
+            "type": "string",
+            "description": "Id of the criterion."
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit it was taken on."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EvidenceKind"
+          },
+          "outdated": {
+            "type": "boolean",
+            "description": "The merge request of the session is at another commit than `head` now."
+          },
+          "result": {
+            "$ref": "#/components/schemas/EvidenceResult"
+          },
+          "reworded": {
+            "type": "boolean",
+            "description": "The criterion was reworded since, or taken off: this is for an earlier wording."
+          },
+          "text": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "wording": {
+            "type": "string",
+            "description": "The criterion as it was worded when this was sent."
+          }
+        }
+      },
+      "EvidenceKind": {
+        "type": "string",
+        "description": "What shows it.",
+        "enum": [
+          "test",
+          "capture",
+          "page",
+          "output",
+          "note"
+        ]
+      },
+      "EvidenceResult": {
+        "type": "string",
+        "description": "Whether a criterion holds, as the agent says.",
+        "enum": [
+          "met",
+          "not_met",
+          "not_checked"
         ]
       },
       "ExportStatus": {
@@ -17844,6 +18049,54 @@
           "canceled"
         ]
       },
+      "Proof": {
+        "type": "object",
+        "description": "What a run says of one criterion.",
+        "required": [
+          "criterion",
+          "result",
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "attachment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of one of the issue's attachments, such as a capture uploaded first."
+          },
+          "criterion": {
+            "type": "string",
+            "description": "Id of the criterion."
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit it was taken on, in full or its first 7 characters at least."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EvidenceKind"
+          },
+          "result": {
+            "$ref": "#/components/schemas/EvidenceResult",
+            "description": "`not_checked` rather than a guess."
+          },
+          "text": {
+            "type": "string",
+            "description": "What was done and seen, such as the command and its last lines: 1 byte to 4 KiB."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A page or a CI run, http or https."
+          }
+        }
+      },
       "ReadChange": {
         "type": "object",
         "required": [
@@ -18530,6 +18783,22 @@
           "usage": {
             "$ref": "#/components/schemas/SessionUsage",
             "description": "Added to what the steps used."
+          }
+        }
+      },
+      "SessionEvidence": {
+        "type": "object",
+        "description": "What a run says of the criteria of its issue: each replaces what it said of the same criterion, the others stay.",
+        "required": [
+          "evidence"
+        ],
+        "properties": {
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Proof"
+            },
+            "description": "1 to 20, each about another criterion."
           }
         }
       },

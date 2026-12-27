@@ -20,7 +20,7 @@ use crate::{
     IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkCommits, Mailing, Member,
     MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens,
     NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence,
-    Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails,
+    Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails,
     RecurringTaskId, RegisteredRunner, Relation, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView,
     SavedViewDetails, SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage,
     Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId,
@@ -354,6 +354,16 @@ pub trait AgentSessionStore: Send + Sync {
         claim: uuid::Uuid,
         steps: &[Step],
         usage: Usage,
+    ) -> Result<()>;
+    /// Keeps what it says of criteria of its issue, in place of what it said of the same ones before.
+    /// `Invalid("criterion")`: not one of its issue now; `Invalid("attachment")`: not one of its issue.
+    async fn prove(
+        &self,
+        workspace: WorkspaceId,
+        agent: MemberId,
+        session: AgentSessionId,
+        claim: uuid::Uuid,
+        proofs: &[Proof],
     ) -> Result<()>;
     async fn finish(
         &self,
