@@ -129,7 +129,8 @@ fn details(grant: &OAuthGrant) -> String {
         KeyScope::Read => t!("connected-apps.read-only"),
     });
     let sessions = grant.sessions.then_some(t!("connected-apps.sessions"));
-    let scope = access.into_iter().chain(sessions).collect::<Vec<_>>().join(" · ");
+    let review = grant.review.then_some(t!("connected-apps.review"));
+    let scope = access.into_iter().chain(review).chain(sessions).collect::<Vec<_>>().join(" · ");
     let site = grant.client_site.as_deref().map(|site| format!("{} · ", host(site))).unwrap_or_default();
     let granted = date(&grant.created_at)
         .map_or_else(String::new, |on| format!(" · {}", t!("connected-apps.allowed-on", on = on)));
@@ -153,6 +154,7 @@ mod tests {
             client_site: Some("https://claude.ai/code".into()),
             scope: Some(KeyScope::Write),
             sessions: false,
+            review: false,
             created_at: "2026-12-21T10:00:00Z".into(),
             last_used_at: None,
         };
@@ -162,8 +164,11 @@ mod tests {
         grant.last_used_at = Some("2026-12-23T08:15Z".into());
         assert_eq!(details(&grant), "Read only · Allowed Dec 21, 2026 · Last used Dec 23, 2026");
         grant.sessions = true;
-        assert!(details(&grant).starts_with("Read only · Runs your agent sessions · Allowed"));
-        grant.scope = None;
+        grant.review = true;
+        assert!(
+            details(&grant).starts_with("Read only · Approves and merges code · Runs your agent sessions · Allowed")
+        );
+        (grant.scope, grant.review) = (None, false);
         assert!(details(&grant).starts_with("Runs your agent sessions · Allowed"));
     }
 }

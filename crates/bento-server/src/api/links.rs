@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use super::issues::{date, find, full, own};
 use super::members::admin;
-use super::teams::{not_found, own_workspace};
-use super::{Answer, Refusal, signed_in};
+use super::teams::{deciding, not_found, own_workspace};
+use super::{Answer, Refusal};
 use crate::Stores;
 use crate::storage::Storage;
 
@@ -74,6 +74,7 @@ fn merge(merge: bento_domain::LinkMerge) -> Result<LinkMerge, Refusal> {
         message: merge.message,
         state: to_api(merge.state.as_str())?,
         refusal: merge.refusal,
+        via: merge.via,
     })
 }
 
@@ -285,18 +286,19 @@ pub async fn delete_external_link(
 
 /// Merge a merge request
 ///
-/// Asks the integration that writes the link to merge the commit that was approved. Only people ask: no API key does.
+/// Asks the integration that writes the link to merge the commit that was approved. Only people ask: no API key
+/// does, and an OAuth token only with the scope `review`.
 /// What becomes of it is in the `merge` of the link, and the forge keeps the last word.
 #[utoipa::path(tag = "external-links", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
 ), responses(
     (status = 200, description = "Asked", body = ExternalLink),
-    (status = 403, description = "Not a member of this team, the issue is in the trash, or an API key", body = Problem),
+    (status = 403, description = "Not a member of this team, the issue is in the trash, or a key without the scope `review`", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
     (status = 409, description = "Not open, at another commit, not approved, its CI has not passed, or Bento may not merge there", body = Problem),
     (status = 422, description = "No such merge request on this issue", body = Problem),
-), security(("session" = [])))]
+), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/issues/{issue}/external_links/merge")]
 pub async fn ask_merge(
     req: HttpRequest,
@@ -304,20 +306,37 @@ pub async fn ask_merge(
     path: Path<(WorkspaceId, String)>,
     sent: Json<AskMerge>,
 ) -> Answer<ExternalLink> {
-    let person = signed_in(&req, &stores).await?;
     let (id, name) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = own(&stores, &workspace, &name).await?;
+    let (workspace, via) = deciding(&req, &stores, id).await?;
+    merge_as(&stores, &workspace, &name, via, &sent).await
+}
+
+/// What the route above does once it knows who asks; MCP's `merge` too.
+pub(super) async fn merge_as(
+    stores: &Stores,
+    workspace: &Workspace,
+    name: &str,
+    via: Option<String>,
+    sent: &AskMerge,
+) -> Answer<ExternalLink> {
+    let issue = own(stores, workspace, name).await?;
+    let members = stores.members.members(workspace.id).await.map_err(|e| Refusal::failed(&e))?;
+    let person = members.into_iter().find(|m| m.id == workspace.member).ok_or_else(not_found)?;
+    let through = via.as_ref().map(|via| format!(", through {via}")).unwrap_or_default();
     let base = crate::workspace::public_url();
     let message = format!(
-        "Merged from Bento, asked by {}.\n\n{}/{}/issue/{}",
+        "Merged from Bento, asked by {}{through}.\n\n{}/{}/issue/{}",
         person.name,
         base.trim_end_matches('/'),
         workspace.url_key,
         issue.identifier()
     );
     let at = (issue.id, sent.url.trim(), sent.head.as_str());
-    let link = stores.links.ask_merge(id, workspace.member, at, &message).await.map_err(merge_refusal)?;
+    let link = stores
+        .links
+        .ask_merge(workspace.id, workspace.member, at, (&message, via.as_deref()))
+        .await
+        .map_err(merge_refusal)?;
     Ok(Json(body(link)?))
 }
 

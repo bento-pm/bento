@@ -9,7 +9,7 @@ use crate::login::{card_of, text_link};
 use crate::route::Route;
 use crate::state::{Notice, State, request};
 use crate::theme::{HAIRLINE, MINI, Theme, UI, UI_MEDIUM, radius};
-use crate::ui::{Tone, button, card, label};
+use crate::ui::{Tone, button, card, label, tick};
 
 fn gone() -> &'static str {
     t!("consent.gone")
@@ -28,13 +28,15 @@ pub struct Consent {
     /// Id of the chosen workspace.
     pub workspace: String,
     pub scope: KeyScope,
+    /// They let it approve and merge code: never ticked for them.
+    pub review: bool,
     /// Answered: the browser is on its way back to the application.
     pub leaving: bool,
 }
 
 impl Default for Consent {
     fn default() -> Self {
-        Self { asked: None, workspace: String::new(), scope: KeyScope::Read, leaving: false }
+        Self { asked: None, workspace: String::new(), scope: KeyScope::Read, review: false, leaving: false }
     }
 }
 
@@ -76,6 +78,7 @@ impl State {
                 workspace: self.consent.workspace.clone(),
                 scope: asked.access.then_some(self.consent.scope),
                 sessions: asked.sessions,
+                review: asked.review && self.consent.review,
             };
             request("POST", &format!("{path}/allow"), Body::json(&chosen))
         } else {
@@ -194,6 +197,31 @@ fn asking(s: &State, t: &Theme, asked: &OAuthRequest) -> Vec<El> {
             .child(label(t!("consent.sessions"), UI_MEDIUM, t.text))
             .child(label(t!("consent.sessions-help"), MINI, t.text_secondary).wrap());
         body.push(card(t, [sessions]));
+    }
+    if asked.review {
+        let (name, help, on) = (t!("consent.review"), t!("consent.review-help"), s.consent.review);
+        let words = col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(2.0)
+            .child(label(name, UI_MEDIUM, t.text))
+            .child(label(help, MINI, t.text_secondary).wrap());
+        let line = row()
+            .key("consent-review")
+            .w_full()
+            .py(10.0)
+            .px(16.0)
+            .gap(12.0)
+            .center_y()
+            .role("checkbox")
+            .checked(on)
+            .label(name)
+            .description(help.to_owned())
+            .hover_fill(t.translucent)
+            .on_press(|s: &mut State| s.consent.review = !s.consent.review)
+            .child(words.a11y_hidden())
+            .child(tick(t, on));
+        body.push(card(t, [line]));
     }
     body.push(label(limits, MINI, t.text_secondary).wrap());
     if let Some(Notice::Error(error)) = &s.notice {

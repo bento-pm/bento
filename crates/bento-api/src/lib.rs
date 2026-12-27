@@ -1,5 +1,6 @@
 //! What travels between the server and its clients. Compiles to wasm.
 
+pub mod diff;
 pub mod rules;
 
 use base64::Engine;
@@ -479,6 +480,9 @@ pub struct OAuthRequest {
     pub access: bool,
     /// It asks to run the interactive agent sessions the person starts.
     pub sessions: bool,
+    /// It asks to approve and merge code in the person's name. Left out unless they choose it.
+    #[serde(default)]
+    pub review: bool,
     /// Those it may act in, one of them.
     pub workspaces: Vec<Workspace>,
 }
@@ -495,6 +499,9 @@ pub struct OAuthConsent {
     /// To run the interactive agent sessions they start. Only when it asks for it.
     #[serde(default)]
     pub sessions: bool,
+    /// To approve and merge code in their name. Only when it asks for it, and with a `scope`.
+    #[serde(default)]
+    pub review: bool,
 }
 
 /// Where to send the browser now: back to the application, with a code or an error.
@@ -516,6 +523,9 @@ pub struct OAuthGrant {
     /// It runs the interactive agent sessions the member starts, as their agent.
     #[serde(default)]
     pub sessions: bool,
+    /// It approves and merges code in the member's name.
+    #[serde(default)]
+    pub review: bool,
     /// RFC 3339, in UTC.
     pub created_at: String,
     /// RFC 3339, in UTC, to the minute.
@@ -2043,6 +2053,9 @@ pub struct Review {
     pub outdated: bool,
     /// A later review is of the same commit.
     pub replaced: bool,
+    /// The application they decided through, by its name. None: Bento itself.
+    #[serde(default)]
+    pub via: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2145,6 +2158,9 @@ pub struct LinkMerge {
     pub state: MergeState,
     /// Why not, in the words of the forge.
     pub refusal: Option<String>,
+    /// The application it was asked through, by its name. None: Bento itself.
+    #[serde(default)]
+    pub via: Option<String>,
 }
 
 /// Asks for a merge.

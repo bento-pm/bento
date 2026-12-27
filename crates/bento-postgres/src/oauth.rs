@@ -239,7 +239,7 @@ impl OAuthStore for Postgres {
         // Once a minute at most, so that reading does not write each time.
         let row: Option<BearerRow> = sqlx::query_as(
             "WITH g AS (
-                 SELECT g.id, g.workspace_id, g.scopes, m.id AS member_id, m.user_id, m.name
+                 SELECT g.id, g.workspace_id, g.scopes, g.client_name, m.id AS member_id, m.user_id, m.name
                  FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
                  JOIN workspace_members m ON m.workspace_id = g.workspace_id AND m.id = g.member_id
                  WHERE t.token_hash = $1 AND t.kind = 'access' AND t.expires_at > now() AND g.revoked_at IS NULL
@@ -248,7 +248,7 @@ impl OAuthStore for Postgres {
                  UPDATE oauth_grants a SET last_used_at = now() FROM g
                  WHERE a.id = g.id AND (a.last_used_at IS NULL OR a.last_used_at < now() - interval '1 minute'))
              SELECT g.member_id, coalesce(u.name, g.name), u.id, u.email, u.current_workspace_id, u.is_admin,
-                    u.avatar_key, u.email_notifications, u.language, g.workspace_id, g.scopes
+                    u.avatar_key, u.email_notifications, u.language, g.workspace_id, g.scopes, g.client_name
              FROM g LEFT JOIN users u ON u.id = g.user_id",
         )
         .bind(access_hash)
@@ -316,7 +316,7 @@ mod tests {
             redirect_uri: "http://127.0.0.1:3000/cb".into(),
             challenge: "c".into(),
             state: Some("s".into()),
-            scopes: Scopes { read: true, write: false, sessions: true },
+            scopes: Scopes { read: true, sessions: true, review: true, write: false },
         }
     }
 
@@ -359,6 +359,7 @@ mod tests {
         let grant = pg.open_grant(&allowed, &tokens(1)).await.unwrap();
         let bearer = pg.token_bearer("a1").await.unwrap().unwrap();
         assert_eq!((bearer.member, bearer.workspace, bearer.scopes), (ann.id, workspace, asked().scopes));
+        assert_eq!(bearer.client.as_deref(), Some("App"));
         assert!(pg.token_bearer("r1").await.unwrap().is_none(), "a refresh token is not an access token");
         assert!(pg.grants(workspace, ann.id).await.unwrap()[0].last_used_at.is_some());
 

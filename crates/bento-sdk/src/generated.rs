@@ -753,6 +753,21 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Merge a merge request
+    ///
+    /// Asks the integration that writes the link to merge the commit that was approved. Only people ask: no API key
+    /// does, and an OAuth token only with the scope `review`.
+    /// What becomes of it is in the `merge` of the link, and the forge keeps the last word.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/external_links/merge`
+    pub async fn ask_merge(&self, id: &str, issue: &str, body: &bento_api::AskMerge) -> Result<bento_api::ExternalLink> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/external_links/merge", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
     /// Say that a merge was not done
     ///
     /// For the integration that was to do it: the forge refused. Who asked is told. Without effect when it was called off or
@@ -858,6 +873,23 @@ impl Client {
     /// `GET /api/v1/workspaces/{id}/issues/{issue}/reviews`
     pub async fn read_reviews(&self, id: &str, issue: &str) -> Result<Vec<bento_api::Review>> {
         let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/reviews", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Review a merge request
+    ///
+    /// Approves the commit that was read, or asks for changes. Only people review: no API key does, and an OAuth token only
+    /// with the scope `review`. A review is never
+    /// changed: a later one of the same commit takes its place. Asking for changes moves the issue to its team's first
+    /// started state, and launches the agent behind the merge request again, told the text and every note. Approving does
+    /// not merge.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/reviews`
+    pub async fn submit_review(&self, id: &str, issue: &str, body: &bento_api::NewReview) -> Result<bento_api::ReviewSubmitted> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/reviews", id = segment(id), issue = segment(issue))).json(body);
         Self::json(request).await
     }
 

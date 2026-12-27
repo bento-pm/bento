@@ -42,6 +42,8 @@ pub struct NewReview {
     /// Markdown, maybe empty.
     pub text: String,
     pub notes: Vec<ReviewNote>,
+    /// The application they decided through. `None`: Bento itself.
+    pub via: Option<String>,
 }
 
 impl NewReview {
@@ -107,6 +109,7 @@ mod tests {
             verdict: Verdict::ChangesRequested,
             text: "Almost.".into(),
             notes: vec![note(3, Side::New, "Why?"), note(9, Side::Old, "Keep it.")],
+            via: None,
         };
         let notes = "Notes on https://g.example/1 at abc:\n\n`src/a.rs` line 3:\n\nWhy?\n\n\
                      `src/a.rs` line 9, before the change:\n\nKeep it.";

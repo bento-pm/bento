@@ -9,23 +9,30 @@ pub struct Scopes {
     pub write: bool,
     /// Runs the interactive sessions its member started, as their agent (#285). It reads nothing else.
     pub sessions: bool,
+    /// Approves and merges code in its member's name (#311). Never part of `write`.
+    pub review: bool,
 }
 
 impl Scopes {
     /// Of an API key.
     pub fn key(writes: bool) -> Self {
-        Self { read: true, write: writes, sessions: false }
+        Self { read: true, write: writes, ..Self::default() }
     }
 
     pub fn names(self) -> Vec<&'static str> {
-        let all = [(self.read, "read"), (self.write, "write"), (self.sessions, "sessions")];
+        let all = [(self.read, "read"), (self.write, "write"), (self.sessions, "sessions"), (self.review, "review")];
         all.into_iter().filter(|(on, _)| *on).map(|(_, name)| name).collect()
     }
 
     /// Those it does not know are left out.
     pub fn of<S: AsRef<str>>(names: &[S]) -> Self {
         let has = |name| names.iter().any(|n| n.as_ref() == name);
-        Self { read: has("read") || has("write"), write: has("write"), sessions: has("sessions") }
+        Self {
+            read: has("read") || has("write"),
+            write: has("write"),
+            sessions: has("sessions"),
+            review: has("review"),
+        }
     }
 }
 

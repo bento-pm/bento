@@ -34,7 +34,12 @@ others are given only when the client asks for them and the person agrees, never
   the issue. A token with this scope alone is a caller of its own kind (`Caller::Sessions`), so that each place that asks
   who calls has to say no: every other route answers 403.
 
-`/mcp` announces only `read` and `write`: its clients ask for every scope they find there.
+- `review` approves and merges code in the member's name (#311, ADR-0035). It is no part of `write`, and it comes with
+  `read`. The consent page shows it as a box of its own, never ticked beforehand, even when the client asks for it.
+
+`/mcp` announces `read`, `write` and `review`: its clients ask for every scope they find there, and one that never asked
+for `review` could not be given it. Asking costs nothing, since only the person ticks the box. It does not announce
+`sessions`, which its tools do not use.
 
 ## Alternatives considered
 

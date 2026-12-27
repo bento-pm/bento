@@ -88,8 +88,9 @@ that was read.
 
 - **It is of one commit**: `head`, as the issue's links give it. If the merge request has moved on, the answer is a 409. A
   push after an approval makes it `outdated`, and it no longer counts.
-- **Only people review.** No API key does, an agent's or a person's, nor an application connected over MCP. They can read
-  reviews.
+- **Only people review.** No API key does, an agent's or a person's. They can read reviews. An application does it only
+  if you ticked *Approve and merge code in your name* [when you connected it](MCP#review-from-an-assistant), and the
+  review says which one it was.
 - **Whoever launched the agent may approve its work.** To ask for someone else's eyes, use the branch protection of your
   forge.
 - **`changes_requested` sends the work back**: the issue goes to its team's first started state, and the agent goes on from
