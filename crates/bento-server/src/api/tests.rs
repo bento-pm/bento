@@ -3882,6 +3882,27 @@ impl AgentSessionStore for Memory {
             .map(|(_, s)| s.clone())
             .collect())
     }
+    async fn seen_sessions(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        filter: &bento_domain::SessionFilter,
+    ) -> Result<Vec<bento_domain::AgentSession>> {
+        let teams: Vec<TeamId> = TeamStore::list(self, workspace, member).await?.iter().map(|t| t.id).collect();
+        let data = self.data();
+        let seen =
+            |id| data.issues.iter().any(|(_, i, _)| i.id == id && i.trashed_at.is_none() && teams.contains(&i.team));
+        let wanted = data.runs.iter().rev().filter(|(w, s)| {
+            *w == workspace
+                && seen(s.issue)
+                && filter.id.is_none_or(|id| s.id == id)
+                && filter.issue.is_none_or(|id| s.issue == id)
+                && filter.agent.is_none_or(|id| s.agent == id)
+                && filter.owner.is_none_or(|id| s.owner == Some(id))
+                && (!filter.open || s.status.is_open())
+        });
+        Ok(wanted.map(|(_, s)| s.clone()).collect())
+    }
     async fn launch_with(
         &self,
         workspace: WorkspaceId,
@@ -4090,9 +4111,17 @@ impl AgentSessionStore for Memory {
         agent: MemberId,
         session: bento_domain::AgentSessionId,
         claim: uuid::Uuid,
-        _: &[bento_domain::Step],
+        steps: &[bento_domain::Step],
         usage: bento_domain::Usage,
     ) -> Result<()> {
+        self.data().events.extend(steps.iter().map(|step| Event {
+            id: EventId::new(),
+            occurred_at: Utc::now(),
+            name: "agent_session.step".into(),
+            actor: Some(agent),
+            subject: EventSubject { kind: "agent_session".into(), id: session.0 },
+            payload: json!({ "kind": step.kind, "text": step.text, "tool": step.tool }),
+        }));
         self.running(workspace, agent, session, claim, |s| {
             s.input_tokens = s.input_tokens.saturating_add(usage.input_tokens);
             s.output_tokens = s.output_tokens.saturating_add(usage.output_tokens);
@@ -5490,6 +5519,7 @@ mod mcp;
 mod mcp_documents;
 mod mcp_links;
 mod mcp_session;
+mod mcp_steer;
 mod mcp_work;
 mod oauth;
 mod reviews;

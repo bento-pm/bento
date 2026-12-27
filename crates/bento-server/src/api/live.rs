@@ -1,7 +1,7 @@
 //! Tells the people connected what changes in their workspace, over a WebSocket.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use actix_web::http::StatusCode;
@@ -44,16 +44,45 @@ const PLACE_MAX: usize = 64;
 const SLOW: Duration = Duration::from_secs(10);
 
 /// Passes what the store tells on to every connection.
-pub struct Live(Sender<Notice>);
+pub struct Live(Sender<Notice>, Mutex<HashMap<MemberId, u8>>);
+
+/// How many calls of one member may wait for a change at once: each one keeps a request open.
+const WAITS_MAX: u8 = 4;
+
+/// A call that waits, counted until it is dropped.
+pub struct Wait<'a>(&'a Live, MemberId);
+
+impl Drop for Wait<'_> {
+    fn drop(&mut self) {
+        let mut waits = self.0.1.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = waits.get_mut(&self.1) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                waits.remove(&self.1);
+            }
+        }
+    }
+}
 
 impl Live {
     pub fn new() -> Self {
-        Self(channel(1024).0)
+        Self(channel(1024).0, Mutex::default())
     }
 
     /// What every server hears from now on.
     pub fn hear(&self) -> Receiver<Notice> {
         self.0.subscribe()
+    }
+
+    /// Counts one more call of `member` that waits. `None`: too many do.
+    pub fn wait(&self, member: MemberId) -> Option<Wait<'_>> {
+        let mut waits = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        let n = waits.entry(member).or_default();
+        if *n >= WAITS_MAX {
+            return None;
+        }
+        *n = n.saturating_add(1);
+        Some(Wait(self, member))
     }
 
     /// For as long as the server runs.

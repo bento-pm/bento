@@ -47,7 +47,14 @@ main_at() { forge GET /repos/bento/shop/branches/main | jq -r .commit.id; }
 
 echo "An issue with two criteria, given to an agent…"
 KEY=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d '{"title":"Keep the basket","criteria":["It is there after signing in","A test covers it"]}' | jq -r .identifier)
-bento POST "/workspaces/$WS/issues/$KEY/agent-sessions" -d "{\"agent\":\"$CODER_ID\"}" >/dev/null
+# mcp <tool> <arguments>: what it answers a person's assistant, as data.
+PERSON_KEY=$(bento POST "/workspaces/$WS/api-keys" -d '{"name":"assistant","scope":"write"}' | jq -r .token)
+mcp() {
+    curl -sf -H "Authorization: Bearer $PERSON_KEY" -H 'content-type: application/json' "$BENTO/mcp" \
+        -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" |
+        jq -e 'if .result.isError then error(.result.content[0].text) else .result.structuredContent end'
+}
+LAUNCHED=$(mcp launch_agent "{\"issue\":\"$KEY\",\"agent\":\"coder\"}")
 take() {
     RUN=$(agent POST "/workspaces/$WS/agent-sessions/claim" -d '{"name":"box","wait":10}')
     [ -n "$RUN" ] || fail "the agent was given nothing"
@@ -62,6 +69,26 @@ finish() {
         -d "{\"status\":\"succeeded\",\"summary\":\"Done.\",\"branch\":\"basket\",\"pull_request\":\"$3\"}" >/dev/null
 }
 take
+is "session" "$SESSION" "$(echo "$LAUNCHED" | jq -r .session.id)"
+echo "An assistant waits on it: a step does not wake it, a question does…"
+CURSOR=$(mcp wait_for_change "{\"session\":\"$SESSION\",\"since\":$(echo "$LAUNCHED" | jq .cursor)}" | jq .cursor)
+mcp wait_for_change "{\"session\":\"$SESSION\",\"since\":$CURSOR}" >"$WORK/woken" &
+WAITER=$!
+at() { agent "$1" "/workspaces/$WS/agent-sessions/$SESSION$2?claim=$CLAIM" -d "$3" >/dev/null; }
+sleep 1
+at POST /steps '{"steps":[{"kind":"message","text":"Reading"}]}'
+sleep 3
+kill -0 $WAITER 2>/dev/null || fail "a step woke it: $(cat "$WORK/woken")"
+at PATCH "" '{"status":"waiting","waiting_for":"Local storage?","choices":["Yes","No"]}'
+ASKED=$SECONDS
+wait $WAITER || fail "the wait was refused"
+[ $((SECONDS - ASKED)) -le 5 ] || fail "it woke $((SECONDS - ASKED)) s after the question"
+is "question" "$(jq -r .session.agent_wrote.question "$WORK/woken")" "Local storage?"
+is "needs me" "$(mcp needs_me '{}' | jq -r '.items[0].session')" "$SESSION"
+mcp answer_session "{\"session\":\"$SESSION\",\"answer\":\"Yes\"}" >/dev/null
+is "answer" "$(agent POST "/workspaces/$WS/agent-sessions/$SESSION/heartbeat?claim=$CLAIM" | jq -r .answer)" Yes
+at PATCH "" '{"status":"running"}'
+echo "  it woke on the question, and its answer reached the agent"
 FIRST=$(push basket basket.txt)
 MR=$(open "$KEY" basket)
 passes "$FIRST"

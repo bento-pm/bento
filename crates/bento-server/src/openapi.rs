@@ -139,6 +139,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(agents::ungrant_agent)
         .service(agent_sessions::read_agent_sessions)
         .service(agent_sessions::read_own_sessions)
+        .service(agent_sessions::read_seen_sessions)
         .service(agent_sessions::launch_agent)
         .service(agent_sessions::cancel_agent_session)
         .service(agent_sessions::answer_agent_session)

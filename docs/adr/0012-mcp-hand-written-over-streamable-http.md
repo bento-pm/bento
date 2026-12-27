@@ -23,6 +23,11 @@ It runs as the member of the key (ADR-0009): a key that only reads sees the tool
 calls one. A refusal is the tool's result (`isError`), for the model to read; JSON-RPC errors are for a broken call.
 A session cookie is not enough, and an `Origin` of another site is refused (DNS rebinding).
 
+To follow something, a client calls a tool that waits (`wait_for_change`, #310): up to 30 seconds, without a connection
+to the database, a few at once per member. It sends the cursor of the last answer, a sign of the state it knows, so
+nothing is kept here and what moved between two calls is not missed. What an agent wrote is marked in every answer to a
+person: their assistant must be able to tell it from its own instructions.
+
 ## Alternatives considered
 
 - **rmcp, the official Rust SDK**: its Streamable HTTP server is built on axum and tower, and would need an adapter in
@@ -32,6 +37,8 @@ A session cookie is not enough, and an `Origin` of another site is refused (DNS 
   uses `mcp-remote`.
 - **Tools described in openapi.json and generated**: MCP is not REST, and a tool is meant for a model, with its own
   words; generating them would give one tool per route.
+- **Notifications from the server, to follow a run**: they need streams and sessions kept here, and clients show them
+  unevenly; a call that waits works in all of them.
 
 ## Consequences
 

@@ -3,14 +3,15 @@ use bento_domain::ports::{AgentSessionStore, Result, StoreError};
 use bento_domain::{
     AgentSession, AgentSessionId, AttachmentId, ChangeOp, CriterionId, Evidence, EvidenceKind, EvidenceResult, Held,
     IssueChange, IssueId, Kind, MemberId, NewNotification, NewReview, Proof, RegisteredRunner, Runner, RunnerSign,
-    SentBack, SessionEnd, SessionOrder, SessionReport, SessionStatus, Step, TeamId, Usage, WorkflowStateId,
-    WorkspaceId,
+    SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, Step, TeamId, Usage,
+    WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::inbox::sees;
 use crate::{Postgres, agents, error, inbox, issues, links, log, recurring_tasks};
 
 #[derive(sqlx::FromRow)]
@@ -160,7 +161,7 @@ pub(crate) use owner;
 
 /// The columns of a session `s`, with who owns it (ADR-0015) and who was invited to answer it.
 macro_rules! select {
-    ($rest:literal) => {
+    ($($rest:expr),+) => {
         concat!(
             "SELECT s.*,
                     ",
@@ -169,7 +170,7 @@ macro_rules! select {
                     ARRAY(SELECT a.member_id FROM agent_session_answerers a WHERE a.session_id = s.id
                           ORDER BY a.member_id) AS invited
              FROM agent_sessions s ",
-            $rest
+            $($rest),+
         )
     };
 }
@@ -645,6 +646,40 @@ impl AgentSessionStore for Postgres {
         with_evidence(&self.0, rows).await
     }
 
+    async fn seen_sessions(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        filter: &SessionFilter,
+    ) -> Result<Vec<AgentSession>> {
+        let rows: Vec<Row> = sqlx::query_as(select!(
+            "JOIN issues i ON i.id = s.issue_id JOIN teams t ON t.id = i.team_id
+             JOIN workspace_members m ON m.workspace_id = s.workspace_id AND m.id = $2
+             LEFT JOIN team_members x ON x.team_id = t.id AND x.member_id = m.id
+             WHERE s.workspace_id = $1 AND i.deleted_at IS NULL AND ",
+            sees!(),
+            " AND ($3::uuid IS NULL OR s.id = $3) AND ($4::uuid IS NULL OR s.issue_id = $4)
+              AND ($5::uuid IS NULL OR s.agent_id = $5)
+              AND (NOT $6 OR s.status IN ('pending', 'running', 'waiting'))
+              AND ($7::uuid IS NULL OR ",
+            owner!(),
+            " = $7)
+             ORDER BY s.created_at DESC, s.id DESC LIMIT $8"
+        ))
+        .bind(workspace.0)
+        .bind(member.0)
+        .bind(filter.id.map(|id| id.0))
+        .bind(filter.issue.map(|id| id.0))
+        .bind(filter.agent.map(|id| id.0))
+        .bind(filter.open)
+        .bind(filter.owner.map(|id| id.0))
+        .bind(i64::from(bento_domain::AGENT_SESSIONS_MAX))
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?;
+        with_evidence(&self.0, rows).await
+    }
+
     async fn launch_with(
         &self,
         workspace: WorkspaceId,
@@ -1065,6 +1100,51 @@ mod tests {
 
     use super::*;
     use crate::schema_tests::first_workspace;
+
+    #[sqlx::test]
+    async fn one_lists_the_sessions_of_the_issues_one_sees(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0).id;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
+        let mut agents = Vec::new();
+        for name in ["One", "Two"] {
+            let details = AgentDetails {
+                name: name.into(),
+                mode: LaunchMode::Headless,
+                settings: Default::default(),
+                on_owner_leave: Default::default(),
+            };
+            let key = NewApiKey { name: name.into(), writes: true, token_hash: name.into(), expires_at: None };
+            let agent = pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap();
+            pg.join(ws, admin, team, agent).await.unwrap();
+            agents.push(agent);
+        }
+        let new = NewIssue { title: "T".into(), ..NewIssue::default() };
+        let issue = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
+        let first = pg.launch(ws, admin, issue, agents[0], &[]).await.unwrap();
+        let second = pg.launch(ws, admin, issue, agents[1], &[]).await.unwrap();
+        pg.cancel(ws, admin, first).await.unwrap();
+
+        let list = async |member: MemberId, filter: SessionFilter| -> Vec<AgentSessionId> {
+            pg.seen_sessions(ws, member, &filter).await.unwrap().iter().map(|s| s.id).collect()
+        };
+        let all = SessionFilter::default;
+        assert_eq!(list(admin, all()).await, [second, first], "the last first");
+        assert_eq!(list(admin, SessionFilter { open: true, ..all() }).await, [second]);
+        assert_eq!(list(admin, SessionFilter { id: Some(first), ..all() }).await, [first]);
+        assert_eq!(list(admin, SessionFilter { agent: Some(agents[0]), ..all() }).await, [first]);
+        assert_eq!(list(admin, SessionFilter { issue: Some(issue), owner: Some(admin), ..all() }).await.len(), 2);
+        assert!(list(admin, SessionFilter { owner: Some(agents[0]), ..all() }).await.is_empty());
+
+        // The team turns private: only its members, and the admins, still see them.
+        sqlx::query("UPDATE teams SET private = TRUE").execute(&pg.0).await.unwrap();
+        sqlx::query("DELETE FROM team_members WHERE member_id = $1").bind(agents[1].0).execute(&pg.0).await.unwrap();
+        assert_eq!(list(agents[0], all()).await.len(), 2);
+        assert!(list(agents[1], all()).await.is_empty());
+        sqlx::query("UPDATE issues SET deleted_at = now()").execute(&pg.0).await.unwrap();
+        assert!(list(admin, all()).await.is_empty(), "in the trash");
+    }
 
     #[sqlx::test]
     async fn assigning_an_agent_opens_a_session(pool: PgPool) {

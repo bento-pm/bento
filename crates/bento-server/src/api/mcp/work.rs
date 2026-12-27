@@ -193,7 +193,7 @@ pub fn tools() -> Vec<Tool> {
 
 pub(super) const ISSUE: &str = "Identifier, such as ENG-42, or id of the issue.";
 
-fn object(properties: Value) -> Value {
+pub(super) fn object(properties: Value) -> Value {
     json!({ "type": "object", "properties": properties })
 }
 
@@ -216,7 +216,7 @@ fn listed<T: Serialize>(name: &'static str, list: Vec<T>, text: String) -> Resul
     done(text, BTreeMap::from([(name, list)]))
 }
 
-fn lines(head: String, rows: impl Iterator<Item = String>) -> String {
+pub(super) fn lines(head: String, rows: impl Iterator<Item = String>) -> String {
     once(head).chain(rows).collect::<Vec<_>>().join("\n")
 }
 

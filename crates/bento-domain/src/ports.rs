@@ -22,10 +22,10 @@ use crate::{
     NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome,
     Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask,
     RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, Review, Role, Runner, RunnerDetails, RunnerId,
-    RunnerSign, SavedView, SavedViewDetails, SavedViewId, SentBack, SessionEnd, SessionOrder, SessionReport,
-    SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId,
-    TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace,
-    WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    RunnerSign, SavedView, SavedViewDetails, SavedViewId, SentBack, SessionEnd, SessionFilter, SessionOrder,
+    SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails,
+    TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within,
+    WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -282,6 +282,13 @@ pub trait AgentSessionStore: Send + Sync {
         workspace: WorkspaceId,
         agent: MemberId,
         status: Option<SessionStatus>,
+    ) -> Result<Vec<AgentSession>>;
+    /// Those on the issues `member` sees, the last first: the first `AGENT_SESSIONS_MAX`.
+    async fn seen_sessions(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        filter: &SessionFilter,
     ) -> Result<Vec<AgentSession>>;
     /// A pending session. `runs_on` empty: the agent's own. `Conflict`: one of this agent is open on the issue;
     /// `Invalid("agent")`: no such agent in use, or it does not see the issue.
