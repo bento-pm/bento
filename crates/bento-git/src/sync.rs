@@ -2,10 +2,11 @@
 //! the forge issue an issue is lives in its external reference, a mirrored comment carries where it came from, and what
 //! it wrote itself (as its key in Bento, as its token on the forge) is never read back.
 //!
-//! An event moves only the fields it tells, so two people changing two fields on either side both keep theirs. The
-//! pass compares whole issues: the side written last wins the fields that differ.
+//! What both sides last had in common of an issue tells which one changed a field since, so two people changing two
+//! fields on either side both keep theirs, whichever of an event or the pass sees them first (#282). A field changed on
+//! both, or never seen the same, goes to the side the event is from; in the pass, to the side written last.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -16,7 +17,7 @@ use bento_sdk::types::{
 use chrono::{DateTime, Utc};
 
 use crate::forge::{Field, ForgeError, ForgeIssue, IssueEdit, Issues};
-use crate::marks::Marks;
+use crate::marks::{Agreed, Marks};
 use crate::track::TrackError;
 
 /// What sync needs of Bento, in one workspace.
@@ -58,24 +59,27 @@ struct Shape {
     assignee: Option<String>,
 }
 
+impl Shape {
+    /// A digest of a field, the same for values both sides hold as equal.
+    fn digest(&self, field: Field) -> String {
+        let value = match field {
+            Field::Title => self.title.trim().to_owned(),
+            Field::Body => self.body.replace("\r\n", "\n").trim().to_owned(),
+            Field::State => self.open.to_string(),
+            Field::Labels => {
+                let mut names: Vec<String> = self.labels.iter().map(|label| label.to_lowercase()).collect();
+                names.sort();
+                names.join("\n")
+            }
+            Field::Assignee => self.assignee.clone().unwrap_or_default(),
+        };
+        hex::encode(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, value.as_bytes()))
+    }
+}
+
 /// The fields among these that differ.
 fn differing(a: &Shape, b: &Shape, fields: &[Field]) -> Vec<Field> {
-    let names = |labels: &[String]| {
-        let mut names: Vec<String> = labels.iter().map(|label| label.to_lowercase()).collect();
-        names.sort();
-        names
-    };
-    fields
-        .iter()
-        .copied()
-        .filter(|field| match field {
-            Field::Title => a.title.trim() != b.title.trim(),
-            Field::Body => a.body.trim() != b.body.trim(),
-            Field::State => a.open != b.open,
-            Field::Labels => names(&a.labels) != names(&b.labels),
-            Field::Assignee => a.assignee != b.assignee,
-        })
-        .collect()
+    fields.iter().copied().filter(|field| a.digest(*field) != b.digest(*field)).collect()
 }
 
 fn over(category: StateCategory) -> bool {
@@ -112,8 +116,12 @@ pub struct Mirror {
     since: Mutex<Since>,
     /// Where `since` is kept across restarts, if a database is set.
     marks: Option<Arc<Marks>>,
-    /// A webhook and the pass may compare the same comments at once: both would make the missing mirror.
-    commenting: tokio::sync::Mutex<()>,
+    /// What both sides last had in common of each forge issue, when there are no `marks` to keep it in.
+    agreed: Mutex<HashMap<i64, Agreed>>,
+    /// A webhook and the pass may sync the same issue at once: one would write what the other read before a change, or
+    /// both make the missing copy.
+    // ponytail: one lock for the repository; one per issue if webhooks wait too long behind a pass.
+    syncing: tokio::sync::Mutex<()>,
 }
 
 impl Mirror {
@@ -141,7 +149,8 @@ impl Mirror {
             me_bento,
             since: Mutex::default(),
             marks: None,
-            commenting: tokio::sync::Mutex::default(),
+            agreed: Mutex::default(),
+            syncing: tokio::sync::Mutex::default(),
         }
     }
 
@@ -275,7 +284,34 @@ impl Mirror {
         self.forge.edit_issue(number, &edit).await
     }
 
-    /// Brings the side that was not written last in line with the other, on these fields.
+    async fn agreed(&self, number: i64) -> Result<Agreed, TrackError> {
+        match &self.marks {
+            Some(marks) => Ok(marks.agreed(&self.project, number).await?),
+            None => Ok(self.agreed.lock().ok().and_then(|all| all.get(&number).cloned()).unwrap_or_default()),
+        }
+    }
+
+    /// Both sides have these fields of `shape` now.
+    async fn agree(&self, number: i64, shape: &Shape, fields: &[Field]) -> Result<(), TrackError> {
+        let before = self.agreed(number).await?;
+        let mut agreed = before.clone();
+        agreed.extend(fields.iter().map(|field| (*field, shape.digest(*field))));
+        if agreed == before {
+            return Ok(());
+        }
+        match &self.marks {
+            Some(marks) => marks.agree(&self.project, number, &agreed).await?,
+            None => {
+                if let Ok(mut all) = self.agreed.lock() {
+                    all.insert(number, agreed);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Brings each of these fields that differs to the side that did not change it. `last` (by default, the side
+    /// written last) wins those changed on both.
     async fn pair(
         &self,
         forge: &ForgeIssue,
@@ -285,6 +321,9 @@ impl Mirror {
     ) -> Result<(), TrackError> {
         let (labels, states) = (self.bento.labels().await?, self.bento.states(&bento.team).await?);
         let (ours, theirs) = (self.bento_shape(bento, &labels, &states), self.forge_shape(forge));
+        let same: Vec<Field> =
+            Field::ALL.into_iter().filter(|field| ours.digest(*field) == theirs.digest(*field)).collect();
+        self.agree(forge.number, &ours, &same).await?;
         let changed = differing(&ours, &theirs, fields);
         if changed.is_empty() {
             return Ok(());
@@ -293,10 +332,24 @@ impl Mirror {
             (Some(forge), Some(bento)) if forge > bento => Side::Forge,
             _ => Side::Bento,
         });
-        match last {
-            Side::Forge => self.write_bento(bento, &theirs, &changed).await,
-            Side::Bento => Ok(self.write_forge(forge.number, &ours, &changed).await?),
+        let agreed = self.agreed(forge.number).await?;
+        let (mut to_bento, to_forge): (Vec<Field>, Vec<Field>) =
+            changed.into_iter().partition(|field| match agreed.get(field) {
+                Some(was) if *was == ours.digest(*field) => true,
+                Some(was) if *was == theirs.digest(*field) => false,
+                _ => last == Side::Forge,
+            });
+        // The team has no state to say it with.
+        to_bento.retain(|field| *field != Field::State || Self::state_for(theirs.open, &states).is_some());
+        if !to_bento.is_empty() {
+            self.write_bento(bento, &theirs, &to_bento).await?;
+            self.agree(forge.number, &theirs, &to_bento).await?;
         }
+        if !to_forge.is_empty() {
+            self.write_forge(forge.number, &ours, &to_forge).await?;
+            self.agree(forge.number, &ours, &to_forge).await?;
+        }
+        Ok(())
     }
 
     /// Makes the forge issue in the project.
@@ -316,6 +369,7 @@ impl Mirror {
         self.bento.set_external_ref(&issue.id, &self.external(forge.number)).await?;
         let opened = format!("Opened by **{}** on {}: {}", forge.author, crate::name(self.provider), forge.url);
         self.bento.comment(&issue.id, &opened).await?;
+        self.agree(forge.number, &shape, &Field::ALL).await?;
         Ok(issue)
     }
 
@@ -329,6 +383,7 @@ impl Mirror {
         if !rest.is_empty() {
             self.write_forge(made.number, &shape, &rest).await?;
         }
+        self.agree(made.number, &shape, &Field::ALL).await?;
         self.forge.comment(made.number, &format!("Opened in Bento as {}.", issue.identifier)).await?;
         Ok(made)
     }
@@ -336,7 +391,6 @@ impl Mirror {
     /// Mirrors what people commented on either side: a new comment is made on the other, an edited one rewrites its
     /// mirror, and a deleted one deletes it.
     async fn comments(&self, number: i64, issue: &str) -> Result<(), TrackError> {
-        let _one_at_a_time = self.commenting.lock().await;
         let (forge, bento) = (self.forge.comments(number).await?, self.bento.comments(issue).await?);
         let bento_mirrors = || bento.iter().filter(|b| b.author == self.me_bento && b.deleted_at.is_none());
         for comment in forge.iter().filter(|c| c.author != self.me_forge) {
@@ -388,6 +442,7 @@ impl Mirror {
 
     /// A forge webhook: someone else changed these fields of an issue, or opened it.
     pub async fn forge_changed(&self, number: i64, fields: &[Field]) -> Result<(), TrackError> {
+        let _one_at_a_time = self.syncing.lock().await;
         let forge = self.forge.issue(number).await?;
         let issue = match self.bento.find(&self.external(number)).await? {
             Some(issue) => {
@@ -402,6 +457,7 @@ impl Mirror {
     /// A Bento webhook: someone else changed these fields of an issue (all of them: made it, or moved it in), or
     /// commented on it.
     pub async fn bento_changed(&self, issue: &str, fields: &[Field]) -> Result<(), TrackError> {
+        let _one_at_a_time = self.syncing.lock().await;
         let Some(issue) = self.bento.read(issue).await?.filter(|issue| issue.trashed_at.is_none()) else {
             return Ok(());
         };
@@ -433,7 +489,8 @@ impl Mirror {
         let mut next = since.clone();
         // A side with an issue that failed keeps its mark, so that the next pass lists that issue again.
         let (mut forge_failed, mut bento_failed) = (false, false);
-        let mut seen = HashSet::new();
+        // The forge issues compared, and when their Bento issue had been written: written again since, it is read again.
+        let mut seen = HashMap::new();
         let warn = |what: &str, e: &dyn std::fmt::Display| {
             tracing::warn!(repository = %self.repository, error = %e, "cannot sync {what}; the next pass tries again");
         };
@@ -443,10 +500,12 @@ impl Mirror {
                     if next.forge.as_deref().and_then(time) < time(&forge.updated_at) {
                         next.forge = Some(forge.updated_at.clone());
                     }
-                    seen.insert(forge.number);
                     let synced = async {
+                        let _one_at_a_time = self.syncing.lock().await;
                         let issue = match self.bento.find(&self.external(forge.number)).await? {
                             Some(issue) => {
+                                // Read again: a webhook may have synced it since the list.
+                                let forge = self.forge.issue(forge.number).await?;
                                 self.pair(&forge, &issue, None, &Field::ALL).await?;
                                 issue
                             }
@@ -454,6 +513,7 @@ impl Mirror {
                             None if !forge.open && !self.closed => return Ok(()),
                             None => self.import(&forge).await?,
                         };
+                        seen.insert(forge.number, issue.updated_at.clone());
                         self.comments(forge.number, &issue.id).await
                     };
                     if let Err(e) = synced.await {
@@ -473,12 +533,13 @@ impl Mirror {
                     }
                     next.bento = next.bento.max(at);
                     let synced = async {
+                        let _one_at_a_time = self.syncing.lock().await;
                         // Lists leave the description out: compared as it is, it would empty the forge's.
                         let Some(issue) = &self.bento.read(&issue.id).await? else { return Ok(()) };
                         let number = match self.bento.external_ref(&issue.id).await? {
                             Some(external) if self.ours(&external) => {
                                 let number = i64::try_from(external.number).unwrap_or_default();
-                                if seen.contains(&number) {
+                                if seen.get(&number) == Some(&issue.updated_at) {
                                     return Ok(());
                                 }
                                 self.pair(&self.forge.issue(number).await?, issue, None, &Field::ALL).await?;
@@ -984,6 +1045,62 @@ pub mod tests {
         both.forge.lock().unwrap()[0].updated_at = "2026-12-25T13:00:00+01:00".into();
         sync.reconcile().await;
         assert_eq!(both.issue("eng-1").description.as_deref(), Some("Newer on the forge"), "12:00 UTC is after 11:00");
+    }
+
+    /// Someone changes the body on the forge, then someone else the title in Bento.
+    fn change_both(both: &Both) {
+        let mut forge = both.forge.lock().unwrap();
+        (forge[0].body, forge[0].updated_at) = ("Through the bank API.".into(), "2026-12-25T12:00:00Z".into());
+        let mut bento = both.bento.lock().unwrap();
+        (bento[0].0.title, bento[0].0.updated_at) = ("Refund flow, v3".into(), "2026-12-25T12:00:00.4Z".into());
+    }
+
+    fn assert_both_kept(both: &Both) {
+        let (bento, forge) = (both.issue("eng-1"), both.forge_issue(1));
+        assert_eq!((bento.title.as_str(), forge.title.as_str()), ("Refund flow, v3", "Refund flow, v3"));
+        assert_eq!(bento.description.as_deref(), Some("Through the bank API."));
+        assert_eq!(forge.body, "Through the bank API.");
+    }
+
+    #[tokio::test]
+    async fn a_pass_before_the_webhooks_keeps_a_field_changed_on_each_side() {
+        let both = Both::default();
+        both.forge.lock().unwrap().push(forge_issue(1, "Refund flow", true, "2026-12-25T10:00:00Z"));
+        both.bento.lock().unwrap().push((issue("eng-1", "Refund flow", "todo", "2026-12-25T10:00:00Z"), Some(1)));
+        let sync = both.sync(Vec::new());
+        sync.reconcile().await;
+        change_both(&both);
+        sync.reconcile().await;
+        assert_both_kept(&both);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn after_a_restart_too_a_field_changed_on_each_side_is_kept(
+        _: sqlx::postgres::PgPoolOptions,
+        options: sqlx::postgres::PgConnectOptions,
+    ) {
+        let marks = Arc::new(Marks::connect(options, "git").await.unwrap());
+        let both = Both::default();
+        both.forge.lock().unwrap().push(forge_issue(1, "Refund flow", true, "2026-12-25T10:00:00Z"));
+        both.sync(Vec::new()).keeping(marks.clone()).reconcile().await;
+        change_both(&both);
+        both.sync(Vec::new()).keeping(marks).reconcile().await;
+        assert_both_kept(&both);
+    }
+
+    #[tokio::test]
+    async fn a_late_webhook_does_not_undo_a_change_made_since_on_the_other_side() {
+        let both = Both::default();
+        both.forge.lock().unwrap().push(forge_issue(1, "One", true, "2026-12-25T10:00:00Z"));
+        both.bento.lock().unwrap().push((issue("eng-1", "One", "todo", "2026-12-25T10:00:00Z"), Some(1)));
+        let sync = both.sync(Vec::new());
+        both.forge.lock().unwrap()[0].title = "Two".into();
+        both.forge.lock().unwrap()[0].updated_at = "2026-12-25T11:00:00Z".into();
+        sync.reconcile().await;
+        assert_eq!(both.issue("eng-1").title, "Two", "the pass came before its webhook");
+        both.bento.lock().unwrap()[0].0.title = "Three".into();
+        sync.forge_changed(1, &[Field::Title]).await.unwrap();
+        assert_eq!((both.issue("eng-1").title, both.forge_issue(1).title), ("Three".into(), "Three".into()));
     }
 
     #[tokio::test]

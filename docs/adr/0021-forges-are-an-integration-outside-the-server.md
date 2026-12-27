@@ -31,13 +31,15 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
   or a CI that sends none, is caught at the next pass.
 - An issue key in a merge request's branch, title or description links it. "Closes KEY" in a merged one completes the
   issue. The run of an agent whose branch is the merge request's gets the link too.
-- Two-way issue sync (#190) keeps no store either. The external reference of a Bento issue says which forge issue it
-  is; a mirrored comment carries the forge comment's address, or a hidden mark of the Bento one. What `bento-git`
-  wrote itself, as its key or its forge account, is never read back, so nothing echoes.
-- A webhook carries only the fields its event names (Bento's `before`/`after`, the forge's action), so two people
-  changing two fields on two sides both keep theirs. The pass, for what a lost webhook dropped, compares whole issues
-  by their `updated_at`: the side written last wins every field that differs. A forge edit of a description replaces
-  it whole (ADR-0005).
+- Two-way issue sync (#190) keeps only where its pass left off and a digest of what both sides last had in common of
+  each issue, in its own schema (ADR-0033) or, without a database, in memory. The external reference of a Bento issue
+  says which forge issue it is; a mirrored comment carries the forge comment's address, or a hidden mark of the Bento
+  one. What `bento-git` wrote itself, as its key or its forge account, is never read back, so nothing echoes.
+- The side that no longer has the value both last had in common is the one that changed a field, so two people
+  changing two fields on two sides both keep theirs, whether a webhook or the pass sees it first (#282: the pass used
+  to compare whole issues by their `updated_at`, and undid one of the two when it ran before their webhooks). A webhook
+  carries only the fields its event names (Bento's `before`/`after`, the forge's action). A forge edit of a description
+  replaces it whole (ADR-0005).
 - To hear Bento's events, it lives on the network the instance allows its webhooks to reach (ADR-0020).
 
 ## Alternatives considered
@@ -51,8 +53,8 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
 
 ## Consequences
 
-- Within one pass, a field changed on both sides while webhooks were lost keeps the later issue's value, not the
-  later field's.
+- The same field changed on both sides before a sync keeps the value of the side the webhook is from; in the pass, of
+  the issue written last, not of the later field. So does a field both sides never had in common.
 - A mirrored comment is rewritten from its source each time the issue is synced, so an edit made to the copy itself
   is undone; deleting the source deletes the copy. A note deleted on GitLab sends no event: its copy stays until the
   next change to the issue.

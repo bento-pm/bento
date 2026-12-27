@@ -14,6 +14,8 @@ pub enum TrackError {
     Bento(#[from] bento_sdk::Error),
     #[error("forge: {0}")]
     Forge(#[from] ForgeError),
+    #[error(transparent)]
+    Marks(#[from] crate::marks::MarksError),
 }
 
 /// What tracking needs of Bento, in one workspace.
