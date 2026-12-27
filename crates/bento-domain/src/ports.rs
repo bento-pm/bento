@@ -652,7 +652,7 @@ pub trait LinkStore: Send + Sync {
         workspace: WorkspaceId,
         by: MemberId,
         (issue, url, head): (IssueId, &str, &str),
-        message: &str,
+        (message, via): (&str, Option<&str>),
     ) -> Result<ExternalLink>;
     /// Says why the merge asked for at this commit was not done, and tells who asked. One called off or asked again
     /// since keeps what it says. `NotFound`: no such link, or the issue is in the trash.

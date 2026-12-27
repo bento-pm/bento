@@ -7566,7 +7566,7 @@
           "external-links"
         ],
         "summary": "Merge a merge request",
-        "description": "Asks the integration that writes the link to merge the commit that was approved. Only people ask: no API key does.\nWhat becomes of it is in the `merge` of the link, and the forge keeps the last word.",
+        "description": "Asks the integration that writes the link to merge the commit that was approved. Only people ask: no API key\ndoes, and an OAuth token only with the scope `review`.\nWhat becomes of it is in the `merge` of the link, and the forge keeps the last word.",
         "operationId": "ask_merge",
         "parameters": [
           {
@@ -7610,7 +7610,7 @@
             }
           },
           "403": {
-            "description": "Not a member of this team, the issue is in the trash, or an API key",
+            "description": "Not a member of this team, the issue is in the trash, or a key without the scope `review`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7653,6 +7653,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -8328,7 +8331,7 @@
           "reviews"
         ],
         "summary": "Review a merge request",
-        "description": "Approves the commit that was read, or asks for changes. Only people review: no API key does. A review is never\nchanged: a later one of the same commit takes its place. Asking for changes moves the issue to its team's first\nstarted state, and launches the agent behind the merge request again, told the text and every note. Approving does\nnot merge.",
+        "description": "Approves the commit that was read, or asks for changes. Only people review: no API key does, and an OAuth token only\nwith the scope `review`. A review is never\nchanged: a later one of the same commit takes its place. Asking for changes moves the issue to its team's first\nstarted state, and launches the agent behind the merge request again, told the text and every note. Approving does\nnot merge.",
         "operationId": "submit_review",
         "parameters": [
           {
@@ -8372,7 +8375,7 @@
             }
           },
           "403": {
-            "description": "Not a member of this team, the issue is in the trash, or an API key",
+            "description": "Not a member of this team, the issue is in the trash, or a key without the scope `review`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8415,6 +8418,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "api_key": []
           }
         ]
       }
@@ -17330,6 +17336,13 @@
           },
           "state": {
             "$ref": "#/components/schemas/MergeState"
+          },
+          "via": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The application it was asked through, by its name. None: Bento itself."
           }
         }
       },
@@ -18580,6 +18593,10 @@
           "workspace"
         ],
         "properties": {
+          "review": {
+            "type": "boolean",
+            "description": "To approve and merge code in their name. Only when it asks for it, and with a `scope`."
+          },
           "scope": {
             "oneOf": [
               {
@@ -18632,6 +18649,10 @@
               "null"
             ],
             "description": "RFC 3339, in UTC, to the minute."
+          },
+          "review": {
+            "type": "boolean",
+            "description": "It approves and merges code in the member's name."
           },
           "scope": {
             "oneOf": [
@@ -18695,6 +18716,10 @@
           "redirect_uri": {
             "type": "string",
             "description": "Where the browser goes back to."
+          },
+          "review": {
+            "type": "boolean",
+            "description": "It asks to approve and merge code in the person's name. Left out unless they choose it."
           },
           "sessions": {
             "type": "boolean",
@@ -19516,6 +19541,13 @@
           },
           "verdict": {
             "$ref": "#/components/schemas/Verdict"
+          },
+          "via": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The application they decided through, by its name. None: Bento itself."
           }
         }
       },

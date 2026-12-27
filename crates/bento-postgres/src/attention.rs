@@ -329,6 +329,7 @@ mod tests {
             verdict: Verdict::Approved,
             text: String::new(),
             notes: vec![],
+            via: None,
         };
         f.pg.review(f.ws, f.ann, &approve).await.unwrap();
         assert!(f.kinds(f.ann).await.is_empty() && f.kinds(f.bob).await.is_empty(), "reviewed, for both");

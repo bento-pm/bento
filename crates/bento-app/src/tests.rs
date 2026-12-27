@@ -3423,6 +3423,7 @@ fn oauth_request() -> bento_api::OAuthRequest {
         redirect_uri: "http://127.0.0.1:33418/callback".into(),
         access: true,
         sessions: false,
+        review: false,
         workspaces: vec![workspace("a", Role::Admin), workspace("b", Role::Member)],
     }
 }
@@ -3453,7 +3454,7 @@ fn an_application_is_allowed_in_the_chosen_workspace_and_the_browser_goes_back_t
         app.answer(&format!("POST {path}/allow"), Ok(&json(&bento_api::OAuthRedirect { redirect_to: back.into() })));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
-        serde_json::json!({ "workspace": "b", "scope": "write", "sessions": false })
+        serde_json::json!({ "workspace": "b", "scope": "write", "sessions": false, "review": false })
     );
     assert_eq!(app.0.take_url_requests(), [back]);
     assert!(app.0.state.busy && app.0.find("consent-leaving").is_some(), "answered: nothing left to press");
@@ -3482,8 +3483,26 @@ fn an_application_that_only_runs_sessions_gets_nothing_else() {
     let sent = app.answer(&format!("POST {path}/allow"), Ok(&json(&back)));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
-        serde_json::json!({ "workspace": "a", "scope": null, "sessions": true })
+        serde_json::json!({ "workspace": "a", "scope": null, "sessions": true, "review": false })
     );
+}
+
+#[test]
+fn approving_code_is_ticked_by_the_person_and_no_one_else() {
+    let path = "/api/v1/oauth/requests/ab12";
+    let asked = bento_api::OAuthRequest { review: true, ..oauth_request() };
+    for ticks in [0, 1, 2] {
+        let mut app = consent_at("ab12");
+        app.answer(&format!("GET {path}"), Ok(&json(&asked)));
+        for _ in 0..ticks {
+            app.click("consent-review");
+        }
+        app.click("consent-allow");
+        let back = bento_api::OAuthRedirect { redirect_to: "http://127.0.0.1:33418/callback?code=c".into() };
+        let sent = app.answer(&format!("POST {path}/allow"), Ok(&json(&back)));
+        let sent: bento_api::OAuthConsent = serde_json::from_str(&sent).unwrap();
+        assert_eq!((sent.review, sent.scope), (ticks == 1, Some(KeyScope::Read)), "{ticks} ticks");
+    }
 }
 
 #[test]
@@ -3537,6 +3556,7 @@ fn a_connected_app_is_listed_and_revoked_once_confirmed() {
         client_site: Some("https://cursor.com".into()),
         scope: Some(KeyScope::Read),
         sessions: false,
+        review: false,
         created_at: "2026-12-21T10:00:00Z".into(),
         last_used_at: Some("2026-12-23T09:30Z".into()),
     };
@@ -4277,6 +4297,7 @@ fn reviewed(author: &str, sha: &str, diff: &str) -> bento_api::Review {
         created_at: "2026-12-25T10:00:00Z".into(),
         outdated: true,
         replaced: false,
+        via: None,
     }
 }
 
@@ -4594,6 +4615,23 @@ fn what_was_saved_or_refused_is_read_aloud_each_time() {
 }
 
 #[test]
+fn the_activity_says_who_decided_and_through_what() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    app.changes(9, vec![Change::Links { issue: "1".into() }]);
+    app.answer_any(&format!("GET {ISSUE}/external_links"), &json(&vec![pushed("aaaaaaa1", None)]));
+    let through = bento_api::Review {
+        verdict: bento_api::Verdict::Approved,
+        via: Some("Claude Code".into()),
+        ..reviewed("m1", "aaaaaaa1", "f1")
+    };
+    app.answer_any(&format!("GET {ISSUE}/reviews"), &json(&vec![through, reviewed("m1", "bbbbbbb2", "f2")]));
+    let said = |app: &App, sha: &str| app.0.find(&format!("activity-review-{sha}")).is_some();
+    assert!(said(&app, "aaaaaaa1") && said(&app, "bbbbbbb2"));
+    let words: Vec<_> = crate::issue::decisions(&app.0.state).into_iter().map(|(_, _, words, _)| words).collect();
+    assert_eq!(words, ["approved the code at aaaaaaa, through Claude Code", "asked for changes at bbbbbbb"]);
+}
+
+#[test]
 fn an_approved_merge_request_is_merged_from_bento_and_the_forge_s_words_show() {
     use bento_api::{LinkMerge, MergeState};
     let link = |state: Option<(MergeState, Option<&str>)>| bento_api::ExternalLink {
@@ -4605,6 +4643,7 @@ fn an_approved_merge_request_is_merged_from_bento_and_the_forge_s_words_show() {
             message: String::new(),
             state,
             refusal: refusal.map(Into::into),
+            via: Some("Claude Code".into()),
         }),
         ..pushed("aaaaaaa1", Some("f1"))
     };
@@ -4629,6 +4668,7 @@ fn an_approved_merge_request_is_merged_from_bento_and_the_forge_s_words_show() {
         created_at: "2026-12-27T10:00:00Z".into(),
         outdated: false,
         replaced: false,
+        via: None,
     };
     let done = bento_api::ReviewSubmitted { reviews: vec![review.clone()], session: None, not_sent_back: None };
     app.answer_any(&format!("POST {ISSUE}/reviews"), &json(&done));

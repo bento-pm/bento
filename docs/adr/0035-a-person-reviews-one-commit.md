@@ -15,7 +15,9 @@ It is the one step of the work that cannot be delegated, so it must be quick and
 1. **An approval is for a commit.** A review names the commit that was read. It is refused if the link is at another one,
    checked while its issue is locked. After a push it is outdated, which is worked out when it is read, not stored.
 2. **Only people review.** The route takes a signed-in person and no API key, not even a person's own: an agent that holds
-   one would review itself. A scope for it comes on its own (#311).
+   one would review itself. An application may do it for them with the OAuth scope `review` (ADR-0013), which they give
+   apart from writing (#311). The review and the merge then keep the application's name as it was, and the issue's
+   history shows it: *approved the code at 1a2b3c4, through Claude Code*.
 3. **Whoever launched the agent may approve its work.**
 4. **Asking for changes sends the work back**, in the same transaction: a session that follows the one behind the merge
    request, told the review, and the issue in its team's first started state. If the agent cannot start, the review is

@@ -34,6 +34,7 @@ struct Row {
     merge_message: Option<String>,
     merge_state: Option<String>,
     merge_refusal: Option<String>,
+    merge_via: Option<String>,
     updated_at: DateTime<Utc>,
 }
 
@@ -42,7 +43,7 @@ macro_rules! select {
         concat!(
             "SELECT l.issue_id, l.session_id, l.kind, l.provider, l.url, l.title, l.state, l.head, l.ci_status, l.ci_url,
                     l.attachment_id, a.created_at AS attachment_at, l.commits_partial, l.mergeable, l.merge_head,
-                    l.merge_by, l.merge_at, l.merge_message, l.merge_state, l.merge_refusal, l.updated_at
+                    l.merge_by, l.merge_at, l.merge_message, l.merge_state, l.merge_refusal, l.merge_via, l.updated_at
              FROM external_links l LEFT JOIN attachments a ON a.id = l.attachment_id ",
             $rest
         )
@@ -62,6 +63,7 @@ fn link(row: Row) -> Result<ExternalLink> {
             message,
             state: MergeState::parse(&state).ok_or_else(|| unknown("merge", &state))?,
             refusal: row.merge_refusal,
+            via: row.merge_via,
         }),
         _ => None,
     };
@@ -377,7 +379,7 @@ impl LinkStore for Postgres {
         workspace: WorkspaceId,
         by: MemberId,
         (issue, url, head): (IssueId, &str, &str),
-        message: &str,
+        (message, via): (&str, Option<&str>),
     ) -> Result<ExternalLink> {
         let refused = |why: &str| Err(StoreError::Invalid(why.into()));
         let mut tx = self.0.begin().await.map_err(error)?;
@@ -430,7 +432,7 @@ impl LinkStore for Postgres {
         }
         sqlx::query(
             "UPDATE external_links SET merge_head = $3, merge_by = $4, merge_at = now(), merge_message = $5,
-                                       merge_state = 'asked', merge_refusal = NULL
+                                       merge_state = 'asked', merge_refusal = NULL, merge_via = $6
              WHERE issue_id = $1 AND url = $2",
         )
         .bind(issue.0)
@@ -438,10 +440,11 @@ impl LinkStore for Postgres {
         .bind(head)
         .bind(by.0)
         .bind(message)
+        .bind(via)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
-        let payload = json!({ "url": url, "head": head });
+        let payload = json!({ "url": url, "head": head, "via": via });
         merge_told(&mut tx, workspace, by, issue, ("merge.asked", &payload)).await?;
         let now = one(&mut tx, issue, url).await?.ok_or(StoreError::NotFound)?;
         tx.commit().await.map_err(error)?;
@@ -650,11 +653,18 @@ mod tests {
         };
         let put = async |link: ExternalLink| pg.upsert(ws, admin, &link, None).await.unwrap().0;
         let review = async |head: &str, verdict| {
-            let said =
-                NewReview { issue, url: URL.into(), head: head.into(), verdict, text: "Read.".into(), notes: vec![] };
+            let said = NewReview {
+                issue,
+                url: URL.into(),
+                head: head.into(),
+                verdict,
+                text: "Read.".into(),
+                notes: vec![],
+                via: None,
+            };
             pg.review(ws, admin, &said).await.unwrap();
         };
-        let ask = async |head: &str| match pg.ask_merge(ws, admin, (issue, URL, head), "By Ann").await {
+        let ask = async |head: &str| match pg.ask_merge(ws, admin, (issue, URL, head), ("By Ann", Some("Cli"))).await {
             Ok(link) => link.merge.unwrap().state.as_str().to_owned(),
             Err(StoreError::Invalid(why)) => why,
             Err(e) => panic!("{e}"),
@@ -676,6 +686,7 @@ mod tests {
         }
         let asked = now().await.merge.unwrap();
         assert_eq!((asked.head.as_str(), asked.by, asked.message.as_str()), ("aaa", admin, "By Ann"));
+        assert_eq!(asked.via.as_deref(), Some("Cli"));
         put(link.clone()).await;
         assert_eq!(state().await, MergeState::Asked, "the same commit read again");
 

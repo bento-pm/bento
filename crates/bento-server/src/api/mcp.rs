@@ -20,6 +20,7 @@ use crate::storage::Storage;
 mod documents;
 mod identity;
 mod links;
+mod review;
 mod session;
 mod steer;
 mod work;
@@ -71,6 +72,7 @@ fn tools() -> impl Iterator<Item = Tool> {
         .chain(links::tools())
         .chain(documents::tools())
         .chain(steer::tools())
+        .chain(review::tools())
         .chain(session::tools())
 }
 
@@ -128,7 +130,9 @@ async fn answer(
     let reply = match method {
         "initialize" => Ok(initialize(&params)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools().map(|t| listed(&t)).collect::<Vec<_>>() })),
+        "tools/list" => {
+            Ok(json!({ "tools": tools().filter(|t| review::may(&key, t)).map(|t| listed(&t)).collect::<Vec<_>>() }))
+        }
         "tools/call" => call(stores, files, live, key, &params).await,
         _ => Err((-32601, format!("No method {method}."))),
     };
@@ -166,7 +170,11 @@ async fn call(
     };
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let done = match stores.workspaces.of_member(key.member).await {
-        _ if tool.writes && !key.scopes.write => Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads.")),
+        _ if !review::may(&key, &tool) => Err(Refusal::new(StatusCode::FORBIDDEN, super::teams::NOT_A_REVIEWER)),
+        // The scope that decides on code does not come with `write`, nor needs it.
+        _ if tool.writes && !review::decides(&tool) && !key.scopes.write => {
+            Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads."))
+        }
         Ok(Some(workspace)) => (tool.run)(&Ctx { stores: stores.clone(), files, live, key, workspace }, args).await,
         Ok(None) => Err(super::teams::not_found()),
         Err(e) => Err(Refusal::failed(&e)),

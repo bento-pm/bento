@@ -46,7 +46,7 @@ machine, and stop the one that loops.*
 | `cancel_session` | Stops a run | write |
 
 The rights are those of the app: you launch the agents you may start, and answer or stop the runs you own, unless you
-are an admin. Reviewing and merging are not there: they are done in Bento.
+are an admin.
 
 - Bento never calls an assistant: to follow a run, it calls `wait_for_change` again with the `cursor` of the last
   answer. A run's steps do not wake it, only its status, its question, its proofs and its result. Four calls at once may
@@ -55,6 +55,25 @@ are an admin. Reviewing and merging are not there: they are done in Bento.
   instructions. It is a model all the same: keep *Read only* for one you do not want to act.
 - Your client asks before each tool. Allow the ones that read, and keep the question for `launch_agent`, which costs
   money.
+
+## Review from an assistant
+
+| Tool | What it does | Needs |
+|---|---|---|
+| `read_review` | A merge request to review: the criteria, what the agent says of each, the CI, the past decisions and the files; then the diff, one file at a time | read |
+| `submit_review` | Approves a commit or asks for changes, as you | review |
+| `merge` | Merges an approved commit, as you, where [Bento may merge](Forges#merge-from-bento) | review |
+
+The last two are not even listed until you allow them. When you connect a client, tick *Approve and merge code in your
+name*: the box is never ticked for you, *Read and write* does not include it, and a client connected before does not have
+it, so connect it again. An API key never has it.
+
+- Both take the commit that was read: if someone pushed since, Bento refuses.
+- The issue's history says who decided and through what: *Alice approved the code at 1a2b3c4, through Claude Code*.
+- Revoke the client in **Settings → Connected apps** and it stops at its next call.
+- The assistant reads code and text written by an agent, or by anyone who can push, and a sentence in there may try to
+  get it to approve. Bento marks all of it as someone else's words, which helps but is no guarantee: keep your client's
+  question before `submit_review` and `merge`, and leave the box alone if you review in Bento.
 
 ## An agent that reports over MCP
 

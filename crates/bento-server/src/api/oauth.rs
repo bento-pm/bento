@@ -61,8 +61,8 @@ async fn resource_metadata() -> HttpResponse {
         "resource": resource(),
         "authorization_servers": [issuer()],
         "bearer_methods_supported": ["header"],
-        // Those of `/mcp` only: clients ask for all they read here.
-        "scopes_supported": ["read", "write"],
+        // Those of `/mcp` only: clients ask for all they read here. `review` too, or nobody could ever choose it.
+        "scopes_supported": ["read", "write", "review"],
         "resource_name": "Bento",
     }))
 }
@@ -78,7 +78,7 @@ async fn server_metadata() -> HttpResponse {
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
-        "scopes_supported": ["read", "write", "sessions"],
+        "scopes_supported": ["read", "write", "sessions", "review"],
         "client_id_metadata_document_supported": true,
         "authorization_response_iss_parameter_supported": true,
     }))
@@ -272,7 +272,9 @@ pub struct Authorize {
 /// What a client asks for. One that asks for nothing Bento knows is one from before the scopes: it reads or writes.
 fn asked_scopes(scope: Option<&str>) -> Scopes {
     let names: Vec<&str> = scope.unwrap_or_default().split_whitespace().collect();
-    let asked = Scopes::of(&names);
+    let mut asked = Scopes::of(&names);
+    // One reviews what one reads.
+    asked.read |= asked.review;
     if asked == Scopes::default() { Scopes::key(true) } else { asked }
 }
 
@@ -489,6 +491,7 @@ pub async fn read_oauth_request(req: HttpRequest, stores: Data<Stores>, token: P
         redirect_uri: asked.redirect_uri,
         access: asked.scopes.read,
         sessions: asked.scopes.sessions,
+        review: asked.scopes.review,
         workspaces: workspaces.into_iter().map(workspace_body).collect(),
     }))
 }
@@ -517,9 +520,16 @@ pub async fn allow_oauth_request(
     let expires_at = Utc::now()
         .checked_add_signed(TimeDelta::minutes(CODE_MINUTES))
         .ok_or_else(|| Refusal::failed(&StoreError::backend("date")))?;
-    let scopes =
-        Scopes { read: sent.scope.is_some(), write: sent.scope == Some(KeyScope::Write), sessions: sent.sessions };
-    if scopes == Scopes::default() || (scopes.read && !asked.scopes.read) || (scopes.sessions && !asked.scopes.sessions)
+    let scopes = Scopes {
+        read: sent.scope.is_some(),
+        write: sent.scope == Some(KeyScope::Write),
+        sessions: sent.sessions,
+        review: sent.review,
+    };
+    if scopes == Scopes::default()
+        || (scopes.read && !asked.scopes.read)
+        || (scopes.sessions && !asked.scopes.sessions)
+        || (scopes.review && !(asked.scopes.review && scopes.read))
     {
         return Err(Refusal::invalid(SCOPES_INVALID));
     }
@@ -557,6 +567,7 @@ fn grant_body(grant: bento_domain::OAuthGrant) -> OAuthGrant {
             _ => None,
         },
         sessions: grant.scopes.sessions,
+        review: grant.scopes.review,
         created_at: date(grant.created_at),
         last_used_at: grant.last_used_at.map(date),
     }

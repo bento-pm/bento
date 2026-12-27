@@ -2,7 +2,7 @@
 
 use bento_api::{
     Action, Activity, ActivityPage, Cycle, FieldChange, Issue, IssueChange, IssueField, Priority, RelationKind,
-    TeamPerson, rules,
+    TeamPerson, Verdict, rules,
 };
 use rune::{Autofill, El, LiveRegion, ScrollSpec, TextEdit, Tx, col, el, icon, row, text_input};
 use rune_kit::{Menu, MenuItem, MenuState};
@@ -1067,39 +1067,41 @@ fn labels_line(t: &Theme, held: &[&bento_api::Label], removable: Option<&[String
 /// What happened to it and what people said, in the order it came, then the box to comment.
 fn activity(s: &State, t: &Theme, member: bool) -> El {
     let mut entries: Vec<(&str, El)> = Vec::new();
-    for activity in &s.detail.activity {
-        let person = activity.actor.as_deref().and_then(|member| s.issues.person(member));
-        let who = match &activity.actor {
-            Some(member) => s.issues.person_name(Some(member)),
-            None => no_one(s, activity),
-        };
+    // `key`: what it is of, once in the list. `actor`: a member, or the name of what did it.
+    let line = |key: String, actor: Result<&str, String>, words: String, at: &str| {
+        let person = actor.as_deref().ok().and_then(|member| s.issues.person(member));
         let photo = person.and_then(|person| s.images.get(person.avatar.as_deref()?));
+        let who = match &actor {
+            Ok(member) => s.issues.person_name(Some(member)),
+            Err(name) => name.clone(),
+        };
+        let name = label(who.clone(), MINI_MEDIUM, t.text);
+        row()
+            .key(format!("activity-{key}"))
+            .gap(8.0)
+            .px(12.0)
+            .items_start()
+            .role("listitem")
+            .child(small_photo(&who, photo))
+            .child(match actor {
+                Ok(member) => comments::author(s, name, format!("actor-{key}"), member, &who),
+                Err(_) => name,
+            })
+            .child(
+                label(t!("issue.activity-line", words = words, at = moment(at)), MINI, t.text_secondary)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+    };
+    for activity in &s.detail.activity {
+        let actor = activity.actor.as_deref().ok_or_else(|| no_one(s, activity));
         for (at, words) in sentences(&s.issues, &s.labels, &s.projects, &s.cycles, activity).into_iter().enumerate() {
-            let line = row()
-                .key(format!("activity-{}-{at}", activity.id))
-                .gap(8.0)
-                .px(12.0)
-                .items_start()
-                .role("listitem")
-                .child(small_photo(&who, photo))
-                .child(match &activity.actor {
-                    Some(member) => comments::author(
-                        s,
-                        label(who.clone(), MINI_MEDIUM, t.text),
-                        format!("actor-{}-{at}", activity.id),
-                        member,
-                        &who,
-                    ),
-                    None => label(who.clone(), MINI_MEDIUM, t.text),
-                })
-                .child(
-                    label(t!("issue.activity-line", words = words, at = moment(&activity.at)), MINI, t.text_secondary)
-                        .wrap()
-                        .grow(1.0)
-                        .min_w(0.0),
-                );
-            entries.push((&activity.at, line));
+            entries.push((&activity.at, line(format!("{}-{at}", activity.id), actor.clone(), words, &activity.at)));
         }
+    }
+    for (key, member, words, at) in decisions(s) {
+        entries.push((at, line(key, Ok(member), words, at)));
     }
     let thread = &s.detail.thread;
     for top in thread.list.iter().filter(|comment| comment.parent.is_none()) {
@@ -1130,6 +1132,28 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
         None => section,
     };
     section.child(comments::composer(s, t, member))
+}
+
+/// What people decided on its merge requests, and the application they did it through: `(key, member, words, at)`.
+pub(crate) fn decisions(s: &State) -> Vec<(String, &str, String, &str)> {
+    let through = |words: String, via: &Option<String>| match via {
+        Some(via) => t!("issue.through", words = words, via = via),
+        None => words,
+    };
+    let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_owned();
+    let reviews = s.detail.review.reviews.iter().flatten().map(|review| {
+        let words = match review.verdict {
+            Verdict::Approved => t!("issue.did-approve", sha = short(&review.head)),
+            Verdict::ChangesRequested => t!("issue.did-ask-for-changes", sha = short(&review.head)),
+        };
+        (review.id.clone(), review.author.as_str(), through(words, &review.via), review.created_at.as_str())
+    });
+    let merges = s.detail.code.list.iter().filter_map(|link| {
+        let merge = link.merge.as_ref()?;
+        let words = through(t!("issue.did-ask-to-merge", sha = short(&merge.head)), &merge.via);
+        Some((format!("merge-{}", link.url), merge.by.as_str(), words, merge.at.as_str()))
+    });
+    reviews.chain(merges).collect()
 }
 
 /// `2026-12-31T08:05:00.000Z` → `Dec 31, 2026, 08:05 UTC`.

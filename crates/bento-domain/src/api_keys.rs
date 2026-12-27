@@ -36,4 +36,6 @@ pub struct KeyBearer {
     pub user: Option<User>,
     pub workspace: WorkspaceId,
     pub scopes: Scopes,
+    /// The name of the application, for an OAuth grant.
+    pub client: Option<String>,
 }

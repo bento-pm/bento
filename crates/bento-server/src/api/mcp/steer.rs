@@ -146,14 +146,14 @@ fn sign(value: &Value) -> String {
     format!("{:016x}", hasher.finish()).chars().take(8).collect()
 }
 
-fn cut(text: &str) -> String {
+pub(super) fn cut(text: &str) -> String {
     let mut chars = text.chars();
     let kept: String = chars.by_ref().take(QUOTED).collect();
     if chars.next().is_some() { format!("{kept}…") } else { kept }
 }
 
 /// Each line behind a `>`, so none of them passes for ours.
-fn quote(text: &str) -> String {
+pub(super) fn quote(text: &str) -> String {
     cut(text).lines().map(|line| format!("  > {line}")).collect::<Vec<_>>().join("\n")
 }
 
@@ -162,7 +162,7 @@ fn dollars(micros: i64) -> String {
     format!("${}.{:02}", cents.checked_div(100).unwrap_or_default(), cents.checked_rem(100).unwrap_or_default())
 }
 
-fn word(value: &impl serde::Serialize) -> String {
+pub(super) fn word(value: &impl serde::Serialize) -> String {
     json!(value).as_str().unwrap_or_default().replace('_', " ")
 }
 
@@ -314,6 +314,29 @@ async fn now(ctx: &Ctx, session: AgentSessionId) -> Result<(AgentSession, String
     Ok((session, cursor))
 }
 
+/// What the agent says of each criterion.
+pub(super) fn proofs(session: &AgentSession) -> Vec<Value> {
+    let said = session.evidence.iter().map(|e| {
+        json!({
+            "criterion": e.wording, "result": e.result, "kind": e.kind, "url": e.url, "head": e.head,
+            "reworded": e.reworded, "outdated": e.outdated, "text": cut(&e.text),
+        })
+    });
+    said.collect()
+}
+
+/// The same, to read.
+pub(super) fn proofs_text<'a>(proofs: impl Iterator<Item = &'a Value>) -> String {
+    let mut text = String::new();
+    for proof in proofs {
+        let of = |name: &str| proof.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let old = proof.get("outdated").and_then(Value::as_bool).unwrap_or_default();
+        let late = if old { ", on an earlier commit" } else { "" };
+        text = format!("{text}\n- {}: {}{late}, says the agent\n{}", of("criterion"), of("result"), quote(&of("text")));
+    }
+    text
+}
+
 /// The answer about one session, after `head`.
 async fn told(ctx: &Ctx, head: &str, session: AgentSessionId) -> Result<Done, Refusal> {
     let (session, cursor) = now(ctx, session).await?;
@@ -321,13 +344,7 @@ async fn told(ctx: &Ctx, head: &str, session: AgentSessionId) -> Result<Done, Re
     let (data, text) = shown(&session, &issues::body(issue), &names(ctx).await?);
     let summary = session.summary.as_deref().map(quote);
     let text = lines(head.to_owned(), [text].into_iter().chain(summary));
-    let evidence = session.evidence.iter().map(|e| {
-        json!({
-            "criterion": e.wording, "result": e.result, "kind": e.kind, "url": e.url, "head": e.head,
-            "reworded": e.reworded, "outdated": e.outdated, "text": cut(&e.text),
-        })
-    });
-    let evidence: Vec<Value> = evidence.collect();
+    let evidence = proofs(&session);
     done(text, json!({ "session": data, "agent_wrote_evidence": evidence, "cursor": cursor }))
 }
 
@@ -380,12 +397,7 @@ async fn read_session(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
         .collect();
     let mut text = read.text.trim_start().to_owned();
     let proofs = read.data.get("agent_wrote_evidence").and_then(Value::as_array).cloned();
-    for proof in proofs.iter().flatten() {
-        let of = |name: &str| proof.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
-        let old = proof.get("outdated").and_then(Value::as_bool).unwrap_or_default();
-        let late = if old { ", on an earlier commit" } else { "" };
-        text = format!("{text}\n- {}: {}{late}, says the agent\n{}", of("criterion"), of("result"), quote(&of("text")));
-    }
+    text = format!("{text}{}", proofs_text(proofs.iter().flatten()));
     if !page.entries.is_empty() {
         text = format!("{text}\nLast steps:");
     }

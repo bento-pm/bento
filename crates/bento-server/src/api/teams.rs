@@ -7,9 +7,12 @@ use bento_api::{Problem, StateCategory, Team, TeamDetails, TeamPerson, WorkflowS
 use bento_domain::ports::StoreError;
 use bento_domain::{MemberId, TeamId, TeamKey, Workspace, WorkspaceId};
 
-use super::{Answer, Refusal, caller};
+use super::{Answer, Refusal, caller, signed_in};
 use crate::auth::Caller;
 use crate::{Stores, auth};
+
+pub(super) const NOT_A_REVIEWER: &str = "Only a person approves and merges: in Bento, or through an application they \
+                                         let do it when they connected it.";
 
 pub(super) fn not_found() -> Refusal {
     Refusal::new(StatusCode::NOT_FOUND, "Not found.")
@@ -41,6 +44,29 @@ pub(super) async fn own_workspace(req: &HttpRequest, stores: &Stores, id: Worksp
         Caller::Runner(_) => return Err(super::runner_refused()),
     };
     stores.workspaces.of_member(key.member).await.map_err(|e| Refusal::failed(&e))?.ok_or_else(not_found)
+}
+
+/// Who decides on code: a person in Bento, or through an application they gave the `review` scope, whose name comes with
+/// it. No API key does, nor an application that only writes (ADR-0035).
+pub(super) async fn deciding(
+    req: &HttpRequest,
+    stores: &Stores,
+    id: WorkspaceId,
+) -> Result<(Workspace, Option<String>), Refusal> {
+    match caller(req, stores).await? {
+        Caller::Key(key) if key.scopes.review => {
+            if key.workspace != id {
+                return Err(not_found());
+            }
+            let workspace = stores.workspaces.of_member(key.member).await.map_err(|e| Refusal::failed(&e))?;
+            Ok((workspace.ok_or_else(not_found)?, key.client))
+        }
+        Caller::Key(_) => Err(Refusal::new(StatusCode::FORBIDDEN, NOT_A_REVIEWER)),
+        _ => {
+            signed_in(req, stores).await?;
+            Ok((own_workspace(req, stores, id).await?, None))
+        }
+    }
 }
 
 /// A team they may see; a private one they are not in is a 404 too.

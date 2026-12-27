@@ -321,6 +321,7 @@ pub mod tests {
                 message: "Asked by Ann".into(),
                 state: MergeState::Asked,
                 refusal: None,
+                via: None,
             }))
         }
 

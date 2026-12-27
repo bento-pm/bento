@@ -1507,7 +1507,7 @@ impl LinkStore for Memory {
         workspace: WorkspaceId,
         by: MemberId,
         (issue, url, head): (IssueId, &str, &str),
-        message: &str,
+        (message, via): (&str, Option<&str>),
     ) -> Result<bento_domain::ExternalLink> {
         let mut data = self.data();
         let approved = data.reviews.iter().rfind(|r| r.said.issue == issue && r.said.url == url && r.said.head == head);
@@ -1527,6 +1527,7 @@ impl LinkStore for Memory {
             message: message.into(),
             state: bento_domain::MergeState::Asked,
             refusal: None,
+            via: via.map(Into::into),
         });
         Ok(link.clone())
     }
@@ -3711,10 +3712,24 @@ impl ApiKeyStore for Memory {
         let Some((workspace, key, _)) = data.keys.iter().find(|k| k.2 == token_hash) else { return Ok(None) };
         let (member, workspace, scopes) = (key.member, *workspace, Scopes::key(key.writes));
         if let Some((_, agent)) = data.agents.iter().find(|(_, a)| a.id == member) {
-            return Ok(Some(KeyBearer { member, name: agent.name.clone(), user: None, workspace, scopes }));
+            return Ok(Some(KeyBearer {
+                member,
+                name: agent.name.clone(),
+                user: None,
+                workspace,
+                scopes,
+                client: None,
+            }));
         }
         let user = data.users.iter().find(|(u, _)| u.id.0 == member.0).map(|(u, _)| u.clone());
-        Ok(user.map(|user| KeyBearer { member, name: user.name.clone(), user: Some(user), workspace, scopes }))
+        Ok(user.map(|user| KeyBearer {
+            member,
+            name: user.name.clone(),
+            user: Some(user),
+            workspace,
+            scopes,
+            client: None,
+        }))
     }
 }
 
@@ -3803,8 +3818,9 @@ impl OAuthStore for Memory {
         };
         grant.last_used_at = Some(Utc::now());
         let (member, workspace, scopes) = (grant.member, *workspace, grant.scopes);
+        let client = Some(grant.client_name.clone());
         let user = data.users.iter().find(|(u, _)| u.id.0 == member.0).map(|(u, _)| u.clone());
-        Ok(user.map(|user| KeyBearer { member, name: user.name.clone(), user: Some(user), workspace, scopes }))
+        Ok(user.map(|user| KeyBearer { member, name: user.name.clone(), user: Some(user), workspace, scopes, client }))
     }
     async fn grants(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<bento_domain::OAuthGrant>> {
         let data = self.data();

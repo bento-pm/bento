@@ -22,6 +22,7 @@ struct Row {
     author_id: Uuid,
     verdict: String,
     text: String,
+    via: Option<String>,
     created_at: DateTime<Utc>,
     outdated: bool,
     replaced: bool,
@@ -87,6 +88,7 @@ impl ReviewStore for Postgres {
                         head: row.head,
                         verdict: Verdict::parse(&row.verdict).ok_or_else(|| unknown(&row.verdict))?,
                         text: row.text,
+                        via: row.via,
                     },
                     created_at: row.created_at,
                     outdated: row.outdated,
@@ -113,8 +115,8 @@ impl ReviewStore for Postgres {
         let id = ReviewId::new();
         sqlx::query(
             "INSERT INTO reviews (id, workspace_id, issue_id, url, session_id, head, author_id, verdict, text,
-                                  attachment_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                                  attachment_id, via)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(id.0)
         .bind(workspace.0)
@@ -126,6 +128,7 @@ impl ReviewStore for Postgres {
         .bind(new.verdict.as_str())
         .bind(&new.text)
         .bind(link.attachment.map(|a| a.0))
+        .bind(&new.via)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -154,7 +157,7 @@ impl ReviewStore for Postgres {
         let next = if let SentBack::To(next) = sent { Some(next) } else { None };
         let payload = json!({
             "review": id, "url": new.url, "head": new.head, "verdict": new.verdict.as_str(), "text": new.text,
-            "notes": new.notes.len(), "session": link.session, "next_session": next,
+            "notes": new.notes.len(), "session": link.session, "next_session": next, "via": new.via,
         });
         log::event(&mut tx, workspace, by, "review.submitted", ("issue", new.issue.0), &payload).await?;
         // Reviews are read with the links they are of.
@@ -223,6 +226,7 @@ mod tests {
             verdict,
             text: "Almost.".into(),
             notes: vec![ReviewNote { path: "a.rs".into(), line: 3, side: Side::Old, text: "Why?".into() }],
+            via: Some("Cli".into()),
         };
         let refused = |r: Result<SentBack>, why: &str| matches!(r, Err(StoreError::Invalid(w)) if w == why);
         assert!(refused(pg.review(ws, admin, &review("aaa", Verdict::Approved)).await, "head"), "none known yet");
@@ -238,6 +242,7 @@ mod tests {
             list.into_iter().map(|r| (r.said.verdict, r.outdated, r.replaced)).collect::<Vec<_>>()
         };
         assert_eq!(marks().await, [(Verdict::Approved, false, false)]);
+        assert_eq!(pg.reviews(ws, issue).await.unwrap()[0].said.via.as_deref(), Some("Cli"));
         push("bbb", LinkState::Open).await;
         assert_eq!(marks().await, [(Verdict::Approved, true, false)], "a push after an approval");
         assert!(refused(pg.review(ws, admin, &review("aaa", Verdict::Approved)).await, "head"));
@@ -309,6 +314,7 @@ mod tests {
                 verdict,
                 text: "Almost.".into(),
                 notes: vec![],
+                via: None,
             };
             assert_eq!(pg.review(ws, admin, &said).await.unwrap(), SentBack::No);
         }
@@ -366,6 +372,7 @@ mod tests {
                 verdict: Verdict::Approved,
                 text: String::new(),
                 notes: vec![],
+                via: None,
             };
             pg.review(ws, admin, &said).await.unwrap();
         };
@@ -394,6 +401,7 @@ mod tests {
             verdict: Verdict::Approved,
             text: String::new(),
             notes: vec![],
+            via: None,
         };
         assert!(pg.review(ws, by, &said).await.is_err(), "merged");
     }

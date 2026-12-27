@@ -134,6 +134,8 @@ pub struct LinkMerge {
     pub state: MergeState,
     /// The forge's words.
     pub refusal: Option<String>,
+    /// The application it was asked through. `None`: Bento itself.
+    pub via: Option<String>,
 }
 
 /// Something outside Bento attached to an issue, and maybe to one of its sessions. Its URL is unique on the issue.
