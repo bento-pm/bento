@@ -1228,6 +1228,32 @@ pub struct NewIssue {
     /// Id of a cycle of its team, not over yet.
     #[serde(default)]
     pub cycle: Option<String>,
+    /// What must be true for it to be done, in order: up to 20 lines of Markdown, of 500 characters each.
+    #[serde(default)]
+    pub criteria: Vec<String>,
+}
+
+/// One thing that must be true for an issue to be done.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Criterion {
+    /// It stays when the criterion is reworded or moved.
+    pub id: String,
+    /// Markdown, on one line.
+    pub text: String,
+    /// Id of a membership: who worded it last. None: a recurring task, on its schedule.
+    pub author: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CriterionDraft {
+    /// Id of the criterion that stays. None: a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Markdown, 1 to 500 characters, on one line.
+    pub text: String,
 }
 
 /// Fields left out keep their value. `null` empties an estimate, a due date or an assignee.
@@ -1330,6 +1356,9 @@ pub struct IssueTemplate {
     /// Id of a membership, of a member of the team. An agent opens a session on each issue.
     #[serde(default)]
     pub assignee: Option<String>,
+    /// What must be true for each issue to be done: up to 20 lines of Markdown, of 500 characters each.
+    #[serde(default)]
+    pub criteria: Vec<String>,
 }
 
 /// When a recurring task fires.
@@ -1496,6 +1525,8 @@ pub enum IssueField {
     Attachments,
     /// `true` in triage, `false` taken in.
     Triage,
+    /// Values are JSON lists of texts: what must be true for it to be done.
+    Criteria,
 }
 
 /// How an issue stands to another, said from the first one.

@@ -32,6 +32,13 @@ and a registered one with any call.
 A session `waiting` for a person, with its `choices`, is answered on the issue by who started it or an admin, and its
 runner gets the answer with its next call (`ask` in `runAgent`).
 
+## Criteria
+
+Under **Done when**, an issue says what must be true for it to be done: up to 20 lines, each one checkable. Agents read
+them with the issue (`GET …/issues/{issue}/criteria`, or `get_issue` and `get_session` over [MCP](MCP)). An agent may
+give some to an issue it creates, but only people change them afterwards: it would edit what it is judged by. A task
+list in the description turns into criteria with one press, and a recurring task gives its own to each issue it makes.
+
 ## Ways to run one
 
 - [caffeine](Caffeine): each session becomes a run of a pipeline, without anyone in front of it.

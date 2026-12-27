@@ -32,6 +32,7 @@ struct Row {
     projects: Vec<Uuid>,
     labels: Vec<Uuid>,
     subscribers: Vec<Uuid>,
+    criteria: Vec<String>,
 }
 
 /// A query that returns `Row`s.
@@ -39,7 +40,7 @@ macro_rules! select {
     ($rest:literal) => {
         concat!(
             "SELECT r.id, r.workspace_id, r.team_id, r.name, r.title, r.description, r.priority, r.assignee_id, r.cron,
-                    r.time_zone, r.paused, r.next_run_at, r.created_by, r.created_at,
+                    r.time_zone, r.paused, r.next_run_at, r.created_by, r.created_at, r.criteria,
                     ARRAY(SELECT x.project_id FROM recurring_task_projects x WHERE x.task_id = r.id
                           ORDER BY x.project_id) AS projects,
                     ARRAY(SELECT x.label_id FROM recurring_task_labels x WHERE x.task_id = r.id
@@ -69,6 +70,7 @@ impl TryFrom<Row> for RecurringTask {
                     labels: row.labels.into_iter().map(LabelId).collect(),
                     priority: priority_of(row.priority)?,
                     assignee: row.assignee_id.map(MemberId),
+                    criteria: row.criteria,
                 },
                 schedule: Schedule { cron: row.cron, time_zone: row.time_zone },
                 paused: row.paused,
@@ -347,8 +349,8 @@ impl RecurringTaskStore for Postgres {
         let template = &details.template;
         sqlx::query(
             "INSERT INTO recurring_tasks (id, workspace_id, team_id, name, title, description, priority, assignee_id,
-                                          cron, time_zone, paused, next_run_at, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                                          cron, time_zone, paused, next_run_at, created_by, criteria)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
         )
         .bind(id.0)
         .bind(workspace.0)
@@ -363,6 +365,7 @@ impl RecurringTaskStore for Postgres {
         .bind(details.paused)
         .bind(next_run_at)
         .bind(by.0)
+        .bind(&template.criteria)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -389,7 +392,7 @@ impl RecurringTaskStore for Postgres {
         let template = &details.template;
         sqlx::query(
             "UPDATE recurring_tasks SET name = $2, title = $3, description = $4, priority = $5, assignee_id = $6,
-                    cron = $7, time_zone = $8, paused = $9, next_run_at = $10
+                    cron = $7, time_zone = $8, paused = $9, next_run_at = $10, criteria = $11
              WHERE id = $1",
         )
         .bind(id.0)
@@ -402,6 +405,7 @@ impl RecurringTaskStore for Postgres {
         .bind(&details.schedule.time_zone)
         .bind(details.paused)
         .bind(next_run_at)
+        .bind(&template.criteria)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -546,6 +550,7 @@ impl RecurringTaskStore for Postgres {
                 labels: template.labels.clone(),
                 project: Some(ProjectId(project)),
                 recurring_task: Some(id),
+                criteria: template.criteria.clone(),
                 ..NewIssue::default()
             };
             let issue = crate::issues::insert(&mut tx, workspace, by, task.team, &new).await?;
@@ -774,6 +779,7 @@ mod tests {
         f.pg.join(f.ws, f.root, f.team, agent).await.unwrap();
         let mut sent = details(&[]);
         sent.template.assignee = Some(agent);
+        sent.template.criteria = vec!["The build passes".into()];
         let id = f.create(&sent).await.unwrap();
 
         assert!(
@@ -800,6 +806,8 @@ mod tests {
             // A scheduled tick acts as no one.
             assert_eq!((made.recurring_task, made.assignee, made.creator), (Some(id), Some(agent), None));
             assert_eq!((made.title.as_str(), made.priority), ("Bump the dependencies", Priority::Low));
+            let criteria = f.pg.criteria(f.ws, issue).await.unwrap();
+            assert_eq!(criteria.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["The build passes"]);
             let sessions = f.pg.sessions(f.ws, issue).await.unwrap();
             assert_eq!(sessions.iter().map(|s| s.started_by).collect::<Vec<_>>(), [None], "the agent's session");
             projects.push(made.project.unwrap());

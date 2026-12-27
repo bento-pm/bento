@@ -45,7 +45,7 @@ pub use flow::{
 };
 pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, SignInAttempt};
 pub use ids::{
-    AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocId, DocumentId, EventId, ExportId,
+    AgentSessionId, ApiKeyId, AttachmentId, CommentId, CriterionId, CycleId, DocId, DocumentId, EventId, ExportId,
     IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MilestoneId,
     NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, RunnerId, SavedViewId, TeamId, UserId, WebhookDeliveryId,
     WebhookId, WorkflowStateId, WorkspaceId,
@@ -54,7 +54,8 @@ pub use inbox::{Actor, IssueSummary, Kind, Mailing, NewNotification, Notificatio
 pub use initiatives::{Doc, DocChange, DocParent, Initiative, InitiativeChange, InitiativeDetails, InitiativeStatus};
 pub use insights::{History, Tally, Week, Within, cycle_days, last_weeks};
 pub use issues::{
-    Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues, Relation, RelationKind,
+    Criterion, Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues, Relation,
+    RelationKind,
 };
 pub use labels::{Label, LabelDetails, LabelGroup};
 pub use links::{CiStatus, ExternalLink, ExternalRef, Forge, LinkKind, LinkProvider, LinkState, host};

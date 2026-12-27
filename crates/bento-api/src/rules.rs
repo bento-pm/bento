@@ -22,6 +22,9 @@ pub const AGENT_SETTINGS_INVALID: &str =
 pub const RUNS_ON_INVALID: &str = "runs_on is a list of up to 16 labels without spaces.";
 pub const NAME_INVALID: &str = "Name must be between 1 and 64 characters.";
 pub const TITLE_INVALID: &str = "Title must be between 1 and 255 characters, on one line.";
+pub const CRITERIA_MAX: usize = 20;
+pub const CRITERION_MAX: usize = 500;
+pub const CRITERIA_INVALID: &str = "An issue has up to 20 criteria, each between 1 and 500 characters, on one line.";
 pub const URL_KEY_INVALID: &str =
     "URL can use 2 to 32 lowercase letters, digits and dashes, and must start with a letter or digit.";
 pub const URL_KEY_RESERVED: &str = "This URL is taken by one of Bento's own pages: pick another.";
@@ -261,6 +264,11 @@ pub fn valid_name(name: &str) -> bool {
 /// `title` is already trimmed.
 pub fn valid_title(title: &str) -> bool {
     !title.is_empty() && title.chars().count() <= 255 && !title.chars().any(char::is_control)
+}
+
+/// `text` is already trimmed.
+pub fn valid_criterion(text: &str) -> bool {
+    !text.is_empty() && text.chars().count() <= CRITERION_MAX && !text.chars().any(char::is_control)
 }
 
 /// `body` is already trimmed.

@@ -75,6 +75,7 @@ struct Rows {
     groups: Vec<LabelGroup>,
     views: Vec<SavedView>,
     relations: Vec<Relation>,
+    criteria: HashMap<IssueId, Vec<bento_domain::Criterion>>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
     invitations: Vec<(WorkspaceId, Invitation, String)>,
@@ -995,6 +996,12 @@ impl IssueStore for Memory {
         };
         let id = issue.id;
         data.issues.push((workspace, issue, new.description.clone()));
+        let given = new.criteria.iter().map(|text| bento_domain::Criterion {
+            id: bento_domain::CriterionId::new(),
+            text: text.clone(),
+            author: Some(by),
+        });
+        data.criteria.insert(id, given.collect());
         Ok(id)
     }
     async fn read(&self, workspace: WorkspaceId, name: &IssueRef) -> Result<(Issue, Description)> {
@@ -1090,6 +1097,33 @@ impl IssueStore for Memory {
     }
     async fn unrelate(&self, _: WorkspaceId, _: MemberId, relation: Relation) -> Result<()> {
         self.data().relations.retain(|kept| *kept != relation);
+        Ok(())
+    }
+    async fn criteria(&self, _: WorkspaceId, issue: IssueId) -> Result<Vec<bento_domain::Criterion>> {
+        Ok(self.data().criteria.get(&issue).cloned().unwrap_or_default())
+    }
+    async fn set_criteria(
+        &self,
+        _: WorkspaceId,
+        by: MemberId,
+        issue: IssueId,
+        wanted: &[(Option<bento_domain::CriterionId>, String)],
+    ) -> Result<()> {
+        let mut data = self.data();
+        if data.agents.iter().any(|(_, agent)| agent.id == by) {
+            return Err(StoreError::Invalid("agent".into()));
+        }
+        let old = data.criteria.get(&issue).cloned().unwrap_or_default();
+        let new = wanted.iter().map(|(id, text)| {
+            let id = match id {
+                Some(id) if old.iter().any(|known| known.id == *id) => *id,
+                Some(_) => return Err(StoreError::Invalid("criterion".into())),
+                None => bento_domain::CriterionId::new(),
+            };
+            Ok(bento_domain::Criterion { id, text: text.clone(), author: Some(by) })
+        });
+        let new = new.collect::<Result<_>>()?;
+        data.criteria.insert(issue, new);
         Ok(())
     }
     async fn document(&self, _: WorkspaceId, issue: IssueId) -> Result<DocumentId> {
@@ -5255,6 +5289,7 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     assert_eq!(memory.data().runners.len(), 2);
 }
 
+mod criteria;
 mod exports;
 mod links;
 mod mcp;

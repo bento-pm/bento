@@ -24,6 +24,8 @@ pub struct Item {
     pub due_date: Option<String>,
     /// An email, or a name.
     pub assignee: Option<String>,
+    /// What must be true for it to be done. Only a Bento export has them.
+    pub criteria: Vec<String>,
     /// Each as it is written in Bento: the text, then who wrote it where.
     pub comments: Vec<String>,
 }
@@ -176,6 +178,7 @@ impl Csv {
                 estimate: one("estimate").and_then(estimate),
                 due_date: one("due_date").and_then(date),
                 assignee: one("assignee").map(str::to_owned),
+                criteria: Vec::new(),
                 comments: all("comments").into_iter().map(|c| self.comment(c)).collect(),
             });
         }
@@ -301,6 +304,7 @@ pub fn github_item(repository: &str, issue: GithubIssue, comments: Vec<GithubCom
         estimate: None,
         due_date: None,
         assignee: issue.assignee.map(|user| user.login),
+        criteria: Vec::new(),
         comments: comments
             .into_iter()
             .map(|c| {
@@ -399,7 +403,14 @@ mod export {
         pub assignee: Option<String>,
         #[serde(default)]
         pub labels: Vec<String>,
+        #[serde(default)]
+        pub criteria: Vec<Criterion>,
         pub trashed_at: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Criterion {
+        pub text: String,
     }
 
     #[derive(Deserialize)]
@@ -482,6 +493,7 @@ pub fn bento(archive: impl std::io::Read, team: &str) -> Result<Vec<Item>, Sourc
                 assignee: issue.assignee.and_then(|id| {
                     members.iter().find(|m| m.id == id).and_then(|m| m.email.clone().or_else(|| m.name.clone()))
                 }),
+                criteria: issue.criteria.into_iter().map(|criterion| criterion.text).collect(),
                 comments: comments
                     .iter()
                     .filter(|c| c.issue == issue.id)
@@ -617,7 +629,8 @@ mod tests {
                 "issues.json",
                 r#"[
                 {"id": "i1", "team": "t1", "number": 4, "title": "Ship", "description": "Now", "state": "s1",
-                 "priority": "high", "estimate": 2, "due_date": "2026-12-31", "assignee": "m1", "labels": ["l1"], "trashed_at": null},
+                 "priority": "high", "estimate": 2, "due_date": "2026-12-31", "assignee": "m1", "labels": ["l1"], "criteria": [{"id": "k1", "text": "It ships", "author": "m1"}],
+                 "trashed_at": null},
                 {"id": "i2", "team": "t1", "number": 5, "title": "Gone", "state": "s1", "priority": "none",
                  "estimate": null, "due_date": null, "assignee": null, "trashed_at": "2026-12-01T00:00:00Z"},
                 {"id": "i3", "team": "t2", "number": 1, "title": "Other team", "state": "x", "priority": "none",
@@ -649,6 +662,7 @@ mod tests {
         assert_eq!((item.state.as_deref(), item.category), (Some("Doing"), Some(StateCategory::Started)));
         assert_eq!((item.priority, item.estimate), (Priority::High, Some(2)));
         assert_eq!(item.labels, ["Bug"]);
+        assert_eq!(item.criteria, ["It ships"]);
         assert_eq!(item.assignee.as_deref(), Some("ann@example.com"));
         assert_eq!(item.comments, ["Done?\n\n— **Bot** in Bento, 2026-12-20"]);
 

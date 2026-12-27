@@ -19,7 +19,7 @@ use chrono::Utc;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::issues::{date, description, labels, member, priority, priority_body, title};
+use super::issues::{criteria, date, description, labels, member, priority, priority_body, title};
 use super::teams::{may_change, not_found, own_workspace, seen};
 use super::{Answer, Refusal};
 use crate::Stores;
@@ -74,6 +74,7 @@ fn body(task: bento_domain::RecurringTask) -> RecurringTask {
             labels: template.labels.iter().map(ToString::to_string).collect(),
             priority: priority_body(template.priority),
             assignee: template.assignee.map(|member| member.to_string()),
+            criteria: template.criteria,
         },
         schedule: Schedule { cron: details.schedule.cron, time_zone: details.schedule.time_zone },
         paused: details.paused,
@@ -107,6 +108,7 @@ fn template(sent: IssueTemplate) -> Result<bento_domain::IssueTemplate, Refusal>
         labels: labels(&sent.labels)?,
         priority: priority(sent.priority),
         assignee: sent.assignee.as_deref().map(member).transpose()?,
+        criteria: criteria(sent.criteria)?,
     })
 }
 

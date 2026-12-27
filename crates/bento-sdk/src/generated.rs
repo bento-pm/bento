@@ -602,6 +602,33 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read the criteria of an issue
+    ///
+    /// What must be true for it to be done, in order.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/criteria`
+    pub async fn read_criteria(&self, id: &str, issue: &str) -> Result<Vec<bento_api::Criterion>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/criteria", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
+    /// Write the criteria of an issue
+    ///
+    /// The whole list, in order: one sent with its id stays, maybe reworded, one without is added, one left out is
+    /// removed. An agent never changes them: it would edit what it is judged by.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `PUT /api/v1/workspaces/{id}/issues/{issue}/criteria`
+    pub async fn set_criteria(&self, id: &str, issue: &str, body: &Vec<bento_api::CriterionDraft>) -> Result<Vec<bento_api::Criterion>> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/issues/{issue}/criteria", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
     /// Delete a link of an issue, with its attachment
     ///
     /// - `id`: Id of the workspace

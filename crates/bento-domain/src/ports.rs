@@ -12,19 +12,19 @@ use futures_core::Stream;
 
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
-    AuthRequest, Changes, Comment, CommentId, Credentials, Cycle, CycleId, CycleSettings, Delivery, Description, Doc,
-    DocChange, DocId, DocParent, DocumentId, DueDelivery, DueSuggestion, EmailNotifications, Event, EventId, Export,
-    ExportId, ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge, Grantee, Held, IdentityProvider,
-    IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId,
-    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label,
-    LabelDetails, LabelGroup, LabelGroupId, LabelId, Mailing, Member, MemberId, Milestone, MilestoneChange,
-    MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook, Notice, Notification,
-    NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails,
-    ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, Role,
-    Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, SessionEnd, SessionReport,
-    SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId,
-    TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace,
-    WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    AuthRequest, Changes, Comment, CommentId, Credentials, Criterion, CriterionId, Cycle, CycleId, CycleSettings,
+    Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery, DueSuggestion,
+    EmailNotifications, Event, EventId, Export, ExportId, ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge,
+    Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange,
+    InitiativeDetails, InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter,
+    IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Mailing, Member, MemberId,
+    Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook,
+    Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project,
+    ProjectChange, ProjectDetails, ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId,
+    RegisteredRunner, Relation, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails,
+    SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Suggestion,
+    SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook,
+    WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -547,6 +547,18 @@ pub trait IssueStore: Send + Sync {
     /// the issue takes the one closest to its own there. `NotFound` too when it is in the trash; `Invalid` as
     /// for `create`, or the description is from a `version` too old to merge.
     async fn change(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId, change: &IssueChange) -> Result<()>;
+    /// What must be true for it to be done, in order.
+    async fn criteria(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Criterion>>;
+    /// Replaces them all, in this order: one with an id stays, maybe reworded, one without is new, one left out is
+    /// removed. `Invalid("agent")`: `by` is one, and never edits what it is judged by. `Invalid("criterion")`: an id
+    /// is not one of the issue's, or comes twice. `NotFound`: the issue is in the trash.
+    async fn set_criteria(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        issue: IssueId,
+        criteria: &[(Option<CriterionId>, String)],
+    ) -> Result<()>;
     /// Where its description is.
     async fn document(&self, workspace: WorkspaceId, issue: IssueId) -> Result<DocumentId>;
     /// Merges an update in the description. Called at each few letters: the logs are not told of each one.

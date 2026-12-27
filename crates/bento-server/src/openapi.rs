@@ -176,6 +176,8 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(issues::trash_issue)
         .service(issues::restore_issue)
         .service(issues::read_activity)
+        .service(issues::read_criteria)
+        .service(issues::set_criteria)
         .service(issues::read_links)
         .service(issues::relate)
         .service(issues::unrelate)

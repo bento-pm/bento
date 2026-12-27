@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::iter::once;
 
 use actix_web::http::StatusCode;
-use bento_api::{Issue, IssueChange, IssuePage, NewComment, NewIssue};
+use bento_api::{Criterion, CriterionDraft, Issue, IssueChange, IssuePage, NewComment, NewIssue};
 use bento_domain::{CiStatus, CycleId, IssueFilter, IssueId, LabelId, MemberId, ProjectId, TeamId, WorkflowStateId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -41,7 +41,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "get_issue",
-            description: "Read an issue, with its description in Markdown.",
+            description: "Read an issue, with its description in Markdown and its criteria: what must be true for it to be done.",
             writes: false,
             input: || required(json!({ "issue": { "type": "string", "description": ISSUE } }), &["issue"]),
             run: |ctx, args| Box::pin(get_issue(ctx, args)),
@@ -62,6 +62,8 @@ pub fn tools() -> Vec<Tool> {
                         "labels": { "type": "array", "items": { "type": "string" }, "description": "Ids of labels." },
                         "project": { "type": "string", "description": "Id of a project." },
                         "cycle": { "type": "string", "description": "Id of a cycle of the team, not over." },
+                        "criteria": { "type": "array", "items": { "type": "string" }, "maxItems": 20,
+                            "description": "What must be true for it to be done, each one checkable, on one line." },
                     }),
                     &["team", "title"],
                 )
@@ -83,6 +85,14 @@ pub fn tools() -> Vec<Tool> {
                         "labels": { "type": "array", "items": { "type": "string" }, "description": "All its labels: ids." },
                         "project": { "type": ["string", "null"], "description": "Id of a project." },
                         "cycle": { "type": ["string", "null"], "description": "Id of a cycle of the team, not over." },
+                        "criteria": {
+                            "type": "array",
+                            "items": { "type": "object", "required": ["text"], "properties": {
+                                "id": { "type": "string", "description": "Of a criterion that stays. Left out: a new one." },
+                                "text": { "type": "string" },
+                            }},
+                            "description": "All its criteria, in order: those left out are removed. Not for agents.",
+                        },
                     }),
                     &["issue"],
                 )
@@ -260,6 +270,19 @@ fn line(issue: &Issue) -> String {
     format!("{} {}", issue.identifier, issue.title)
 }
 
+/// Its criteria, under its text and in its data. Nothing more without any.
+pub(super) fn with_criteria(mut done: Done, criteria: &[Criterion]) -> Done {
+    if criteria.is_empty() {
+        return done;
+    }
+    let rows = criteria.iter().map(|c| format!("- {} (id {})", c.text, c.id));
+    done.text = lines(format!("{}\nDone when:", done.text), rows);
+    if let Some(data) = done.data.as_object_mut() {
+        data.insert("criteria".into(), json!(criteria));
+    }
+    done
+}
+
 fn issue_done(verb: &str, issue: Issue) -> Result<Done, Refusal> {
     let head = format!("{verb} {} (id {}).", line(&issue), issue.id);
     let description = issue.description.as_deref().filter(|d| !d.is_empty()).map(|d| format!("\n{d}"));
@@ -323,11 +346,17 @@ struct Named {
     issue: String,
 }
 
+async fn issue_criteria(ctx: &Ctx, id: &str) -> Result<Vec<Criterion>, Refusal> {
+    let id = Uuid::try_parse(id).map(IssueId).map_err(|_| not_found())?;
+    Ok(issues::criteria_of(&ctx.stores, &ctx.workspace, id).await?.0)
+}
+
 async fn get_issue(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
     let Named { issue } = args(given)?;
     let (issue, description, _) = issues::find(&ctx.stores, &ctx.workspace, &issue).await?;
     let links = ctx.stores.links.list(ctx.workspace.id, issue.id).await.map_err(|e| Refusal::failed(&e))?;
-    let mut done = issue_done("", issues::full(issue, description))?;
+    let criteria = issues::criteria_of(&ctx.stores, &ctx.workspace, issue.id).await?.0;
+    let mut done = with_criteria(issue_done("", issues::full(issue, description))?, &criteria);
     let rows = links.iter().map(|l| {
         let title = l.title.as_deref().map(|t| format!(" {t}")).unwrap_or_default();
         let state =
@@ -347,7 +376,9 @@ async fn create_issue(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
     let team = team(ctx, &key).await?.id;
     resolve(ctx, &mut given, team).await?;
     let new: NewIssue = args(given)?;
-    issue_done("Created", issues::create(&ctx.stores, &ctx.workspace, team, new).await?.0)
+    let issue = issues::create(&ctx.stores, &ctx.workspace, team, new).await?.0;
+    let criteria = issue_criteria(ctx, &issue.id).await?;
+    Ok(with_criteria(issue_done("Created", issue)?, &criteria))
 }
 
 async fn update_issue(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
@@ -362,8 +393,14 @@ async fn update_issue(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
         None => issue.team,
     };
     resolve(ctx, &mut given, team).await?;
+    let criteria = take(&mut given, "criteria").map(args::<Vec<CriterionDraft>>).transpose()?;
     let change: IssueChange = args(given)?;
-    issue_done("Saved", issues::change(&ctx.stores, &ctx.workspace, &name, change).await?.0)
+    if let Some(criteria) = criteria {
+        issues::write_criteria(&ctx.stores, &ctx.workspace, &name, criteria).await?;
+    }
+    let issue = issues::change(&ctx.stores, &ctx.workspace, &name, change).await?.0;
+    let criteria = issue_criteria(ctx, &issue.id).await?;
+    Ok(with_criteria(issue_done("Saved", issue)?, &criteria))
 }
 
 async fn list_comments(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {

@@ -6727,6 +6727,163 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/criteria": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Read the criteria of an issue",
+        "description": "What must be true for it to be done, in order.",
+        "operationId": "read_criteria",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "In order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Criterion"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Write the criteria of an issue",
+        "description": "The whole list, in order: one sent with its id stays, maybe reworded, one without is added, one left out is\nremoved. An agent never changes them: it would edit what it is judged by.",
+        "operationId": "set_criteria",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CriterionDraft"
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What they are now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Criterion"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team, or an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue, or it is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Too many, one is not valid, or one is no longer the issue's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/external_links": {
       "get": {
         "tags": [
@@ -14335,6 +14492,51 @@
           }
         }
       },
+      "Criterion": {
+        "type": "object",
+        "description": "One thing that must be true for an issue to be done.",
+        "required": [
+          "id",
+          "text"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a membership: who worded it last. None: a recurring task, on its schedule."
+          },
+          "id": {
+            "type": "string",
+            "description": "It stays when the criterion is reworded or moved."
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown, on one line."
+          }
+        }
+      },
+      "CriterionDraft": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the criterion that stays. None: a new one."
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown, 1 to 500 characters, on one line."
+          }
+        },
+        "additionalProperties": false
+      },
       "CurrentWorkspace": {
         "type": "object",
         "required": [
@@ -15664,7 +15866,8 @@
           "milestone",
           "cycle",
           "attachments",
-          "triage"
+          "triage",
+          "criteria"
         ]
       },
       "IssueGrouping": {
@@ -15763,6 +15966,13 @@
               "null"
             ],
             "description": "Id of a membership, of a member of the team. An agent opens a session on each issue."
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What must be true for each issue to be done: up to 20 lines of Markdown, of 500 characters each."
           },
           "description": {
             "type": "string",
@@ -16578,6 +16788,13 @@
               "null"
             ],
             "description": "Id of a membership in the workspace, of a member of the team."
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What must be true for it to be done, in order: up to 20 lines of Markdown, of 500 characters each."
           },
           "cycle": {
             "type": [
