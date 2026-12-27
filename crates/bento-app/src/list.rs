@@ -15,7 +15,7 @@ use crate::route::{PersonTab, Route};
 use crate::state::{Images, State};
 use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, Theme, UI, UI_MEDIUM, hue, radius};
 use crate::ui::{
-    Tone, empty_state, icon_button, icon_small_button, label, link, notice, opens_on, small_button, small_photo,
+    Tone, empty_state, icon_button, icon_small_button, label, link, notice, opens_on, small_button, small_photo, tab,
 };
 
 const ROW: f32 = 36.0;
@@ -36,18 +36,26 @@ pub fn view(
         Route::View { .. } => s.open_view().map_or_else(|| s.route.title().to_owned(), |view| view.name.clone()),
         _ => team.map_or_else(|| s.route.title().to_owned(), |team| team.name.clone()),
     };
+    let compact = crate::ui::compact();
     let mut header = row()
         .h(44.0)
         .px(16.0)
         .gap(12.0)
         .center_y()
         // Squeezed by the tabs of a narrow window, the title would go, and with it the page's heading.
-        .child(label(title.clone(), UI_MEDIUM, t.text).truncate().min_w(72.0).role("heading").level(1));
+        .child(
+            label(title.clone(), UI_MEDIUM, t.text)
+                .truncate()
+                .min_w(if narrow { 72.0 } else { 0.0 })
+                .role("heading")
+                .level(1),
+        );
     header = match (&s.route, team) {
         (Route::TeamIssues { .. }, Some(team)) => {
             let settings = icon_button(t, &icons::SETTINGS, t!("list.team-settings")).hover_fill(t.tertiary_hover);
             let settings = link(settings.help(t!("list.team-settings")), Route::Team(team.id.clone()));
-            let header = header.child(settings).children(crate::insights::button(s, t, team));
+            let header = if compact { header } else { header.child(views(s, t)) };
+            let header = header.child(spacer()).children(crate::insights::button(s, t, team));
             let cycles = s.cycles_route(team).filter(|_| team.cycles || s.may_plan_cycles(team));
             let header = match cycles {
                 Some(to) => {
@@ -57,10 +65,13 @@ pub fn view(
                 }
                 None => header,
             };
-            header.child(views(s, t)).child(spacer())
+            header.child(settings)
         }
         (Route::TeamIssues { .. }, None) => header.child(spacer()),
-        (Route::View { .. }, _) => crate::views::header(s, t, header, layer).child(views(s, t)).child(spacer()),
+        (Route::View { .. }, _) => {
+            let header = crate::views::header(s, t, header, layer);
+            if compact { header } else { header.child(views(s, t)) }.child(spacer())
+        }
         (Route::Cycle { .. }, _) => match crate::cycles::issues_header(s, t, narrow) {
             Some(cycle) => cycle,
             None => header.child(spacer()),
@@ -99,7 +110,11 @@ pub fn view(
         rows(s, t, &title, narrow)
     };
     let line = |key| el().key(key).h(HAIRLINE).fill(t.border);
-    let page = col().child(header.key("issues-header")).child(line("header-line"));
+    // On a phone the views go below, where they fit.
+    let below =
+        (compact && matches!(s.route, Route::TeamIssues { .. } | Route::View { .. }) && s.listed_team().is_some())
+            .then(|| row().key("issues-views").px(16.0).pb(8.0).child(views(s, t)));
+    let page = col().child(header.key("issues-header")).children(below).child(line("header-line"));
     let page = match &s.notice {
         Some(message) => page.child(col().key("issues-notice").px(16.0).pt(16.0).child(notice(t, message))),
         None => page,
@@ -113,26 +128,9 @@ pub fn view(
     if list.checked.is_empty() { page } else { page.child(bulk_bar(s, t, layer)) }
 }
 
-/// A pill of the header.
-fn tab(t: &Theme, name: &'static str, active: bool) -> El {
-    tab_named(t, name, name, active)
-}
-
-/// A pill that shows more than its name, such as a count.
-fn tab_named(t: &Theme, name: &str, words: &str, active: bool) -> El {
-    let ink = if active { t.title } else { t.text_secondary };
-    let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name).child(label(words, MINI_MEDIUM, ink));
-    if active {
-        // The rim, and not the fill alone, tells the selected one: 3:1 with the page.
-        tab.fill(t.tertiary_selected).border(1.0, t.text_secondary)
-    } else {
-        tab.border(HAIRLINE, t.border).hover_fill(t.tertiary_hover)
-    }
-}
-
 fn tabs(s: &State, t: &Theme) -> El {
     let page = |name, active| {
-        let tab = tab(t, name, active);
+        let tab = tab(t, name, name, active);
         if active { tab.current(rune::Current::Page) } else { tab }
     };
     let created = s.route == Route::CreatedIssues;
@@ -142,7 +140,12 @@ fn tabs(s: &State, t: &Theme) -> El {
         .label(t!("list.my-issues"))
         .child(link(page(t!("list.assigned"), !created), Route::Issues))
         .child(link(page(t!("list.created"), created), Route::CreatedIssues))
-        .child(tab(t, t!("list.subscribed"), false).role("link").aria_disabled(true))
+        .child(
+            tab(t, t!("list.subscribed"), t!("list.subscribed"), false)
+                .role("link")
+                .aria_disabled(true)
+                .layer_opacity(0.5),
+        )
 }
 
 /// All the issues of a team, those under way, those not planned yet, and what waits in its triage.
@@ -155,9 +158,9 @@ fn views(s: &State, t: &Theme) -> El {
         let key = format!("view-{}", name.to_lowercase().replace(' ', "-"));
         let tab = if view == View::Triage && waiting > 0 {
             let words = format!("{name} {waiting}");
-            tab_named(t, name, &words, on).label(tn!("list.triage-waiting", waiting, name = name))
+            tab(t, name, &words, on).label(tn!("list.triage-waiting", waiting, name = name))
         } else {
-            tab(t, name, on)
+            tab(t, name, name, on)
         };
         let tab = tab.key(key).role("button").checked(on);
         bar.child(tab.on_press(move |s: &mut State| s.issues.show_view(view)))
@@ -608,7 +611,7 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
         line = line.child(label(issue.identifier.clone(), UI, t.text_secondary).min_w(64.0));
     }
     if let Some(state) = state.filter(|_| shows(Column::Status)) {
-        line = line.child(state_icon(state.category, &state.color));
+        line = line.child(state_icon(t, state.category, &state.color));
     }
     line = line.child(label(issue.title.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0));
     if !narrow && shows(Column::Labels) {
@@ -694,7 +697,7 @@ fn bulk_bar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
         let menu = list.states_of(team).iter().fold(menu, |menu, state| {
             let change = IssueChange { state: Some(state.id.clone()), ..IssueChange::default() };
             let item = MenuItem::new(state.name.clone()).key(format!("bulk-state-{}", state.id));
-            menu.item(item.lead(state_icon(state.category, &state.color)).on_select(set(change)))
+            menu.item(item.lead(state_icon(t, state.category, &state.color)).on_select(set(change)))
         });
         let trigger = icon_small_button(t, &icons::STATE_STARTED, t!("common.status"), Tone::Ghost);
         bar = bar.child(menu.trigger(trigger).build(&t.kit, layer));
@@ -779,7 +782,7 @@ pub fn short_day(date: &str) -> String {
 /// The small drawing that goes with a group, a filter or an issue. Its name is always written beside it.
 pub fn mark(t: &Theme, list: &Issues, images: &Images, of: &Trait) -> El {
     match of {
-        Trait::State { category, color, .. } => state_icon(*category, color),
+        Trait::State { category, color, .. } => state_icon(t, *category, color),
         Trait::Priority(priority) => priority_icon(t, *priority),
         Trait::Assignee(Some(member)) => {
             let photo = list.person(member).and_then(|person| images.get(person.avatar.as_deref()?));
@@ -793,7 +796,7 @@ pub fn mark(t: &Theme, list: &Issues, images: &Images, of: &Trait) -> El {
     }
 }
 
-pub fn state_icon(category: StateCategory, color: &str) -> El {
+pub fn state_icon(t: &Theme, category: StateCategory, color: &str) -> El {
     let glyph: &'static Icon = match category {
         StateCategory::Backlog => &icons::STATE_BACKLOG,
         StateCategory::Unstarted => &icons::STATE_UNSTARTED,
@@ -802,13 +805,13 @@ pub fn state_icon(category: StateCategory, color: &str) -> El {
         StateCategory::Canceled => &icons::STATE_CANCELED,
     };
     let color = color.strip_prefix('#').and_then(|hex| u32::from_str_radix(hex, 16).ok());
-    icon(glyph, 16.0).color(Color::srgb(color.unwrap_or(hue::IDLE))).a11y_hidden()
+    icon(glyph, 16.0).color(t.ink(Color::srgb(color.unwrap_or(hue::IDLE)))).a11y_hidden()
 }
 
 pub fn priority_icon(t: &Theme, priority: Priority) -> El {
     let (glyph, color): (&'static Icon, Color) = match priority {
         Priority::None => (&icons::PRIORITY_NONE, t.text_secondary),
-        Priority::Urgent => (&icons::PRIORITY_URGENT, Color::srgb(hue::URGENT)),
+        Priority::Urgent => (&icons::PRIORITY_URGENT, t.ink(Color::srgb(hue::URGENT))),
         Priority::High => (&icons::PRIORITY_HIGH, t.text_secondary),
         Priority::Medium => (&icons::PRIORITY_MEDIUM, t.text_secondary),
         Priority::Low => (&icons::PRIORITY_LOW, t.text_secondary),

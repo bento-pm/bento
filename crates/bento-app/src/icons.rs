@@ -1,4 +1,5 @@
-//! The icons of the interface, drawn on a 16px grid with a 1.4px stroke.
+//! The icons of the interface, drawn on a 16px grid with a 1.4px stroke. What is over, given up or urgent is filled, its
+//! mark cut out.
 
 use rune::Icon;
 
@@ -37,12 +38,12 @@ icons! {
     STATE_BACKLOG = r#"<circle cx="8" cy="8" r="5.500" stroke-dasharray="1.600 1.860"/>"#;
     STATE_UNSTARTED = r#"<circle cx="8" cy="8" r="5.500"/>"#;
     STATE_STARTED = r#"<circle cx="8" cy="8" r="5.500"/><path d="M8 5a3 3 0 0 1 0 6z" fill="currentColor" stroke="none"/>"#;
-    STATE_COMPLETED = r#"<circle cx="8" cy="8" r="5.500"/><path d="m5.600 8.200 1.700 1.700 3.200-3.500"/>"#;
+    STATE_COMPLETED = r#"<path d="M8 1.8a6.2 6.2 0 1 1 0 12.4A6.2 6.2 0 0 1 8 1.8zM4.77 8.73L7.23 11.19L11.36 6.6L10.24 5.6L7.17 9.01L5.83 7.67z" fill="currentColor" fill-rule="evenodd" stroke="none"/>"#;
     PAUSED = r#"<circle cx="8" cy="8" r="5.500"/><path d="M6.600 6v4M9.400 6v4"/>"#;
     MILESTONE = r#"<path d="M8 2.500 13.500 8 8 13.500 2.500 8z"/>"#;
-    STATE_CANCELED = r#"<circle cx="8" cy="8" r="5.500"/><path d="m6.200 6.200 3.600 3.600M9.800 6.200 6.200 9.800"/>"#;
+    STATE_CANCELED = r#"<path d="M8 1.8a6.2 6.2 0 1 1 0 12.4A6.2 6.2 0 0 1 8 1.8zM8 8.99L6.37 10.62L5.38 9.63L7.01 8L5.38 6.37L6.37 5.38L8 7.01L9.63 5.38L10.62 6.37L8.99 8L10.62 9.63L9.63 10.62z" fill="currentColor" fill-rule="evenodd" stroke="none"/>"#;
     PRIORITY_NONE = r#"<path d="M3 8h1.500M7.250 8h1.500M11.500 8h1.500"/>"#;
-    PRIORITY_URGENT = r#"<rect x="2.500" y="2.500" width="11" height="11" rx="2.500"/><path d="M8 5.200v3.300M8 10.800v.01"/>"#;
+    PRIORITY_URGENT = r#"<path d="M4.6 1.8h6.8a2.8 2.8 0 0 1 2.8 2.8v6.8a2.8 2.8 0 0 1-2.8 2.8H4.6a2.8 2.8 0 0 1-2.8-2.8V4.6a2.8 2.8 0 0 1 2.8-2.8zM7.2 4.4h1.6v4.7H7.2zM7.2 10.2h1.6v1.6H7.2z" fill="currentColor" fill-rule="evenodd" stroke="none"/>"#;
     PRIORITY_HIGH = r#"<path d="M4 10.500v2M8 7v5.500M12 3.500v9" stroke-width="2.200"/>"#;
     PRIORITY_MEDIUM = r#"<path d="M4 10.500v2M8 7v5.500" stroke-width="2.200"/><path d="M12 3.500v9" stroke-width="2.200" opacity=".3"/>"#;
     PRIORITY_LOW = r#"<path d="M4 10.500v2" stroke-width="2.200"/><path d="M8 7v5.500M12 3.500v9" stroke-width="2.200" opacity=".3"/>"#;

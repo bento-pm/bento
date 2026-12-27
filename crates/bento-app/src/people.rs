@@ -7,7 +7,7 @@ use rune::{El, row, spacer};
 use crate::client::Failure;
 use crate::route::{PersonTab, Route};
 use crate::state::State;
-use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, Theme, UI_MEDIUM};
+use crate::theme::{MINI, Theme, UI_MEDIUM};
 use crate::ui::{label, link, small_photo};
 
 /// What the page shows of the member besides their issues.
@@ -63,13 +63,8 @@ pub fn header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
     let image = person.and_then(|person| s.images.get(person.avatar.as_deref()?));
     let tabs = PersonTab::all().into_iter().map(|(each, words)| {
         let active = each == *tab;
-        let ink = if active { t.title } else { t.text_secondary };
-        let chip = row().h(28.0).px(10.0).center_y().radius(14.0).label(words).child(label(words, MINI_MEDIUM, ink));
-        let chip = if active {
-            t.button_rim(chip.fill(t.tertiary_selected)).current(rune::Current::Page)
-        } else {
-            chip.border(HAIRLINE, t.border).hover_fill(t.tertiary_hover)
-        };
+        let chip = crate::ui::tab(t, words, words, active);
+        let chip = if active { chip.current(rune::Current::Page) } else { chip };
         let to = Route::Person { workspace: workspace.clone(), member: member.clone(), tab: each };
         link(chip.key(format!("person-{}", each.role())), to)
     });

@@ -444,6 +444,25 @@ Log out                              ⌥ ⇧ Q
 - **Menus :** séparateurs en pleine largeur et en 0,5px, raccourcis en secondaire (et non tertiaire), animation de 80ms par translation de 4px (et non `scale`).
 - **Cmd+K :** largeur 720px (et non 640px), champ de 46px (et non 56px), items de 46px (et non 40px).
 
+## 8. Ce que Bento fait, là où le relevé laisse le choix
+
+Le nom, le logo et les icônes sont ceux de Bento. Rien ne vient des images ou des textes de Linear.
+
+- **Couleurs d'identité :** une équipe, ou une personne sans photo, prend l'une des 8 couleurs de `IDENTITIES`, toujours la même, tirée de la clé de l'équipe ou du nom de la personne (`theme::identity`). L'espace de travail garde la couleur que son admin a choisie.
+- **Lettres sur une couleur :** blanches, ou presque noires sur une couleur claire (`theme::letters_on`), pour garder 4,5:1.
+- **Marque d'équipe :** un carré à la couleur de l'équipe, avec la première lettre de sa clé (`ui::team_mark`).
+- **Couleurs choisies (états, projets) :** `Theme::ink` rapproche une couleur du texte jusqu'à 3:1 avec la page. Un jaune pâle reste donc visible en clair.
+- **Icônes d'état :** ce qui reste à faire est un contour. Ce qui est terminé, annulé ou urgent est plein, avec son signe découpé.
+- **Cartes** (réglages, chiffres, commentaires) : fond `Theme::card`, un peu plus clair que la page en dark et blanc en light, avec une bordure de 0,5px.
+- **Onglets pilule :** un seul composant, `ui::tab`. L'actif a un liseré de 0,5px (`field_border`).
+- **En-tête d'une équipe :** le titre, les vues, puis les boutons icône à droite. Sur téléphone, les onglets d'une équipe, d'une vue ou d'un projet passent sur une deuxième ligne.
+- **Listes de projets, d'initiatives et de documents :** une ligne de 32px nomme les colonnes (`projects::columns`), en 12px tertiaire. Un téléphone garde la dernière colonne.
+- **Panneau de contenu :** la marge de 8px est un padding autour du panneau. Une marge sur le panneau ferait déborder les pages aussi hautes que lui.
+- **Ce qui n'existe pas encore** (« Vues » dans la sidebar, l'onglet « Suivis ») : à 50 % d'opacité, comme un bouton désactivé.
+- **Réglages :** la colonne de contenu fait 960px au plus, et non 640px. C'est un choix pour Bento.
+- **Cmd+K :** sans titres de groupe ni chip de contexte.
+- **Chargement de la page web :** le symbole de Bento centré sur le fond de la page, en clair ou en dark selon le système, et `theme-color` à la couleur du chrome (`web/index.html`).
+
 ## Les 10 décisions de style les plus structurantes
 
 1. **Trois couches de variables** (primitives → thème → alias composant). Aucun composant ne lit un hex ; un thème, c'est une douzaine de variables.

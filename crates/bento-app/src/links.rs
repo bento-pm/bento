@@ -130,7 +130,7 @@ impl State {
 /// An issue it is linked to: its state, identifier and title, a link to it, and maybe a button to unlink it.
 fn line(s: &State, t: &Theme, issue: &Issue, key: String, off: Option<El>) -> El {
     let mark = match s.issues.state(issue) {
-        Some(state) => state_icon(state.category, &state.color),
+        Some(state) => state_icon(t, state.category, &state.color),
         None => row().size(14.0, 14.0),
     };
     let words = row()

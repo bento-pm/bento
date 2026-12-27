@@ -364,7 +364,7 @@ fn line(s: &State, t: &Theme, n: &Notification, narrow: bool) -> El {
     }
     bottom = bottom.child(label(summary(n), MINI, t.text_secondary).truncate().grow(1.0).min_w(0.0));
     if let Some(issue) = &n.issue {
-        bottom = bottom.child(state_icon(issue.category, &issue.color).help(issue.state.clone()));
+        bottom = bottom.child(state_icon(t, issue.category, &issue.color).help(issue.state.clone()));
     }
     let inner = row()
         .h(ROW - 4.0)
@@ -411,7 +411,7 @@ fn preview(s: &State, t: &Theme) -> El {
         let crumb = row()
             .gap(8.0)
             .center_y()
-            .child(state_icon(issue.category, &issue.color))
+            .child(state_icon(t, issue.category, &issue.color))
             .child(label(issue.state.clone(), UI, t.text_secondary))
             .child(label("·", UI, t.text_tertiary))
             .child(label(issue.identifier.clone(), UI, t.text_secondary));
@@ -432,7 +432,7 @@ fn preview(s: &State, t: &Theme) -> El {
             .w_full()
             .padding(12.0)
             .radius(radius::FLOATING)
-            .fill(t.shade_hover)
+            .fill(t.card)
             .border(HAIRLINE, t.border_solid)
             .child(label(comment.clone(), UI, t.text).wrap());
         body = body.child(card);

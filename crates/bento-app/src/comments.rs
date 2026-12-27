@@ -200,7 +200,7 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
         // Dropped here, files wait for the comment; anywhere else on the page, they go to the issue.
         frame
             .radius(radius::FLOATING)
-            .fill(t.sub)
+            .fill(t.card)
             .border(HAIRLINE, t.border_solid)
             .focus_within_ring(1.0, -1.0, t.accent)
             .on_drop_file_handles(|s: &mut State, files: &[rune::FileHandle], _: &mut Tx| {
@@ -319,7 +319,7 @@ pub fn card(s: &State, t: &Theme, top: &Comment, member: bool) -> El {
         .key(format!("thread-{}", top.id))
         .w_full()
         .radius(radius::FLOATING)
-        .fill(t.sub)
+        .fill(t.card)
         .border(HAIRLINE, t.border_solid)
         .role("listitem")
         .child(comment(s, t, top, member, mine(top)));

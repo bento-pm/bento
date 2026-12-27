@@ -18,6 +18,8 @@ pub const MINI: TextStyle = style(12.0, 450.0, 18.0, -0.01);
 pub const MINI_MEDIUM: TextStyle = style(12.0, 500.0, 18.0, -0.01);
 pub const BODY: TextStyle = style(14.0, 450.0, 22.0, -0.01);
 pub const SECTION: TextStyle = style(15.0, 500.0, 22.5, -0.011);
+/// What is typed in the command palette.
+pub const PROMPT: TextStyle = style(15.0, 450.0, 22.5, -0.011);
 pub const LARGE: TextStyle = style(18.0, 500.0, 27.0, -0.012);
 pub const TITLE: TextStyle = style(24.0, 500.0, 28.8, -0.012);
 pub const CODE: TextStyle = TextStyle::new(11.0, 450.0).lh(19.5).mono();
@@ -55,15 +57,16 @@ pub mod hue {
     pub const PAUSED: u32 = 0xf2994a;
     pub const DONE: u32 = 0x5e6ad2;
     pub const URGENT: u32 = 0xfc7840;
-    /// The mark of a team.
-    pub const TEAM: u32 = 0x26b5ce;
+    /// The second line of a chart.
+    pub const SECOND: u32 = 0x26b5ce;
 }
 
 pub struct Theme {
     pub dark: bool,
     pub chrome: Color,
     pub base: Color,
-    pub shade_hover: Color,
+    /// The frames around settings, figures and comments: lighter than the page in dark, white in light.
+    pub card: Color,
     pub sub: Color,
     pub raised: Color,
     pub raised_hover: Color,
@@ -114,7 +117,7 @@ impl Theme {
                 dark,
                 chrome: rgb(0x09090a),
                 base: rgb(0x111212),
-                shade_hover: rgb(0x171719),
+                card: rgb(0x171719),
                 sub: rgb(0x191a1b),
                 raised: rgb(0x1d1e1f),
                 raised_hover: rgb(0x28292b),
@@ -161,7 +164,7 @@ impl Theme {
                 dark,
                 chrome: rgb(0xf3f3f4),
                 base: rgb(0xfdfdfd),
-                shade_hover: rgb(0xe4e4e5),
+                card: rgb(0xffffff),
                 sub: rgb(0xeeeeef),
                 raised: rgb(0xfefeff),
                 raised_hover: rgb(0xf0f0f1),
@@ -213,6 +216,8 @@ impl Theme {
         kit.c.text_faint = self.text_secondary;
         kit.c.icon_muted = self.text_secondary;
         kit.c.icon_base = self.text_secondary;
+        kit.c.knob = self.text_secondary;
+        kit.c.knob_on = self.accent_text;
         for style in [&mut kit.ty.ui, &mut kit.ty.ui_medium, &mut kit.ty.ui_compact, &mut kit.ty.small] {
             *style = UI;
         }
@@ -249,6 +254,17 @@ impl Theme {
         })
     }
 
+    /// A color someone chose, or one of `hue`, as a mark: drawn nearer to the text until it keeps 3:1 with the
+    /// surfaces of the page, which a pale yellow does not in light.
+    pub fn ink(&self, color: Color) -> Color {
+        let paper = self.sub.luminance();
+        let reads = |ink: &Color| {
+            let ink = ink.luminance();
+            (ink.max(paper) + 0.05) / (ink.min(paper) + 0.05) >= 3.0
+        };
+        (0u8..10).map(|step| color.mix(self.text, f32::from(step) / 10.0)).find(reads).unwrap_or(self.text)
+    }
+
     /// The light rim of the secondary buttons.
     pub fn button_rim(&self, el: El) -> El {
         el.border(HAIRLINE, self.button_ring)
@@ -269,6 +285,20 @@ pub fn vivid(name: &str) -> Color {
     })
 }
 
+/// The colors a person without a photo and a team are drawn in: white letters read on each.
+const IDENTITIES: [u32; 8] = [0x5e6ad2, 0x2f73c9, 0x0b7c8c, 0x2a7f45, 0xa85a12, 0xc9404c, 0xb5458b, 0x8a55d0];
+
+/// The color of someone or something that chose none, always the same for the same `name`.
+pub fn identity(name: &str) -> Color {
+    let at = name.bytes().fold(0usize, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte.into()));
+    Color::srgb(IDENTITIES.get(at.checked_rem(IDENTITIES.len()).unwrap_or(0)).copied().unwrap_or(hue::DONE))
+}
+
+/// What letters are written in on a tile of this color: white, or near black on the light ones.
+pub fn letters_on(tile: Color) -> Color {
+    if tile.luminance() > 0.19 { Color::srgb(0x111212) } else { Color::WHITE }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,6 +311,19 @@ mod tests {
         let drawn = Color { r: mix(fill.r, under.r), g: mix(fill.g, under.g), b: mix(fill.b, under.b), ..under };
         let (a, b) = (text.luminance(), drawn.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn a_mark_shows_whatever_its_color() {
+        for t in [Theme::new(true), Theme::new(false)] {
+            for hex in [0xffffff, 0x000000, 0xf2c94c, 0xe2e2e2, 0x95a2b3, hue::DONE, hue::URGENT] {
+                let ink = t.ink(Color::srgb(hex));
+                for surface in [t.base, t.sub] {
+                    let ratio = contrast(ink, Color::srgba(0), surface);
+                    assert!(ratio >= 2.99, "{hex:06x} at {ratio:.2} (dark: {})", t.dark);
+                }
+            }
+        }
     }
 
     #[test]
@@ -306,7 +349,7 @@ mod tests {
                 for surface in [t.chrome, t.base, t.sub, t.raised, t.control] {
                     pairs.push((name, text, none, surface));
                 }
-                pairs.push((name, text, t.shade_hover, t.base));
+                pairs.push((name, text, t.card, t.base));
                 pairs.push((name, text, t.translucent_strong, t.base));
                 pairs.push((name, text, t.raised_hover, t.raised));
                 pairs.push((name, text, t.tertiary_selected, t.base));
@@ -317,6 +360,18 @@ mod tests {
                 assert!(ratio >= 4.5, "{name}, dark {}: {ratio:.2}:1 on {fill:?} over {under:?}", t.dark);
             }
         }
+    }
+
+    #[test]
+    fn letters_read_on_every_tile() {
+        let none = Color::srgba(0);
+        let chosen = bento_api::rules::COLORS.into_iter().map(vivid);
+        for tile in IDENTITIES.into_iter().map(Color::srgb).chain(chosen) {
+            let ratio = contrast(letters_on(tile), none, tile);
+            assert!(ratio >= 4.5, "{ratio:.2}:1 on {tile:?}");
+        }
+        assert!(IDENTITIES.into_iter().all(|tile| letters_on(Color::srgb(tile)) == Color::WHITE));
+        assert_eq!(identity("ENG"), identity("ENG"));
     }
 
     /// WCAG 1.4.11: the frame of a field and the marks of a state keep 3:1 with what they are drawn on.
