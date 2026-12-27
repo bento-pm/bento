@@ -26,7 +26,7 @@ forge = "forgejo"            # forgejo (also Gitea), github, or gitlab
 url = "https://git.example.com"
 name = "acme/billing"
 # An access token that reads the repository: read:repository on Forgejo, read_api on GitLab; on GitHub a fine-grained
-# token reading its pull requests, commit statuses and checks. wiki/Forges.md lists them per forge.
+# token reading its pull requests, commit statuses, checks and contents. wiki/Forges.md lists them per forge.
 token = "env:FORGEJO_TOKEN"
 # The secret of the repository's webhook (events: pull requests, commit statuses; issues and their comments, labels
 # and assignees for two-way sync).

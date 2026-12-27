@@ -192,6 +192,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(attachments::delete_attachment)
         .service(links::read_external_links)
         .service(links::upsert_external_link)
+        .service(links::find_commit_links)
         .service(links::delete_external_link)
         .service(links::read_external_ref)
         .service(links::set_external_ref)

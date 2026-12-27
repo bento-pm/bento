@@ -172,6 +172,14 @@ pub fn valid_link_url(url: &str) -> bool {
     valid_webhook_url(url) && url.split_once("://").is_some_and(|(_, rest)| !rest.is_empty())
 }
 
+pub const LINK_COMMITS_MAX: usize = 300;
+pub const COMMIT_INVALID: &str = "Give commits as they are written, without spaces: 100 characters and 300 at most.";
+
+/// Opaque: how a commit is named is up to the forge.
+pub fn valid_commit(sha: &str) -> bool {
+    !sha.is_empty() && sha.len() <= 100 && sha.chars().all(|c| c.is_ascii_graphic())
+}
+
 pub const REPOSITORY_INVALID: &str = "Give a provider, a repository such as owner/name, and a number from 1.";
 pub const FORGES_MAX: usize = 50;
 pub const FORGES_INVALID: &str =

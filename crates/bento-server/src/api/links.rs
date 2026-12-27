@@ -3,9 +3,9 @@
 use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, put};
-use bento_api::{ExternalLink, ExternalRef, Forge, Issue, LinkUpsert, Problem, rules};
+use bento_api::{CommitLink, ExternalLink, ExternalRef, Forge, Issue, LinkUpsert, Problem, rules};
 use bento_domain::ports::StoreError;
-use bento_domain::{AgentSessionId, AttachmentId, LinkProvider, Workspace, WorkspaceId, attachment_key};
+use bento_domain::{AgentSessionId, AttachmentId, LinkCommits, LinkProvider, Workspace, WorkspaceId, attachment_key};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -53,6 +53,7 @@ pub(super) fn body(link: bento_domain::ExternalLink) -> Result<ExternalLink, Ref
         url: link.url,
         title: link.title,
         state: link.state.map(|s| to_api(s.as_str())).transpose()?,
+        head: link.head,
         ci_status: to_api(link.ci_status.as_str())?,
         ci_url: link.ci_url,
         attachment: link.attachment.map(|a| a.to_string()),
@@ -135,6 +136,12 @@ pub(super) async fn upsert(
     if title.as_ref().is_some_and(|t| t.chars().count() > rules::LINK_TITLE_MAX) || (page && sent.state.is_some()) {
         return Err(Refusal::invalid(rules::LINK_INVALID));
     }
+    let commits_valid = sent.commits.len() <= rules::LINK_COMMITS_MAX;
+    if !commits_valid || !sent.head.iter().chain(&sent.commits).all(|sha| rules::valid_commit(sha)) {
+        return Err(Refusal::invalid(rules::COMMIT_INVALID));
+    }
+    let commits = LinkCommits { shas: sent.commits, partial: sent.commits_partial };
+    let commits = Some(&commits).filter(|commits| !commits.shas.is_empty());
     let ci_url = sent.ci_url.as_deref().map(self::url).transpose()?;
     let link = bento_domain::ExternalLink {
         issue: issue.id,
@@ -147,17 +154,55 @@ pub(super) async fn upsert(
         url,
         title,
         state: sent.state.map(|s| to_domain(s, bento_domain::LinkState::parse)).transpose()?,
+        head: sent.head,
         ci_status: to_domain(sent.ci_status, bento_domain::CiStatus::parse)?,
         ci_url,
         attachment: uuid(sent.attachment.as_deref(), ATTACHMENT_INVALID)?.map(AttachmentId),
         attachment_at: None,
         updated_at: chrono::Utc::now(),
     };
-    let (saved, replaced) = stores.links.upsert(id, workspace.member, &link).await.map_err(refusal)?;
+    let (saved, replaced) = stores.links.upsert(id, workspace.member, &link, commits).await.map_err(refusal)?;
     if let Some(replaced) = replaced {
         files.delete(&attachment_key(id, replaced)).await;
     }
     Ok(Json(body(saved)?))
+}
+
+#[derive(Deserialize)]
+pub struct Commit {
+    #[serde(default)]
+    commit: String,
+}
+
+/// Find the links that brought a commit
+///
+/// The merge requests, of the issues they see, that this commit was merged with.
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("commit" = String, Query, description = "Its whole id"),
+), responses(
+    (status = 200, description = "The oldest first; empty when none is known", body = Vec<CommitLink>),
+    (status = 404, description = "No such workspace", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/external_links")]
+pub async fn find_commit_links(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    id: Path<WorkspaceId>,
+    query: Query<Commit>,
+) -> Answer<Vec<CommitLink>> {
+    let workspace = own_workspace(&req, &stores, *id).await?;
+    let list = stores.links.links_of_commit(workspace.id, query.commit.trim()).await;
+    let mut found = Vec::new();
+    for (link, partial) in list.map_err(|e| Refusal::failed(&e))? {
+        match find(&stores, &workspace, &link.issue.to_string()).await {
+            Ok(_) => found.push(CommitLink { link: body(link)?, partial }),
+            // One they do not see is as one that is not there.
+            Err(refusal) if refusal.status == StatusCode::NOT_FOUND => {}
+            Err(refusal) => return Err(refusal),
+        }
+    }
+    Ok(Json(found))
 }
 
 #[derive(Deserialize)]

@@ -33,6 +33,57 @@ pub struct Ci {
     pub url: Option<String>,
 }
 
+/// Past this many on its branch, only the commit a merge request was merged as is kept (#304).
+pub const COMMITS_MAX: usize = 250;
+
+/// The commits a merge request brought to its target branch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Commits {
+    pub shas: Vec<String>,
+    /// There were too many.
+    pub partial: bool,
+}
+
+/// A commit as GitHub and Forgejo write it.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct RepoCommit {
+    pub sha: String,
+    commit: Written,
+    #[serde(default)]
+    parents: Vec<Parent>,
+}
+
+/// What a rebase keeps of a commit.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+struct Written {
+    message: String,
+    author: Author,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+struct Author {
+    date: String,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+struct Parent {
+    sha: String,
+}
+
+/// The commits that landed, from those of the branch and the target's history from the commit it was merged as: those
+/// of the branch and that one, or after a rebase, which gives them other ids, the ones of the target.
+pub fn landed(branch: &[RepoCommit], history: &[RepoCommit]) -> Commits {
+    let ours = |sha: &str| branch.iter().any(|c| c.sha == sha);
+    let merged = history.first();
+    let as_is = merged.is_some_and(|m| ours(&m.sha) || m.parents.iter().any(|p| ours(&p.sha)));
+    let copies: Vec<&RepoCommit> =
+        history.iter().filter(|c| !as_is && branch.iter().any(|b| b.commit == c.commit)).collect();
+    let landed = if copies.is_empty() { branch.iter().collect() } else { copies };
+    let mut shas: Vec<String> = landed.into_iter().map(|c| c.sha.clone()).collect();
+    shas.extend(merged.map(|m| m.sha.clone()).filter(|sha| !shas.contains(sha)));
+    Commits { shas, partial: false }
+}
+
 /// What a webhook tells.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Told {
@@ -151,6 +202,12 @@ pub trait Forge: Send + Sync {
 
     async fn open_merge_requests(&self) -> Result<Vec<MergeRequest>, ForgeError>;
 
+    /// A page, from 1, of those that are merged, the latest first. None past the last.
+    async fn merged(&self, page: usize) -> Result<Option<Vec<MergeRequest>>, ForgeError>;
+
+    /// The commits a merged one brought to its target branch.
+    async fn merged_commits(&self, number: i64) -> Result<Commits, ForgeError>;
+
     async fn ci(&self, sha: &str) -> Result<Ci, ForgeError>;
 
     /// The unified diff (git format) of the merge request, as the forge gives it.
@@ -225,6 +282,26 @@ mod tests {
         let body = serde_json::json!({ "body": { "from": "old" } });
         assert_eq!(edited(Some(&body)), [Field::Body], "a title changed on the other side is kept");
         assert_eq!(edited(None), [Field::Title, Field::Body]);
+    }
+
+    #[test]
+    fn a_merge_a_squash_and_a_rebase_say_which_commits_landed() {
+        let commit = |sha: &str, message: &str, date: &str, parents: &[&str]| RepoCommit {
+            sha: sha.into(),
+            commit: Written { message: message.into(), author: Author { date: date.into() } },
+            parents: parents.iter().map(|sha| Parent { sha: (*sha).into() }).collect(),
+        };
+        let branch = [commit("b1", "One", "1", &["m0"]), commit("b2", "Two", "2", &["b1"])];
+        let base = || commit("m1", "Before", "1", &["m0"]);
+        let shas = |history: &[RepoCommit]| landed(&branch, history).shas;
+        let merge = commit("m2", "Merge", "9", &["m1", "b2"]);
+        assert_eq!(shas(&[merge, commit("b2", "Two", "2", &["b1"]), base()]), ["b1", "b2", "m2"]);
+        assert_eq!(shas(&[commit("s", "One and two", "9", &["m1"]), base()]), ["b1", "b2", "s"]);
+        let rebased = [commit("r2", "Two", "2", &["r1"]), commit("r1", "One", "1", &["m1"]), base()];
+        assert_eq!(shas(&rebased), ["r2", "r1"]);
+        let merged = [&[commit("m2", "Merge", "9", &["m1", "r2"])], &rebased[..]].concat();
+        assert_eq!(shas(&merged), ["r2", "r1", "m2"], "rebased, then merged");
+        assert_eq!(shas(&[commit("b2", "Two", "2", &["b1"])]), ["b1", "b2"], "fast-forward");
     }
 
     #[test]

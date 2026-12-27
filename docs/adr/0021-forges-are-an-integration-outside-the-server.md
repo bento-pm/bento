@@ -27,6 +27,10 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
 - A merge request's diff is kept as a snapshot, the attachment of its link, taken again at each new head commit
   (#187): the app reads it without a forge token, and while the forge is down. Past 1 MiB or 300 files, only the
   names of its files are kept.
+- A link says the commit it is at, with the CI and the diff of that one, and once merged the commits that landed on
+  the target branch (#304). Bento keeps them because nobody can ask the forge later: it holds no token. A rebase gives
+  commits other ids, so they are found again by their message and author date. Past 250, only the merged one is kept,
+  and says so. To Bento a commit is an opaque text.
 - Webhooks make it quick, and a pass over every open merge request every few minutes makes it right: a lost webhook,
   or a CI that sends none, is caught at the next pass.
 - An issue key in a merge request's branch, title or description links it. "Closes KEY" in a merged one completes the

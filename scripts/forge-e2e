@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bento-git against a real Forgejo (#191): a pull request that names an issue is linked to it, its CI shows, and its
-# merge closes the issue; issues and comments are synced with a project both ways (#190). Starts Forgejo in a container (host network), a Bento server on a database of its own, and
+# merge closes the issue and says which commits landed (#304); issues and comments are synced with a project both ways (#190). Starts Forgejo in a container (host network), a Bento server on a database of its own, and
 # bento-git, then tears them down.
 # Needs podman or docker, curl, jq, and DATABASE_URL: a Postgres whose user may create databases.
 set -euo pipefail
@@ -126,6 +126,48 @@ done_state() {
 }
 until_ok done_state "$KEY was not completed by 'Closes $KEY'"
 echo "  merged, and $KEY is done"
+
+leads() { bento GET "/workspaces/$WS/external_links?commit=$1" | jq -e "any(.link.url | endswith(\"/pulls/$2\"))"; }
+[ "$(link .head)" = "$SHA" ] || fail "the link does not say its commit"
+MERGED=$(forge GET /repos/bento/billing/pulls/1 | jq -r .merge_commit_sha)
+for commit in "$SHA" "$MERGED"; do leads "$commit" 1 >/dev/null || fail "$commit does not lead to the merge"; done
+echo "  its commit and the merge's lead back to it"
+
+echo "One squashed, one rebased, with three commits each…"
+for style in squash rebase; do
+    for n in 1 2; do
+        [ "$n" = 1 ] && from="\"branch\":\"main\",\"new_branch\":\"$style\"" || from="\"branch\":\"$style\""
+        forge POST "/repos/bento/billing/contents/$style-$n.txt" \
+            -d "{\"content\":\"$(printf '%s\n' "$n" | base64)\",\"message\":\"$style $n\",$from}" >/dev/null
+    done
+    BEFORE=$(forge GET /repos/bento/billing/branches/main | jq -r .commit.id)
+    # What makes the ids of a rebase change.
+    forge POST /repos/bento/billing/contents/$style-main.txt -d "{\"content\":\"\",\"message\":\"main moved\",\"branch\":\"main\"}" >/dev/null
+    PULL=$(forge POST /repos/bento/billing/pulls -d "{\"head\":\"$style\",\"base\":\"main\",\"title\":\"$KEY $style\"}" | jq -r .number)
+    at_head() { [ "$(bento GET "/workspaces/$WS/issues/$KEY/external_links" | jq -r ".[] | select(.url | endswith(\"/pulls/$PULL\")) | .head")" = "$(forge GET "/repos/bento/billing/pulls/$PULL" | jq -r .head.sha)" ]; }
+    until_ok at_head "pull request $PULL is not linked at its head"
+    forge POST "/repos/bento/billing/contents/$style-3.txt" -d "{\"content\":\"\",\"message\":\"$style 3\",\"branch\":\"$style\"}" >/dev/null
+    until_ok at_head "a push did not change the head of pull request $PULL"
+    until_ok "forge POST /repos/bento/billing/pulls/$PULL/merge -d '{\"Do\":\"$style\"}'" "pull request $PULL cannot be merged"
+    MERGED=$(forge GET "/repos/bento/billing/pulls/$PULL" | jq -r .merge_commit_sha)
+    until_ok "leads $MERGED $PULL" "$style: the merged commit does not lead to its pull request"
+    LANDED=$(forge GET "/repos/bento/billing/commits?sha=main&limit=20" \
+        | jq -r --arg before "$BEFORE" 'map(.sha) as $all | $all[:($all | index($before))][]')
+    count=0
+    for commit in $LANDED; do if leads "$commit" "$PULL" >/dev/null; then count=$((count + 1)); fi; done
+    [ "$style" = squash ] && expected=1 || expected=3
+    [ "$count" = "$expected" ] || fail "$style: $count commits of main lead back to it, not $expected"
+    echo "  $style: $count of main's lead back to it, 'main moved' does not"
+done
+
+echo "The merge requests merged before, filled in…"
+GONE=$(bento GET "/workspaces/$WS/issues/$KEY/external_links" | jq -r ".[] | select(.url | endswith(\"/pulls/$PULL\")) | .url")
+curl -sf -b "$WORK/jar" -X DELETE -G --data-urlencode "url=$GONE" "$BENTO/api/v1/workspaces/$WS/issues/$KEY/external_links"
+if leads "$MERGED" "$PULL" >/dev/null; then fail "the link was not deleted"; fi
+E2E_BENTO_KEY=$(echo "$AGENT" | jq -r .token) E2E_FORGE_TOKEN=$BOT_TOKEN BENTO_GIT_CONFIG=$WORK/bento-git.toml \
+    ./target/debug/bento-git backfill bento/billing >"$WORK/backfill.log" 2>&1 || { cat "$WORK/backfill.log" >&2; fail "the backfill failed"; }
+leads "$MERGED" "$PULL" >/dev/null || fail "the backfill did not bring the commits back"
+echo "  linked again with their commits"
 
 echo "An issue opened on the forge…"
 NUMBER=$(forge POST /repos/bento/billing/issues -d '{"title":"Invoice rounding","body":"Cents are lost."}' | jq -r .number)

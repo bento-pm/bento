@@ -1,0 +1,58 @@
+[
+  {
+    "sha": "7638417db6d59f3c431d3e1f261cc637155684cd",
+    "commit": {
+      "author": {
+        "name": "Ann Octo",
+        "email": "ann@example.com",
+        "date": "2026-12-25T09:00:00Z"
+      },
+      "committer": {
+        "name": "Ann Octo",
+        "email": "ann@example.com",
+        "date": "2026-12-25T09:00:00Z"
+      },
+      "message": "Tax table",
+      "comment_count": 0
+    },
+    "html_url": "https://github.com/acme/billing/commit/7638417db6d59f3c431d3e1f261cc637155684cd",
+    "author": {
+      "login": "ann-octo",
+      "id": 1
+    },
+    "parents": [
+      {
+        "sha": "9b59f4bb2e1d5b2e2d0a8ff0bba3b5e4a5c3e4d2",
+        "url": "https://api.github.com/repos/acme/billing/commits/9b59f4bb2e1d5b2e2d0a8ff0bba3b5e4a5c3e4d2"
+      }
+    ]
+  },
+  {
+    "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+    "commit": {
+      "author": {
+        "name": "Ann Octo",
+        "email": "ann@example.com",
+        "date": "2026-12-25T09:30:00Z"
+      },
+      "committer": {
+        "name": "Ann Octo",
+        "email": "ann@example.com",
+        "date": "2026-12-25T09:30:00Z"
+      },
+      "message": "Round the cents",
+      "comment_count": 0
+    },
+    "html_url": "https://github.com/acme/billing/commit/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+    "author": {
+      "login": "ann-octo",
+      "id": 1
+    },
+    "parents": [
+      {
+        "sha": "7638417db6d59f3c431d3e1f261cc637155684cd",
+        "url": "https://api.github.com/repos/acme/billing/commits/7638417db6d59f3c431d3e1f261cc637155684cd"
+      }
+    ]
+  }
+]

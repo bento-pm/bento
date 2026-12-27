@@ -104,6 +104,29 @@ impl Service {
         tracing::info!("pass done");
     }
 
+    /// Links the merge requests merged before, of these repositories: each with its commits, none completes an issue.
+    /// `pause` after each one linked keeps it under the limits of the forges.
+    async fn backfill(&self, names: &[String], pause: Duration) -> Result<(), track::TrackError> {
+        for repo in self.repos.iter().filter(|repo| names.iter().any(|name| name.eq_ignore_ascii_case(&repo.name))) {
+            let mut linked = 0usize;
+            for page in 1.. {
+                let Some(merged) = patient(|| async { Ok(repo.forge.merged(page).await?) }).await? else { break };
+                for mr in &merged {
+                    match patient(|| track::link(self.bento.as_ref(), repo.forge.as_ref(), mr)).await {
+                        Ok(issues) if issues.is_empty() => {}
+                        Ok(_) => {
+                            linked = linked.saturating_add(1);
+                            tokio::time::sleep(pause).await;
+                        }
+                        Err(e) => tracing::warn!(repository = %repo.name, number = mr.number, error = %e, "left out"),
+                    }
+                }
+                tracing::info!(repository = %repo.name, page, linked, "merged ones read");
+            }
+        }
+        Ok(())
+    }
+
     /// Acts on a verified Bento event made by someone else.
     async fn bento_told(&self, event: &BentoEvent) {
         if event.subject.kind != "issue" || event.actor.as_deref() == Some(self.me.as_str()) {
@@ -119,6 +142,22 @@ impl Service {
             }
         }
     }
+}
+
+/// Tries again, for an hour at most, when the forge says it was asked too much.
+async fn patient<T, F: Future<Output = Result<T, track::TrackError>>>(
+    ask: impl Fn() -> F,
+) -> Result<T, track::TrackError> {
+    for _ in 0..6 {
+        match ask().await {
+            Err(track::TrackError::Forge(forge::ForgeError::Status(429))) => {
+                tracing::info!("the forge asks to slow down: waiting ten minutes");
+                tokio::time::sleep(Duration::from_secs(600)).await;
+            }
+            answer => return answer,
+        }
+    }
+    ask().await
 }
 
 #[derive(serde::Deserialize)]
@@ -193,6 +232,10 @@ enum StartError {
     Config(#[from] config::ConfigError),
     #[error("Bento: {0}")]
     Bento(#[from] bento_sdk::Error),
+    #[error("usage: bento-git [backfill <owner/name>…], with repositories of its configuration")]
+    Usage,
+    #[error(transparent)]
+    Backfill(#[from] track::TrackError),
     #[error("the API key has no workspace")]
     NoWorkspace,
     #[error("forge: {0}")]
@@ -206,6 +249,9 @@ enum StartError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
+
+/// Each one linked takes about eight requests: GitHub allows 5000 an hour.
+const BACKFILL_PAUSE: Duration = Duration::from_secs(6);
 
 #[actix_web::main]
 async fn main() -> Result<(), StartError> {
@@ -251,6 +297,15 @@ async fn main() -> Result<(), StartError> {
     }
     let bento_secret = config.bento.webhook_secret.as_ref().map(|secret| secret.expose().to_owned());
     let service = Data::new(Service { bento: Box::new(sdk), repos, bento_secret, me });
+    let mut args = std::env::args().skip(1);
+    if let Some(command) = args.next() {
+        let names: Vec<String> = args.collect();
+        let known = |name: &String| config.repositories.iter().any(|repo| repo.name.eq_ignore_ascii_case(name));
+        if command != "backfill" || names.is_empty() || !names.iter().all(known) {
+            return Err(StartError::Usage);
+        }
+        return Ok(service.backfill(&names, BACKFILL_PAUSE).await?);
+    }
     tokio::spawn({
         let (service, every) = (service.clone().into_inner(), config.reconcile_seconds.max(5));
         async move {
@@ -399,6 +454,12 @@ mod tests {
             async fn open_merge_requests(&self) -> Result<Vec<forge::MergeRequest>, forge::ForgeError> {
                 Ok(vec![track::tests::mr(LinkState::Open, "")])
             }
+            async fn merged(&self, page: usize) -> Result<Option<Vec<forge::MergeRequest>>, forge::ForgeError> {
+                FakeForge.merged(page).await
+            }
+            async fn merged_commits(&self, number: i64) -> Result<forge::Commits, forge::ForgeError> {
+                FakeForge.merged_commits(number).await
+            }
             async fn ci(&self, sha: &str) -> Result<forge::Ci, forge::ForgeError> {
                 FakeForge.ci(sha).await
             }
@@ -413,6 +474,11 @@ mod tests {
             bento_secret: None,
             me: "agent".into(),
         };
+        service.backfill(&["other/r".into()], Duration::ZERO).await.unwrap();
+        assert!(bento.links.lock().unwrap().is_empty(), "only the repositories asked for");
+        service.backfill(&["Acme/r".into()], Duration::ZERO).await.unwrap();
+        assert_eq!(bento.links.lock().unwrap().pop().unwrap().1.commits, ["abc", "merge"]);
+        assert!(bento.moved.lock().unwrap().is_empty(), "an issue opened again since stays open");
         service.reconcile().await;
         assert_eq!(bento.links.lock().unwrap().len(), 1);
         service.told(&service.repos[0], Told::Ci { sha: "other".into() }).await;

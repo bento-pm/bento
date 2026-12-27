@@ -108,6 +108,7 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
         url: "https://github.com/o/r/pull/7".into(),
         title: Some("Fix it".into()),
         state: Some(bento_domain::LinkState::Open),
+        head: None,
         ci_status: bento_domain::CiStatus::Failure,
         ci_url: None,
         attachment: None,

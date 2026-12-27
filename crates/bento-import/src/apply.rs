@@ -219,10 +219,13 @@ pub async fn run(bento: &impl Bento, items: &[Item], apply: bool) -> Result<Summ
                 provider: None,
                 title: Some(item.title.clone()),
                 state: None,
+                head: None,
                 ci_status: bento_sdk::types::CiStatus::default(),
                 ci_url: None,
                 session: None,
                 attachment: None,
+                commits: Vec::new(),
+                commits_partial: false,
             };
             bento.link(&issue.id, &link).await.map_err(fail(&at))?;
         }

@@ -4362,6 +4362,69 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/external_links": {
+      "get": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Find the links that brought a commit",
+        "description": "The merge requests, of the issues they see, that this commit was merged with.",
+        "operationId": "find_commit_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "description": "Its whole id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The oldest first; empty when none is known",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CommitLink"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/external_refs": {
       "get": {
         "tags": [
@@ -14462,6 +14525,23 @@
           }
         }
       },
+      "CommitLink": {
+        "type": "object",
+        "description": "A link that brought a commit to its target branch.",
+        "required": [
+          "link",
+          "partial"
+        ],
+        "properties": {
+          "link": {
+            "$ref": "#/components/schemas/ExternalLink"
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "It had too many commits: the others do not lead to it."
+          }
+        }
+      },
       "CreatedClosed": {
         "type": "object",
         "description": "The last weeks of a team, oldest first, this one last.",
@@ -15014,6 +15094,13 @@
               "null"
             ],
             "description": "The run of the CI."
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit a merge request is at: its CI and its diff are of this one. None when who wrote it did not say."
           },
           "issue": {
             "type": "string"
@@ -16185,6 +16272,24 @@
               "string",
               "null"
             ]
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Once merged, the commits it brought to its target branch, 300 at most, instead of those the link had. Empty:\nit keeps them."
+          },
+          "commits_partial": {
+            "type": "boolean",
+            "description": "There were too many commits: `commits` only has the one it was merged as."
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit a merge request is at, whose CI and diff these are."
           },
           "kind": {
             "$ref": "#/components/schemas/LinkKind"
