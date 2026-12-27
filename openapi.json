@@ -1916,6 +1916,96 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/agent-sessions/seen": {
+      "get": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "List the sessions one sees",
+        "description": "Those on the issues one sees, whichever the agent, with their issues.",
+        "operationId": "read_seen_sessions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "query",
+            "description": "Only those of this issue: its id or identifier, such as ENG-123",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "Only those of this agent: the id of its membership",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mine",
+            "in": "query",
+            "description": "Only those one owns: started, or whose recurring task one made",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "all",
+            "in": "query",
+            "description": "Those that ended too. Left out: pending, running or waiting",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The last first, 100 at most",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionWithIssue"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace or issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/agent-sessions/{session}": {
       "patch": {
         "tags": [

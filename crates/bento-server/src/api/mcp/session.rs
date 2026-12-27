@@ -63,7 +63,8 @@ pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "get_session",
-            description: "The session you run and its issue: the ask is the issue's title and description, and its \
+            description: "For the agent that runs a session, with its claim; a person reads one with read_session. The \
+                          session you run and its issue: the ask is the issue's title and description, and its \
                           criteria say when it is done. Its instructions say what to do this time. If it has a \
                           from_branch, check that branch out and go on from there: do not start over.",
             writes: true,

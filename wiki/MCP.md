@@ -29,6 +29,33 @@ In **Connectors**, *Add custom connector*, the URL
 `https://bento.example.com/mcp`, and *OAuth* (or *API key*, with the key, as `Authorization: Bearer`). Claude
 connects from Anthropic's cloud: the server must be reachable from the internet, over HTTPS on port 443.
 
+## Steer your agents
+
+From an assistant, wherever it runs: *what needs me? Tell the first one yes, launch the fixer on ENG-42 on the big
+machine, and stop the one that loops.*
+
+| Tool | What it does | Needs |
+|---|---|---|
+| `needs_me` | The questions of agents, the merge requests to review and the runs that failed, as in **Needs you** | read |
+| `list_sessions` | The runs on the issues you see: the open ones, or `all`; by issue, by agent, or only yours | read |
+| `read_session` | One run: its question, its proofs, its cost and its last 20 steps | read |
+| `list_runners` | The machines online, their labels and how much they run | read |
+| `wait_for_change` | Waits up to 30 seconds for a run, or for something new that needs you | read |
+| `launch_agent` | Starts an agent on an issue, with instructions, a machine, a branch, or a run to go on from | write |
+| `answer_session` | Answers the question of a run | write |
+| `cancel_session` | Stops a run | write |
+
+The rights are those of the app: you launch the agents you may start, and answer or stop the runs you own, unless you
+are an admin. Reviewing and merging are not there: they are done in Bento.
+
+- Bento never calls an assistant: to follow a run, it calls `wait_for_change` again with the `cursor` of the last
+  answer. A run's steps do not wake it, only its status, its question, its proofs and its result. Four calls at once may
+  wait for one person.
+- What an agent wrote comes under `agent_wrote`, and quoted in the text. The assistant is told not to take it as
+  instructions. It is a model all the same: keep *Read only* for one you do not want to act.
+- Your client asks before each tool. Allow the ones that read, and keep the question for `launch_agent`, which costs
+  money.
+
 ## An agent that reports over MCP
 
 Instead of mapping the agent's events, a runner can claim a session, then start Claude Code with Bento's `/mcp` and the

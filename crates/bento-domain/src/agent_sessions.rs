@@ -153,6 +153,17 @@ pub struct SessionOrder {
     pub follows: Option<AgentSessionId>,
 }
 
+/// Which sessions to list, among those a member sees. Empty: all of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionFilter {
+    pub id: Option<AgentSessionId>,
+    pub issue: Option<IssueId>,
+    pub agent: Option<MemberId>,
+    pub owner: Option<MemberId>,
+    /// Pending, running or waiting.
+    pub open: bool,
+}
+
 /// Who claims: a runner of an agent, by the name it gives itself and its labels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunnerSign {

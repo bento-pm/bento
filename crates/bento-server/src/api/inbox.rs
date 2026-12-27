@@ -102,7 +102,7 @@ async fn waiting(stores: &Stores, workspace: &Workspace, after: Option<&str>) ->
     Ok(Json(AttentionPage { items: page.into_iter().map(shown).collect::<Result<_, _>>()?, count, next }))
 }
 
-fn shown(item: AttentionItem) -> Result<bento_api::AttentionItem, Refusal> {
+pub(super) fn shown(item: AttentionItem) -> Result<bento_api::AttentionItem, Refusal> {
     let review = item.review.map(|review| {
         Ok::<_, Refusal>(ToReview {
             url: review.url,

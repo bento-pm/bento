@@ -61,6 +61,22 @@ impl Client {
         Self::json(request).await
     }
 
+    /// List the sessions one sees
+    ///
+    /// Those on the issues one sees, whichever the agent, with their issues.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Only those of this issue: its id or identifier, such as ENG-123
+    /// - `agent`: Only those of this agent: the id of its membership
+    /// - `mine`: Only those one owns: started, or whose recurring task one made
+    /// - `all`: Those that ended too. Left out: pending, running or waiting
+    ///
+    /// `GET /api/v1/workspaces/{id}/agent-sessions/seen`
+    pub async fn read_seen_sessions(&self, id: &str, issue: Option<&str>, agent: Option<&str>, mine: Option<bool>, all: Option<bool>) -> Result<Vec<bento_api::SessionWithIssue>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/agent-sessions/seen", id = segment(id))).query(&[issue.map(|v| ("issue", v.to_string())), agent.map(|v| ("agent", v.to_string())), mine.map(|v| ("mine", v.to_string())), all.map(|v| ("all", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
     /// Tell where a session is
     ///
     /// With the agent's key: `running`, or `waiting` for a person, and the session's page in the runner.

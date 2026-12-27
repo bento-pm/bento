@@ -15,8 +15,8 @@ use bento_api::{
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    AgentSessionId, AttachmentId, CriterionId, IssueId, IssueRef, MemberId, SessionOrder, TeamId, Workspace,
-    WorkspaceId,
+    AgentSessionId, AttachmentId, CriterionId, IssueId, IssueRef, MemberId, SessionFilter, SessionOrder, TeamId,
+    Workspace, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 
@@ -233,8 +233,8 @@ pub async fn read_agent_sessions(
 
 #[derive(serde::Deserialize)]
 pub struct LogQuery {
-    after: Option<bento_domain::EventId>,
-    before: Option<bento_domain::EventId>,
+    pub(super) after: Option<bento_domain::EventId>,
+    pub(super) before: Option<bento_domain::EventId>,
 }
 
 /// The token of the claim that holds the session, on every call of its runner.
@@ -301,6 +301,76 @@ pub async fn read_own_sessions(
 }
 
 #[derive(serde::Deserialize)]
+pub struct SeenQuery {
+    pub(super) issue: Option<String>,
+    pub(super) agent: Option<MemberId>,
+    #[serde(default)]
+    pub(super) mine: bool,
+    #[serde(default)]
+    pub(super) all: bool,
+}
+
+/// List the sessions one sees
+///
+/// Those on the issues one sees, whichever the agent, with their issues.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = Option<String>, Query, description = "Only those of this issue: its id or identifier, such as ENG-123"),
+    ("agent" = Option<String>, Query, description = "Only those of this agent: the id of its membership"),
+    ("mine" = Option<bool>, Query, description = "Only those one owns: started, or whose recurring task one made"),
+    ("all" = Option<bool>, Query, description = "Those that ended too. Left out: pending, running or waiting"),
+), responses(
+    (status = 200, description = "The last first, 100 at most", body = Vec<SessionWithIssue>),
+    (status = 404, description = "No such workspace or issue", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/agent-sessions/seen")]
+pub async fn read_seen_sessions(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<WorkspaceId>,
+    query: actix_web::web::Query<SeenQuery>,
+) -> Answer<Vec<SessionWithIssue>> {
+    let workspace = own_workspace(&req, &stores, path.into_inner()).await?;
+    seen(&stores, &workspace, query.into_inner()).await
+}
+
+/// What the route above does once it knows who calls; MCP's `list_sessions` too.
+pub(super) async fn seen(stores: &Stores, workspace: &Workspace, query: SeenQuery) -> Answer<Vec<SessionWithIssue>> {
+    let issue = match query.issue {
+        Some(name) => Some(find(stores, workspace, &name).await?.0.id),
+        None => None,
+    };
+    let owner = query.mine.then_some(workspace.member);
+    let filter = SessionFilter { id: None, issue, agent: query.agent, owner, open: !query.all };
+    let sessions = stores.sessions.seen_sessions(workspace.id, workspace.member, &filter).await;
+    let mut issues: HashMap<IssueId, bento_api::Issue> = HashMap::new();
+    let mut listed = Vec::new();
+    // shortcut: one read per issue, 100 at most; a join when it shows in the times.
+    for session in sessions.map_err(|e| refusal(&e))? {
+        let issue = match issues.entry(session.issue) {
+            Entry::Occupied(known) => known.get().clone(),
+            Entry::Vacant(new) => match stores.issues.read(workspace.id, &IssueRef::Id(session.issue)).await {
+                Err(StoreError::NotFound) => continue,
+                read => new.insert(issue_body(read.map_err(|e| refusal(&e))?.0)).clone(),
+            },
+        };
+        listed.push(SessionWithIssue { session: body(session), issue });
+    }
+    Ok(Json(listed))
+}
+
+/// One session, on an issue they see.
+pub(super) async fn one(
+    stores: &Stores,
+    workspace: &Workspace,
+    session: AgentSessionId,
+) -> Result<bento_domain::AgentSession, Refusal> {
+    let filter = SessionFilter { id: Some(session), ..SessionFilter::default() };
+    let found = stores.sessions.seen_sessions(workspace.id, workspace.member, &filter).await;
+    found.map_err(|e| refusal(&e))?.pop().ok_or_else(not_found)
+}
+
+#[derive(serde::Deserialize)]
 pub struct RunnersQuery {
     online: Option<bool>,
 }
@@ -347,16 +417,27 @@ pub async fn read_session_log(
     if !sessions.iter().any(|s| s.id == session) {
         return Err(not_found());
     }
-    let full = |events: &Vec<bento_domain::Event>| events.len() == usize::from(LOG_PAGE);
+    log(&stores, id, session, &query, LOG_PAGE).await
+}
+
+/// `max` events of a session, as they show; MCP's `read_session` too.
+pub(super) async fn log(
+    stores: &Stores,
+    id: WorkspaceId,
+    session: AgentSessionId,
+    query: &LogQuery,
+    max: u16,
+) -> Answer<SessionLogPage> {
+    let full = |events: &Vec<bento_domain::Event>| events.len() == usize::from(max);
     let (events, next, earlier) = match (query.after, query.before) {
         (Some(_), Some(_)) => return Err(Refusal::invalid("Send `after` or `before`, not both.")),
         (Some(after), None) => {
-            let events = stores.events.about(id, session.0, Some(after), LOG_PAGE).await.map_err(|e| refusal(&e))?;
+            let events = stores.events.about(id, session.0, Some(after), max).await.map_err(|e| refusal(&e))?;
             let next = full(&events).then(|| events.last().map(|e| e.id.to_string())).flatten();
             (events, next, None)
         }
         (None, before) => {
-            let events = stores.events.before(id, session.0, before, LOG_PAGE).await.map_err(|e| refusal(&e))?;
+            let events = stores.events.before(id, session.0, before, max).await.map_err(|e| refusal(&e))?;
             let earlier = full(&events).then(|| events.first().map(|e| e.id.to_string())).flatten();
             (events, None, earlier)
         }
@@ -395,7 +476,18 @@ pub async fn launch_agent(
 ) -> Answer<Vec<AgentSession>> {
     let (id, name) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = own(&stores, &workspace, &name).await?;
+    let issue = open(&stores, &workspace, &name, &sent).await?.0;
+    list(&stores, &workspace, issue).await
+}
+
+/// What the route above does once it knows who calls; MCP's `launch_agent` too.
+pub(super) async fn open(
+    stores: &Stores,
+    workspace: &Workspace,
+    name: &str,
+    sent: &NewAgentSession,
+) -> Result<(IssueId, AgentSessionId), Refusal> {
+    let issue = own(stores, workspace, name).await?;
     let agent = sent.agent.parse().map(MemberId).map_err(|_| Refusal::invalid(AGENT_INVALID))?;
     let runs_on: Vec<String> = sent.runs_on.iter().map(|label| label.trim().to_owned()).collect();
     if runs_on.len() > rules::RUNS_ON_MAX || !runs_on.iter().all(|label| rules::valid_runner_label(label)) {
@@ -412,8 +504,8 @@ pub async fn launch_agent(
     let follows = sent.follows.as_deref().map(|id| id.parse().map(AgentSessionId)).transpose();
     let follows = follows.map_err(|_| Refusal::invalid(FOLLOWS_INVALID))?;
     let order = SessionOrder { runs_on, instructions, branch, follows };
-    stores.sessions.launch_with(id, workspace.member, issue.id, agent, &order).await.map_err(|e| refusal(&e))?;
-    list(&stores, &workspace, issue.id).await
+    let opened = stores.sessions.launch_with(workspace.id, workspace.member, issue.id, agent, &order).await;
+    Ok((issue.id, opened.map_err(|e| refusal(&e))?))
 }
 
 /// Cancel an agent session
@@ -437,9 +529,20 @@ pub async fn cancel_agent_session(
 ) -> Answer<Vec<AgentSession>> {
     let (id, name, session) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = owned(&stores, &workspace, &name, session, NOT_OWNER_CANCEL).await?;
-    stores.sessions.cancel(id, workspace.member, session).await.map_err(|e| refusal(&e))?;
-    list(&stores, &workspace, issue.id).await
+    let issue = cancel(&stores, &workspace, &name, session).await?;
+    list(&stores, &workspace, issue).await
+}
+
+/// What the route above does once it knows who calls; MCP's `cancel_session` too.
+pub(super) async fn cancel(
+    stores: &Stores,
+    workspace: &Workspace,
+    name: &str,
+    session: AgentSessionId,
+) -> Result<IssueId, Refusal> {
+    let issue = owned(stores, workspace, name, session, NOT_OWNER_CANCEL).await?;
+    stores.sessions.cancel(workspace.id, workspace.member, session).await.map_err(|e| refusal(&e))?;
+    Ok(issue.id)
 }
 
 /// Who answers it: its owner, an admin, or one they invited (ADR-0015).
@@ -489,22 +592,34 @@ pub async fn answer_agent_session(
 ) -> Answer<Vec<AgentSession>> {
     let (id, name, session) = path.into_inner();
     let workspace = own_workspace(&req, &stores, id).await?;
-    let (issue, _, _) = find(&stores, &workspace, &name).await?;
-    let sessions = stores.sessions.sessions(id, issue.id).await.map_err(|e| refusal(&e))?;
-    if !may_answer(&workspace, sessions.iter().find(|s| s.id == session).ok_or_else(not_found)?) {
+    let issue = answer(&stores, &workspace, &name, session, &sent.answer).await?;
+    list(&stores, &workspace, issue).await
+}
+
+/// What the route above does once it knows who calls; MCP's `answer_session` too.
+pub(super) async fn answer(
+    stores: &Stores,
+    workspace: &Workspace,
+    name: &str,
+    session: AgentSessionId,
+    said: &str,
+) -> Result<IssueId, Refusal> {
+    let (issue, _, _) = find(stores, workspace, name).await?;
+    let sessions = stores.sessions.sessions(workspace.id, issue.id).await.map_err(|e| refusal(&e))?;
+    if !may_answer(workspace, sessions.iter().find(|s| s.id == session).ok_or_else(not_found)?) {
         return Err(Refusal::new(StatusCode::FORBIDDEN, NOT_YOURS));
     }
-    let answer = sent.answer.trim();
+    let answer = said.trim();
     if answer.is_empty() || answer.len() > rules::SESSION_TEXT_MAX {
         return Err(Refusal::invalid(ANSWER_INVALID));
     }
-    stores.sessions.answer(id, workspace.member, session, answer).await.map_err(|e| match e {
+    stores.sessions.answer(workspace.id, workspace.member, session, answer).await.map_err(|e| match e {
         StoreError::Invalid(what) if what == "answered" => Refusal::new(StatusCode::CONFLICT, ANSWERED),
         StoreError::Invalid(what) if what == "status" => Refusal::new(StatusCode::CONFLICT, NOT_WAITING),
         StoreError::Invalid(what) if what == "choice" => Refusal::invalid(ANSWER_INVALID),
         e => refusal(&e),
     })?;
-    list(&stores, &workspace, issue.id).await
+    Ok(issue.id)
 }
 
 /// Invite someone to answer a session
@@ -999,11 +1114,16 @@ pub async fn read_runners(
     query: actix_web::web::Query<RunnersQuery>,
 ) -> Answer<Vec<Runner>> {
     let workspace = own_workspace(&req, &stores, path.into_inner()).await?;
+    runners(&stores, &workspace, query.online).await
+}
+
+/// What the route above does once it knows who calls; MCP's `list_runners` too.
+pub(super) async fn runners(stores: &Stores, workspace: &Workspace, online: Option<bool>) -> Answer<Vec<Runner>> {
     let runners = stores.sessions.runners(workspace.id).await.map_err(|e| refusal(&e))?;
     Ok(Json(
         runners
             .into_iter()
-            .filter(|r| query.online.is_none_or(|online| r.online == online))
+            .filter(|r| online.is_none_or(|online| r.online == online))
             .map(|r| Runner {
                 agent: r.agent.to_string(),
                 name: r.name,
