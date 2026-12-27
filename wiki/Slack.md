@@ -1,6 +1,6 @@
 # Bento in a Slack channel
 
-`bento-slack` is a small service next to Bento, like `bento-git` (ADR-0026). It does two things:
+`bento-slack` is a small service next to Bento, like `bento-git` ([ADR-0026](https://github.com/bento-pm/bento/blob/main/docs/adr/0026-slack-through-an-incoming-webhook-and-a-slash-command.md)). It does two things:
 
 - It posts to one Slack channel when an issue is created, moves to another state, or gets a comment, with a link to
   the issue.
@@ -35,11 +35,11 @@ Bento runs the same without it. It acts through the public API, as one agent.
 
    Install it, choosing the channel the events go to. Keep two values: the **Incoming Webhooks** URL of that channel,
    and the **Signing Secret** under **Basic Information**.
-3. **Its configuration.** Write `bento-slack.toml` from [the example](../crates/bento-slack/bento-slack.example.toml):
+3. **Its configuration.** Write `bento-slack.toml` from [the example](https://github.com/bento-pm/bento/blob/main/crates/bento-slack/bento-slack.example.toml):
    Bento's URL and the agent's key, a webhook secret you choose, the Slack webhook URL and the signing secret.
 4. **Run it**: `ghcr.io/bento-pm/bento-slack`, with the file at `/etc/bento-slack/bento-slack.toml`, or `cargo run -p
    bento-slack`. It listens on port 8091. Slack must reach `/slack/command` over HTTPS: put it behind your reverse
-   proxy at the URL of the manifest. Everything it serves is under `/slack` (ADR-0032), so it can share Bento's address.
+   proxy at the URL of the manifest. Everything it serves is under `/slack` ([ADR-0032](https://github.com/bento-pm/bento/blob/main/docs/adr/0032-each-service-beside-bento-serves-under-a-path-of-its-own.md)), so it can share Bento's address.
 5. **A Bento webhook.** In **Settings → Webhooks**, send to `http://<bento-slack>:8091/slack/bento`, with the secret of step
    3, and the events `issue.created`, `issue.updated` and `comment.created` (it ignores the others). For Bento to send
    to a private address, whoever runs the server lists its range in `server.webhook_private_networks`.

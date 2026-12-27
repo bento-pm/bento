@@ -874,7 +874,7 @@ pub enum ExportStatus {
 #[serde(deny_unknown_fields)]
 pub struct NewExport {}
 
-/// An archive of the whole workspace (docs/export.md), made in the background. Dates are RFC 3339, in UTC.
+/// An archive of the whole workspace (wiki/Export.md), made in the background. Dates are RFC 3339, in UTC.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct WorkspaceExport {

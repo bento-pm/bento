@@ -3986,7 +3986,7 @@
           "exports"
         ],
         "summary": "Export the whole workspace",
-        "description": "Queues an archive of everything in it, private teams included: a JSON file per kind of thing, the docs as\nMarkdown and the attachments' files (docs/export.md). The server makes it in the background; it can then be\ndownloaded for 7 days.",
+        "description": "Queues an archive of everything in it, private teams included: a JSON file per kind of thing, the docs as\nMarkdown and the attachments' files (wiki/Export.md). The server makes it in the background; it can then be\ndownloaded for 7 days.",
         "operationId": "create_export",
         "parameters": [
           {
@@ -18891,7 +18891,7 @@
       },
       "WorkspaceExport": {
         "type": "object",
-        "description": "An archive of the whole workspace (docs/export.md), made in the background. Dates are RFC 3339, in UTC.",
+        "description": "An archive of the whole workspace (wiki/Export.md), made in the background. Dates are RFC 3339, in UTC.",
         "required": [
           "id",
           "status",

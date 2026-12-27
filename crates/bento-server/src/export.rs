@@ -1,5 +1,5 @@
 //! Archives of whole workspaces (#245, ADR-0024): a background job writes one `.tar.gz` straight into the file
-//! storage, with a JSON file per kind of thing, the docs as Markdown and the attachments' files (docs/export.md).
+//! storage, with a JSON file per kind of thing, the docs as Markdown and the attachments' files (wiki/Export.md).
 
 use std::io::Write;
 use std::time::Duration;

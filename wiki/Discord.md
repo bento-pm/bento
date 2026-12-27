@@ -1,12 +1,12 @@
 # Bento in Discord
 
-`bento-discord` is a small service next to Bento, like `bento-slack` (ADR-0030). Bento runs the same without it.
+`bento-discord` is a small service next to Bento, like `bento-slack` ([ADR-0030](https://github.com/bento-pm/bento/blob/main/docs/adr/0030-discord-through-signed-interactions-from-a-service-of-its-own.md)). Bento runs the same without it.
 
 - A team's issues in a channel: created, moved, assigned, commented, and an agent that waits for an answer. Each issue
   has buttons under its message: **Assign to me**, **Move to…**, **Open in Bento**; a waiting agent has **Answer**.
 - `/bento new` files an issue, in the team named or the channel's; **Create a Bento issue**, in a message's menu, files
   that message. `/bento issue ENG-12` and `/bento search` answer you only.
-- `/bento link` lets you act as yourself in Bento (ADR-0031). Until then, what you file is the agent's, and buttons
+- `/bento link` lets you act as yourself in Bento ([ADR-0031](https://github.com/bento-pm/bento/blob/main/docs/adr/0031-a-discord-account-acts-as-its-member-through-an-oauth-grant.md)). Until then, what you file is the agent's, and buttons
   ask you to link first.
 
 It acts through the public API, as one agent, or as the members who linked. It never reads messages: Discord sends it
@@ -27,13 +27,13 @@ only what people do with its commands and buttons.
 
    19456 is *View Channels*, *Send Messages* and *Embed Links*. Keep the server's id: **User Settings → Advanced →
    Developer Mode**, then **Copy Server ID** in the server's menu.
-4. **Its configuration.** Write `bento-discord.toml` from [the example](../crates/bento-discord/bento-discord.example.toml),
+4. **Its configuration.** Write `bento-discord.toml` from [the example](https://github.com/bento-pm/bento/blob/main/crates/bento-discord/bento-discord.example.toml),
    or set the same as `BENTO_DISCORD__<SECTION>__<NAME>` variables: Bento's URL and the agent's key, a webhook secret
    you choose, the application id, public key and bot token, the server ids in `guilds`, and `public_url`, the address
    it is reached at, for linking accounts.
 5. **Run it**: `ghcr.io/bento-pm/bento-discord`, with a volume at `/var/lib/bento-discord` (its subscriptions and the
    linked members' tokens), or `cargo run -p bento-discord`. It listens on port 8092 and registers its commands in
-   each server at start. Everything it serves is under `/discord` (ADR-0032), so it can share Bento's
+   each server at start. Everything it serves is under `/discord` ([ADR-0032](https://github.com/bento-pm/bento/blob/main/docs/adr/0032-each-service-beside-bento-serves-under-a-path-of-its-own.md)), so it can share Bento's
    address: have your reverse proxy send `/discord/` to it and the rest to Bento, and set `public_url` to Bento's own
    URL. Discord must reach `/discord/interactions` over HTTPS, and members' browsers `/discord/oauth/callback`. On a
    shared address, the proxy had better drop Bento's session cookie from what it sends to the bot, which never reads

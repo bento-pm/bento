@@ -1,0 +1,43 @@
+# Forges: bento-git
+
+`bento-git` ties the merge requests of your repositories to Bento issues. It is a service of its own, next to Bento:
+Bento runs the same without it, and shows nothing of code until an integration writes some. A merge request whose
+branch, title or description names an issue (`ENG-12`) is linked to it, with its state and its CI. It shows in the
+issue's **Code** section, as a dot in the lists, and on the run of the agent that pushed the branch. Once merged,
+"Closes ENG-12" (or *fixes*, *resolves*) moves the issue to its team's done state.
+
+## Set it up
+
+1. In **Settings → Agents**, make an agent for it and add it to the teams whose issues it links. Keep its key.
+2. Write `bento-git.toml` from [the example](https://github.com/bento-pm/bento/blob/main/crates/bento-git/bento-git.example.toml): Bento's URL and the key, then
+   each repository with a forge token (`read:repository`) and a webhook secret.
+3. Run it: `ghcr.io/bento-pm/bento-git`, with the file at `/etc/bento-git/bento-git.toml`, or `cargo run -p
+   bento-git`. Everything it serves is under `/git` ([ADR-0032](https://github.com/bento-pm/bento/blob/main/docs/adr/0032-each-service-beside-bento-serves-under-a-path-of-its-own.md)), so it can share Bento's address.
+4. On each repository, add a webhook to `http://<bento-git>:8090/git/webhooks`, as JSON, with the secret (see below).
+
+| Forge | `forge` | Token | Webhook events |
+|---|---|---|---|
+| Forgejo, Gitea | `forgejo` | `read:repository` (`write:issue` to sync issues) | Pull requests, commit statuses; issues, their comments, labels, assignees to sync them. A forge on your network may need to allow the host (`[webhook] ALLOWED_HOST_LIST`) |
+| GitHub | `github` | fine-grained: Pull requests and Commit statuses, Checks read (Issues write to sync them) | Pull requests, statuses, check suites; issues and issue comments to sync them. `url` is `https://github.com` or your Enterprise server |
+| GitLab | `gitlab` | `read_api` (`api` to sync issues) | Merge request, pipeline events; issue and comment events to sync them. GitLab sends the secret as is, in `X-Gitlab-Token` |
+
+## What a merge request brings
+
+Each merge request's diff at its last push is kept in Bento, under its link: **Changes** shows it file by file,
+without asking the forge. Past 1 MiB or 300 files, only the list of its files is kept.
+
+## Issues in sync
+
+With `[repository.issues]`, it also keeps the repository's issues and a project's in sync, both ways: title,
+description, open or closed, labels, assignees (for the logins you map) and comments. An issue opened on either side
+appears on the other; a comment edited or deleted on one side is edited or deleted on the other (GitLab sends no event
+for a deleted note: its copy goes at the next change to the issue). A copy names where its original is: edit that one, as a change made to a copy is undone. Changes made in Bento reach it through a Bento webhook to `http://<bento-git>:8090/bento`, with
+its secret in `[bento] webhook_secret`; for Bento to send there, list its network in `server.webhook_private_networks`.
+Removing the section stops the sync and keeps every issue. Give `bento-git` a forge account of its own (a bot user,
+or a GitHub App's token): what that account writes is never read back, so with a person's token, their own
+comments and edits would not reach Bento.
+
+## Tested
+
+`task test:forge` runs it all against a real Forgejo in a container; GitHub and GitLab are tested on recorded
+answers of their APIs.

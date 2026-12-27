@@ -1,8 +1,14 @@
-# Workspace export, format 1
+# Export
 
-An admin of a workspace exports it from **Settings → Workspace → Export** (or `POST /api/v1/workspaces/{id}/exports`).
-The server makes the archive in the background, and it can be downloaded for 7 days. It is a `.tar.gz` with one folder,
-`bento-export-<date>/`, which holds:
+An admin downloads the whole workspace from **Settings → Workspace → Export**: one `.tar.gz` with a JSON file per kind
+of thing, the docs as Markdown and the attached files. The server makes it in the background, one at a time per
+workspace, into the file storage; it is deleted 7 days later.
+
+The API does the same with `POST /api/v1/workspaces/{id}/exports`.
+
+## Format 1
+
+The archive has one folder, `bento-export-<date>/`, which holds:
 
 | File | What it is |
 |---|---|
@@ -31,4 +37,4 @@ passwords, API keys, webhook secrets or OAuth tokens. Neither are the activity, 
 
 A new field may be added within a version; a field removed or changed bumps `version`.
 
-`bento-import bento <archive> --team KEY [--from-team KEY]` reads it back, one team at a time (README, "Import").
+`bento-import bento <archive> --team KEY [--from-team KEY]` reads it back, one team at a time ([Import](Import#from-a-bento-export)).

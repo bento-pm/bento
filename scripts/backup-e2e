@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Back up and restore an instance (#247), as docs/backup.md says: an issue with an attachment, a dump of Postgres and
+# Back up and restore an instance (#247), as wiki/Backup.md says: an issue with an attachment, a dump of Postgres and
 # a copy of the uploads, both wiped, both restored, the change log moved forward, and the issue and its file read
 # back. Runs pg_dump and pg_restore from the postgres:17 image, so that they match the server.
 # Needs podman or docker, curl, jq, and DATABASE_URL: a Postgres whose user may create databases.

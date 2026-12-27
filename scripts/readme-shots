@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Takes the screenshots of the README, light and dark, into .github/assets.
+
+    BENTO=http://localhost:18090 EMAIL=... PASSWORD=... scripts/readme-shots
+
+Run it against an empty instance of your own, signed in as its admin: it fills a workspace of made-up data ("Umami"),
+kept for the next run, and changes nothing else. Needs npx (for Playwright), Google Chrome and cwebp.
+"""
+
+import http.cookiejar
+import json
+import os
+import pathlib
+import subprocess
+import tempfile
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+
+BENTO = os.environ["BENTO"].rstrip("/")
+OUT = pathlib.Path(__file__).resolve().parent.parent / ".github/assets"
+PLAYWRIGHT = "playwright@1.64.0"
+KEY = "umami"
+
+
+class Client:
+    """The API, as someone signed in or with an agent's key."""
+
+    def __init__(self, token=None):
+        self.jar = http.cookiejar.CookieJar()
+        self.http = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.token = token
+
+    def __call__(self, method, path, body=None):
+        request = urllib.request.Request(f"{BENTO}/api/v1{path}", method=method, data=json.dumps(body).encode())
+        request.add_header("content-type", "application/json")
+        if self.token:
+            request.add_header("authorization", f"Bearer {self.token}")
+        try:
+            with self.http.open(request) as answer:
+                return json.loads(answer.read() or "null")
+        except urllib.error.HTTPError as error:
+            raise SystemExit(f"{method} {path}: {error.code} {error.read().decode()}") from error
+
+
+def day(days):
+    return (date.today() + timedelta(days=days)).isoformat()
+
+
+def seed(me):
+    """A small team that makes a food delivery app, and its two agents."""
+    me("PATCH", "/me", {"name": "Mika Sato"})
+    account = me("POST", "/workspaces", {"name": "Umami", "url_key": KEY, "color": "#e5484d"})
+    ws = next(w["id"] for w in account["workspaces"] if w["url_key"] == KEY)
+    me("PUT", "/me/current-workspace", {"id": ws})
+    at = f"/workspaces/{ws}"
+    if not any(t["key"] == "APP" for t in me("GET", f"{at}/teams")):
+        me("POST", f"{at}/teams", {"key": "APP", "name": "App", "private": False})
+    team = next(t["id"] for t in me("GET", f"{at}/teams") if t["key"] == "APP")
+    me("PUT", f"{at}/teams/{team}/cycles", {"weeks": 2, "cooldown": 0, "start_day": 0, "upcoming": 2})
+
+    for name in ["Noor Haddad", "Leo Martin"]:
+        email = name.split()[0].lower() + "@example.com"
+        link = me("POST", f"{at}/invitations", {"email": email, "role": "member", "teams": [team]})["link"]
+        Client()("POST", f"/invitations/{link.rsplit('/', 1)[1]}/account", {"name": name, "password": os.urandom(16).hex()})
+    keys, agents = {}, {}
+    for name in ["Fixer", "Dependencies"]:
+        made = me("POST", f"{at}/agents", {"name": name, "mode": "headless"})
+        keys[name], agents[name] = made["token"], made["agent"]["id"]
+        me("PUT", f"{at}/teams/{team}/members/{agents[name]}")
+    who = {m["name"].split()[0]: m["id"] for m in me("GET", f"{at}/members")} | agents
+
+    label = {}
+    for name, color in [("Bug", "#eb5757"), ("Feature", "#bb87fc"), ("Performance", "#f2c94c"), ("Design", "#26b5ce")]:
+        label[name] = me("POST", f"{at}/labels", {"name": name, "color": color})["id"]
+    project = {}
+    for name, color, days in [("Checkout", "#5e6ad2", 24), ("Live tracking", "#26b5ce", 45)]:
+        project[name] = me("POST", f"{at}/projects", {
+            "name": name, "color": color, "teams": [team], "status": "started", "lead": who["Mika"],
+            "start_date": day(-20), "target_date": day(days)})["id"]
+    states = {s["name"]: s["id"] for s in me("GET", f"{at}/teams/{team}/states")}
+
+    issues = [
+        # title, state, priority, assignee, label, project
+        ("Apple Pay sheet closes when the address changes", "In Progress", "urgent", "Fixer", "Bug", "Checkout"),
+        ("Courier position on the order page", "In Progress", "high", "Noor", "Feature", "Live tracking"),
+        ("Order page loads the map only when it is seen", "In Progress", "medium", "Leo", "Performance", "Live tracking"),
+        ("Split the bill between several cards", "In Review", "high", "Leo", "Feature", "Checkout"),
+        ("Weekly dependency updates", "In Review", "low", "Dependencies", None, None),
+        ("Save a basket for later", "Todo", "high", "Mika", "Feature", "Checkout"),
+        ("Empty state of the favorites", "Todo", "medium", "Noor", "Design", None),
+        ("Delivery time is wrong across time zones", "Todo", "medium", "Fixer", "Bug", "Live tracking"),
+        ("Tip the courier after the delivery", "Todo", "low", None, "Feature", "Checkout"),
+        ("Dark theme for the receipts", "Backlog", "low", "Noor", "Design", None),
+        ("Notify when the courier is two minutes away", "Backlog", "medium", None, "Feature", "Live tracking"),
+        ("Allergens on each dish", "Backlog", "none", None, "Feature", None),
+        ("Promo codes ignore the case", "Done", "medium", "Fixer", "Bug", "Checkout"),
+        ("Remember the last address", "Done", "high", "Mika", "Feature", "Checkout"),
+        ("Search dishes by ingredient", "Done", "medium", "Leo", "Feature", None),
+    ]
+    made = {}
+    for title, state, priority, assignee, tag, of in issues:
+        issue = {"title": title, "priority": priority, "state": states.get(state)}
+        if assignee and assignee not in keys:
+            issue["assignee"] = who[assignee]
+        if tag:
+            issue["labels"] = [label[tag]]
+        if of:
+            issue["project"] = project[of]
+        if title == issues[0][0]:
+            issue["description"] = (
+                "On iOS, changing the delivery address while the Apple Pay sheet is open closes it, and the order is lost.\n\n"
+                "## To reproduce\n\n1. Open a basket and press **Apple Pay**\n2. Pick another address in the sheet\n\n"
+                "The sheet should stay open and show the new total.\n\n"
+                "- [x] Update the total without a new session\n- [ ] Keep the sheet when the address is out of range\n")
+        made[title] = me("POST", f"{at}/teams/{team}/issues", issue)["identifier"]
+        if assignee in keys:
+            me("PATCH", f"{at}/issues/{made[title]}", {"assignee": who[assignee]})
+
+    # What an agent does with its issue, as its runner reports it.
+    bug = made[issues[0][0]]
+    fixer = Client(keys["Fixer"])
+    taken = []
+    while claimed := fixer("POST", f"{at}/agent-sessions/claim", {"name": "studio-mac", "wait": 0}):
+        taken.append(claimed)
+    held = next(c for c in taken if c["issue"]["identifier"] == bug)
+    session = f"{at}/agent-sessions/{held['session']['id']}"
+    claim = f"?claim={held['claim']}"
+    fixer("POST", f"{session}/steps{claim}", {
+        "steps": [
+            {"kind": "message", "text": "The sheet is made again each time the basket changes. I will update it in place."},
+            {"kind": "tool", "tool": "Edit", "text": "checkout/apple_pay.ts"},
+            {"kind": "tool", "tool": "Bash", "text": "pnpm test checkout"},
+            {"kind": "message", "text": "The 42 checkout tests pass. Opening the pull request."},
+        ],
+        "usage": {"input_tokens": 48210, "output_tokens": 3904, "cost_micros": 310000}})
+    fixer("PUT", f"{at}/issues/{bug}/external_links", {
+        "kind": "merge_request", "provider": "github", "url": "https://github.com/example/umami/pull/128",
+        "title": "Keep the Apple Pay sheet open when the address changes", "state": "open", "ci_status": "success"})
+    fixer("POST", f"{session}/finish{claim}", {
+        "status": "succeeded", "branch": "fixer/apple-pay-sheet", "pull_request": "https://github.com/example/umami/pull/128",
+        "summary": "The sheet stays open and shows the new total.",
+        "usage": {"input_tokens": 48210, "output_tokens": 3904, "cost_micros": 310000}})
+    me("POST", f"{at}/views", {"team": team, "name": "Board", "shared": True, "filter": {"board": True}})
+    return ws
+
+
+def shoot(state, theme, name, path, height):
+    png = pathlib.Path(state).parent / f"{name}-{theme}.png"
+    subprocess.run([
+        "npx", "--yes", PLAYWRIGHT, "screenshot", "--channel=chrome", f"--load-storage={state}", f"--color-scheme={theme}", "--lang=en-US",
+        f"--viewport-size=1440,{height}", "--wait-for-timeout=15000", BENTO + path, png], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["cwebp", "-quiet", "-q", "88", png, "-o", OUT / f"{name}-{theme}.webp"], check=True)
+
+
+def main():
+    me = Client()
+    account = me("POST", "/session", {"email": os.environ["EMAIL"], "password": os.environ["PASSWORD"]})
+    ws = next((w["id"] for w in account["workspaces"] if w["url_key"] == KEY), None) or seed(me)
+    me("PUT", "/me/current-workspace", {"id": ws})
+    team = next(t["id"] for t in me("GET", f"/workspaces/{ws}/teams") if t["key"] == "APP")
+    board = next(v["id"] for v in me("GET", f"/workspaces/{ws}/views") if v["name"] == "Board")
+    bug = next(i for i in me("GET", f"/workspaces/{ws}/teams/{team}/issues")["issues"] if i["title"].startswith("Apple Pay"))
+    pages = [("board", f"/{KEY}/view/{board}", 640), ("issue", f"/{KEY}/issue/{bug['identifier']}", 980)]
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as work:
+        state = pathlib.Path(work) / "state.json"
+        state.write_text(json.dumps({"origins": [], "cookies": [
+            {"name": c.name, "value": c.value, "domain": c.domain.removesuffix(".local"), "path": c.path, "expires": -1,
+             "httpOnly": True, "secure": c.secure, "sameSite": "Lax"} for c in me.jar]}))
+        with ThreadPoolExecutor(2) as pool:
+            for done in [pool.submit(shoot, state, theme, *page) for theme in ["light", "dark"] for page in pages]:
+                done.result()
+
+
+main()

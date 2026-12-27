@@ -71,7 +71,7 @@ services:
       BUCKET: ${S3_BUCKET:-bento}
     restart: "no"
 
-  # Bento in Discord, for `docker compose --profile discord up`: docs/discord.md. Discord must reach it over https.
+  # Bento in Discord, for `docker compose --profile discord up`: wiki/Discord.md. Discord must reach it over https.
   discord:
     profiles: [discord]
     build: { context: ., target: bento-discord }

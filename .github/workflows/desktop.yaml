@@ -2,7 +2,7 @@ name: Desktop
 
 # The desktop app's packages (#54): built on each version tag and attached to its GitHub release, with their
 # checksums signed by cosign. By hand, they stay as the run's artifacts. A platform whose signing secrets are
-# missing still gets its package, unsigned: the README lists them.
+# missing still gets its package, unsigned: wiki/Releasing.md lists them.
 on:
   push:
     tags: ["v*"]

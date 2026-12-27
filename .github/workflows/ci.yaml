@@ -40,7 +40,7 @@ jobs:
       - run: task test:discord
       # A page published on a real Vitrine, captured and linked to an issue over MCP (#211).
       - run: task test:vitrine
-      # docs/backup.md, followed on a real instance (#247).
+      # wiki/Backup.md, followed on a real instance (#247).
       - run: task test:backup
 
   coverage:

@@ -81,7 +81,7 @@ tolerations: []
 affinity: {}
 podAnnotations: {}
 
-# bento-discord, Bento in Discord (#263): off unless turned on. Set up in docs/discord.md.
+# bento-discord, Bento in Discord (#263): off unless turned on. Set up in wiki/Discord.md.
 discord:
   enabled: false
   image:
