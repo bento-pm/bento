@@ -1102,6 +1102,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Nothing allowed, or more than it asks for",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1851,7 +1861,7 @@
           "agent-sessions"
         ],
         "summary": "Take a session to run",
-        "description": "With the agent's key. Every later call about the session sends the `claim` of the answer: a runner that lost the\nsession gets 409 and stops, and cannot hold it for the runner that took it next. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its\nlabels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the\nsession goes back to pending.\n\nWith a registered runner's key: among the sessions of its agents, by the name and labels it was registered with;\n`name` and `labels` are not read. Once an agent has a registered runner, the agent's own key gets 403.",
+        "description": "With the agent's key. Every later call about the session sends the `claim` of the answer: a runner that lost the\nsession gets 409 and stops, and cannot hold it for the runner that took it next. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its\nlabels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the\nsession goes back to pending.\n\nWith a registered runner's key: among the sessions of its agents, by the name and labels it was registered with;\n`name` and `labels` are not read. Once an agent has a registered runner, the agent's own key gets 403.\n\nWith an OAuth token that has the `sessions` scope: only a `session` the person started, of an interactive agent they\nmay start.",
         "operationId": "claim_agent_session",
         "parameters": [
           {
@@ -2007,6 +2017,64 @@
       }
     },
     "/api/v1/workspaces/{id}/agent-sessions/{session}": {
+      "get": {
+        "tags": [
+          "agent-sessions"
+        ],
+        "summary": "Read a session, with its issue",
+        "description": "On an issue one sees. With an OAuth token that has only the `sessions` scope: one the person may run.",
+        "operationId": "read_agent_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session, and its issue with its description",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionWithIssue"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session, or not one this application may run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
       "patch": {
         "tags": [
           "agent-sessions"
@@ -18509,12 +18577,23 @@
         "type": "object",
         "description": "What a person lets an application do: act as them in one workspace.",
         "required": [
-          "workspace",
-          "scope"
+          "workspace"
         ],
         "properties": {
           "scope": {
-            "$ref": "#/components/schemas/KeyScope"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeyScope",
+                "description": "None when it does not ask for it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessions": {
+            "type": "boolean",
+            "description": "To run the interactive agent sessions they start. Only when it asks for it."
           },
           "workspace": {
             "type": "string",
@@ -18528,7 +18607,6 @@
         "required": [
           "id",
           "client_name",
-          "scope",
           "created_at"
         ],
         "properties": {
@@ -18556,7 +18634,19 @@
             "description": "RFC 3339, in UTC, to the minute."
           },
           "scope": {
-            "$ref": "#/components/schemas/KeyScope"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeyScope",
+                "description": "None: it neither reads nor writes the workspace."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessions": {
+            "type": "boolean",
+            "description": "It runs the interactive agent sessions the member starts, as their agent."
           }
         }
       },
@@ -18579,9 +18669,15 @@
           "client_id",
           "client_name",
           "redirect_uri",
+          "access",
+          "sessions",
           "workspaces"
         ],
         "properties": {
+          "access": {
+            "type": "boolean",
+            "description": "It asks to read, or to read and write: the person picks which."
+          },
           "client_id": {
             "type": "string",
             "description": "The URL of its metadata document, or the id it registered with."
@@ -18599,6 +18695,10 @@
           "redirect_uri": {
             "type": "string",
             "description": "Where the browser goes back to."
+          },
+          "sessions": {
+            "type": "boolean",
+            "description": "It asks to run the interactive agent sessions the person starts."
           },
           "workspaces": {
             "type": "array",

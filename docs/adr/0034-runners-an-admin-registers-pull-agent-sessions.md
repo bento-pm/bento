@@ -88,5 +88,6 @@ last seen, so people pick a machine that is online.
   Deactivating an agent stops its sessions, whoever runs them.
 - Removing the last registered runner of an agent lets the agent's key claim again.
 - The agent's settings go to the runner with each session, as before: they are no place for a secret.
-- A runner that claims with a person's grant (#283) is refused for an agent that has registered runners, until it gets a
+- A person's application claims with their grant (ADR-0013, the `sessions` scope) only a session they started, of an
+  interactive agent, by its id. It is refused for an agent that has registered runners, until it gets a
   rule of its own.

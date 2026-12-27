@@ -124,8 +124,12 @@ impl Page<'_> {
 
 fn details(grant: &OAuthGrant) -> String {
     let date = |at: &str| at.get(..10).map(day);
-    let scope =
-        if grant.scope == KeyScope::Write { t!("connected-apps.read-write") } else { t!("connected-apps.read-only") };
+    let access = grant.scope.map(|scope| match scope {
+        KeyScope::Write => t!("connected-apps.read-write"),
+        KeyScope::Read => t!("connected-apps.read-only"),
+    });
+    let sessions = grant.sessions.then_some(t!("connected-apps.sessions"));
+    let scope = access.into_iter().chain(sessions).collect::<Vec<_>>().join(" · ");
     let site = grant.client_site.as_deref().map(|site| format!("{} · ", host(site))).unwrap_or_default();
     let granted = date(&grant.created_at)
         .map_or_else(String::new, |on| format!(" · {}", t!("connected-apps.allowed-on", on = on)));
@@ -147,14 +151,19 @@ mod tests {
             id: "g1".into(),
             client_name: "Claude Code".into(),
             client_site: Some("https://claude.ai/code".into()),
-            scope: KeyScope::Write,
+            scope: Some(KeyScope::Write),
+            sessions: false,
             created_at: "2026-12-21T10:00:00Z".into(),
             last_used_at: None,
         };
         assert_eq!(details(&grant), "claude.ai · Read and write · Allowed Dec 21, 2026 · Never used");
         grant.client_site = None;
-        grant.scope = KeyScope::Read;
+        grant.scope = Some(KeyScope::Read);
         grant.last_used_at = Some("2026-12-23T08:15Z".into());
         assert_eq!(details(&grant), "Read only · Allowed Dec 21, 2026 · Last used Dec 23, 2026");
+        grant.sessions = true;
+        assert!(details(&grant).starts_with("Read only · Runs your agent sessions · Allowed"));
+        grant.scope = None;
+        assert!(details(&grant).starts_with("Runs your agent sessions · Allowed"));
     }
 }

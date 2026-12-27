@@ -110,8 +110,10 @@ async fn answer(
         }
     }
     // A session cookie is not enough: only what the client was given for it.
-    let Some(Caller::Key(key)) = auth::caller(&req, &stores).await else {
-        return unauthorized();
+    let key = match auth::caller(&req, &stores).await {
+        Some(Caller::Key(key)) => key,
+        Some(Caller::Sessions(_)) => return actix_web::ResponseError::error_response(&super::sessions_refused()),
+        _ => return unauthorized(),
     };
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return HttpResponse::BadRequest().json(error(Value::Null, -32700, "Not JSON."));
@@ -164,7 +166,7 @@ async fn call(
     };
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let done = match stores.workspaces.of_member(key.member).await {
-        _ if tool.writes && !key.writes => Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads.")),
+        _ if tool.writes && !key.scopes.write => Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads.")),
         Ok(Some(workspace)) => (tool.run)(&Ctx { stores: stores.clone(), files, live, key, workspace }, args).await,
         Ok(None) => Err(super::teams::not_found()),
         Err(e) => Err(Refusal::failed(&e)),

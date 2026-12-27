@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use bento_domain::ports::{OAuthStore, Result, StoreError};
 use bento_domain::{
-    Allowed, AuthRequest, KeyBearer, MemberId, NewTokens, OAuthClient, OAuthGrant, OAuthGrantId, WorkspaceId,
+    Allowed, AuthRequest, KeyBearer, MemberId, NewTokens, OAuthClient, OAuthGrant, OAuthGrantId, Scopes, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -11,18 +11,15 @@ use uuid::Uuid;
 use crate::api_keys::{BearerRow, bearer};
 use crate::{Postgres, error, log};
 
-type RequestRow = (String, String, Option<String>, String, String, Option<String>);
-type AllowedRow = (String, String, Option<String>, String, String, Option<String>, Uuid, Uuid, bool);
-type GrantRow = (Uuid, String, Option<String>, Uuid, bool, DateTime<Utc>, Option<DateTime<Utc>>);
+type RequestRow = (String, String, Option<String>, String, String, Option<String>, Vec<String>);
+type AllowedRow =
+    (String, String, Option<String>, String, String, Option<String>, Vec<String>, Uuid, Uuid, Vec<String>);
+type GrantRow = (Uuid, String, Option<String>, Uuid, Vec<String>, DateTime<Utc>, Option<DateTime<Utc>>);
 
-const REQUEST: &str = "client_id, client_name, client_site, redirect_uri, challenge, state";
+const REQUEST: &str = "client_id, client_name, client_site, redirect_uri, challenge, state, asked";
 
-fn request((client_id, client_name, client_site, redirect_uri, challenge, state): RequestRow) -> AuthRequest {
-    AuthRequest { client_id, client_name, client_site, redirect_uri, challenge, state }
-}
-
-fn scopes(writes: bool) -> Vec<&'static str> {
-    if writes { vec!["read", "write"] } else { vec!["read"] }
+fn request((client_id, client_name, client_site, redirect_uri, challenge, state, asked): RequestRow) -> AuthRequest {
+    AuthRequest { client_id, client_name, client_site, redirect_uri, challenge, state, scopes: Scopes::of(&asked) }
 }
 
 async fn issue(tx: &mut PgConnection, grant: Uuid, tokens: &NewTokens) -> Result<()> {
@@ -69,8 +66,8 @@ impl OAuthStore for Postgres {
         sqlx::query(
             "WITH gone AS (DELETE FROM oauth_requests WHERE expires_at < now())
              INSERT INTO oauth_requests
-                 (token_hash, client_id, client_name, client_site, redirect_uri, challenge, state, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                 (token_hash, client_id, client_name, client_site, redirect_uri, challenge, state, asked, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(token_hash)
         .bind(&asked.client_id)
@@ -79,6 +76,7 @@ impl OAuthStore for Postgres {
         .bind(&asked.redirect_uri)
         .bind(&asked.challenge)
         .bind(&asked.state)
+        .bind(asked.scopes.names())
         .bind(expires_at)
         .execute(&self.0)
         .await
@@ -105,14 +103,14 @@ impl OAuthStore for Postgres {
         expires_at: DateTime<Utc>,
     ) -> Result<()> {
         let done = sqlx::query(
-            "UPDATE oauth_requests SET code_hash = $2, workspace_id = $3, member_id = $4, writes = $5, expires_at = $6
+            "UPDATE oauth_requests SET code_hash = $2, workspace_id = $3, member_id = $4, scopes = $5, expires_at = $6
              WHERE token_hash = $1 AND expires_at > now() AND code_hash IS NULL",
         )
         .bind(token_hash)
         .bind(code_hash)
         .bind(allowed.workspace.0)
         .bind(allowed.member.0)
-        .bind(allowed.writes)
+        .bind(allowed.scopes.names())
         .bind(expires_at)
         .execute(&self.0)
         .await
@@ -135,19 +133,30 @@ impl OAuthStore for Postgres {
     async fn take_code(&self, code_hash: &str) -> Result<Option<Allowed>> {
         let row: Option<AllowedRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "DELETE FROM oauth_requests WHERE code_hash = $1 AND expires_at > now()
-             RETURNING {REQUEST}, workspace_id, member_id, writes"
+             RETURNING {REQUEST}, workspace_id, member_id, scopes"
         )))
         .bind(code_hash)
         .fetch_optional(&self.0)
         .await
         .map_err(error)?;
         Ok(row.map(
-            |(client_id, client_name, client_site, redirect_uri, challenge, state, workspace, member, writes)| {
+            |(
+                client_id,
+                client_name,
+                client_site,
+                redirect_uri,
+                challenge,
+                state,
+                asked,
+                workspace,
+                member,
+                scopes,
+            )| {
                 Allowed {
-                    request: request((client_id, client_name, client_site, redirect_uri, challenge, state)),
+                    request: request((client_id, client_name, client_site, redirect_uri, challenge, state, asked)),
                     workspace: WorkspaceId(workspace),
                     member: MemberId(member),
-                    writes,
+                    scopes: Scopes::of(&scopes),
                 }
             },
         ))
@@ -168,24 +177,24 @@ impl OAuthStore for Postgres {
         .bind(&asked.client_id)
         .bind(&asked.client_name)
         .bind(&asked.client_site)
-        .bind(scopes(allowed.writes))
+        .bind(allowed.scopes.names())
         .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
         let id = id.ok_or(StoreError::NotFound)?;
         issue(&mut tx, id, tokens).await?;
-        let payload = json!({ "client": asked.client_id, "name": asked.client_name, "scopes": scopes(allowed.writes) });
+        let payload = json!({ "client": asked.client_id, "name": asked.client_name, "scopes": allowed.scopes.names() });
         log::event(&mut tx, allowed.workspace, allowed.member, "oauth_grant.created", ("oauth_grant", id), &payload)
             .await?;
         tx.commit().await.map_err(error)?;
         Ok(OAuthGrantId(id))
     }
 
-    async fn refresh(&self, client_id: &str, refresh_hash: &str, tokens: &NewTokens) -> Result<bool> {
+    async fn refresh(&self, client_id: &str, refresh_hash: &str, tokens: &NewTokens) -> Result<Scopes> {
         let mut tx = self.0.begin().await.map_err(error)?;
         // Locked: of two trades at once, the second finds it used.
-        let found: Option<(Uuid, Uuid, bool, bool)> = sqlx::query_as(
-            "SELECT g.id, g.workspace_id, t.used_at IS NOT NULL, 'write' = ANY(g.scopes)
+        let found: Option<(Uuid, Uuid, bool, Vec<String>)> = sqlx::query_as(
+            "SELECT g.id, g.workspace_id, t.used_at IS NOT NULL, g.scopes
              FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
              JOIN workspace_members m ON m.workspace_id = g.workspace_id AND m.id = g.member_id
              WHERE t.token_hash = $1 AND t.kind = 'refresh' AND t.expires_at > now() AND g.client_id = $2
@@ -197,7 +206,7 @@ impl OAuthStore for Postgres {
         .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
-        let (grant, workspace, used, writes) = found.ok_or(StoreError::NotFound)?;
+        let (grant, workspace, used, scopes) = found.ok_or(StoreError::NotFound)?;
         if used {
             // Someone else has a copy of it: whoever holds the new one may be them.
             sqlx::query("UPDATE oauth_grants SET revoked_at = now() WHERE id = $1")
@@ -223,7 +232,7 @@ impl OAuthStore for Postgres {
             .map_err(error)?;
         issue(&mut tx, grant, tokens).await?;
         tx.commit().await.map_err(error)?;
-        Ok(writes)
+        Ok(Scopes::of(&scopes))
     }
 
     async fn token_bearer(&self, access_hash: &str) -> Result<Option<KeyBearer>> {
@@ -239,7 +248,7 @@ impl OAuthStore for Postgres {
                  UPDATE oauth_grants a SET last_used_at = now() FROM g
                  WHERE a.id = g.id AND (a.last_used_at IS NULL OR a.last_used_at < now() - interval '1 minute'))
              SELECT g.member_id, coalesce(u.name, g.name), u.id, u.email, u.current_workspace_id, u.is_admin,
-                    u.avatar_key, u.email_notifications, u.language, g.workspace_id, 'write' = ANY(g.scopes)
+                    u.avatar_key, u.email_notifications, u.language, g.workspace_id, g.scopes
              FROM g LEFT JOIN users u ON u.id = g.user_id",
         )
         .bind(access_hash)
@@ -251,7 +260,7 @@ impl OAuthStore for Postgres {
 
     async fn grants(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<OAuthGrant>> {
         let rows: Vec<GrantRow> = sqlx::query_as(
-            "SELECT id, client_name, client_site, member_id, 'write' = ANY(scopes), created_at, last_used_at
+            "SELECT id, client_name, client_site, member_id, scopes, created_at, last_used_at
              FROM oauth_grants WHERE workspace_id = $1 AND member_id = $2 AND revoked_at IS NULL ORDER BY id DESC",
         )
         .bind(workspace.0)
@@ -259,12 +268,12 @@ impl OAuthStore for Postgres {
         .fetch_all(&self.0)
         .await
         .map_err(error)?;
-        let grant = |(id, client_name, client_site, member, writes, created_at, last_used_at): GrantRow| OAuthGrant {
+        let grant = |(id, client_name, client_site, member, scopes, created_at, last_used_at): GrantRow| OAuthGrant {
             id: OAuthGrantId(id),
             client_name,
             client_site,
             member: MemberId(member),
-            writes,
+            scopes: Scopes::of(&scopes),
             created_at,
             last_used_at,
         };
@@ -307,6 +316,7 @@ mod tests {
             redirect_uri: "http://127.0.0.1:3000/cb".into(),
             challenge: "c".into(),
             state: Some("s".into()),
+            scopes: Scopes { read: true, write: false, sessions: true },
         }
     }
 
@@ -338,7 +348,7 @@ mod tests {
         let later = Utc::now().checked_add_signed(TimeDelta::minutes(10)).unwrap();
         pg.ask("q1", &asked(), later).await.unwrap();
         assert_eq!(pg.request("q1").await.unwrap(), Some(asked()));
-        let allowed = Allowed { request: asked(), workspace, member: ann.id, writes: false };
+        let allowed = Allowed { request: asked(), workspace, member: ann.id, scopes: asked().scopes };
         pg.allow("q1", "code", &allowed, later).await.unwrap();
         assert_eq!(pg.request("q1").await.unwrap(), None, "answered");
         assert!(matches!(pg.allow("q1", "code2", &allowed, later).await, Err(StoreError::NotFound)));
@@ -348,12 +358,12 @@ mod tests {
 
         let grant = pg.open_grant(&allowed, &tokens(1)).await.unwrap();
         let bearer = pg.token_bearer("a1").await.unwrap().unwrap();
-        assert_eq!((bearer.member, bearer.workspace, bearer.writes), (ann.id, workspace, false));
+        assert_eq!((bearer.member, bearer.workspace, bearer.scopes), (ann.id, workspace, asked().scopes));
         assert!(pg.token_bearer("r1").await.unwrap().is_none(), "a refresh token is not an access token");
         assert!(pg.grants(workspace, ann.id).await.unwrap()[0].last_used_at.is_some());
 
         assert!(matches!(pg.refresh("other", "r1", &tokens(2)).await, Err(StoreError::NotFound)));
-        assert!(!pg.refresh(&asked().client_id, "r1", &tokens(2)).await.unwrap());
+        assert_eq!(pg.refresh(&asked().client_id, "r1", &tokens(2)).await.unwrap(), asked().scopes);
         assert!(pg.token_bearer("a2").await.unwrap().is_some());
         assert!(matches!(pg.refresh(&asked().client_id, "r1", &tokens(3)).await, Err(StoreError::Invalid(_))));
         assert!(pg.token_bearer("a2").await.unwrap().is_none(), "a reused refresh token revokes the grant");
@@ -377,14 +387,14 @@ mod tests {
         enter(&mut tx, workspace, bob, "member", &[], json!({})).await.unwrap();
         tx.commit().await.unwrap();
         let bob = pg.members(workspace).await.unwrap().into_iter().find(|m| m.user == bob).unwrap().id;
-        let grant = |member| Allowed { request: asked(), workspace, member, writes: true };
+        let grant = |member| Allowed { request: asked(), workspace, member, scopes: Scopes::key(true) };
 
         let anns = pg.open_grant(&grant(ann.id), &tokens(1)).await.unwrap();
         pg.open_grant(&grant(bob), &tokens(2)).await.unwrap();
         assert!(matches!(pg.revoke_grant(workspace, bob, anns).await, Err(StoreError::NotFound)), "not his");
         pg.revoke_grant(workspace, ann.id, anns).await.unwrap();
         assert!(pg.token_bearer("a1").await.unwrap().is_none());
-        assert!(pg.token_bearer("a2").await.unwrap().unwrap().writes);
+        assert!(pg.token_bearer("a2").await.unwrap().unwrap().scopes.write);
 
         pg.remove(workspace, ann.id, bob).await.unwrap();
         assert!(pg.token_bearer("a2").await.unwrap().is_none());

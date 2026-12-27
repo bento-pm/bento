@@ -71,7 +71,12 @@ impl State {
     pub fn answer_consent(&mut self, allow: bool) {
         let Some(path) = self.consent_path() else { return };
         let sent = if allow {
-            let chosen = OAuthConsent { workspace: self.consent.workspace.clone(), scope: self.consent.scope };
+            let Some(Ok(asked)) = &self.consent.asked else { return };
+            let chosen = OAuthConsent {
+                workspace: self.consent.workspace.clone(),
+                scope: asked.access.then_some(self.consent.scope),
+                sessions: asked.sessions,
+            };
             request("POST", &format!("{path}/allow"), Body::json(&chosen))
         } else {
             request("DELETE", &path, Body::None)
@@ -125,6 +130,7 @@ pub fn view(s: &State, t: &Theme) -> El {
         .w_full()
         .h_full()
         .items_center()
+        .px(16.0)
         .pt(48.0)
         .pb(88.0)
         .fill(t.base)
@@ -175,9 +181,21 @@ fn asking(s: &State, t: &Theme, asked: &OAuthRequest) -> Vec<El> {
         label(t!("consent.workspace"), UI_MEDIUM, t.text).mt(8.0),
         workspaces,
         label(t!("consent.access"), UI_MEDIUM, t.text).mt(8.0),
-        scopes,
-        label(limits, MINI, t.text_secondary).wrap(),
     ];
+    if asked.access {
+        body.push(scopes);
+    }
+    if asked.sessions {
+        let sessions = col()
+            .key("consent-sessions")
+            .py(10.0)
+            .px(16.0)
+            .gap(2.0)
+            .child(label(t!("consent.sessions"), UI_MEDIUM, t.text))
+            .child(label(t!("consent.sessions-help"), MINI, t.text_secondary).wrap());
+        body.push(card(t, [sessions]));
+    }
+    body.push(label(limits, MINI, t.text_secondary).wrap());
     if let Some(Notice::Error(error)) = &s.notice {
         body.push(label(error.clone(), UI, t.danger_text).wrap().key("consent-error").role("alert"));
     }

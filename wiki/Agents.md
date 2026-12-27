@@ -15,6 +15,11 @@ its agents whose `runs_on` its name and labels cover, and for those it runs, it 
 Once an agent has a registered runner, only registered runners take its sessions, and its own key no longer does. An
 agent without one is run with its own key, by a runner that says its own name and labels.
 
+An application can also run sessions for a person, with neither of these keys: it signs in with OAuth and asks for the
+scope `sessions`. It then takes, by its id, an **interactive** session that person started, of an agent they may start
+without a registered runner, and reports on it as the agent. It opens nothing else of the workspace, unless it asks for
+`read` or `write` too. **Settings → Connected apps** revokes it.
+
 To move an agent to registered runners, register all its machines at once and give each its key: from the first one on,
 a machine that still calls with the agent's key gets 403. Removing the last one lets the agent's key take sessions again.
 [caffeine](Caffeine) claims with the agent's key: keep an agent without registered runners for it.

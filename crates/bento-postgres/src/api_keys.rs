@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{ApiKeyStore, Result};
-use bento_domain::{ApiKey, ApiKeyId, EmailNotifications, KeyBearer, MemberId, NewApiKey, User, UserId, WorkspaceId};
+use bento_domain::{
+    ApiKey, ApiKeyId, EmailNotifications, KeyBearer, MemberId, NewApiKey, Scopes, User, UserId, WorkspaceId,
+};
 use chrono::{DateTime, Utc};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -25,7 +27,7 @@ pub(crate) type BearerRow = (
     Option<String>,
     Option<String>,
     Uuid,
-    bool,
+    Vec<String>,
 );
 
 /// A key of `member`, made by `by`.
@@ -120,20 +122,21 @@ impl ApiKeyStore for Postgres {
                  UPDATE api_keys a SET last_used_at = now() FROM k
                  WHERE a.id = k.id AND (a.last_used_at IS NULL OR a.last_used_at < now() - interval '1 minute'))
              SELECT k.member_id, coalesce(u.name, k.name), u.id, u.email, u.current_workspace_id, u.is_admin,
-                    u.avatar_key, u.email_notifications, u.language, k.workspace_id, 'write' = ANY(k.scopes)
+                    u.avatar_key, u.email_notifications, u.language, k.workspace_id, k.scopes
              FROM k LEFT JOIN users u ON u.id = k.user_id",
         )
         .bind(token_hash)
         .fetch_optional(&self.0)
         .await
         .map_err(error)?;
-        Ok(row.map(bearer))
+        // Whatever its row says: a key lives in files for months, and only reads or writes (ADR-0009).
+        Ok(row.map(bearer).map(|key| KeyBearer { scopes: Scopes::key(key.scopes.write), ..key }))
     }
 }
 
 /// The member a key or a token acts as, with their account when they have one.
 pub(crate) fn bearer(
-    (member, name, user, email, current, is_admin, avatar_key, choice, language, workspace, writes): BearerRow,
+    (member, name, user, email, current, is_admin, avatar_key, choice, language, workspace, scopes): BearerRow,
 ) -> KeyBearer {
     KeyBearer {
         member: MemberId(member),
@@ -149,7 +152,7 @@ pub(crate) fn bearer(
         }),
         name,
         workspace: WorkspaceId(workspace),
-        writes,
+        scopes: Scopes::of(&scopes),
     }
 }
 
@@ -177,10 +180,10 @@ mod tests {
 
         let found = pg.key_bearer("one").await.unwrap().unwrap();
         assert_eq!(
-            (found.user.map(|u| u.id), found.member, found.workspace, found.writes),
+            (found.user.map(|u| u.id), found.member, found.workspace, found.scopes.write),
             (Some(ann.user), ann.id, workspace, true)
         );
-        assert!(!pg.key_bearer("two").await.unwrap().unwrap().writes);
+        assert!(!pg.key_bearer("two").await.unwrap().unwrap().scopes.write);
         assert!(pg.key_bearer("three").await.unwrap().is_none());
         let used = async || pg.keys(workspace, None).await.unwrap()[1].last_used_at;
         let first = used().await.unwrap();

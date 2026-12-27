@@ -69,7 +69,7 @@ pub use links::{
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
 pub use members::{Invitation, InvitationPreview, Member, NewInvitation};
 pub use names::{InvalidTeamKey, TeamKey};
-pub use oauth::{Allowed, AuthRequest, NewTokens, OAuthClient, OAuthGrant};
+pub use oauth::{Allowed, AuthRequest, NewTokens, OAuthClient, OAuthGrant, Scopes};
 pub use projects::{Milestone, MilestoneChange, Progress, Project, ProjectChange, ProjectDetails, ProjectStatus};
 pub use recurring::{
     Fired, InvalidSchedule, IssueTemplate, RecurringTask, RecurringTaskDetails, Schedule, Skipped, Trigger,

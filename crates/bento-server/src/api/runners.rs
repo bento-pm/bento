@@ -41,7 +41,7 @@ pub(super) async fn calling(
     match caller(req, stores).await? {
         Caller::Runner(runner) if runner.workspace == id => Ok(Some(runner)),
         Caller::Runner(_) => Err(not_found()),
-        Caller::Person(_) | Caller::Key(_) => Ok(None),
+        Caller::Person(_) | Caller::Key(_) | Caller::Sessions(_) => Ok(None),
     }
 }
 
@@ -52,13 +52,43 @@ async fn holding(stores: &Stores, runner: RunnerId, session: AgentSessionId) -> 
     Ok((workspace.ok_or_else(not_found)?, issue))
 }
 
-/// Who reports on a session: its agent, called by its own key or by the runner that took the session.
+/// Who calls with a grant that has the `sessions` scope (#285). `None`: anyone else.
+pub(super) async fn driver(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Option<MemberId>, Refusal> {
+    match caller(req, stores).await? {
+        Caller::Key(key) | Caller::Sessions(key) if key.scopes.sessions => {
+            if key.workspace == id {
+                Ok(Some(key.member))
+            } else {
+                Err(not_found())
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The workspace as the agent of a session sees it, for the person who runs it themselves. Asked again at each call:
+/// they may have lost the agent, or the issue.
+pub(super) async fn driving(
+    stores: &Stores,
+    id: WorkspaceId,
+    member: MemberId,
+    session: AgentSessionId,
+) -> Result<Workspace, Refusal> {
+    let agent = stores.sessions.driven_by(id, member, session).await.map_err(|e| refusal(&e))?;
+    stores.workspaces.of_member(agent).await.map_err(|e| Refusal::failed(&e))?.ok_or_else(not_found)
+}
+
+/// Who reports on a session: its agent, called by its own key, by the runner that took the session, or by the person
+/// who started it, through an application they let do it.
 pub(super) async fn reporter(
     req: &HttpRequest,
     stores: &Stores,
     id: WorkspaceId,
     session: AgentSessionId,
 ) -> Result<Workspace, Refusal> {
+    if let Some(member) = driver(req, stores, id).await? {
+        return driving(stores, id, member, session).await;
+    }
     match calling(req, stores, id).await? {
         Some(runner) => Ok(holding(stores, runner.id, session).await?.0),
         None => own_workspace(req, stores, id).await,

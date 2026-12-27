@@ -26,6 +26,16 @@ and one used twice revokes the grant. Tokens are random, `bento_at_` or `bento_r
 `auth::caller` reads an access token as a key: `own_workspace` and `/mcp` cannot tell them apart. Settings → Connected
 apps lists a member's grants, with their last use, and revokes them.
 
+A grant is a list of scopes, one per need, none a wildcard (#285). `read` and `write` mean what they mean for a key. The
+others are given only when the client asks for them and the person agrees, never by an older grant, never to a key:
+
+- `sessions` runs the interactive agent sessions its member started, as their agent: the runner calls of ADR-0034, and
+  reading such a session with its issue. Each call checks again that they may still start the agent (ADR-0016) and see
+  the issue. A token with this scope alone is a caller of its own kind (`Caller::Sessions`), so that each place that asks
+  who calls has to say no: every other route answers 403.
+
+`/mcp` announces only `read` and `write`: its clients ask for every scope they find there.
+
 ## Alternatives considered
 
 - **Delegating to the OpenID Connect provider**: Bento would check the provider's tokens. Few providers register MCP
@@ -35,6 +45,8 @@ apps lists a member's grants, with their last use, and revokes them.
   not work, and a key lives in a file for months.
 - **A library (oxide-auth, a hosted server)**: most of the flow is the checks around it, which are Bento's anyway; the
   part left is a few hundred lines.
+- **A token per use**, such as one Bento mints for a session: it serves one case, and the next one would mint its own.
+  Scopes keep one consent page, one list to revoke from.
 
 ## Consequences
 

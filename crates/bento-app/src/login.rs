@@ -147,7 +147,8 @@ pub fn card_of(
         None => logo,
     };
     col()
-        .w(width)
+        .w_full()
+        .max_w(width)
         .mt(top)
         .gap(16.0)
         .child(logo)

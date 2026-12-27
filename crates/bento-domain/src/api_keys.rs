@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 
-use crate::{ApiKeyId, MemberId, User, WorkspaceId};
+use crate::{ApiKeyId, MemberId, Scopes, User, WorkspaceId};
 
 /// Lets a program act as a member, in one workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,5 +35,5 @@ pub struct KeyBearer {
     /// `None` for an agent.
     pub user: Option<User>,
     pub workspace: WorkspaceId,
-    pub writes: bool,
+    pub scopes: Scopes,
 }

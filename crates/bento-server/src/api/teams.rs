@@ -33,10 +33,11 @@ pub(super) async fn own_workspace(req: &HttpRequest, stores: &Stores, id: Worksp
             return list.into_iter().find(|w| w.id == id).ok_or_else(not_found);
         }
         Caller::Key(key) if key.workspace != id => return Err(not_found()),
-        Caller::Key(key) if !key.writes && !req.method().is_safe() => {
+        Caller::Key(key) if !key.scopes.write && !req.method().is_safe() => {
             return Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads."));
         }
         Caller::Key(key) => key,
+        Caller::Sessions(_) => return Err(super::sessions_refused()),
         Caller::Runner(_) => return Err(super::runner_refused()),
     };
     stores.workspaces.of_member(key.member).await.map_err(|e| Refusal::failed(&e))?.ok_or_else(not_found)
