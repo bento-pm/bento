@@ -2095,7 +2095,65 @@ pub struct ExternalLink {
     pub attachment: Option<String>,
     /// When its attachment was uploaded, RFC 3339 in UTC.
     pub attachment_at: Option<String>,
+    /// It can be merged from Bento, once approved.
+    #[serde(default)]
+    pub mergeable: bool,
+    /// The last merge someone asked for.
+    #[serde(default)]
+    pub merge: Option<LinkMerge>,
     pub updated_at: String,
+}
+
+/// Where a merge someone asked for is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MergeState {
+    /// The integration that writes the link is to do it.
+    Asked,
+    /// Called off: the merge request moved or closed before it was done, or changes were asked for.
+    Outdated,
+    /// The forge said no: `refusal`. It is not tried again until someone asks again.
+    Refused,
+}
+
+/// A merge someone asked for, of the commit that was approved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LinkMerge {
+    /// The only commit to merge.
+    pub head: String,
+    /// The member who asked.
+    pub by: String,
+    /// RFC 3339 in UTC.
+    pub at: String,
+    /// What the merge commit is to say: who asked, and the issue.
+    pub message: String,
+    pub state: MergeState,
+    /// Why not, in the words of the forge.
+    pub refusal: Option<String>,
+}
+
+/// Asks for a merge.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AskMerge {
+    /// Of the link.
+    pub url: String,
+    /// The commit that was approved.
+    pub head: String,
+}
+
+/// Says that a merge was not done.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RefuseMerge {
+    /// Of the link.
+    pub url: String,
+    /// The commit it was asked for.
+    pub head: String,
+    /// The words of the forge, 1000 characters at most.
+    pub reason: String,
 }
 
 /// A link to add to an issue, or to change: the one at its URL.
@@ -2126,6 +2184,9 @@ pub struct LinkUpsert {
     /// There were too many commits: `commits` only has the one it was merged as.
     #[serde(default)]
     pub commits_partial: bool,
+    /// Whoever writes it merges it when `merge` asks for it. None: as before.
+    #[serde(default)]
+    pub mergeable: Option<bool>,
 }
 
 /// A link that brought a commit to its target branch.
@@ -2347,6 +2408,8 @@ pub enum NotificationKind {
     AnswerWanted,
     /// A session they own ended with a merge request to review.
     ReviewWanted,
+    /// The forge refused a merge they asked for: the issue's links say why.
+    MergeRefused,
     /// The deadline of an issue they are assigned to, or of their team's when it has none, is near: `due_at`.
     SlaNear,
     /// That deadline was missed: `due_at`.

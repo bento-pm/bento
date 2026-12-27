@@ -145,6 +145,7 @@ impl ReviewStore for Postgres {
         }
         let mut sent = SentBack::No;
         if new.verdict == Verdict::ChangesRequested {
+            links::call_off_merge(&mut tx, new.issue, &new.url).await?;
             to_work(&mut tx, workspace, by, new.issue).await?;
             if let Some(session) = link.session {
                 sent = agent_sessions::send_back(&mut tx, workspace, by, new, session).await?;
@@ -295,6 +296,8 @@ mod tests {
             ci_url: None,
             attachment: None,
             attachment_at: None,
+            mergeable: None,
+            merge: None,
             updated_at: Utc::now(),
         };
         pg.upsert(ws, admin, &link, None).await.unwrap();
@@ -349,6 +352,8 @@ mod tests {
                 ci_url: None,
                 attachment: Some(id),
                 attachment_at: None,
+                mergeable: None,
+                merge: None,
                 updated_at: Utc::now(),
             };
             (id, pg.upsert(ws, admin, &link, None).await.unwrap().1)

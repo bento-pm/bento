@@ -1546,6 +1546,8 @@ mod tests {
                 ci_url: None,
                 attachment: None,
                 attachment_at: None,
+                mergeable: None,
+                merge: None,
                 updated_at: Utc::now(),
             };
             pg.upsert(ws, admin, &link, None).await.unwrap();

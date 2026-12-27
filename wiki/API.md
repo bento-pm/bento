@@ -49,5 +49,9 @@ next to it, such as `bento-git`, whoever runs the server lists its range in `ser
 (`["10.0.0.0/24"]`, or `BENTO__SERVER__WEBHOOK_PRIVATE_NETWORKS=10.0.0.0/24,fd00::/64`). List the narrowest one:
 every admin of a workspace can then send there ([ADR-0020](https://github.com/bento-pm/bento/blob/main/docs/adr/0020-webhooks-queued-with-their-event.md)).
 
+`merge.asked` says that a person asked for a merge, with its `url` and the `head` to merge; `merge.refused` that the forge
+said no, with its `reason`. The integration that writes the links does the merge: it sends `mergeable: true` with each
+link it can merge, reads `merge` in the answer, and says a refusal with `POST …/external_links/merge/refusal`.
+
 `review.submitted` tells of each review of a merge request: its `url`, `head` and `verdict`, and `next_session` when an
 agent was sent back to work.

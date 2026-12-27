@@ -90,7 +90,8 @@ that was read.
   `not_sent_back` says why: `not_granted` (you may not start this agent), `busy` (it already runs on this issue) or
   `gone`.
 - **A review is never edited or deleted.** The last one of the same commit counts.
-- **Approving does not merge.**
+- **Approving does not merge.** Where [`bento-git` may merge](Forges#merge-from-bento), **Approve and merge** does both,
+  and an approved merge request has a **Merge** button on its issue.
 
 A merge request a person made is reviewed the same way, with no agent to send back. Bento must know the commit of the
 merge request: `bento-git` writes it ([Forges](Forges)).

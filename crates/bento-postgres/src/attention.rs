@@ -352,6 +352,8 @@ mod tests {
             ci_url: None,
             attachment: None,
             attachment_at: None,
+            mergeable: None,
+            merge: None,
             updated_at: Utc::now(),
         };
         f.pg.upsert(f.ws, f.ann, &link, None).await.unwrap();

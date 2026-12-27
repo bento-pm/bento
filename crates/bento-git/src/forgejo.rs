@@ -6,9 +6,10 @@ use async_trait::async_trait;
 use bento_sdk::types::{CiStatus, LinkProvider, LinkState};
 use serde::Deserialize;
 
+use crate::config::Method;
 use crate::forge::{
     COMMITS_MAX, Ci, Commits, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest,
-    RepoCommit, Told, landed, signed,
+    RepoCommit, Rights, Told, landed, let_in, merged, signed,
 };
 
 pub struct Forgejo {
@@ -353,6 +354,27 @@ impl Forge for Forgejo {
 
     async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError> {
         Ok(Self::sent(self.to(reqwest::Method::GET, &format!("/pulls/{}.diff", mr.number))).await?.text().await?)
+    }
+
+    async fn may_merge(&self) -> Result<bool, ForgeError> {
+        // The repository tells what the account may do, not what its token may.
+        let probe = self.to(reqwest::Method::POST, "/pulls/0/merge").json(&serde_json::json!({ "Do": "merge" }));
+        Ok(self.get::<Rights>("", &[]).await?.push() && let_in(probe).await?)
+    }
+
+    async fn merge(&self, number: i64, sha: &str, method: Method, message: &str) -> Result<(), ForgeError> {
+        let how = serde_json::json!({ "Do": method.as_str(), "head_commit_id": sha, "MergeMessageField": message });
+        let ask = || merged(self.to(reqwest::Method::POST, &format!("/pulls/{number}/merge")).json(&how));
+        // It works out whether it can merge after each push, and until then asks to come back.
+        for _ in 0..5 {
+            match ask().await {
+                Err(ForgeError::Refused(why)) if why.to_lowercase().contains("try again later") => {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                }
+                answer => return answer,
+            }
+        }
+        ask().await
     }
 }
 

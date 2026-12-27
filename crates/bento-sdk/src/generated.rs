@@ -721,6 +721,20 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Say that a merge was not done
+    ///
+    /// For the integration that was to do it: the forge refused. Who asked is told. Without effect when it was called off or
+    /// asked again since.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/external_links/merge/refusal`
+    pub async fn refuse_merge(&self, id: &str, issue: &str, body: &bento_api::RefuseMerge) -> Result<()> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/external_links/merge/refusal", id = segment(id), issue = segment(issue))).json(body);
+        Self::bytes(request).await.map(drop)
+    }
+
     /// Forget where an issue is on a forge
     ///
     /// - `id`: Id of the workspace

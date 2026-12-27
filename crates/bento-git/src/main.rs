@@ -37,6 +37,10 @@ pub fn name(provider: bento_sdk::types::LinkProvider) -> &'static str {
 pub struct Repo {
     pub name: String,
     pub forge: Box<dyn Forge>,
+    /// What the address of its merge requests starts with.
+    pub address: String,
+    /// How to merge there, when it may.
+    pub merge: Option<config::Method>,
     pub sync: Option<sync::Mirror>,
 }
 
@@ -47,13 +51,34 @@ pub struct Service {
     pub bento_secret: Option<String>,
     /// The membership `bento-git` writes as: its own changes are not synced back.
     pub me: String,
+    /// One merge request at a time: a webhook and the pass must not both merge it.
+    pub one: tokio::sync::Mutex<()>,
 }
 
 impl Service {
+    async fn track(&self, repo: &Repo, mr: &forge::MergeRequest) -> Result<(), track::TrackError> {
+        let _one = self.one.lock().await;
+        track(self.bento.as_ref(), repo.forge.as_ref(), mr, repo.merge).await.map(drop)
+    }
+
+    /// Merges what someone just asked for.
+    async fn merge_asked(&self, url: &str) {
+        let of = |repo: &&Repo| url.to_lowercase().starts_with(&repo.address);
+        let number = url.trim_end_matches('/').rsplit('/').next().and_then(|n| n.parse().ok());
+        let Some((repo, number)) = self.repos.iter().find(of).zip(number) else { return };
+        let done = match repo.forge.merge_request(number).await {
+            Ok(mr) => self.track(repo, &mr).await,
+            Err(e) => Err(e.into()),
+        };
+        if let Err(e) = done {
+            tracing::warn!(url, error = %e, "could not merge; the next pass tries again");
+        }
+    }
+
     /// Acts on what a verified webhook told.
     async fn told(&self, repo: &Repo, told: Told) {
         let result = match told {
-            Told::MergeRequest(mr) => track(self.bento.as_ref(), repo.forge.as_ref(), &mr).await.map(drop),
+            Told::MergeRequest(mr) => self.track(repo, &mr).await,
             Told::Ci { sha } => self.ci_moved(repo, &sha).await,
             Told::Issue { number, by, fields } => match &repo.sync {
                 Some(sync) if by != sync.me_forge => sync.forge_changed(number, &fields).await,
@@ -73,7 +98,7 @@ impl Service {
     /// The merge requests whose head is this commit show its new CI.
     async fn ci_moved(&self, repo: &Repo, sha: &str) -> Result<(), track::TrackError> {
         for mr in repo.forge.open_merge_requests().await?.iter().filter(|mr| mr.sha == sha) {
-            track(self.bento.as_ref(), repo.forge.as_ref(), mr).await?;
+            self.track(repo, mr).await?;
         }
         Ok(())
     }
@@ -92,7 +117,7 @@ impl Service {
                 }
             };
             for mr in &open {
-                if let Err(e) = track(self.bento.as_ref(), repo.forge.as_ref(), mr).await {
+                if let Err(e) = self.track(repo, mr).await {
                     tracing::warn!(repository = %repo.name, number = mr.number, error = %e, "cannot link a merge request");
                 }
             }
@@ -112,7 +137,7 @@ impl Service {
             for page in 1.. {
                 let Some(merged) = patient(|| async { Ok(repo.forge.merged(page).await?) }).await? else { break };
                 for mr in &merged {
-                    match patient(|| track::link(self.bento.as_ref(), repo.forge.as_ref(), mr)).await {
+                    match patient(|| track::link(self.bento.as_ref(), repo.forge.as_ref(), mr, false)).await {
                         Ok(issues) if issues.is_empty() => {}
                         Ok(_) => {
                             linked = linked.saturating_add(1);
@@ -197,6 +222,12 @@ async fn bento_webhook(service: Data<Service>, req: HttpRequest, body: Bytes) ->
     let Ok(event) = serde_json::from_slice::<BentoEvent>(&body) else {
         return HttpResponse::BadRequest().body("This event cannot be read.");
     };
+    if event.name == "merge.asked" {
+        // Forges take their time, and Bento must not wait for it.
+        let url = event.payload.get("url").and_then(|url| url.as_str()).unwrap_or_default().to_owned();
+        actix_web::rt::spawn(async move { service.merge_asked(&url).await });
+        return HttpResponse::Accepted().finish();
+    }
     service.bento_told(&event).await;
     HttpResponse::Accepted().finish()
 }
@@ -293,10 +324,19 @@ async fn main() -> Result<(), StartError> {
             }
             None => None,
         };
-        repos.push(Repo { name: repo.name.clone(), forge, sync });
+        let merge = match repo.merge {
+            true if forge.may_merge().await? => Some(repo.merge_method),
+            true => {
+                tracing::warn!(repository = %repo.name, "`merge` is on, but the token may not merge there: Bento does not offer it. See wiki/Forges.md for the rights it needs");
+                None
+            }
+            false => None,
+        };
+        let address = format!("{}/{}/", repo.url.trim_end_matches('/'), repo.name).to_lowercase();
+        repos.push(Repo { name: repo.name.clone(), forge, address, merge, sync });
     }
     let bento_secret = config.bento.webhook_secret.as_ref().map(|secret| secret.expose().to_owned());
-    let service = Data::new(Service { bento: Box::new(sdk), repos, bento_secret, me });
+    let service = Data::new(Service { bento: Box::new(sdk), repos, bento_secret, me, one: Default::default() });
     let mut args = std::env::args().skip(1);
     if let Some(command) = args.next() {
         let names: Vec<String> = args.collect();
@@ -405,9 +445,16 @@ mod tests {
         let forge = forgejo::Forgejo::new(reqwest::Client::new(), "http://127.0.0.1:9", "acme/billing", "t", "secret");
         let service = Data::new(Service {
             bento: Box::new(FakeBento::default()),
-            repos: vec![Repo { name: "acme/billing".into(), forge: Box::new(forge), sync: None }],
+            repos: vec![Repo {
+                name: "acme/billing".into(),
+                forge: Box::new(forge),
+                address: String::new(),
+                merge: None,
+                sync: None,
+            }],
             bento_secret: None,
             me: "agent".into(),
+            one: Default::default(),
         });
         let app = init_service(App::new().app_data(service).configure(routes)).await;
         let body = r#"{"action":"opened","repository":{"full_name":"acme/other"},"pull_request":null}"#;
@@ -466,13 +513,26 @@ mod tests {
             async fn diff(&self, mr: &forge::MergeRequest) -> Result<String, forge::ForgeError> {
                 FakeForge.diff(mr).await
             }
+            async fn may_merge(&self) -> Result<bool, forge::ForgeError> {
+                Ok(false)
+            }
+            async fn merge(&self, _: i64, _: &str, _: config::Method, _: &str) -> Result<(), forge::ForgeError> {
+                Ok(())
+            }
         }
         let bento = FakeBento::default();
         let service = Service {
             bento: Box::new(bento.clone()),
-            repos: vec![Repo { name: "acme/r".into(), forge: Box::new(Open), sync: None }],
+            repos: vec![Repo {
+                name: "acme/r".into(),
+                forge: Box::new(Open),
+                address: "https://git.example.org/acme/r/".into(),
+                merge: None,
+                sync: None,
+            }],
             bento_secret: None,
             me: "agent".into(),
+            one: Default::default(),
         };
         service.backfill(&["other/r".into()], Duration::ZERO).await.unwrap();
         assert!(bento.links.lock().unwrap().is_empty(), "only the repositories asked for");
@@ -485,6 +545,60 @@ mod tests {
         assert_eq!(bento.links.lock().unwrap().len(), 1, "no open merge request is at that commit");
         service.told(&service.repos[0], Told::Ci { sha: "abc".into() }).await;
         assert_eq!(bento.links.lock().unwrap().len(), 2);
+        service.merge_asked("https://git.example.org/acme/other/pulls/3").await;
+        assert_eq!(bento.links.lock().unwrap().len(), 2, "of another repository");
+        service.merge_asked("https://git.example.org/Acme/r/pulls/3").await;
+        assert_eq!(bento.links.lock().unwrap().len(), 3);
+    }
+
+    #[actix_web::test]
+    async fn each_forge_is_asked_for_one_commit_and_its_refusal_is_read() {
+        use std::sync::{Arc, Mutex};
+        type Seen = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
+        let seen = Seen::default();
+        let kept = seen.clone();
+        let server = HttpServer::new(move || {
+            let kept = kept.clone();
+            App::new().default_service(actix_web::web::to(move |req: HttpRequest, body: Bytes| {
+                let body = serde_json::from_slice(&body).unwrap_or_default();
+                kept.lock().unwrap().push((format!("{} {}", req.method(), req.path()), body));
+                let n = req.path().contains("/9/");
+                async move {
+                    match n {
+                        true => HttpResponse::MethodNotAllowed().body(r#"{"message":"Not up to date"}"#),
+                        false => HttpResponse::Ok().body("{}"),
+                    }
+                }
+            }))
+        });
+        let server = server.workers(1).bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.addrs()[0]);
+        actix_web::rt::spawn(server.run());
+        let http = reqwest::Client::new;
+        let forges: [(Box<dyn Forge>, &str, serde_json::Value); 3] = [
+            (
+                Box::new(forgejo::Forgejo::new(http(), &url, "a/r", "t", "s")),
+                "POST /api/v1/repos/a/r/pulls/3/merge",
+                serde_json::json!({ "Do": "squash", "head_commit_id": "abc", "MergeMessageField": "By Ann" }),
+            ),
+            (
+                Box::new(github::Github::new(http(), &url, "a/r", "t", "s")),
+                "PUT /api/v3/repos/a/r/pulls/3/merge",
+                serde_json::json!({ "sha": "abc", "merge_method": "squash", "commit_message": "By Ann" }),
+            ),
+            (
+                Box::new(gitlab::Gitlab::new(http(), &url, "a/r", "t", "s")),
+                "PUT /api/v4/projects/a%2Fr/merge_requests/3/merge",
+                serde_json::json!({ "sha": "abc", "squash": true, "merge_commit_message": "By Ann",
+                    "squash_commit_message": "By Ann" }),
+            ),
+        ];
+        for (forge, path, body) in forges {
+            forge.merge(3, "abc", config::Method::Squash, "By Ann").await.unwrap();
+            assert_eq!(seen.lock().unwrap().pop(), Some((path.to_owned(), body)));
+            let refused = forge.merge(9, "abc", config::Method::Merge, "By Ann").await;
+            assert!(matches!(refused, Err(forge::ForgeError::Refused(why)) if why == "Not up to date"));
+        }
     }
 
     #[test]

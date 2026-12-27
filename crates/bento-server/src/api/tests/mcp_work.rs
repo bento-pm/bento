@@ -113,6 +113,8 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
         ci_url: None,
         attachment: None,
         attachment_at: None,
+        mergeable: None,
+        merge: None,
         updated_at: Utc::now(),
     };
     let workspace = memory.data().workspaces[0].0.id;

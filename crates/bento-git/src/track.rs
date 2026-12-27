@@ -3,9 +3,11 @@
 
 use async_trait::async_trait;
 use bento_sdk::types::{
-    AgentSession, Issue, IssueChange, LinkKind, LinkState, LinkUpsert, StateCategory, WorkflowState,
+    AgentSession, CiStatus, Issue, IssueChange, LinkKind, LinkMerge, LinkState, LinkUpsert, MergeState, RefuseMerge,
+    StateCategory, WorkflowState,
 };
 
+use crate::config::Method;
 use crate::forge::{Commits, Forge, ForgeError, MergeRequest, closed_keys, issue_keys, snapshot};
 
 #[derive(Debug, thiserror::Error)]
@@ -24,7 +26,9 @@ pub trait Bento: Send + Sync {
     /// `None` when there is no such issue, or the key may not see it.
     async fn issue(&self, key: &str) -> Result<Option<Issue>, bento_sdk::Error>;
     async fn sessions(&self, issue: &str) -> Result<Vec<AgentSession>, bento_sdk::Error>;
-    async fn link(&self, issue: &str, link: &LinkUpsert) -> Result<(), bento_sdk::Error>;
+    /// Returns the merge that someone asked for and that is still to do.
+    async fn link(&self, issue: &str, link: &LinkUpsert) -> Result<Option<LinkMerge>, bento_sdk::Error>;
+    async fn refuse(&self, issue: &str, refusal: &RefuseMerge) -> Result<(), bento_sdk::Error>;
     async fn states(&self, team: &str) -> Result<Vec<WorkflowState>, bento_sdk::Error>;
     async fn move_to(&self, issue: &str, state: &str) -> Result<(), bento_sdk::Error>;
     /// The name of the file the link at this URL holds, if any.
@@ -54,8 +58,13 @@ impl Bento for Sdk {
         self.client.read_agent_sessions(&self.workspace, issue).await
     }
 
-    async fn link(&self, issue: &str, link: &LinkUpsert) -> Result<(), bento_sdk::Error> {
-        self.client.upsert_external_link(&self.workspace, issue, link).await.map(drop)
+    async fn link(&self, issue: &str, link: &LinkUpsert) -> Result<Option<LinkMerge>, bento_sdk::Error> {
+        let link = self.client.upsert_external_link(&self.workspace, issue, link).await?;
+        Ok(link.merge.filter(|merge| merge.state == MergeState::Asked))
+    }
+
+    async fn refuse(&self, issue: &str, refusal: &RefuseMerge) -> Result<(), bento_sdk::Error> {
+        self.client.refuse_merge(&self.workspace, issue, refusal).await
     }
 
     async fn states(&self, team: &str) -> Result<Vec<WorkflowState>, bento_sdk::Error> {
@@ -86,21 +95,90 @@ pub fn diff_name(sha: &str) -> String {
     format!("diff-{sha}.diff")
 }
 
-/// Links the merge request to every issue it names, and completes those its merge closes. Returns how many it names.
-pub async fn track(bento: &dyn Bento, forge: &dyn Forge, mr: &MergeRequest) -> Result<usize, TrackError> {
-    let linked = link(bento, forge, mr).await?;
-    let closes =
-        if mr.state == LinkState::Merged { closed_keys(&format!("{}\n{}", mr.title, mr.body)) } else { Vec::new() };
-    for (key, issue) in &linked {
-        if closes.contains(key) {
-            complete(bento, issue).await?;
+/// An issue a merge request names.
+pub struct Linked {
+    key: String,
+    issue: Issue,
+    /// The merge someone asked for from it.
+    asked: Option<LinkMerge>,
+    ci: CiStatus,
+}
+
+/// Links the merge request to every issue it names, merges it when someone asked for it, and completes those its merge
+/// closes. Returns how many it names. `merge`: how, where it may.
+pub async fn track(
+    bento: &dyn Bento,
+    forge: &dyn Forge,
+    mr: &MergeRequest,
+    merge: Option<Method>,
+) -> Result<usize, TrackError> {
+    let linked = follow(bento, forge, mr, merge).await?;
+    let asked: Vec<(&Linked, &LinkMerge)> = linked.iter().filter_map(|l| Some((l, l.asked.as_ref()?))).collect();
+    let Some((first, ask)) = asked.first().filter(|_| matches!(mr.state, LinkState::Open | LinkState::Draft)) else {
+        return Ok(linked.len());
+    };
+    let why = match merge {
+        None => "bento-git may not merge in this repository.".to_owned(),
+        // Read from the forge just now: what Bento was told may be older.
+        Some(_) if !matches!(first.ci, CiStatus::Success | CiStatus::None) => {
+            "The CI of this commit has not passed.".to_owned()
         }
+        Some(method) => match forge.merge(mr.number, &ask.head, method, &ask.message).await {
+            Ok(()) => {
+                tracing::info!(url = %mr.url, sha = %ask.head, "merged");
+                follow(bento, forge, &forge.merge_request(mr.number).await?, merge).await?;
+                return Ok(linked.len());
+            }
+            Err(ForgeError::Refused(why)) => {
+                // It was merged or pushed to meanwhile: Bento says that by itself.
+                let now = forge.merge_request(mr.number).await?;
+                if now.state == LinkState::Merged || now.sha != ask.head {
+                    follow(bento, forge, &now, merge).await?;
+                    return Ok(linked.len());
+                }
+                why
+            }
+            // It may pass: the next pass asks again.
+            Err(e) => return Err(e.into()),
+        },
+    };
+    tracing::info!(url = %mr.url, sha = %ask.head, why, "not merged");
+    let reason: String = why.chars().take(REFUSAL_MAX).collect();
+    for (linked, ask) in asked {
+        let refusal = RefuseMerge { url: mr.url.clone(), head: ask.head.clone(), reason: reason.clone() };
+        bento.refuse(&linked.issue.id, &refusal).await?;
     }
     Ok(linked.len())
 }
 
-/// Links the merge request to every issue it names, in its branch, title or description, and returns them by key.
-pub async fn link(bento: &dyn Bento, forge: &dyn Forge, mr: &MergeRequest) -> Result<Vec<(String, Issue)>, TrackError> {
+/// What Bento keeps of a refusal, in characters.
+const REFUSAL_MAX: usize = 1000;
+
+/// Links it, and completes the issues its merge closes.
+async fn follow(
+    bento: &dyn Bento,
+    forge: &dyn Forge,
+    mr: &MergeRequest,
+    merge: Option<Method>,
+) -> Result<Vec<Linked>, TrackError> {
+    let linked = link(bento, forge, mr, merge.is_some()).await?;
+    let closes =
+        if mr.state == LinkState::Merged { closed_keys(&format!("{}\n{}", mr.title, mr.body)) } else { Vec::new() };
+    for Linked { key, issue, .. } in &linked {
+        if closes.contains(key) {
+            complete(bento, issue).await?;
+        }
+    }
+    Ok(linked)
+}
+
+/// Links the merge request to every issue it names, in its branch, title or description, and returns them.
+pub async fn link(
+    bento: &dyn Bento,
+    forge: &dyn Forge,
+    mr: &MergeRequest,
+    mergeable: bool,
+) -> Result<Vec<Linked>, TrackError> {
     let keys = issue_keys(&format!("{} {} {}", mr.branch, mr.title, mr.body));
     if keys.is_empty() {
         return Ok(Vec::new());
@@ -151,9 +229,10 @@ pub async fn link(bento: &dyn Bento, forge: &dyn Forge, mr: &MergeRequest) -> Re
             attachment,
             commits: shas,
             commits_partial: partial,
+            mergeable: Some(mergeable),
         };
-        bento.link(&issue.id, &link).await?;
-        linked.push((key, issue));
+        let asked = bento.link(&issue.id, &link).await?;
+        linked.push(Linked { key, issue, asked, ci: ci.status });
     }
     Ok(linked)
 }
@@ -191,6 +270,9 @@ pub mod tests {
         pub links: Arc<Mutex<Vec<(String, LinkUpsert)>>>,
         pub moved: Arc<Mutex<Vec<(String, String)>>>,
         pub files: Arc<Mutex<Vec<File>>>,
+        /// The commit someone asked to merge, on ENG-1.
+        pub asked: Arc<Mutex<Option<String>>>,
+        pub refused: Arc<Mutex<Vec<String>>>,
     }
 
     fn issue(id: &str, state: &str) -> Issue {
@@ -228,8 +310,23 @@ pub mod tests {
             Ok(vec![serde_json::from_value(session).unwrap()])
         }
 
-        async fn link(&self, issue: &str, link: &LinkUpsert) -> Result<(), bento_sdk::Error> {
+        async fn link(&self, issue: &str, link: &LinkUpsert) -> Result<Option<LinkMerge>, bento_sdk::Error> {
             self.links.lock().unwrap().push((issue.to_owned(), link.clone()));
+            let mut asked = self.asked.lock().unwrap();
+            asked.take_if(|head| link.head.as_ref() != Some(head));
+            Ok(asked.clone().filter(|_| issue == "ENG-1").map(|head| LinkMerge {
+                head,
+                by: "ann".into(),
+                at: String::new(),
+                message: "Asked by Ann".into(),
+                state: MergeState::Asked,
+                refusal: None,
+            }))
+        }
+
+        async fn refuse(&self, _: &str, refusal: &RefuseMerge) -> Result<(), bento_sdk::Error> {
+            self.refused.lock().unwrap().push(refusal.reason.clone());
+            *self.asked.lock().unwrap() = None;
             Ok(())
         }
 
@@ -297,6 +394,12 @@ pub mod tests {
         async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError> {
             Ok(format!("diff --git a/{0} b/{0}\n", mr.sha))
         }
+        async fn may_merge(&self) -> Result<bool, ForgeError> {
+            Ok(false)
+        }
+        async fn merge(&self, _: i64, _: &str, _: Method, _: &str) -> Result<(), ForgeError> {
+            Err(ForgeError::Status(404))
+        }
     }
 
     pub fn mr(state: LinkState, body: &str) -> MergeRequest {
@@ -314,7 +417,7 @@ pub mod tests {
     #[tokio::test]
     async fn a_merge_request_is_linked_to_the_issues_it_names_with_its_run_and_ci() {
         let bento = FakeBento::default();
-        let linked = track(&bento, &FakeForge, &mr(LinkState::Open, "Also ENG-2, and ENG-404")).await.unwrap();
+        let linked = track(&bento, &FakeForge, &mr(LinkState::Open, "Also ENG-2, and ENG-404"), None).await.unwrap();
         assert_eq!(linked, 2, "the unknown key is skipped");
         let links = bento.links.lock().unwrap();
         let (issue, link) = &links[0];
@@ -337,24 +440,129 @@ pub mod tests {
     #[tokio::test]
     async fn the_diff_is_taken_again_after_a_push_only() {
         let bento = FakeBento::default();
-        track(&bento, &FakeForge, &mr(LinkState::Open, "")).await.unwrap();
-        track(&bento, &FakeForge, &mr(LinkState::Open, "")).await.unwrap();
+        track(&bento, &FakeForge, &mr(LinkState::Open, ""), None).await.unwrap();
+        track(&bento, &FakeForge, &mr(LinkState::Open, ""), None).await.unwrap();
         assert_eq!(bento.files.lock().unwrap().len(), 1, "the same commit");
         assert_eq!(bento.links.lock().unwrap()[1].1.attachment, None, "the link keeps the one it has");
-        track(&bento, &FakeForge, &MergeRequest { sha: "def".into(), ..mr(LinkState::Open, "") }).await.unwrap();
+        track(&bento, &FakeForge, &MergeRequest { sha: "def".into(), ..mr(LinkState::Open, "") }, None).await.unwrap();
         assert_eq!(bento.files.lock().unwrap()[1].1, "diff-def.diff");
     }
 
     #[tokio::test]
     async fn a_merge_that_closes_an_issue_completes_it_once() {
         let bento = FakeBento::default();
-        track(&bento, &FakeForge, &mr(LinkState::Merged, "Closes ENG-1, fixes ENG-2")).await.unwrap();
+        track(&bento, &FakeForge, &mr(LinkState::Merged, "Closes ENG-1, fixes ENG-2"), None).await.unwrap();
         assert_eq!(*bento.moved.lock().unwrap(), [("ENG-1".to_owned(), "done".to_owned())], "ENG-2 is done already");
         assert_eq!(bento.links.lock().unwrap()[1].1.commits, ["abc", "merge"], "on each issue");
         let bento = FakeBento::default();
-        track(&bento, &FakeForge, &mr(LinkState::Closed, "Closes ENG-1")).await.unwrap();
+        track(&bento, &FakeForge, &mr(LinkState::Closed, "Closes ENG-1"), None).await.unwrap();
         assert!(bento.moved.lock().unwrap().is_empty(), "closed without merging closes nothing");
         let none = MergeRequest { branch: "main".into(), title: "Typo".into(), ..mr(LinkState::Open, "") };
-        assert_eq!(track(&bento, &FakeForge, &none).await.unwrap(), 0);
+        assert_eq!(track(&bento, &FakeForge, &none, None).await.unwrap(), 0);
+    }
+
+    /// A forge whose merge request 3 is at `now`, and that answers a merge as told.
+    struct Merging {
+        now: Mutex<MergeRequest>,
+        answers: Mutex<Vec<Result<(), ForgeError>>>,
+        ci: CiStatus,
+        merges: Mutex<Vec<(String, Method, String)>>,
+    }
+
+    #[async_trait]
+    impl Forge for Merging {
+        fn provider(&self) -> LinkProvider {
+            LinkProvider::Forgejo
+        }
+        fn sent_by(&self, _: &HeaderMap) -> bool {
+            true
+        }
+        fn verify(&self, _: &HeaderMap, _: &[u8]) -> bool {
+            true
+        }
+        fn read(&self, _: &HeaderMap, _: &[u8]) -> Option<(String, Told)> {
+            None
+        }
+        async fn merge_request(&self, _: i64) -> Result<MergeRequest, ForgeError> {
+            Ok(self.now.lock().unwrap().clone())
+        }
+        async fn open_merge_requests(&self) -> Result<Vec<MergeRequest>, ForgeError> {
+            Ok(Vec::new())
+        }
+        async fn merged(&self, _: usize) -> Result<Option<Vec<MergeRequest>>, ForgeError> {
+            Ok(None)
+        }
+        async fn merged_commits(&self, _: i64) -> Result<Commits, ForgeError> {
+            Ok(Commits { shas: vec!["merge".into()], partial: false })
+        }
+        async fn ci(&self, _: &str) -> Result<Ci, ForgeError> {
+            Ok(Ci { status: self.ci, url: None })
+        }
+        async fn diff(&self, _: &MergeRequest) -> Result<String, ForgeError> {
+            Ok(String::new())
+        }
+        async fn may_merge(&self) -> Result<bool, ForgeError> {
+            Ok(true)
+        }
+        async fn merge(&self, _: i64, sha: &str, method: Method, message: &str) -> Result<(), ForgeError> {
+            self.merges.lock().unwrap().push((sha.into(), method, message.into()));
+            let answer = self.answers.lock().unwrap().remove(0);
+            if answer.is_ok() {
+                self.now.lock().unwrap().state = LinkState::Merged;
+            }
+            answer
+        }
+    }
+
+    #[tokio::test]
+    async fn what_was_asked_is_merged_once_at_its_commit_and_a_refusal_is_told() {
+        let open = || mr(LinkState::Open, "Closes ENG-1");
+        let asked = || FakeBento { asked: Arc::new(Mutex::new(Some("abc".into()))), ..FakeBento::default() };
+        let forge = |ci, answers| Merging {
+            now: Mutex::new(open()),
+            answers: Mutex::new(answers),
+            ci,
+            merges: Mutex::default(),
+        };
+        let count = |forge: &Merging| forge.merges.lock().unwrap().len();
+        let refused = |why: &str| Err(ForgeError::Refused(why.into()));
+        let squash = Some(Method::Squash);
+
+        // An outage is tried again, then it is merged, and its issue is done.
+        let (bento, git) = (asked(), forge(CiStatus::Success, vec![Err(ForgeError::Status(502)), Ok(())]));
+        assert!(track(&bento, &git, &open(), squash).await.is_err());
+        assert!(bento.refused.lock().unwrap().is_empty());
+        track(&bento, &git, &open(), squash).await.unwrap();
+        assert_eq!(git.merges.lock().unwrap()[1], ("abc".into(), Method::Squash, "Asked by Ann".into()));
+        let last = bento.links.lock().unwrap().last().unwrap().1.clone();
+        assert_eq!((last.state, last.mergeable), (Some(LinkState::Merged), Some(true)));
+        assert_eq!(bento.moved.lock().unwrap().len(), 1);
+
+        // A refusal is told, and not tried again.
+        let (bento, git) = (asked(), forge(CiStatus::None, vec![refused("There is a conflict.")]));
+        for _ in 0..2 {
+            track(&bento, &git, &open(), squash).await.unwrap();
+        }
+        assert_eq!(
+            (count(&git), bento.refused.lock().unwrap().as_slice()),
+            (1, ["There is a conflict.".into()].as_slice())
+        );
+
+        // Pushed to, or merged by someone else, since it was read: said by what it is now.
+        for now in [MergeRequest { sha: "def".into(), ..open() }, mr(LinkState::Merged, "")] {
+            let (bento, git) = (asked(), forge(CiStatus::Success, vec![refused("The head moved.")]));
+            *git.now.lock().unwrap() = now.clone();
+            track(&bento, &git, &open(), squash).await.unwrap();
+            assert!(bento.refused.lock().unwrap().is_empty());
+            let last = bento.links.lock().unwrap().last().unwrap().1.clone();
+            assert_eq!((last.head, last.state), (Some(now.sha), Some(now.state)));
+        }
+
+        // Neither without the right to, nor without its CI.
+        for (ci, merge) in [(CiStatus::Success, None), (CiStatus::Failure, squash), (CiStatus::Running, squash)] {
+            let (bento, git) = (asked(), forge(ci, vec![]));
+            track(&bento, &git, &open(), merge).await.unwrap();
+            assert_eq!((count(&git), bento.refused.lock().unwrap().len()), (0, 1));
+        }
     }
 }

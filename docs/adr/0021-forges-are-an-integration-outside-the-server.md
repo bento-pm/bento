@@ -33,6 +33,12 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
   and says so. To Bento a commit is an opaque text.
 - Webhooks make it quick, and a pass over every open merge request every few minutes makes it right: a lost webhook,
   or a CI that sends none, is caught at the next pass.
+- It merges what a person asks for in Bento (#309), only in the repositories whose configuration says so. The server
+  still holds no token: it checks that a person asks, for a commit whose last review approves it and whose CI passed,
+  and keeps the request on the link. `bento-git` hears it by webhook or at its next pass, reads the CI again, and tells
+  the forge which commit it is, so that a push in between is refused there too. A refusal is kept in the forge's words
+  and not tried again; an outage is. One merge request is handled at a time, so the webhook and the pass never both
+  merge it.
 - An issue key in a merge request's branch, title or description links it. "Closes KEY" in a merged one completes the
   issue. The run of an agent whose branch is the merge request's gets the link too.
 - Two-way issue sync (#190) keeps only where its pass left off and a digest of what both sides last had in common of
@@ -52,6 +58,10 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
   would carry it, and an outage of a forge would be the server's problem.
 - **A repository of its own**: cleaner apart, but every SDK change would need a release before it could be used.
   Here it is built and tested with the SDK it uses.
+- **The server merges**: a second quicker, at the price of forge tokens in the core.
+- **Each member's own forge account**: the merge would carry the right name, but it takes an OAuth application per forge
+  and tokens per person to keep. To look at again if teams ask.
+- **The forge's auto-merge**: not the same on the three, and it does not know the approval given in Bento.
 - **Polling only**: simpler, but minutes late on every change. **Webhooks only**: quick, but a lost delivery is lost
   for good.
 
@@ -63,6 +73,10 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
   is undone; deleting the source deletes the copy. A note deleted on GitLab sends no event: its copy stays until the
   next change to the issue.
 
+- Where it may merge, a service that only read can change the main branch. The forge shows its account as the author, so
+  the commit names the member who asked.
+- No CI yet looks like no CI: the server refuses when another merge request of the repository had one. The first one of a
+  repository can still be merged before its CI starts; the forge's required checks prevent it.
 - One more thing to run, configure and upgrade for those who want it, and nothing for those who do not.
 - It writes as an agent: its links and the issues it completes show under its name in the activity.
 - A merge request merged or closed while its webhook was lost stays open in Bento until the next event on it: the

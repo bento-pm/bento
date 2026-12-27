@@ -12,6 +12,8 @@ pub enum ConfigError {
     Parse(#[from] toml::de::Error),
     #[error("{0} is not set")]
     Missing(String),
+    #[error("{0}: GitLab merges as its project is set to, or squashes: merge_method is merge or squash there")]
+    Rebase(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,6 +67,27 @@ pub enum ForgeKind {
     Gitlab,
 }
 
+/// How a merge request goes into its target branch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Method {
+    #[default]
+    Merge,
+    Squash,
+    Rebase,
+}
+
+impl Method {
+    /// As GitHub and Forgejo call it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Squash => "squash",
+            Self::Rebase => "rebase",
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Repository {
@@ -76,6 +99,11 @@ pub struct Repository {
     pub token: Secret,
     /// What the forge signs its webhooks with.
     pub webhook_secret: Secret,
+    /// Merge what people ask for in Bento, once approved (#309). The token must then write there.
+    #[serde(default)]
+    pub merge: bool,
+    #[serde(default)]
+    pub merge_method: Method,
     /// Keep the repository's issues and a project's in sync, both ways (#190).
     #[serde(default)]
     pub issues: Option<IssueSync>,
@@ -148,7 +176,12 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        Ok(toml::from_str(text)?)
+        let config: Self = toml::from_str(text)?;
+        let rebased = |repo: &&Repository| repo.forge == ForgeKind::Gitlab && repo.merge_method == Method::Rebase;
+        match config.repositories.iter().find(rebased) {
+            Some(repo) => Err(ConfigError::Rebase(repo.name.clone())),
+            None => Ok(config),
+        }
     }
 }
 
@@ -186,6 +219,11 @@ mod tests {
         assert_eq!((config.listen.as_str(), config.reconcile_seconds), ("0.0.0.0:8090", 300));
         let repo = &config.repositories[0];
         assert_eq!((repo.token.expose(), repo.forge), ("forge-token", ForgeKind::Forgejo));
+        assert_eq!((repo.merge, repo.merge_method), (false, Method::Merge), "nothing is merged unless it is said");
+        let rebase =
+            text.replace("[repository.issues]", "merge = true\nmerge_method = \"rebase\"\n[repository.issues]");
+        assert_eq!(Config::parse(&rebase).unwrap().repositories[0].merge_method, Method::Rebase);
+        assert!(matches!(Config::parse(&rebase.replace("forgejo", "gitlab")), Err(ConfigError::Rebase(_))));
         assert!(!repo.webhook_secret.expose().is_empty());
         let issues = repo.issues.as_ref().unwrap();
         assert_eq!(

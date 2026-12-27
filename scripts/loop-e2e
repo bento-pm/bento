@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# The whole promise of #301, against a real Forgejo: an issue goes in, a change one can trust comes out (#321). A
+# scripted agent works, a person reviews and merges from Bento, and what must be refused is. See lib-forge for what it
+# needs.
+E2E=loop-e2e
+# shellcheck source=scripts/lib-forge
+. "$(dirname "$0")/lib-forge"
+
+forge POST /user/repos -d '{"name":"shop","auto_init":true,"default_branch":"main"}' >/dev/null
+connect shop
+git_up shop "merge = true"
+
+CODER=$(bento POST "/workspaces/$WS/agents" -d '{"name":"Coder","mode":"headless"}')
+CODER_ID=$(echo "$CODER" | jq -r .agent.id)
+CODER_KEY=$(echo "$CODER" | jq -r .token)
+bento PUT "/workspaces/$WS/teams/$TEAM/members/$CODER_ID" >/dev/null
+agent() { local method=$1 path=$2; shift 2; curl -sf -X "$method" -H "Authorization: Bearer $CODER_KEY" -H 'content-type: application/json' "$BENTO/api/v1$path" "$@"; }
+
+# push <branch> <file>: a commit that adds a file, on a new branch when there is none. Prints its id.
+push() {
+    local from="\"branch\":\"$1\""
+    forge GET "/repos/bento/shop/branches/$1" >/dev/null || from="\"branch\":\"main\",\"new_branch\":\"$1\""
+    forge POST "/repos/bento/shop/contents/$2" -d "{\"content\":\"$(echo "$2" | base64)\",\"message\":\"Add $2\",$from}" | jq -r .commit.sha
+}
+# open <issue> <branch>: its pull request. Prints its URL.
+open() { forge POST /repos/bento/shop/pulls -d "{\"head\":\"$2\",\"base\":\"main\",\"title\":\"Work on $1\",\"body\":\"Closes $1\"}" | jq -r .html_url; }
+passes() { forge POST "/repos/bento/shop/statuses/$1" -d '{"state":"success","context":"ci/test"}' >/dev/null; }
+link() { bento GET "/workspaces/$WS/issues/$1/external_links" | jq -r ".[] | select(.kind==\"merge_request\") | $2"; }
+# Waits until Bento knows this commit, with its CI.
+known() { until_ok "[ \"\$(link $1 '.head + .ci_status')\" = $2success ]" "$1 is not at $2 with its CI"; }
+# review <issue> <url> <commit> <verdict> [<notes>]: the answer's status.
+review() {
+    curl -s -o "$WORK/answer" -w '%{http_code}' -b "$WORK/jar" -H 'content-type: application/json' "$BENTO/api/v1/workspaces/$WS/issues/$1/reviews" \
+        -d "{\"url\":\"$2\",\"head\":\"$3\",\"verdict\":\"$4\",\"text\":\"Read.\",\"notes\":${5:-[]}}"
+}
+# ask <issue> <url> <commit>: asks for the merge. Prints the answer's status.
+ask() {
+    curl -s -o "$WORK/answer" -w '%{http_code}' -b "$WORK/jar" -H 'content-type: application/json' \
+        "$BENTO/api/v1/workspaces/$WS/issues/$1/external_links/merge" -d "{\"url\":\"$2\",\"head\":\"$3\"}"
+}
+is() { [ "$2" = "$3" ] || fail "$1: $2, not $3. $(cat "$WORK/answer" 2>/dev/null)"; }
+done_state() {
+    local state; state=$(bento GET "/workspaces/$WS/issues/$1" | jq -r .state)
+    bento GET "/workspaces/$WS/teams/$TEAM/states" | jq -e ".[] | select(.id==\"$state\") | select(.category==\"completed\")"
+}
+main_at() { forge GET /repos/bento/shop/branches/main | jq -r .commit.id; }
+
+echo "An issue with two criteria, given to an agent…"
+KEY=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d '{"title":"Keep the basket","criteria":["It is there after signing in","A test covers it"]}' | jq -r .identifier)
+bento POST "/workspaces/$WS/issues/$KEY/agent-sessions" -d "{\"agent\":\"$CODER_ID\"}" >/dev/null
+take() {
+    RUN=$(agent POST "/workspaces/$WS/agent-sessions/claim" -d '{"name":"box","wait":10}')
+    [ -n "$RUN" ] || fail "the agent was given nothing"
+    SESSION=$(echo "$RUN" | jq -r .session.id); CLAIM=$(echo "$RUN" | jq -r .claim)
+}
+# finish <commit> <result of the second criterion> <url>
+finish() {
+    agent PUT "/workspaces/$WS/agent-sessions/$SESSION/evidence?claim=$CLAIM" -d "$(echo "$RUN" | jq --arg head "$1" --arg second "$2" '{evidence: [
+        {criterion: .criteria[0].id, result: "met", kind: "test", text: "1 passed", head: $head},
+        {criterion: .criteria[1].id, result: $second, kind: "test", text: "Said so", head: $head}]}')" >/dev/null
+    agent POST "/workspaces/$WS/agent-sessions/$SESSION/finish?claim=$CLAIM" \
+        -d "{\"status\":\"succeeded\",\"summary\":\"Done.\",\"branch\":\"basket\",\"pull_request\":\"$3\"}" >/dev/null
+}
+take
+FIRST=$(push basket basket.txt)
+MR=$(open "$KEY" basket)
+passes "$FIRST"
+known "$KEY" "$FIRST"
+finish "$FIRST" not_checked "$MR"
+waits() { bento GET "/workspaces/$WS/attention" | jq -e ".items[] | select(.kind==\"review\" and .issue.identifier==\"$1\")"; }
+until_ok "waits $KEY" "$KEY is not in Needs you"
+[ "$(waits "$KEY" | jq -r '"\(.proved)/\(.criteria)"')" = 1/2 ] || fail "it does not say one of two is proved: $(waits "$KEY")"
+echo "  its pull request waits for a person, one criterion of two proved"
+
+echo "A person sends it back, with a note…"
+is "sent back" "$(review "$KEY" "$MR" "$FIRST" changes_requested '[{"path":"basket.txt","line":1,"text":"Where is the test?"}]')" 200
+take
+for part in '`basket.txt` line 1' 'Where is the test?'; do
+    echo "$RUN" | jq -r .session.instructions | grep -qF "$part" || fail "the agent was not told: $part"
+done
+is "goes on from" "$(echo "$RUN" | jq -r .session.from_branch)" basket
+SECOND=$(push basket basket.test.txt)
+passes "$SECOND"
+known "$KEY" "$SECOND"
+finish "$SECOND" met "$MR"
+echo "  the agent got it, on the same branch, and proves both"
+
+echo "Approved, then pushed to: it must not be merged…"
+is "no approval" "$(ask "$KEY" "$MR" "$SECOND")" 409
+is "approved" "$(review "$KEY" "$MR" "$SECOND" approved)" 200
+is "an agent merges" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $CODER_KEY" -H 'content-type: application/json' \
+    "$BENTO/api/v1/workspaces/$WS/issues/$KEY/external_links/merge" -d "{\"url\":\"$MR\",\"head\":\"$SECOND\"}")" 403
+BEFORE=$(main_at)
+# Asked while bento-git is away: the push is there first when it comes back.
+git_down
+is "asked" "$(ask "$KEY" "$MR" "$SECOND")" 200
+THIRD=$(push basket late.txt)
+passes "$THIRD"
+git_up shop "merge = true"
+until_ok "[ \"\$(link $KEY .merge.state)\" = outdated ]" "the merge was not called off"
+known "$KEY" "$THIRD"
+is "not approved at this commit" "$(ask "$KEY" "$MR" "$THIRD")" 409
+sleep 6
+is "main" "$(main_at)" "$BEFORE"
+echo "  nothing was merged, and Bento says why"
+
+if forge POST "/repos/bento/shop/pulls/${MR##*/}/merge" -d "{\"Do\":\"merge\",\"head_commit_id\":\"$SECOND\"}" >/dev/null; then
+    fail "the forge merged another commit than the one it was told"
+fi
+
+echo "Read again, and merged…"
+is "approved" "$(review "$KEY" "$MR" "$THIRD" approved)" 200
+is "asked" "$(ask "$KEY" "$MR" "$THIRD")" 200
+until_ok "[ \"\$(link $KEY .state)\" = merged ]" "it was not merged"
+until_ok "done_state $KEY" "$KEY is not done"
+MERGED=$(forge GET "/repos/bento/shop/pulls/${MR##*/}" | jq -r .merge_commit_sha)
+MESSAGE=$(forge GET "/repos/bento/shop/git/commits/$MERGED" | jq -r .commit.message)
+for part in "asked by " "/issue/$KEY"; do [[ "$MESSAGE" = *"$part"* ]] || fail "the merge does not say '$part': $MESSAGE"; done
+echo "  merged, $KEY is done, and the commit says who asked"
+WHY=$(bento GET "/workspaces/$WS/external_links?commit=$MERGED" | jq -r '.[0].link.issue')
+is "why" "$(bento GET "/workspaces/$WS/issues/$WHY" | jq -r .identifier)" "$KEY"
+is "decision" "$(bento GET "/workspaces/$WS/issues/$WHY/reviews" | jq -r '.[0].verdict + .[0].head')" "approved$THIRD"
+echo "  from the commit on main, one finds the issue and the decision"
+
+# ready <branch>: an issue, its pull request with its CI, approved. Sets KEY, HEAD and MR.
+ready() {
+    KEY=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d "{\"title\":\"$1\"}" | jq -r .identifier)
+    push "$1" "$1-1.txt" >/dev/null
+    HEAD=$(push "$1" "$1-2.txt")
+    MR=$(open "$KEY" "$1")
+    passes "$HEAD"
+    known "$KEY" "$HEAD"
+    is "approved" "$(review "$KEY" "$MR" "$HEAD" approved)" 200
+}
+for style in squash rebase; do
+    echo "Merged with $style, the webhook lost…"
+    git_down
+    git_up shop "merge = true
+merge_method = \"$style\""
+    ready "$style"
+    forge POST /repos/bento/shop/contents/$style-main.txt -d "{\"content\":\"\",\"message\":\"main moved\",\"branch\":\"main\"}" >/dev/null
+    git_down
+    is "asked" "$(ask "$KEY" "$MR" "$HEAD")" 200
+    BEFORE=$(main_at)
+    git_up shop "merge = true
+merge_method = \"$style\""
+    until_ok "[ \"\$(link $KEY .state)\" = merged ]" "the pass did not merge it"
+    # Two more passes.
+    sleep 11
+    count=$(forge GET "/repos/bento/shop/commits?sha=main&limit=20" | jq --arg before "$BEFORE" 'map(.sha) | index($before)')
+    [ "$style" = squash ] && expected=1 || expected=2
+    is "commits on main" "$count" "$expected"
+    is "times merged" "$(grep merged "$WORK/git.log" | grep -c "$HEAD")" 1
+    echo "  once, by the next pass"
+done
+
+echo "The forge refuses…"
+ready guarded
+forge POST /repos/bento/shop/branch_protections -d '{"rule_name":"main","required_approvals":1}' >/dev/null
+is "asked" "$(ask "$KEY" "$MR" "$HEAD")" 200
+until_ok "[ \"\$(link $KEY .merge.state)\" = refused ]" "the refusal did not reach Bento"
+[ -n "$(link "$KEY" .merge.refusal)" ] || fail "it does not say why"
+sleep 11
+is "times refused" "$(grep "not merged" "$WORK/git.log" | grep -c "$HEAD")" 1
+bento GET "/workspaces/$WS/notifications" | jq -e ".[] | select(.kind==\"merge_refused\" and .issue.identifier==\"$KEY\")" >/dev/null || fail "who asked is not told"
+echo "  Bento says: $(link "$KEY" .merge.refusal)"
+
+echo "A token that only reads…"
+BOT_TOKEN=$(curl -sf -u bot:e2e-password-1 -H 'content-type: application/json' \
+    -d '{"name":"reader","scopes":["read:repository","read:issue","read:user"]}' "$FORGE/api/v1/users/bot/tokens" | jq -r .sha1)
+git_down
+git_up shop "merge = true"
+until_ok "[ \"\$(link $KEY .mergeable)\" = false ]" "Bento still offers to merge"
+grep -q "the token may not merge" "$WORK/git.log" || fail "bento-git does not explain it"
+is "asked" "$(ask "$KEY" "$MR" "$HEAD")" 409
+echo "  Bento does not offer it, and bento-git says why"
+echo "OK"

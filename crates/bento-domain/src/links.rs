@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 
-use crate::{AgentSessionId, AttachmentId, IssueId};
+use crate::{AgentSessionId, AttachmentId, IssueId, MemberId};
 
 /// The text a value is kept and sent as, and back.
 macro_rules! named {
@@ -111,6 +111,31 @@ named!(CiStatus {
     Canceled => "canceled",
 });
 
+/// Where a merge someone asked for is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeState {
+    /// Whoever writes the link is to do it.
+    Asked,
+    /// Called off: the merge request moved or closed before it was done, or changes were asked for.
+    Outdated,
+    /// The forge said no. It is not tried again until someone asks again.
+    Refused,
+}
+named!(MergeState { Asked => "asked", Outdated => "outdated", Refused => "refused" });
+
+/// The last merge someone asked for, of the commit that was approved (#309).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkMerge {
+    pub head: String,
+    pub by: MemberId,
+    pub at: DateTime<Utc>,
+    /// What the merge commit says.
+    pub message: String,
+    pub state: MergeState,
+    /// The forge's words.
+    pub refusal: Option<String>,
+}
+
 /// Something outside Bento attached to an issue, and maybe to one of its sessions. Its URL is unique on the issue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExternalLink {
@@ -131,6 +156,10 @@ pub struct ExternalLink {
     pub attachment: Option<AttachmentId>,
     /// When its attachment was uploaded. Read only: the store fills it.
     pub attachment_at: Option<DateTime<Utc>>,
+    /// Whoever writes it can merge it. None when it did not say.
+    pub mergeable: Option<bool>,
+    /// Read only: `LinkStore::ask_merge` writes it.
+    pub merge: Option<LinkMerge>,
     pub updated_at: DateTime<Utc>,
 }
 

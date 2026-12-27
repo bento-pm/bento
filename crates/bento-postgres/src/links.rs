@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{LinkStore, Result, StoreError};
 use bento_domain::{
-    AgentSessionId, AttachmentId, ChangeOp, CiStatus, ExternalLink, ExternalRef, Forge, IssueId, LinkCommits, LinkKind,
-    LinkProvider, LinkState, MemberId, WorkspaceId,
+    AgentSessionId, AttachmentId, ChangeOp, CiStatus, ExternalLink, ExternalRef, Forge, IssueId, Kind, LinkCommits,
+    LinkKind, LinkMerge, LinkProvider, LinkState, MemberId, MergeState, NewNotification, Verdict, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::issues::lock_open;
-use crate::{Postgres, error, log};
+use crate::{Postgres, error, inbox, log};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -27,6 +27,13 @@ struct Row {
     attachment_id: Option<Uuid>,
     attachment_at: Option<DateTime<Utc>>,
     commits_partial: bool,
+    mergeable: Option<bool>,
+    merge_head: Option<String>,
+    merge_by: Option<Uuid>,
+    merge_at: Option<DateTime<Utc>>,
+    merge_message: Option<String>,
+    merge_state: Option<String>,
+    merge_refusal: Option<String>,
     updated_at: DateTime<Utc>,
 }
 
@@ -34,7 +41,8 @@ macro_rules! select {
     ($rest:literal) => {
         concat!(
             "SELECT l.issue_id, l.session_id, l.kind, l.provider, l.url, l.title, l.state, l.head, l.ci_status, l.ci_url,
-                    l.attachment_id, a.created_at AS attachment_at, l.commits_partial, l.updated_at
+                    l.attachment_id, a.created_at AS attachment_at, l.commits_partial, l.mergeable, l.merge_head,
+                    l.merge_by, l.merge_at, l.merge_message, l.merge_state, l.merge_refusal, l.updated_at
              FROM external_links l LEFT JOIN attachments a ON a.id = l.attachment_id ",
             $rest
         )
@@ -46,6 +54,17 @@ fn unknown(what: &str, value: &str) -> StoreError {
 }
 
 fn link(row: Row) -> Result<ExternalLink> {
+    let merge = match (row.merge_head, row.merge_by, row.merge_at, row.merge_message, row.merge_state) {
+        (Some(head), Some(by), Some(at), Some(message), Some(state)) => Some(LinkMerge {
+            head,
+            by: MemberId(by),
+            at,
+            message,
+            state: MergeState::parse(&state).ok_or_else(|| unknown("merge", &state))?,
+            refusal: row.merge_refusal,
+        }),
+        _ => None,
+    };
     Ok(ExternalLink {
         issue: IssueId(row.issue_id),
         session: row.session_id.map(AgentSessionId),
@@ -59,6 +78,8 @@ fn link(row: Row) -> Result<ExternalLink> {
         ci_url: row.ci_url,
         attachment: row.attachment_id.map(AttachmentId),
         attachment_at: row.attachment_at,
+        mergeable: row.mergeable,
+        merge,
         updated_at: row.updated_at,
     })
 }
@@ -91,12 +112,41 @@ pub(crate) async fn told(
 ) -> Result<()> {
     let payload = json!({ "before": before.map(body), "after": after.map(body) });
     log::event(tx, workspace, by, "issue.link_changed", ("issue", issue.0), &payload).await?;
+    links_changed(tx, workspace, issue).await
+}
+
+async fn links_changed(tx: &mut PgConnection, workspace: WorkspaceId, issue: IssueId) -> Result<()> {
     let team: Uuid = sqlx::query_scalar("SELECT team_id FROM issues WHERE id = $1")
         .bind(issue.0)
         .fetch_one(&mut *tx)
         .await
         .map_err(error)?;
     log::change(tx, workspace, ("links", issue.0), ChangeOp::Upsert, &json!({ "team": team, "issue": issue })).await
+}
+
+/// The event of a merge, and the change that tells the clients to read the links again.
+async fn merge_told(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    issue: IssueId,
+    (name, payload): (&str, &Value),
+) -> Result<()> {
+    log::event(tx, workspace, by, name, ("issue", issue.0), payload).await?;
+    links_changed(tx, workspace, issue).await
+}
+
+/// Calls off the merge asked for on this link, in the caller's transaction, which holds its issue.
+pub(crate) async fn call_off_merge(tx: &mut PgConnection, issue: IssueId, url: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE external_links SET merge_state = 'outdated' WHERE issue_id = $1 AND url = $2 AND merge_state = 'asked'",
+    )
+    .bind(issue.0)
+    .bind(url)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    Ok(())
 }
 
 /// Deletes `old`, which the link at `url` no longer shows, unless a review was made on it. `closed`: those kept for its
@@ -135,13 +185,18 @@ pub(crate) async fn write(
     let old = one(tx, new.issue, &new.url).await?;
     sqlx::query(
         "INSERT INTO external_links (id, workspace_id, issue_id, session_id, kind, provider, url, title, state,
-                                     ci_status, ci_url, attachment_id, head)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                     ci_status, ci_url, attachment_id, head, mergeable)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (issue_id, url) DO UPDATE SET
              session_id = coalesce(EXCLUDED.session_id, external_links.session_id), kind = EXCLUDED.kind,
              provider = EXCLUDED.provider, title = EXCLUDED.title, state = EXCLUDED.state,
              ci_status = EXCLUDED.ci_status, ci_url = EXCLUDED.ci_url, head = EXCLUDED.head,
-             attachment_id = coalesce(EXCLUDED.attachment_id, external_links.attachment_id), updated_at = now()",
+             attachment_id = coalesce(EXCLUDED.attachment_id, external_links.attachment_id), updated_at = now(),
+             mergeable = coalesce(EXCLUDED.mergeable, external_links.mergeable),
+             merge_state = CASE WHEN external_links.merge_state = 'asked'
+                                 AND (EXCLUDED.head IS DISTINCT FROM external_links.merge_head
+                                      OR EXCLUDED.state = 'closed')
+                                THEN 'outdated' ELSE external_links.merge_state END",
     )
     .bind(Uuid::now_v7())
     .bind(workspace.0)
@@ -156,6 +211,7 @@ pub(crate) async fn write(
     .bind(&new.ci_url)
     .bind(new.attachment.map(|a| a.0))
     .bind(&new.head)
+    .bind(new.mergeable)
     .execute(&mut *tx)
     .await
     .map_err(|e| match error(e) {
@@ -232,6 +288,8 @@ pub(crate) async fn pull_request(
             ci_url: None,
             attachment: None,
             attachment_at: None,
+            mergeable: None,
+            merge: None,
             updated_at: Utc::now(),
         },
     };
@@ -312,6 +370,111 @@ impl LinkStore for Postgres {
         }
         tx.commit().await.map_err(error)?;
         Ok(written)
+    }
+
+    async fn ask_merge(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        (issue, url, head): (IssueId, &str, &str),
+        message: &str,
+    ) -> Result<ExternalLink> {
+        let refused = |why: &str| Err(StoreError::Invalid(why.into()));
+        let mut tx = self.0.begin().await.map_err(error)?;
+        // Reviews and links are written while it is held: what is checked here is still so once it is asked.
+        lock_open(&mut tx, workspace, issue).await?;
+        let Some(link) = one(&mut tx, issue, url).await?.filter(|link| link.kind == LinkKind::MergeRequest) else {
+            return refused("link");
+        };
+        if link.state != Some(LinkState::Open) {
+            return refused("closed");
+        }
+        if link.head.as_deref() != Some(head) {
+            return refused("head");
+        }
+        if link.mergeable != Some(true) {
+            return refused("mergeable");
+        }
+        let verdict: Option<String> = sqlx::query_scalar(
+            "SELECT verdict FROM reviews WHERE issue_id = $1 AND url = $2 AND head = $3 ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(issue.0)
+        .bind(url)
+        .bind(head)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error)?;
+        if verdict.as_deref() != Some(Verdict::Approved.as_str()) {
+            return refused("review");
+        }
+        // No CI yet is not no CI: another merge request of the repository tells whether it has one.
+        let passed = match link.ci_status {
+            CiStatus::Success => true,
+            CiStatus::None => sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT 1 FROM external_links
+                                    WHERE workspace_id = $1 AND kind = 'merge_request' AND ci_status <> 'none'
+                                      AND regexp_replace(url, '[^/]*$', '') = regexp_replace($2, '[^/]*$', ''))",
+            )
+            .bind(workspace.0)
+            .bind(url)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(error)?,
+            _ => false,
+        };
+        if !passed {
+            return refused("ci");
+        }
+        if link.merge.as_ref().is_some_and(|merge| merge.state == MergeState::Asked) {
+            return Ok(link);
+        }
+        sqlx::query(
+            "UPDATE external_links SET merge_head = $3, merge_by = $4, merge_at = now(), merge_message = $5,
+                                       merge_state = 'asked', merge_refusal = NULL
+             WHERE issue_id = $1 AND url = $2",
+        )
+        .bind(issue.0)
+        .bind(url)
+        .bind(head)
+        .bind(by.0)
+        .bind(message)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        let payload = json!({ "url": url, "head": head });
+        merge_told(&mut tx, workspace, by, issue, ("merge.asked", &payload)).await?;
+        let now = one(&mut tx, issue, url).await?.ok_or(StoreError::NotFound)?;
+        tx.commit().await.map_err(error)?;
+        Ok(now)
+    }
+
+    async fn refuse_merge(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        (issue, url, head): (IssueId, &str, &str),
+        why: &str,
+    ) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        lock_open(&mut tx, workspace, issue).await?;
+        let link = one(&mut tx, issue, url).await?.ok_or(StoreError::NotFound)?;
+        let Some(merge) = link.merge.filter(|merge| merge.state == MergeState::Asked && merge.head == head) else {
+            return Ok(());
+        };
+        sqlx::query(
+            "UPDATE external_links SET merge_state = 'refused', merge_refusal = $3 WHERE issue_id = $1 AND url = $2",
+        )
+        .bind(issue.0)
+        .bind(url)
+        .bind(why)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        let payload = json!({ "url": url, "head": head, "reason": why });
+        merge_told(&mut tx, workspace, by, issue, ("merge.refused", &payload)).await?;
+        let what = NewNotification::about_issue(Kind::MergeRefused, issue);
+        inbox::notify(&mut tx, workspace, Some(by), &[merge.by], &what).await?;
+        tx.commit().await.map_err(error)
     }
 
     async fn links_of_commit(&self, workspace: WorkspaceId, sha: &str) -> Result<Vec<(ExternalLink, bool)>> {
@@ -446,5 +609,105 @@ impl LinkStore for Postgres {
         let payload = json!({ "forges": list.iter().map(|f| json!({ "host": f.host, "provider": f.provider.as_str() })).collect::<Vec<_>>() });
         log::event(&mut tx, workspace, by, "workspace.forges_changed", ("workspace", workspace.0), &payload).await?;
         tx.commit().await.map_err(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bento_domain::ports::{IssueStore, MemberStore, ReviewStore, TeamStore};
+    use bento_domain::{NewIssue, NewReview};
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::schema_tests::first_workspace;
+
+    const URL: &str = "https://g.example/o/r/pulls/1";
+
+    #[sqlx::test]
+    async fn only_the_commit_approved_is_merged_and_what_moves_calls_it_off(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0).id;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
+        let new = NewIssue { title: "T".into(), ..NewIssue::default() };
+        let issue = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
+        let link = ExternalLink {
+            issue,
+            session: None,
+            kind: LinkKind::MergeRequest,
+            provider: LinkProvider::Forgejo,
+            url: URL.into(),
+            title: None,
+            state: Some(LinkState::Open),
+            head: Some("aaa".into()),
+            ci_status: CiStatus::None,
+            ci_url: None,
+            attachment: None,
+            attachment_at: None,
+            mergeable: None,
+            merge: None,
+            updated_at: Utc::now(),
+        };
+        let put = async |link: ExternalLink| pg.upsert(ws, admin, &link, None).await.unwrap().0;
+        let review = async |head: &str, verdict| {
+            let said =
+                NewReview { issue, url: URL.into(), head: head.into(), verdict, text: "Read.".into(), notes: vec![] };
+            pg.review(ws, admin, &said).await.unwrap();
+        };
+        let ask = async |head: &str| match pg.ask_merge(ws, admin, (issue, URL, head), "By Ann").await {
+            Ok(link) => link.merge.unwrap().state.as_str().to_owned(),
+            Err(StoreError::Invalid(why)) => why,
+            Err(e) => panic!("{e}"),
+        };
+        let now = async || LinkStore::list(&pg, ws, issue).await.unwrap().remove(0);
+        let state = async || now().await.merge.unwrap().state;
+
+        assert_eq!(ask("aaa").await, "link");
+        put(link.clone()).await;
+        assert_eq!(ask("aaa").await, "mergeable");
+        put(ExternalLink { mergeable: Some(true), ..link.clone() }).await;
+        assert_eq!(put(link.clone()).await.mergeable, Some(true), "who does not say leaves it");
+        assert_eq!(ask("aaa").await, "review");
+        review("aaa", Verdict::Approved).await;
+        assert_eq!(ask("bbb").await, "head");
+        for (ci, answer) in [(CiStatus::Failure, "ci"), (CiStatus::Running, "ci"), (CiStatus::Success, "asked")] {
+            put(ExternalLink { ci_status: ci, ..link.clone() }).await;
+            assert_eq!(ask("aaa").await, answer);
+        }
+        let asked = now().await.merge.unwrap();
+        assert_eq!((asked.head.as_str(), asked.by, asked.message.as_str()), ("aaa", admin, "By Ann"));
+        put(link.clone()).await;
+        assert_eq!(state().await, MergeState::Asked, "the same commit read again");
+
+        // Refused, then asked again.
+        pg.refuse_merge(ws, admin, (issue, URL, "zzz"), "Not this one.").await.unwrap();
+        assert_eq!(state().await, MergeState::Asked);
+        pg.refuse_merge(ws, admin, (issue, URL, "aaa"), "Conflict.").await.unwrap();
+        assert_eq!(now().await.merge.unwrap().refusal.as_deref(), Some("Conflict."));
+        assert_eq!(ask("aaa").await, "asked", "no other of the repository has a CI");
+        assert_eq!(now().await.merge.unwrap().refusal, None);
+
+        // A push, a word against it, and closing call it off.
+        put(ExternalLink { head: Some("bbb".into()), ..link.clone() }).await;
+        assert_eq!(state().await, MergeState::Outdated);
+        put(link.clone()).await;
+        assert_eq!(state().await, MergeState::Outdated, "even back at the commit");
+        assert_eq!(ask("aaa").await, "asked");
+        review("aaa", Verdict::ChangesRequested).await;
+        assert_eq!((state().await, ask("aaa").await.as_str()), (MergeState::Outdated, "review"));
+        review("aaa", Verdict::Approved).await;
+        assert_eq!(ask("aaa").await, "asked");
+        put(ExternalLink { state: Some(LinkState::Closed), ..link.clone() }).await;
+        assert_eq!((state().await, ask("aaa").await.as_str()), (MergeState::Outdated, "closed"));
+        put(link.clone()).await;
+
+        // Its CI has not started: another of the same repository says there is one.
+        let other = |repo: &str| format!("https://g.example/o/{repo}/pulls/2");
+        put(ExternalLink { url: other("other"), ci_status: CiStatus::Success, ..link.clone() }).await;
+        assert_eq!(ask("aaa").await, "asked");
+        put(ExternalLink { url: other("r"), ci_status: CiStatus::Success, ..link.clone() }).await;
+        assert_eq!(ask("aaa").await, "ci");
+        let events = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM events WHERE name = 'merge.refused'");
+        assert_eq!(events.fetch_one(&pg.0).await.unwrap(), 1);
     }
 }

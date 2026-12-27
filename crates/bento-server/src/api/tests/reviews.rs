@@ -86,6 +86,30 @@ async fn people_review_a_commit_and_send_the_agent_back() {
         list
     };
     assert_eq!(marks().await, [(false, false)], "an agent reads them");
+
+    // Merging is asked for by a person too, where an integration said it can.
+    let merge = format!("{issue}/external_links/merge");
+    let ask = json!({ "url": url, "head": "aaa" });
+    assert_eq!(ann.json(Method::POST, &merge, ask.clone()).await.0, 409, "no one can");
+    let link = json!({ "kind": "merge_request", "url": url, "state": "open", "head": "aaa", "mergeable": true });
+    let links = format!("{issue}/external_links");
+    assert_eq!(with_key(&app, token, TestRequest::put().uri(&links).set_json(link)).await.0, 200);
+    for token in [token, &key] {
+        let sent = TestRequest::post().uri(&merge).set_json(ask.clone());
+        assert_eq!(with_key(&app, token, sent).await.0, 403, "no key merges");
+    }
+    let (status, asked) = ann.json(Method::POST, &merge, ask.clone()).await;
+    assert_eq!((status, &asked["mergeable"], &asked["merge"]["state"]), (200, &json!(true), &json!("asked")));
+    let message = asked["merge"]["message"].as_str().unwrap();
+    assert!(message.contains("asked by") && message.contains("/one/issue/"), "{message}");
+    let refused = |reason: &str| {
+        let body = json!({ "url": url, "head": "aaa", "reason": reason });
+        TestRequest::post().uri(&format!("{merge}/refusal")).set_json(body)
+    };
+    assert_eq!(with_key(&app, token, refused(" ")).await.0, 422);
+    assert_eq!(with_key(&app, token, refused("There is a conflict.")).await.0, 204);
+    let said = with_key(&app, token, TestRequest::with_uri(&links)).await.1;
+    assert_eq!(said[0]["merge"]["refusal"], "There is a conflict.");
     push("bbb").await;
     assert_eq!(marks().await, [(true, false)], "no one read what was pushed since");
     assert_eq!(ann.json(Method::POST, &reviews, approve.clone()).await.0, 409);

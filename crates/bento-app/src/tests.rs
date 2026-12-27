@@ -4136,6 +4136,8 @@ fn forge_link(url: &str, kind: bento_api::LinkKind, ci: bento_api::CiStatus) -> 
         ci_url: None,
         attachment: None,
         attachment_at: None,
+        mergeable: false,
+        merge: None,
         updated_at: "2026-12-25T10:00:00Z".into(),
     }
 }
@@ -4552,4 +4554,64 @@ fn what_was_saved_or_refused_is_read_aloud_each_time() {
     app.0.update(|s, _| s.done("Saved"));
     app.frame();
     assert_eq!(app.0.take_announcements(), vec![("Saved".to_owned(), rune::LiveRegion::Polite)]);
+}
+
+#[test]
+fn an_approved_merge_request_is_merged_from_bento_and_the_forge_s_words_show() {
+    use bento_api::{LinkMerge, MergeState};
+    let link = |state: Option<(MergeState, Option<&str>)>| bento_api::ExternalLink {
+        mergeable: true,
+        merge: state.map(|(state, refusal)| LinkMerge {
+            head: "aaaaaaa1".into(),
+            by: "m1".into(),
+            at: "2026-12-27T10:00:00Z".into(),
+            message: String::new(),
+            state,
+            refusal: refusal.map(Into::into),
+        }),
+        ..pushed("aaaaaaa1", Some("f1"))
+    };
+    let mut app = App::reviewing(pushed("aaaaaaa1", Some("f1")), &[diff_file("f1", "aaaaaaa1")], &[]);
+    app.diff("f1", ONE);
+    assert!(app.0.find("review-approve-merge").is_none(), "nothing merges there");
+
+    let mut app = App::reviewing(link(None), &[diff_file("f1", "aaaaaaa1")], &[]);
+    app.diff("f1", ONE);
+    assert!(app.0.find("review-merge").is_none(), "not approved");
+    app.click("review-approve-merge");
+    let review = bento_api::Review {
+        id: "r1".into(),
+        url: MR.into(),
+        session: None,
+        head: "aaaaaaa1".into(),
+        diff: None,
+        author: "m1".into(),
+        verdict: bento_api::Verdict::Approved,
+        text: String::new(),
+        notes: vec![],
+        created_at: "2026-12-27T10:00:00Z".into(),
+        outdated: false,
+        replaced: false,
+    };
+    let done = bento_api::ReviewSubmitted { reviews: vec![review.clone()], session: None, not_sent_back: None };
+    app.answer_any(&format!("POST {ISSUE}/reviews"), &json(&done));
+    let asked = app.answer_sent(&format!("POST {ISSUE}/external_links/merge"));
+    let asked: bento_api::AskMerge = serde_json::from_str(&asked).unwrap();
+    assert_eq!((asked.url.as_str(), asked.head.as_str()), (MR, "aaaaaaa1"));
+
+    // Asked for: no button. Refused: why, and another try. Called off, then approved again: only the button.
+    for (state, refusal, button) in [
+        (MergeState::Asked, None, false),
+        (MergeState::Refused, Some("Not enough approvals"), true),
+        (MergeState::Outdated, None, true),
+    ] {
+        let approved = std::slice::from_ref(&review);
+        let mut app = App::reviewing(link(Some((state, refusal))), &[diff_file("f1", "aaaaaaa1")], approved);
+        app.diff("f1", ONE);
+        assert_eq!(app.0.find("review-merge").is_some(), button, "{state:?}");
+        if button {
+            app.click("review-merge");
+            app.answer_sent(&format!("POST {ISSUE}/external_links/merge"));
+        }
+    }
 }

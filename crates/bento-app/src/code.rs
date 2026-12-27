@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use bento_api::{CiStatus, ExternalLink, LinkKind, LinkState};
+use bento_api::{AskMerge, CiStatus, ExternalLink, LinkKind, LinkState, MergeState, Verdict};
 use rune::{Color, El, Tx, col, el, row};
 
 use crate::client::{Body, Failure};
@@ -108,8 +108,38 @@ impl State {
                     s.begin_review();
                     s.reload_changes();
                     s.load_captures();
+                    // An approved one can be merged from here.
+                    if s.detail.code.list.iter().any(waits_for_merge) && !matches!(s.route, Route::Review { .. }) {
+                        s.load_reviews();
+                    }
                 }
                 Err(failure) => s.fail(failure.message),
+            }
+        });
+    }
+
+    /// Whether the commit it is at is approved.
+    fn approved(&self, link: &ExternalLink) -> bool {
+        let mut counts = self.detail.review.reviews.iter().flatten();
+        let last = counts.find(|review| review.url == link.url && !review.outdated && !review.replaced);
+        last.is_some_and(|review| review.verdict == Verdict::Approved)
+    }
+
+    pub fn ask_merge(&mut self, url: String, head: String) {
+        let (Some(workspace), Some(issue)) = (self.workspace_path(), self.detail.issue()) else { return };
+        let path = format!("{workspace}/issues/{}/external_links/merge", issue.id);
+        let body = Body::json(&AskMerge { url, head });
+        self.change(request("POST", &path, body), move |s, asked: Result<ExternalLink, Failure>, _| match asked {
+            Ok(link) => {
+                let shown = s.detail.code.list.iter_mut().find(|l| l.issue == link.issue && l.url == link.url);
+                if let Some(shown) = shown {
+                    *shown = link;
+                }
+                s.done(t!("code.merge-asked"));
+            }
+            Err(failure) => {
+                s.load_code();
+                s.fail(failure.message);
             }
         });
     }
@@ -209,6 +239,44 @@ fn state_name(state: LinkState) -> &'static str {
     }
 }
 
+/// An open merge request that Bento can have merged.
+pub fn waits_for_merge(link: &ExternalLink) -> bool {
+    link.mergeable && link.kind == LinkKind::MergeRequest && link.state == Some(LinkState::Open)
+}
+
+/// Where the merge of a merge request is, and the button that asks for it once it is approved.
+pub fn merging(s: &State, t: &Theme, link: &ExternalLink, key: &str) -> Option<El> {
+    if !matches!(link.state, Some(LinkState::Open | LinkState::Draft)) {
+        return None;
+    }
+    let approved = s.approved(link);
+    let state = link.merge.as_ref().map(|merge| merge.state);
+    let words = link.merge.as_ref().and_then(|merge| match merge.state {
+        MergeState::Asked => Some((t!("code.merging", who = s.issues.person_name(Some(&merge.by))), t.text_secondary)),
+        MergeState::Refused => {
+            Some((t!("code.merge-refused", why = merge.refusal.as_deref().unwrap_or_default()), t.danger_text))
+        }
+        // Approved since: there is nothing left to say of the one before.
+        MergeState::Outdated => (!approved).then(|| (t!("code.merge-outdated").to_owned(), t.text_secondary)),
+    });
+    let own = s.detail.issue().is_some_and(|issue| s.may_edit(issue));
+    let can = own && approved && waits_for_merge(link) && state != Some(MergeState::Asked);
+    let button = can.then(|| link.head.clone()).flatten().map(|head| {
+        let url = link.url.clone();
+        let button = small_button(t, t!("code.merge"), Tone::Primary).key(format!("{key}-merge"));
+        button.on_press(move |s: &mut State| s.ask_merge(url.clone(), head.clone()))
+    });
+    if words.is_none() && button.is_none() {
+        return None;
+    }
+    let line = row().w_full().px(8.0).gap(8.0).center_y();
+    let words = words.map(|(words, color)| label(words, MINI, color).wrap().min_w(0.0).shrink().role("status"));
+    Some(line.children(words).children(button))
+}
+
+/// Narrower than this, its buttons go under the link.
+const LINE: f32 = 280.0;
+
 /// One link: what it is, its title, its state and CI. Pressing it opens the forge. A merge request with a diff has
 /// a button that shows it below.
 pub fn line(s: &State, t: &Theme, link: &ExternalLink, key: String) -> El {
@@ -223,8 +291,8 @@ pub fn line(s: &State, t: &Theme, link: &ExternalLink, key: String) -> El {
     });
     let Some(attachment) = &link.attachment else {
         let Some(review) = review else { return link_row(t, link, key) };
-        let top = row().w_full().gap(4.0).center_y();
-        return top.child(link_row(t, link, key).grow(1.0).min_w(0.0)).child(review);
+        let top = row().w_full().gap(4.0).flex_wrap().center_y();
+        return top.child(link_row(t, link, key).grow(1.0).min_w(LINE)).child(review);
     };
     let open = s.detail.code.changes.as_ref().filter(|open| open.url == link.url);
     let url = link.url.clone();
@@ -235,8 +303,9 @@ pub fn line(s: &State, t: &Theme, link: &ExternalLink, key: String) -> El {
     let top = row()
         .w_full()
         .gap(4.0)
+        .flex_wrap()
         .center_y()
-        .child(link_row(t, link, key.clone()).grow(1.0).min_w(0.0))
+        .child(link_row(t, link, key.clone()).grow(1.0).min_w(LINE))
         .child(toggle)
         .children(review);
     let mut line = col().w_full().gap(4.0).child(top);
@@ -321,11 +390,12 @@ fn link_row(t: &Theme, link: &ExternalLink, key: String) -> El {
         .min_h(32.0)
         .px(8.0)
         .gap(8.0)
+        .flex_wrap()
         .center_y()
         .radius(crate::theme::radius::SMALL)
         .hover_fill(t.tertiary_hover)
         .role("link")
-        .child(label(title, UI, t.text).grow(1.0).min_w(0.0).truncate())
+        .child(label(title, UI, t.text).grow(1.0).min_w(140.0).truncate())
         .child(label(facts.join(" · "), MINI, t.text_secondary))
         .children(badge(t, link.ci_status))
         .on_press(move |s: &mut State, tx: &mut Tx| {
@@ -337,8 +407,12 @@ fn link_row(t: &Theme, link: &ExternalLink, key: String) -> El {
 
 /// The "Code" section of the issue page, when the issue has something there.
 pub fn view(s: &State, t: &Theme) -> Option<El> {
-    let lines: Vec<El> =
-        s.detail.code.code().enumerate().map(|(n, link)| line(s, t, link, format!("code-{n}"))).collect();
+    let shown = |(n, link): (usize, &ExternalLink)| {
+        let key = format!("code-{n}");
+        let merging = merging(s, t, link, &key);
+        col().key(format!("{key}-line")).w_full().gap(4.0).child(line(s, t, link, key)).children(merging)
+    };
+    let lines: Vec<El> = s.detail.code.code().enumerate().map(shown).collect();
     if lines.is_empty() {
         return None;
     }

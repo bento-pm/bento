@@ -10,6 +10,7 @@
 
 **Agents**
 - [Agents and runners](Agents)
+- [Trust an agent's work](Trust)
 - [MCP](MCP)
 - [caffeine](Caffeine)
 - [hooked](Hooked)
