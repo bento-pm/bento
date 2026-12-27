@@ -28,6 +28,36 @@ cargo install --git https://github.com/bento-pm/bento bento-cli
 | `bt comment [ENG-42] [-m "…"]` | From `-m`, standard input, or your `$EDITOR` |
 | `bt open [ENG-42]` | In the app |
 
+## Agents
+
+| | |
+|---|---|
+| `bt agents` | The agents you may start, and the machines online |
+| `bt run [ENG-42] [--agent fixer] [--on big-box] [-m "…"]` | Launches one. `--wait` stays until it ends, and the exit code says whether it succeeded |
+| `bt sessions [--all]` | The sessions open, their cost, what they wait for |
+| `bt log [ENG-42] [-f]` | The steps of the last one; `-f` follows, and goes on where it was after a cut |
+| `bt answer [ENG-42] [yes]` | Answers its question; without an answer, shows it with its choices |
+| `bt stop [ENG-42]` | Stops it |
+| `bt watch` | What needs you and what runs, live, in one screen. It rings when an agent starts to wait for you, unless `--quiet` |
+
+## Reviews
+
+| | |
+|---|---|
+| `bt review [ENG-42]` | The criteria, the agent's proofs, the CI, then the diff in your pager: `$BENTO_PAGER`, else the one git uses, such as delta |
+| `bt review --edit` | The diff in your `$EDITOR`: what you write under a line is a note on it, as in an email. It goes with your next decision |
+| `bt approve [ENG-42] [--merge]` | Approves what `bt review` showed |
+| `bt changes [ENG-42] -m "…"` | Sends the agent back to work |
+| `bt merge [ENG-42]` | Merges what was approved, where [Bento may](Forges#merge-from-bento) |
+
+Deciding needs a right of its own: sign in with `bt login --review`, and tick *Approve and merge code in your name*. An
+API key never has it.
+
+**You approve the commit you read.** If the agent pushed since `bt review`, `bt approve` refuses and shows the files that
+changed; run it again to approve them. When you read it elsewhere, say which commit with `--head`.
+
+## The issue of your branch
+
 **Without an issue, it is the one your branch names**, such as `eng-42-fix-login`, read as [bento-git](Forges) reads it.
 
 ## Several workspaces

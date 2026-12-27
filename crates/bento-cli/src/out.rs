@@ -1,6 +1,7 @@
 //! What goes to the terminal. Titles, comments and errors come from a server, so from anyone: they must not drive it.
 
 use std::io::{self, IsTerminal, Write};
+use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
@@ -9,6 +10,8 @@ use serde::Serialize;
 const BOLD: char = '\u{F0001}';
 const DIM: char = '\u{F0002}';
 const OFF: char = '\u{F0003}';
+const GREEN: char = '\u{F0004}';
+const RED: char = '\u{F0005}';
 
 pub fn bold(text: &str) -> String {
     format!("{BOLD}{text}{OFF}")
@@ -16,6 +19,17 @@ pub fn bold(text: &str) -> String {
 
 pub fn dim(text: &str) -> String {
     format!("{DIM}{text}{OFF}")
+}
+
+/// A diff, its lines colored by the sign they start with, which says as much alone.
+pub fn diff(hunks: &str) -> String {
+    let color = |line: &str| match line.chars().next() {
+        Some('+') => format!("{GREEN}{line}{OFF}\n"),
+        Some('-') => format!("{RED}{line}{OFF}\n"),
+        Some('@') => format!("{DIM}{line}{OFF}\n"),
+        _ => format!("{line}\n"),
+    };
+    hunks.lines().map(color).collect()
 }
 
 /// On one line, whatever it was: it cannot pass for the next row.
@@ -35,7 +49,9 @@ fn render(text: &str, styled: bool) -> String {
             BOLD if styled => shown.push_str("\x1b[1m"),
             DIM if styled => shown.push_str("\x1b[2m"),
             OFF if styled => shown.push_str("\x1b[0m"),
-            BOLD | DIM | OFF => {}
+            GREEN if styled => shown.push_str("\x1b[32m"),
+            RED if styled => shown.push_str("\x1b[31m"),
+            BOLD | DIM | OFF | GREEN | RED => {}
             '\n' | '\t' => shown.push(c),
             c if c.is_control() || reorders(c) => {}
             c => shown.push(c),
@@ -53,6 +69,54 @@ pub fn say(text: &str) {
     let mut out = io::stdout().lock();
     let text = render(text, styled(out.is_terminal()));
     drop(writeln!(out, "{}", text.trim_end()));
+}
+
+/// A long text, in the person's own pager when they are there to read it: `$BENTO_PAGER`, then the one git uses.
+pub fn page(text: &str) {
+    if !io::stdout().is_terminal() {
+        return say(text);
+    }
+    let set = std::env::var("BENTO_PAGER").ok().filter(|v| !v.trim().is_empty());
+    let git = || {
+        let said = Command::new("git").args(["var", "GIT_PAGER"]).output().ok().filter(|said| said.status.success())?;
+        Some(String::from_utf8_lossy(&said.stdout).trim().to_owned()).filter(|v| !v.is_empty())
+    };
+    let pager = set.or_else(git).unwrap_or_else(|| "less".into());
+    let (shell, option) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
+    let mut command = Command::new(shell);
+    command.args([option, &pager]).stdin(Stdio::piped());
+    if std::env::var_os("LESS").is_none() {
+        // As git does: leave at once when it fits, keep the colors, leave the text on the screen.
+        command.env("LESS", "FRX");
+    }
+    let Ok(mut reader) = command.spawn() else { return say(text) };
+    if let Some(mut to) = reader.stdin.take() {
+        // They may leave before the end.
+        drop(to.write_all(render(text, styled(true)).as_bytes()));
+    }
+    if !reader.wait().is_ok_and(|ended| ended.success()) {
+        tell(&dim(&format!("The pager did not end well: {pager}")));
+    }
+}
+
+/// As much as fits in `width` columns, styles apart.
+pub fn fit(text: &str, width: usize) -> String {
+    let mut left = width;
+    let mut kept = String::new();
+    for c in text.chars() {
+        if matches!(c, BOLD | DIM | OFF | GREEN | RED) {
+            kept.push(c);
+        } else if left > 0 {
+            left = left.saturating_sub(1);
+            kept.push(c);
+        }
+    }
+    kept
+}
+
+/// A whole screen, for a terminal in raw mode.
+pub fn screen(lines: &[String]) -> String {
+    lines.iter().map(|line| format!("{}\x1b[K\r\n", render(line, styled(true)))).collect()
 }
 
 /// To standard error: what is not the answer.

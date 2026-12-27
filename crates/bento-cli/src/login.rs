@@ -73,6 +73,8 @@ struct Issued {
     access_token: String,
     refresh_token: String,
     expires_in: u64,
+    #[serde(default)]
+    scope: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -94,7 +96,7 @@ async fn metadata(http: &Client, server: &str) -> Result<Metadata, Stop> {
     if all.into_iter().all(|url| own(url)) { Ok(found) } else { Err(not_bento()) }
 }
 
-async fn trade(http: &Client, url: &str, form: &[(&str, &str)], client_id: &str) -> Result<Secret, Stop> {
+async fn trade(http: &Client, url: &str, form: &[(&str, &str)], client_id: &str) -> Result<(Secret, String), Stop> {
     let answer = http.post(url).form(form).send().await.map_err(|e| Stop::unreachable(&e))?;
     let status = answer.status();
     if status == StatusCode::BAD_REQUEST {
@@ -107,16 +109,17 @@ async fn trade(http: &Client, url: &str, form: &[(&str, &str)], client_id: &str)
     let issued: Issued = answer.json().await.map_err(|e| Stop::unreachable(&e))?;
     let ends = now().saturating_add(issued.expires_in);
     let refresh = Refresh { token: issued.refresh_token, client_id: client_id.to_owned(), ends };
-    Ok(Secret { token: issued.access_token, refresh: Some(refresh) })
+    Ok((Secret { token: issued.access_token, refresh: Some(refresh) }, issued.scope))
 }
 
 pub async fn refresh(server: &str, old: &Refresh) -> Result<Secret, Stop> {
     let form =
         [("grant_type", "refresh_token"), ("refresh_token", old.token.as_str()), ("client_id", old.client_id.as_str())];
-    trade(&http()?, &format!("{server}/oauth/token"), &form, &old.client_id).await
+    trade(&http()?, &format!("{server}/oauth/token"), &form, &old.client_id).await.map(|(secret, _)| secret)
 }
 
-pub async fn browser(server: &str) -> Result<Secret, Stop> {
+/// `review`: to approve and merge too, which the person ticks on the page.
+pub async fn browser(server: &str, review: bool) -> Result<Secret, Stop> {
     let http = http()?;
     let at = metadata(&http, server).await?;
     let failed = |e: std::io::Error| Stop::Refused(format!("Cannot listen for the browser's answer: {e}"));
@@ -146,7 +149,7 @@ pub async fn browser(server: &str) -> Result<Secret, Stop> {
         ("code_challenge", challenge.as_str()),
         ("code_challenge_method", "S256"),
         ("state", state.as_str()),
-        ("scope", "read write"),
+        ("scope", if review { "read write review" } else { "read write" }),
     ]);
     out::tell(&format!("Answer in your browser. If it did not open, go to:\n\n  {page}\n"));
     open(page.as_str());
@@ -161,7 +164,11 @@ pub async fn browser(server: &str) -> Result<Secret, Stop> {
         ("client_id", client.as_str()),
         ("code_verifier", verifier.as_str()),
     ];
-    trade(&http, &at.token_endpoint, &form, &client).await
+    let (secret, scope) = trade(&http, &at.token_endpoint, &form, &client).await?;
+    if review && !scope.split(' ').any(|scope| scope == "review") {
+        out::tell("You did not tick \u{201c}Approve and merge code in your name\u{201d}: bt will not do it.");
+    }
+    Ok(secret)
 }
 
 /// Opens a page in the person's browser, when there is one.
