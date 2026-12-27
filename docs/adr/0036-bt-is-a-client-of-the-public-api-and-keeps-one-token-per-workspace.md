@@ -23,9 +23,15 @@ is run many times at once, by programs too.
 6. **One place prints**, and it drops every control character and what reorders a line. Styles are private characters
    until then, so that no text from a server can bring its own.
 
+7. **`bt approve` is of what `bt review` showed** (#313). `bt` keeps the commit and a hash of each file: after a push it
+   refuses, and shows the files that changed. It keeps no code.
+8. **`bt watch` is a board, not a client.** Whatever takes more room is another command, which it opens. It hears of a
+   change over the app's WebSocket and asks again over HTTP; without the first, it asks every 5 seconds.
+
 ## Alternatives considered
 
 - **A full-screen interface**: a second client to keep up with, when the app is one. Commands compose.
+- **A diff viewer of ours**: each developer has one, set up over years. The diff goes to their pager and their editor.
 - **A subcommand of the server's binary**: everyone would download a server to list their issues.
 - **Commands generated from `openapi.json`**: good for coverage, bad for people.
 - **`secret-tool` and `security`** instead of a crate: the second takes the secret as an argument.
@@ -35,6 +41,6 @@ is run many times at once, by programs too.
 
 ## Consequences
 
-- `clap`, `keyring-core` with its stores, and `rpassword` are new dependencies, of `bt` only.
+- `clap`, `crossterm`, `keyring-core` with its stores, and `rpassword` are new dependencies, of `bt` only.
 - In JSON an issue's state and team are ids, as in the API: a script that wants their names asks for them.
 - Signing out forgets the token here. Ending the grant is done in Settings → Connected apps, as for any application.

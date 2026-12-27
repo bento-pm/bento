@@ -1,8 +1,12 @@
 //! `bt`: Bento in the terminal (ADR-0036).
 
+mod agents;
 mod config;
+mod live;
 mod login;
 mod out;
+mod review;
+mod watch;
 
 use std::collections::HashMap;
 use std::io::{self, IsTerminal, Read, Write};
@@ -10,8 +14,8 @@ use std::process::{Command, ExitCode};
 
 use bento_sdk::types::rules::issue_keys;
 use bento_sdk::types::{
-    AttentionKind, AttentionPage, Issue, IssueChange, IssuePage, NewComment, NewIssue, Priority, StateCategory, Team,
-    WorkflowState,
+    AttentionItem, AttentionKind, AttentionPage, Issue, IssueChange, IssuePage, NewComment, NewIssue, Priority,
+    StateCategory, Team, WorkflowState,
 };
 use bento_sdk::{Client, Error};
 use clap::{CommandFactory, Parser, Subcommand};
@@ -28,6 +32,8 @@ pub enum Stop {
     Usage(String),
     /// 3
     SignedOut(String),
+    /// 1: the server did not answer, or not well. The same call may work later.
+    Offline(String),
     /// 1: the server said something this version does not know.
     NotUnderstood,
 }
@@ -39,7 +45,16 @@ impl Stop {
         while let Some(next) = cause.source() {
             cause = next;
         }
-        Self::Refused(format!("Cannot reach the server: {cause}"))
+        Self::Offline(format!("Cannot reach the server: {cause}"))
+    }
+}
+
+impl Stop {
+    fn words(&self) -> String {
+        match self {
+            Self::Refused(why) | Self::Offline(why) | Self::Usage(why) | Self::SignedOut(why) => why.clone(),
+            Self::NotUnderstood => "The server gave an answer bt does not understand.".into(),
+        }
     }
 }
 
@@ -47,6 +62,7 @@ impl From<Error> for Stop {
     fn from(e: Error) -> Self {
         match e {
             Error::Api { status, message } if status.as_u16() == 401 => Self::SignedOut(message),
+            Error::Api { status, message } if status.is_server_error() => Self::Offline(message),
             Error::Api { message, .. } => Self::Refused(message),
             Error::Http(e) if e.is_decode() => Self::NotUnderstood,
             Error::Http(e) => Self::unreachable(&e),
@@ -80,6 +96,9 @@ enum Do {
         /// Read an API key from standard input instead, for a machine without a browser
         #[arg(long)]
         key: bool,
+        /// Ask to approve and merge code too: you tick it on the page
+        #[arg(long, conflicts_with = "key")]
+        review: bool,
     },
     /// Forget a workspace and its token
     Logout,
@@ -130,8 +149,93 @@ enum Do {
     },
     /// Open an issue in the app
     Open { issue: Option<String> },
+    /// List the agents you may start, and the machines online
+    Agents,
+    /// Launch an agent on an issue
+    Run {
+        issue: Option<String>,
+        /// Its name. Needed when you may start several
+        #[arg(long, value_name = "NAME")]
+        agent: Option<String>,
+        /// The machine, or a label one of them has
+        #[arg(long, value_name = "LABEL")]
+        on: Vec<String>,
+        /// What to do this time, on top of the issue. `-` reads standard input
+        #[arg(short, long, value_name = "TEXT")]
+        message: Option<String>,
+        /// Stay until it ends. The exit code says whether it succeeded
+        #[arg(long)]
+        wait: bool,
+    },
+    /// List the agent sessions that are open, their cost and what they wait for
+    Sessions {
+        /// The ended ones too
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show what the last session of an issue did
+    Log {
+        issue: Option<String>,
+        /// Go on until it ends
+        #[arg(short, long)]
+        follow: bool,
+    },
+    /// Answer the question of an agent. Without an answer: show it, and its choices
+    Answer { issue: Option<String>, answer: Option<String> },
+    /// Stop the session open on an issue
+    Stop { issue: Option<String> },
+    /// Follow what needs you and what runs, live, in one screen
+    Watch {
+        /// Do not ring when something starts to wait for you
+        #[arg(long)]
+        quiet: bool,
+    },
+    /// Read a merge request: criteria, proofs, then the diff in your pager
+    Review {
+        #[command(flatten)]
+        which: Which,
+        /// Open the diff in $EDITOR: what you write under a line is a note on it, sent with your decision
+        #[arg(long)]
+        edit: bool,
+    },
+    /// Approve the commit that `bt review` showed
+    Approve {
+        #[command(flatten)]
+        which: Which,
+        /// The commit you read, when it was not with `bt review`
+        #[arg(long, value_name = "COMMIT")]
+        head: Option<String>,
+        /// Merge it too
+        #[arg(long)]
+        merge: bool,
+    },
+    /// Ask for changes: the agent goes back to work
+    Changes {
+        #[command(flatten)]
+        which: Which,
+        /// In Markdown. `-` reads standard input
+        #[arg(short, long, value_name = "TEXT")]
+        message: Option<String>,
+        /// The commit you read, when it was not with `bt review`
+        #[arg(long, value_name = "COMMIT")]
+        head: Option<String>,
+    },
+    /// Merge the commit that was approved
+    Merge {
+        #[command(flatten)]
+        which: Which,
+    },
     /// Print the completions of a shell
     Completions { shell: clap_complete::Shell },
+}
+
+/// A merge request.
+#[derive(clap::Args)]
+struct Which {
+    issue: Option<String>,
+    /// Which merge request, when the issue has several
+    #[arg(long)]
+    url: Option<String>,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -140,7 +244,7 @@ async fn main() -> ExitCode {
     let wanted = cli.workspace.clone();
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
-        Err(Stop::Refused(why)) => stop(&why, 1),
+        Err(Stop::Refused(why) | Stop::Offline(why)) => stop(&why, 1),
         Err(Stop::Usage(why)) => stop(&why, 2),
         Err(Stop::SignedOut(why)) => stop(&format!("{why} Sign in with: bt login <server>"), 3),
         Err(Stop::NotUnderstood) => stop(&misunderstood(wanted.as_deref()).await, 1),
@@ -175,7 +279,7 @@ async fn run(cli: Cli) -> Result<(), Stop> {
     let json = cli.json;
     let wanted = cli.workspace.as_deref();
     match cli.command {
-        Some(Do::Login { server, key }) => sign_in(&server, key).await,
+        Some(Do::Login { server, key, review }) => sign_in(&server, key, review).await,
         Some(Do::Logout) => {
             let gone = config::forget(wanted)?;
             say(&format!(
@@ -193,7 +297,7 @@ async fn run(cli: Cli) -> Result<(), Stop> {
             Ok(())
         }
         other => {
-            let bt = Bt::open(wanted, json).await?;
+            let mut bt = Bt::open(wanted, json).await?;
             match other {
                 Some(Do::List { team, mine, state, limit }) => {
                     bt.list(team.as_deref(), mine, state.as_deref(), limit).await
@@ -203,13 +307,26 @@ async fn run(cli: Cli) -> Result<(), Stop> {
                 Some(Do::Move { to }) => bt.shift(&to).await,
                 Some(Do::Comment { issue, message }) => bt.comment(issue.as_deref(), message).await,
                 Some(Do::Open { issue }) => bt.browse(issue.as_deref()).await,
+                Some(Do::Agents) => bt.agents().await,
+                Some(Do::Run { issue, agent, on, message, wait }) => {
+                    bt.launch(issue.as_deref(), agent.as_deref(), on, message, wait).await
+                }
+                Some(Do::Sessions { all }) => bt.sessions(all).await,
+                Some(Do::Log { issue, follow }) => bt.log(issue.as_deref(), follow).await,
+                Some(Do::Answer { issue, answer }) => bt.reply(issue.as_deref(), answer).await,
+                Some(Do::Stop { issue }) => bt.halt(issue.as_deref()).await,
+                Some(Do::Watch { quiet }) => bt.watch(quiet).await,
+                Some(Do::Review { which, edit }) => bt.review(&which, edit).await,
+                Some(Do::Approve { which, head, merge }) => bt.approve(&which, head.as_deref(), merge).await,
+                Some(Do::Changes { which, message, head }) => bt.changes(&which, message, head.as_deref()).await,
+                Some(Do::Merge { which }) => bt.merge(&which).await,
                 _ => bt.home().await,
             }
         }
     }
 }
 
-async fn sign_in(server: &str, key: bool) -> Result<(), Stop> {
+async fn sign_in(server: &str, key: bool, review: bool) -> Result<(), Stop> {
     let server = login::server(server)?;
     let secret = if key {
         let typed = if io::stdin().is_terminal() {
@@ -220,7 +337,7 @@ async fn sign_in(server: &str, key: bool) -> Result<(), Stop> {
         let typed = typed.map_err(|e| Stop::Refused(format!("Cannot read the key: {e}")))?;
         Secret { token: typed.trim().to_owned(), refresh: None }
     } else {
-        login::browser(&server).await?
+        login::browser(&server, review).await?
     };
     let me = Client::new(&server, &secret.token)?.read_account().await?;
     let workspace = me.current().ok_or_else(|| Stop::Refused("This opens no workspace.".into()))?;
@@ -254,6 +371,8 @@ fn choose(name: Option<&str>, json: bool) -> Result<(), Stop> {
 /// One workspace, and how to answer.
 struct Bt {
     api: Client,
+    profile: Profile,
+    secret: Secret,
     server: String,
     /// Id of the workspace.
     ws: String,
@@ -314,9 +433,19 @@ fn word(value: &impl serde::Serialize) -> String {
 impl Bt {
     async fn open(wanted: Option<&str>, json: bool) -> Result<Self, Stop> {
         let config = config::read()?;
-        let profile = config.find(wanted)?;
-        let api = Client::new(&profile.server, config::token(profile).await?)?;
-        Ok(Self { api, server: profile.server.clone(), ws: profile.workspace.clone(), json })
+        let profile = config.find(wanted)?.clone();
+        let secret = config::secret(&profile).await?;
+        let api = Client::new(&profile.server, &secret.token)?;
+        Ok(Self { api, server: profile.server.clone(), ws: profile.workspace.clone(), json, profile, secret })
+    }
+
+    /// For what lasts longer than a token.
+    async fn renew(&mut self) -> Result<(), Stop> {
+        if !self.secret.works() {
+            self.secret = config::secret(&self.profile).await?;
+            self.api = Client::new(&self.server, &self.secret.token)?;
+        }
+        Ok(())
     }
 
     fn answer(&self, value: &impl serde::Serialize, text: impl FnOnce() -> String) {
@@ -504,7 +633,8 @@ impl Bt {
             text.push_str(&format!("\n{}\n", bold("Agents")));
         }
         for run in &sessions {
-            text.push_str(&format!("{} {} · {}\n", who(&run.agent), word(&run.status), date(&run.created_at)));
+            let facts = [who(&run.agent), word(&run.status), agents::dollars(run.cost_micros), date(&run.created_at)];
+            text.push_str(&format!("{}\n", facts.join(" · ")));
             let said = [run.waiting_for.as_ref().map(|asks| format!("asks: {asks}")), run.summary.clone()];
             text.extend(said.iter().flatten().map(|said| format!("  {}\n", one(said))));
             text.extend(run.pull_request.iter().map(|url| format!("  {}\n", one(url))));
@@ -517,7 +647,7 @@ impl Bt {
         let team = self.team(&self.api.read_teams(&self.ws).await?, team).await?;
         let description = match message {
             Some(text) => given(text)?,
-            None if edit => editor()?,
+            None if edit => editor("")?,
             None => String::new(),
         };
         let issue = NewIssue { title, description, ..NewIssue::default() };
@@ -548,7 +678,7 @@ impl Bt {
         let issue = self.issue(named).await?;
         let body = match message {
             Some(text) => given(text)?,
-            None if io::stdin().is_terminal() => editor()?,
+            None if io::stdin().is_terminal() => editor("")?,
             None => given("-".into())?,
         };
         if body.trim().is_empty() {
@@ -567,25 +697,34 @@ impl Bt {
     }
 }
 
+fn waiting_rows(page: &AttentionPage) -> Vec<Vec<String>> {
+    let row = |item: &AttentionItem| {
+        let review = item.review.as_ref();
+        let (what, said) = match item.kind {
+            AttentionKind::Answer => ("answer", item.question.clone()),
+            AttentionKind::Review => ("review", review.map(|review| format!("CI {}", word(&review.ci_status)))),
+            AttentionKind::Failed => ("failed", item.summary.clone()),
+        };
+        let proved =
+            (item.criteria > 0 && review.is_some()).then(|| format!("{}/{} proved", item.proved, item.criteria));
+        let said = said
+            .into_iter()
+            .chain(proved)
+            .map(|said| format!(" · {}", one(&said).chars().take(200).collect::<String>()));
+        vec![
+            bold(&item.issue.identifier),
+            what.into(),
+            format!("{}{}", one(&item.issue.title), said.collect::<String>()),
+        ]
+    };
+    page.items.iter().map(row).collect()
+}
+
 fn waiting(page: &AttentionPage) -> String {
     if page.items.is_empty() {
         return "Nothing.\n".into();
     }
-    let rows: Vec<_> = page
-        .items
-        .iter()
-        .map(|item| {
-            let (what, said) = match item.kind {
-                AttentionKind::Answer => ("answer", item.question.as_deref()),
-                AttentionKind::Review => ("review", item.review.as_ref().map(|review| review.url.as_str())),
-                AttentionKind::Failed => ("failed", item.summary.as_deref()),
-            };
-            let said =
-                said.map(|said| format!(" · {}", one(said).chars().take(200).collect::<String>())).unwrap_or_default();
-            vec![bold(&item.issue.identifier), what.into(), format!("{}{said}", one(&item.issue.title))]
-        })
-        .collect();
-    let mut text = out::table(&rows);
+    let mut text = out::table(&waiting_rows(page));
     if page.count > page.items.len() {
         text.push_str(&format!("{} in all.\n", page.count));
     }
@@ -602,14 +741,14 @@ fn given(text: String) -> Result<String, Stop> {
     Ok(read.trim_end().to_owned())
 }
 
-/// What the person writes in their editor.
-fn editor() -> Result<String, Stop> {
+/// What the person makes of a text in their editor.
+fn editor(start: &str) -> Result<String, Stop> {
     let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
     let program =
         set("VISUAL").or_else(|| set("EDITOR")).unwrap_or_else(|| if cfg!(windows) { "notepad" } else { "vi" }.into());
     let failed = |e: io::Error| Stop::Refused(format!("Cannot write with {program}: {e}"));
     let path = std::env::temp_dir().join(format!("bt-{}-{}.md", std::process::id(), config::now()));
-    drop(config::private(&path).map_err(failed)?);
+    config::private(&path).and_then(|mut file| file.write_all(start.as_bytes())).map_err(failed)?;
     // `code --wait` is a program and its argument.
     let mut words = program.split_whitespace();
     let ended = Command::new(words.next().unwrap_or_default()).args(words).arg(&path).status();

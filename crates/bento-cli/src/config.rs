@@ -6,6 +6,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bento_sdk::types::ReviewNote;
 use keyring_core::{Entry, Error::NoEntry};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -46,7 +47,7 @@ pub struct Refresh {
 }
 
 impl Secret {
-    fn works(&self) -> bool {
+    pub fn works(&self) -> bool {
         // A minute ahead: the request takes some time, and the clocks differ.
         self.refresh.as_ref().is_none_or(|refresh| refresh.ends > now().saturating_add(60))
     }
@@ -114,6 +115,37 @@ fn lock() -> Result<File, Stop> {
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(failed(&path))?;
     file.lock().map_err(failed(&path))?;
     Ok(file)
+}
+
+/// What `bt review` last showed of a merge request: an approval is of this commit.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Shown {
+    pub head: String,
+    /// When, in seconds since 1970.
+    pub at: u64,
+    /// The files of its diff, with a hash of each, to tell what a push changes.
+    pub files: BTreeMap<String, String>,
+    /// What they wrote on it and did not send yet.
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub notes: Vec<ReviewNote>,
+}
+
+type AllShown = BTreeMap<String, Shown>;
+const SHOWN: &str = "shown.json";
+const SHOWN_SECONDS: u64 = 60 * 24 * 3600;
+
+pub fn shown(of: &str) -> Result<Option<Shown>, Stop> {
+    Ok(read_file::<AllShown>(SHOWN)?.remove(of))
+}
+
+pub fn show(of: &str, shown: Shown) -> Result<(), Stop> {
+    let _held = lock()?;
+    let mut all: AllShown = read_file(SHOWN)?;
+    all.retain(|_, old| old.at.saturating_add(SHOWN_SECONDS) > now());
+    all.insert(of.to_owned(), shown);
+    write_file(SHOWN, &all)
 }
 
 type Tokens = BTreeMap<String, Secret>;
@@ -245,19 +277,19 @@ impl Config {
 }
 
 /// A token that works, traded for a new one when it is over.
-pub async fn token(profile: &Profile) -> Result<String, Stop> {
+pub async fn secret(profile: &Profile) -> Result<Secret, Stop> {
     let secret = read_secret(profile)?;
     if secret.works() {
-        return Ok(secret.token);
+        return Ok(secret);
     }
     let held = tokio::task::spawn_blocking(lock).await.map_err(|e| Stop::Refused(e.to_string()))??;
     // Another `bt` may have done it while this one waited.
     let secret = read_secret(profile)?;
-    let Some(refresh) = secret.refresh.as_ref().filter(|_| !secret.works()) else { return Ok(secret.token) };
+    let Some(refresh) = secret.refresh.as_ref().filter(|_| !secret.works()) else { return Ok(secret) };
     let next = login::refresh(&profile.server, refresh).await?;
     write_secret(profile, &next)?;
     drop(held);
-    Ok(next.token)
+    Ok(next)
 }
 
 #[cfg(test)]

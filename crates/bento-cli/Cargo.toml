@@ -19,12 +19,16 @@ base64.workspace = true
 bento-sdk = { path = "../bento-sdk" }
 clap = { version = "4.6", features = ["derive"] }
 clap_complete = "4.6"
+crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
 keyring-core = "1.1"
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls"] }
 rpassword = "8"
+rustls = { version = "0.23", default-features = false }
+rustls-platform-verifier = "0.7"
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["io-util", "net"] }
+tokio = { workspace = true, features = ["io-util", "net", "time"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "__rustls-tls"] }
 url = "2.5"
 
 # The stores apart, not the `keyring` crate: it holds a zbus with RUSTSEC-2026-0724.
