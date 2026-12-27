@@ -404,6 +404,27 @@ pub fn check_image(data: &[u8]) -> Result<&'static str, &'static str> {
     sniff_image(data).ok_or(IMAGE_UNKNOWN)
 }
 
+/// The issue keys a text names, such as `ENG-12`: letters and digits that start with a letter, a dash, a number.
+pub fn issue_keys(text: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+        for (at, _) in word.match_indices('-') {
+            let (team, number) =
+                (word.get(..at).unwrap_or_default(), word.get(at.saturating_add(1)..).unwrap_or_default());
+            let team = team.rsplit('-').next().unwrap_or_default();
+            let number: String = number.chars().take_while(char::is_ascii_digit).collect();
+            let starts = team.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+            if starts && team.len() <= 10 && !number.is_empty() {
+                let key = format!("{}-{number}", team.to_ascii_uppercase());
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+    }
+    keys
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

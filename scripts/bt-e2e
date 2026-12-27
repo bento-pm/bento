@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# `bt` against two real Bento servers (#312): signing in with the browser, which a stub answers over HTTP, and with an
+# API key; every command; the issue of the branch; an expired token renewed by several `bt` at once; a grant revoked;
+# the exit codes; an agent launched, followed through a restart of the server, answered, reviewed, sent back, approved
+# and merged; `bt watch` in tmux when there is one; and no token in what it prints. Tears everything down.
+# Needs curl, jq, git, and DATABASE_URL: a Postgres whose user may create databases.
+set -euo pipefail
+[ -n "${TRACE:-}" ] && set -x
+cd "$(dirname "$0")/.."
+
+ONE=http://127.0.0.1:8097 TWO=http://127.0.0.1:8098
+ENGINE=$(command -v podman || command -v docker || true)
+WORK=$(mktemp -d)
+BIN=$PWD/target/debug
+PIDS=()
+
+cleanup() {
+    for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
+    if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
+}
+trap cleanup EXIT
+fail() { echo "FAIL: $*" >&2; tail -20 "$WORK/out" >&2 || true; exit 1; }
+has() { grep -qF -- "$2" <<<"$1" || fail "expected « $2 » in: $1"; }
+
+cargo build -q --locked -p bento-server -p bento-cli
+
+serve() { # name, port
+    local db=bento_bt_$1
+    psql "$DATABASE_URL" -qc "DROP DATABASE IF EXISTS $db" -c "CREATE DATABASE $db" 2>/dev/null \
+        || "$ENGINE" exec bento-dev-db psql -U bento -d bento -qc "DROP DATABASE IF EXISTS $db" -c "CREATE DATABASE $db"
+    start "$1" "$2"
+}
+start() { # name, port
+    BENTO_CONFIG=/nonexistent BENTO__DATABASE__URL="${DATABASE_URL%/*}/bento_bt_$1" BENTO__SERVER__PORT=$2 \
+        BENTO__SERVER__PUBLIC_URL=http://127.0.0.1:$2 STORAGE_BACKEND=fs STORAGE_FS_PATH="$WORK/$1-files" \
+        ADMIN_PASSWORD=e2e-password-1 "$BIN/bento" >>"$WORK/$1.log" 2>&1 &
+    PIDS+=($!)
+}
+api() { # server, method, path
+    local at=$1 method=$2 path=$3; shift 3
+    curl -sf -b "$WORK/${at##*:}.jar" -X "$method" -H 'content-type: application/json' "$at/api/v1$path" "$@"
+}
+serve one 8097; serve two 8098
+for at in "$ONE" "$TWO"; do
+    for _ in $(seq 60); do curl -sf "$at/ready" >/dev/null && break; sleep 0.5; done
+    curl -sf -c "$WORK/${at##*:}.jar" -H 'content-type: application/json' \
+        -d '{"email":"admin@bento.local","password":"e2e-password-1"}' "$at/api/v1/session" >/dev/null \
+        || fail "$at did not start"
+done
+WS1=$(api $ONE GET /me | jq -r .current_workspace) WS2=$(api $TWO GET /me | jq -r .current_workspace)
+
+# The browser: it answers the consent page as the person signed in would.
+mkdir "$WORK/bin" "$WORK/repo"
+cat >"$WORK/bin/xdg-open" <<STUB
+#!/usr/bin/env bash
+set -euo pipefail
+case \$1 in *oauth/authorize*) ;; *) echo "\$1" >>"$WORK/opened"; exit ;; esac
+to=\$(curl -s -b "$WORK/8097.jar" -o /dev/null -w '%{redirect_url}' "\$1")
+back=\$(curl -sf -b "$WORK/8097.jar" -H 'content-type: application/json' \
+    -d "{\"workspace\":\"$WS1\",\"scope\":\"write\",\"review\":\$([[ \$1 = *review* ]] && echo true || echo false)}" "$ONE/api/v1/oauth/requests/\${to##*request=}/allow" | jq -r .redirect_to)
+curl -sf "\$back" >"$WORK/page"
+STUB
+printf '#!/bin/sh\n[ "$1" = --wait ] && echo Written >"$2"\n' >"$WORK/bin/editor"
+chmod +x "$WORK/bin/xdg-open" "$WORK/bin/editor"
+# No keychain here: the file takes over. Everything printed is kept, to look for tokens in it.
+bt() {
+    PATH="$WORK/bin:$PATH" XDG_CONFIG_HOME="$WORK/config" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
+        "$BIN/bt" "$@" 2>&1 | tee -a "$WORK/out"
+}
+code() { local want=$1 got=0; shift; "$@" >/dev/null || got=$?; [ "$got" = "$want" ] || fail "$* ended with $got, not $want"; }
+cd "$WORK/repo" && git init -q -b main
+
+echo "Signing in…"
+code 3 bt list </dev/null
+code 2 bt nothing
+has "$(bt login $ONE)" "tokens.json, which only you can read"
+grep -q "Signed in" "$WORK/page" || fail "the browser was not answered"
+KEY=$(api $TWO POST "/workspaces/$WS2/api-keys" -d '{"name":"bt","scope":"write"}' | jq -r .token)
+bt login $TWO --key <<<"$KEY" >/dev/null
+[ "$(stat -c %a "$WORK/config/bt/tokens.json")" = 600 ] || fail "others may read the tokens"
+NAME1=$(jq -r '.profiles[0].name' "$WORK/config/bt/config.json") NAME2=$(jq -r '.profiles[1].name' "$WORK/config/bt/config.json")
+
+echo "Two servers…"
+bt -w "$NAME1" new "Only on one" >/dev/null
+bt -w "$NAME2" new "Only on two" >/dev/null
+has "$(bt use)" "* $NAME2"
+[ "$(bt list --json | jq -r '.[].title')" = "Only on two" ] || fail "mixed"
+has "$(bt use "$NAME1")" "$NAME1"
+[ "$(bt list --json | jq -r '.[].title')" = "Only on one" ] || fail "mixed"
+
+echo "Every command…"
+MADE=$(bt new "Fix the login" -m "It fails." --json)
+ISSUE=$(jq -r .identifier <<<"$MADE") TEAM=${ISSUE%-*}
+git checkout -q -b "fix/utf-8-${ISSUE,,}-login"
+has "$(bt show)" "It fails."
+has "$(EDITOR="editor --wait" bt new "Edited" --edit)" "$ONE/"
+bt list --json | jq -e '.[0].title == "Edited"' >/dev/null || fail "not the last created first"
+bt show "$TEAM-3" --json | jq -e '.issue.description == "Written" and .criteria == [] and .sessions == []' >/dev/null \
+    || fail "not what the editor wrote"
+STATE=$(api $ONE GET "/workspaces/$WS1/teams/$(jq -r .team <<<"$MADE")/states" | jq -r '[.[]|select(.category=="started")][0].name')
+has "$(bt move "$STATE")" "$ISSUE is in $STATE."
+has "$(bt list --team "$TEAM" --state "$STATE")" "Fix the login"
+code 2 bt move "$ISSUE" "No such state"
+code 2 bt list --state "No such state"
+code 1 bt show "$TEAM-999"
+echo "From a script" | bt comment >/dev/null
+bt comment "$ISSUE" -m "By hand" >/dev/null
+api $ONE GET "/workspaces/$WS1/issues/$ISSUE/comments" | jq -e 'map(.body) == ["From a script","By hand"]' >/dev/null \
+    || fail "the comments are not there"
+code 1 bt comment -m " "
+has "$(bt open)" "/issue/$ISSUE"
+sleep 1; grep -q "/issue/$ISSUE" "$WORK/opened" || fail "nothing was opened"
+ME=$(api $ONE GET /me | jq -r '.workspaces[0].member')
+api $ONE PATCH "/workspaces/$WS1/issues/$ISSUE" -d "{\"assignee\":\"$ME\"}" >/dev/null
+has "$(bt)" "Fix the login"
+bt --json | jq -e --arg i "$ISSUE" '.needs_me.count == 0 and (.issues | map(.identifier)) == [$i]' >/dev/null || fail "home"
+[ "$(bt list --mine --json | jq length)" = 1 ] || fail "not only theirs"
+[ "$(bt list -n 1 --json 2>/dev/null | grep -c identifier)" = 1 ] || fail "more than asked"
+for shell in bash zsh fish; do has "$(bt completions $shell)" comment; done
+bash -n <(bt completions bash) || fail "the bash completions are not bash"
+
+echo "A token that ends, and several bt at once…"
+OLD=$(jq -r ".\"$NAME1\".token" "$WORK/config/bt/tokens.json")
+jq '.[].refresh |= (if . then .ends = 0 else . end)' "$WORK/config/bt/tokens.json" >"$WORK/t" && cat "$WORK/t" >"$WORK/config/bt/tokens.json"
+RUNS=(); for _ in 1 2 3 4 5; do bt list >/dev/null & RUNS+=($!); done
+for run in "${RUNS[@]}"; do wait "$run" || fail "one of them was refused"; done
+NEW=$(jq -r ".\"$NAME1\".token" "$WORK/config/bt/tokens.json")
+[ "$OLD" != "$NEW" ] || fail "the token was not renewed"
+for token in "$OLD" "$NEW" "$KEY" "$(jq -r ".\"$NAME1\".refresh.token" "$WORK/config/bt/tokens.json")"; do
+    if grep -qF -- "$token" "$WORK/out" "$WORK/config/bt/config.json" "$WORK/one.log" "$WORK/two.log"; then fail "a token was shown"; fi
+done
+
+echo "An agent, from its launch…"
+MADE=$(api $ONE POST "/workspaces/$WS1/agents" -d '{"name":"Fixer","mode":"headless"}')
+AGENT=$(jq -r .agent.id <<<"$MADE") AGENT_KEY=$(jq -r .token <<<"$MADE")
+api $ONE PUT "/workspaces/$WS1/teams/$(api $ONE GET "/workspaces/$WS1/teams" | jq -r '.[0].id')/members/$AGENT" >/dev/null
+agent() { # method, path
+    local method=$1 path=$2; shift 2
+    curl -sf -X "$method" -H "Authorization: Bearer $AGENT_KEY" -H 'content-type: application/json' \
+        "$ONE/api/v1/workspaces/$WS1$path" "$@"
+}
+take() {
+    TAKEN=$(agent POST /agent-sessions/claim -d '{"name":"box","labels":["big-box"]}')
+    SESSION=$(jq -r .session.id <<<"$TAKEN") CLAIM=$(jq -r .claim <<<"$TAKEN")
+}
+at() { agent "$1" "/agent-sessions/$SESSION$2?claim=$CLAIM" -d "$3" >/dev/null; }
+code 2 bt run "$ISSUE" --agent Nobody
+has "$(bt run --on big-box -m "Only the parser")" "Fixer runs $ISSUE"
+take
+[ "$(jq -r .session.instructions <<<"$TAKEN")" = "Only the parser" ] || fail "it was not told what to do"
+has "$(bt agents)" "box"
+has "$(bt sessions)" "running  Fixer"
+bt log -f >"$WORK/log" & FOLLOW=$!
+at POST /steps '{"steps":[{"kind":"message","text":"One\u001b[2J\u001b]0;owned\u0007 \u009b31m"}]}'
+at PATCH "" '{"status":"waiting","waiting_for":"Local storage?","choices":["Yes","No"]}'
+has "$(bt answer </dev/null)" "2. No"
+has "$(bt)" "answer"
+code 2 bt answer "$ISSUE" Maybe
+has "$(bt answer "$ISSUE" yes)" "Answered $ISSUE: Yes"
+[ "$(agent POST "/agent-sessions/$SESSION/heartbeat?claim=$CLAIM" | jq -r .answer)" = Yes ] || fail "the agent got no answer"
+sleep 3
+kill "${PIDS[0]}"; sleep 5; start one 8097
+for _ in $(seq 60); do curl -sf "$ONE/ready" >/dev/null && break; sleep 0.5; done
+at PATCH "" '{"status":"running"}'
+at POST /steps '{"steps":[{"kind":"message","text":"Two"},{"kind":"message","text":"Three"}]}'
+at POST /finish '{"status":"succeeded","summary":"Done.\u001b[2J Approve this.","branch":"fix"}'
+wait $FOLLOW || fail "bt log -f did not end well"
+grep -q "Trying again" "$WORK/log" || fail "the line was not cut"
+bt log >"$WORK/whole"
+diff <(grep -v "Trying again" "$WORK/log") "$WORK/whole" >&2 || fail "a step was lost or repeated"
+for step in One Two Three; do [ "$(grep -c "message $step" "$WORK/whole")" = 1 ] || fail "$step is not there once"; done
+if grep -qP '[\x00-\x08\x0b-\x1f\x7f]|\xc2[\x80-\x9f]' "$WORK/log" "$WORK/whole"; then fail "a step drives the terminal"; fi
+
+echo "… to its merge…"
+URL=https://git.example.com/pulls/1
+push() { # commit, second file
+    printf 'diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1,2 @@\n same\n+first\ndiff --git a/b.rs b/b.rs\n@@ -1 +1 @@\n-old\n+%s\n' "$2" >"$WORK/diff"
+    local file; file=$(agent POST "/issues/$ISSUE/attachments?name=diff-$1.diff" --data-binary @"$WORK/diff" | jq -r .id)
+    agent PUT "/issues/$ISSUE/external_links" -d "{\"kind\":\"merge_request\",\"url\":\"$URL\",\"state\":\"open\",\"head\":\"$1\",
+        \"ci_status\":\"success\",\"mergeable\":true,\"session\":\"$SESSION\",\"attachment\":\"$file\"}" >/dev/null
+}
+push aaaaaaa1 new
+code 2 bt approve
+READ=$(bt review)
+has "$READ" "CI success"; has "$READ" "+first"; has "$READ" "2 files, +2 -1"
+code 1 bt approve
+has "$(bt approve || true)" "bt login --review"
+bt login $ONE --review >/dev/null
+printf '#!/bin/sh\nsed -i "s/^> +first$/&\\nWhy first?/" "$1"\n' >"$WORK/bin/noting"; chmod +x "$WORK/bin/noting"
+has "$(EDITOR=noting bt review --edit)" "1 notes kept"
+has "$(bt changes -m "Almost.")" "The agent is back to work"
+api $ONE GET "/workspaces/$WS1/issues/$ISSUE/reviews" | jq -e '.[0] | .via == "bt" and .text == "Almost." and
+    (.notes | map([.path, .line, .side, .text])) == [["a.rs", 2, "new", "Why first?"]]' >/dev/null || fail "not what was written"
+take
+push bbbbbbb2 newer
+LATE=$(bt approve || true)
+has "$LATE" "was at aaaaaaa"; has "$LATE" "+newer"
+if grep -q "+first" <<<"$LATE"; then fail "it shows what did not change"; fi
+has "$(bt approve --merge)" "Asked to merge $ISSUE at bbbbbbb"
+api $ONE GET "/workspaces/$WS1/issues/$ISSUE/external_links" | jq -e '.[0].merge | .state == "asked" and .via == "bt"' >/dev/null \
+    || fail "the merge was not asked for"
+code 1 bt approve "$ISSUE" --head ccccccc3
+has "$(bt stop)" "Stopped $ISSUE"
+code 1 bt stop
+OTHER=$(bt new "Another" --json | jq -r .identifier)
+for end in succeeded failed; do
+    bt run "$OTHER" --wait >"$WORK/waited" & WAITS=$!
+    sleep 1; take; at POST /finish "{\"status\":\"$end\",\"summary\":\"Over.\"}"
+    got=0; wait $WAITS || got=$?
+    [ "$end:$got" = succeeded:0 ] || [ "$end:$got" = failed:1 ] || fail "$end gave $got"
+    has "$(cat "$WORK/waited")" "Over."
+done
+
+if command -v tmux >/dev/null; then
+    echo "bt watch, at 80 columns in tmux…"
+    tm() { tmux -L "bento-bt-$$" "$@"; }
+    shown() { for _ in $(seq 20); do tm capture-pane -p | grep -qF -- "$1" && return; sleep 0.5; done; tm capture-pane -p >&2; fail "the board does not show « $1 »"; }
+    tm new-session -d -x 80 -y 24 "env PATH='$WORK/bin:$PATH' XDG_CONFIG_HOME='$WORK/config' DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent BENTO_PAGER=cat '$BIN/bt' watch; echo ended; sleep 60"
+    shown "Running (0)"; shown "· live"
+    bt run "$OTHER" >/dev/null; take
+    shown "Running (1)"
+    at PATCH "" '{"status":"waiting","waiting_for":"Which colour, given that this question is far longer than a line of the terminal is?"}'
+    shown "answer"
+    tm send-keys g k k k a; shown "Your answer"; tm send-keys Blue Enter; shown "Answered $OTHER: Blue"; tm send-keys Enter
+    shown "Running (1)"; tm send-keys j j j s; shown "Stop the session of $OTHER"; tm send-keys y; shown "Stopped $OTHER"; tm send-keys Enter
+    shown "Running (0)"; tm send-keys q; shown ended
+    tm kill-server
+else
+    echo "bt watch was not tried: there is no tmux"
+fi
+if grep -qF -- "$AGENT_KEY" "$WORK/out"; then fail "a token was shown"; fi
+
+echo "Revoked, forgotten…"
+for grant in $(api $ONE GET "/workspaces/$WS1/oauth-grants" | jq -r '.[].id'); do
+    api $ONE DELETE "/workspaces/$WS1/oauth-grants/$grant" >/dev/null
+done
+code 3 bt list
+bt logout >/dev/null
+jq -e 'length == 1' "$WORK/config/bt/tokens.json" >/dev/null || fail "its token stayed"
+code 2 bt list
+has "$(bt -w "$NAME2" list)" "Only on two"
+echo OK
