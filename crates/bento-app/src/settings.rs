@@ -58,6 +58,7 @@ impl Page<'_> {
             Route::Webhooks => self.webhooks(),
             Route::Ai => self.ai_settings(),
             Route::Agents => self.agents(),
+            Route::Runners => self.runners(),
             Route::RecurringTasks(_) => self.recurring_tasks(),
             Route::NotFound => col().child(label(t!("settings.nothing-here"), UI, self.t.text_secondary)),
             _ => self.preferences(),
@@ -187,6 +188,10 @@ impl Page<'_> {
         }
         if self.account.current().is_some_and(Workspace::makes_agents) {
             sidebar = sidebar.child(item(&icons::AGENT, t!("settings.agents"), Route::Agents, *route == Route::Agents));
+        }
+        if self.account.current().is_some_and(Workspace::is_admin) {
+            let active = *route == Route::Runners;
+            sidebar = sidebar.child(item(&icons::AGENT, t!("settings.runners"), Route::Runners, active));
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;

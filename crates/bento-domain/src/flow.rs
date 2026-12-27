@@ -25,7 +25,7 @@ pub struct TeamFlow {
 pub enum AiMode {
     #[default]
     Off,
-    /// A session of an agent, which a runner takes (ADR-0011).
+    /// A session of an agent, which a runner takes (ADR-0034).
     Agent,
     /// The server calls the model the workspace configured.
     Llm,

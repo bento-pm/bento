@@ -24,6 +24,7 @@ mod oauth;
 pub mod ports;
 mod projects;
 mod recurring;
+mod runners;
 mod teams;
 mod views;
 mod webhooks;
@@ -46,7 +47,7 @@ pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, 
 pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CycleId, DocId, DocumentId, EventId, ExportId,
     IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MilestoneId,
-    NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, SavedViewId, TeamId, UserId, WebhookDeliveryId,
+    NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, RunnerId, SavedViewId, TeamId, UserId, WebhookDeliveryId,
     WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, Mailing, NewNotification, Notification};
@@ -65,6 +66,7 @@ pub use projects::{Milestone, MilestoneChange, Progress, Project, ProjectChange,
 pub use recurring::{
     Fired, InvalidSchedule, IssueTemplate, RecurringTask, RecurringTaskDetails, Schedule, Skipped, Trigger,
 };
+pub use runners::{RegisteredRunner, RunnerDetails};
 pub use teams::{Team, TeamDetails, TeamPerson};
 pub use views::{SavedView, SavedViewDetails};
 pub use webhooks::{Delivery, DeliveryStatus, DueDelivery, NewWebhook, Outcome, Webhook};

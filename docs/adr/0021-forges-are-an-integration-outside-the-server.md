@@ -3,7 +3,7 @@
 - Date: 2026-12-25
 - Deciders: Max Batleforc
 - Replaces: —
-- Related: ADR-0009, ADR-0011, ADR-0020
+- Related: ADR-0009, ADR-0034, ADR-0020
 
 ## Context
 
@@ -15,7 +15,7 @@ connect one.
 
 `bento-git` is a service of its own, in this repository (`crates/bento-git`) but not in the server, with its own
 binary and image (`<repository>-git`). It acts through the public Rust SDK as one API key, an agent of the workspace
-(ADR-0009). Like `caffeine-runner` (ADR-0011), it needs no more of Bento than any other integration could use:
+(ADR-0009). Like `caffeine-runner` (ADR-0034), it needs no more of Bento than any other integration could use:
 
 - The server only gains generic **external links** (#185) on issues and sessions, with a state and a CI status, and
   an issue's CI (the worst of its open merge requests) in the lists. The app shows them only where some exist, so an

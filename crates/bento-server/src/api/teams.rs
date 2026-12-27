@@ -37,6 +37,7 @@ pub(super) async fn own_workspace(req: &HttpRequest, stores: &Stores, id: Worksp
             return Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads."));
         }
         Caller::Key(key) => key,
+        Caller::Runner(_) => return Err(super::runner_refused()),
     };
     stores.workspaces.of_member(key.member).await.map_err(|e| Refusal::failed(&e))?.ok_or_else(not_found)
 }

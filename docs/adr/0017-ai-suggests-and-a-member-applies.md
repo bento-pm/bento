@@ -3,12 +3,12 @@
 - Date: 2026-12-25
 - Deciders: Max Batleforc
 - Replaces: —
-- Related: ADR-0004, ADR-0011, ADR-0015, ADR-0016
+- Related: ADR-0004, ADR-0034, ADR-0015, ADR-0016
 
 ## Context
 
 Epic #166 asks for triage, deadlines by priority, and AI help to sort issues: possible duplicates, a summary, a
-priority, labels, an assignee. Some workspaces already run agents (ADR-0011); others want Bento to call a model
+priority, labels, an assignee. Some workspaces already run agents (ADR-0034); others want Bento to call a model
 directly, with no runner. Each workspace and each team chooses.
 
 ## Decision

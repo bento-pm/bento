@@ -3,7 +3,7 @@
 - Date: 2026-12-25
 - Deciders: Max Batleforc
 - Replaces: —
-- Related: ADR-0009, ADR-0011, ADR-0015
+- Related: ADR-0009, ADR-0034, ADR-0015
 
 ## Context
 
@@ -32,7 +32,7 @@ assignment, a recurring tick, the MCP. A refusal is a 403; a tick that would be 
 
 ## Consequences
 
-- The key is still the runner's whole secret (ADR-0011): ownership guards who starts a session, not who claims one.
+- The key is still the runner's whole secret (ADR-0034): ownership guards who starts a session, not who claims one.
 - Agents made before this have no owner and a grant to the workspace, so nothing stopped working. A new one is granted
   to no one: its owner grants it.
 - Listing agents is open to every member, with their settings only for who manages them.

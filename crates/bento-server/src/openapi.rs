@@ -10,8 +10,8 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, exports, flow, identity, inbox,
-    initiatives, insights, issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, sign_up,
-    teams, views, webhooks,
+    initiatives, insights, issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, runners,
+    sign_up, teams, views, webhooks,
 };
 
 #[derive(OpenApi)]
@@ -28,6 +28,7 @@ use crate::api::{
         (name = "exports", description = "Archives of a whole workspace"),
         (name = "agents", description = "Members of a workspace that are programs"),
         (name = "agent-sessions", description = "The runs of agents on issues"),
+        (name = "runners", description = "The machines an admin registered to run agents"),
         (name = "teams", description = "Teams of a workspace, and who is in them"),
         (name = "issues", description = "Issues of a team, and its trash"),
         (name = "comments", description = "What people say about an issue"),
@@ -150,6 +151,13 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(agent_sessions::finish_agent_session)
         .service(agent_sessions::read_runners)
         .service(agent_sessions::read_session_log)
+        .service(runners::read_registered_runners)
+        .service(runners::register_runner)
+        .service(runners::change_runner)
+        .service(runners::remove_runner)
+        .service(runners::read_runner)
+        .service(runners::read_session_issue)
+        .service(runners::comment_session_issue)
         .service(live::follow)
         .service(teams::read_teams)
         .service(teams::create_team)

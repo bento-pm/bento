@@ -162,7 +162,7 @@ impl App {
     /// Answers which agents they may start, asked with the people, wherever it is: all the agents known, but those
     /// the test says. The agents page asks its own list, and its tests answer it.
     fn skip_startable(&mut self) {
-        if self.0.state.route == Route::Agents {
+        if matches!(self.0.state.route, Route::Agents | Route::Runners) {
             return;
         }
         let asked = |sent: &(crate::client::Request, _)| sent.0.method == "GET" && sent.0.path.ends_with("/agents");
@@ -2974,6 +2974,15 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
         serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
         serde_json::json!({ "agent": "a1", "runs_on": ["big"] })
     );
+
+    // Or on a label: once in the menu, however many runners carry it.
+    app.click("agent-launch-button");
+    app.click("agent-launch-a1-label-gpu");
+    let sent = app.answer(&format!("POST {ISSUE}/agent-sessions"), Ok("[]"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
+        serde_json::json!({ "agent": "a1", "runs_on": ["gpu"] })
+    );
 }
 
 #[test]
@@ -3026,6 +3035,49 @@ fn a_member_let_make_agents_manages_theirs_and_who_may_start_them() {
     app.click("agent-ungrant-0");
     app.answer("DELETE /api/v1/workspaces/a/agents/a1/grants?member=m2", Ok(&json(&mine)));
     assert!(app.0.find("agent-grant-0").is_none());
+}
+
+#[test]
+fn an_admin_registers_a_runner_changes_it_and_removes_it() {
+    const PATH: &str = "/api/v1/workspaces/a/registered-runners";
+    let mut member = account(false);
+    member.workspaces = vec![workspace("a", Role::Member)];
+    assert_eq!(*App::signed_in(Route::Runners, member).route(), Route::Workspaces, "admins only");
+
+    let mut app = App::signed_in(Route::Runners, account(false));
+    app.answer(&format!("GET {PATH}"), Ok("[]"));
+    let agents = vec![agent("a1", "Reviewer", true), agent("a2", "Fixer", true)];
+    app.answer("GET /api/v1/workspaces/a/agents", Ok(&json(&agents)));
+    app.type_in("runner-name", "gpu-box");
+    app.type_in("runner-labels", "gpu, linux");
+    app.click("runner-agent-a1");
+    app.click("runner-agent-a2");
+    app.click("runner-agent-a2");
+    app.click("save");
+    let runner = bento_api::RegisteredRunner {
+        id: "r1".into(),
+        name: "gpu-box".into(),
+        labels: vec!["gpu".into(), "linux".into()],
+        agents: vec!["a1".into()],
+        created_at: "2026-12-27T10:00:00Z".into(),
+        last_seen_at: None,
+        online: false,
+    };
+    let made = bento_api::RunnerCreated { runner: runner.clone(), token: "bento_run_abc".into() };
+    let sent = app.answer(&format!("POST {PATH}"), Ok(&json(&made)));
+    assert_eq!(sent, r#"{"name":"gpu-box","labels":["gpu","linux"],"agents":["a1"]}"#);
+    assert!(app.0.find("copy-runner-key").is_some() && app.0.find("runner-r1").is_some());
+
+    app.click("runner-key-done");
+    app.click("edit-runner-r1");
+    app.click("runner-agent-a2");
+    app.click("save");
+    let changed = bento_api::RegisteredRunner { agents: vec!["a1".into(), "a2".into()], ..runner };
+    let sent = app.answer(&format!("PATCH {PATH}/r1"), Ok(&json(&changed)));
+    assert_eq!(sent, r#"{"name":"gpu-box","labels":["gpu","linux"],"agents":["a1","a2"]}"#);
+    app.click("remove-runner-r1");
+    app.answer(&format!("DELETE {PATH}/r1"), Ok("[]"));
+    assert!(app.0.find("runner-r1").is_none());
 }
 
 #[test]
