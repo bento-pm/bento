@@ -29,6 +29,9 @@ pub struct Profile {
 pub struct Config {
     pub current: Option<String>,
     pub profiles: Vec<Profile>,
+    /// What `bt take --with` starts when it does not say, such as `claude`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
 }
 
 /// An API key, or the tokens of an OAuth grant.
@@ -302,8 +305,11 @@ mod tests {
 
     #[test]
     fn a_workspace_is_found_by_its_short_name_only_when_there_is_one() {
-        let mut config =
-            Config { current: None, profiles: vec![at("a.example/acme"), at("b.example/acme"), at("b.example/lab")] };
+        let mut config = Config {
+            current: None,
+            profiles: vec![at("a.example/acme"), at("b.example/acme"), at("b.example/lab")],
+            with: None,
+        };
         assert!(matches!(config.find(None), Err(Stop::Usage(_))), "none chosen");
         assert_eq!(config.find(Some("lab")).unwrap().name, "b.example/lab");
         assert!(matches!(config.find(Some("acme")), Err(Stop::Usage(_))), "on two servers");
