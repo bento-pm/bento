@@ -221,6 +221,33 @@ impl Client {
         Self::bytes(request).await
     }
 
+    /// Read what needs one's attention
+    ///
+    /// The questions of agents they may answer, the merge requests to review, and their runs that failed: what is so now,
+    /// where the inbox says what happened. An item leaves once someone deals with it.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `after`: The `next` of the page before
+    ///
+    /// `GET /api/v1/workspaces/{id}/attention`
+    pub async fn read_attention(&self, id: &str, after: Option<&str>) -> Result<bento_api::AttentionPage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/attention", id = segment(id))).query(&[after.map(|v| ("after", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Dismiss a run that failed
+    ///
+    /// It no longer needs their attention. The run itself does not change.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `session`: Id of the session
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/attention/{session}`
+    pub async fn dismiss_failure(&self, id: &str, session: &str) -> Result<bento_api::AttentionPage> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/attention/{session}", id = segment(id), session = segment(session)));
+        Self::json(request).await
+    }
+
     /// Name a cycle
     ///
     /// - `id`: Id of the workspace

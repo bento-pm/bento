@@ -23,6 +23,7 @@ icons! {
     COMPOSE = r#"<path d="M10 2.5H4.5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V6M12 1.5l2.5 2.5L9 9.5H6.5V7z"/>"#;
     EDIT = r#"<path d="m10.5 3 2.5 2.5L6 12.5l-3 .5.5-3z"/>"#;
     INBOX = r#"<path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/>"#;
+    ATTENTION = r#"<circle cx="8" cy="8" r="5.5"/><path d="M8 5.250v3.250M8 10.750v.010"/>"#;
     ISSUES = r#"<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/>"#;
     CYCLE = r#"<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v2.5H11"/><path d="M8 5.5V8l1.75 1.25"/>"#;
     INSIGHTS = r#"<path d="M2.5 13.5h11"/><path d="M4.5 11V8M8 11V4.5M11.5 11V6.5"/>"#;

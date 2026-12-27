@@ -146,16 +146,26 @@ async fn with_evidence(pool: &sqlx::PgPool, rows: Vec<Row>) -> Result<Vec<AgentS
     Ok(sessions)
 }
 
+/// Who owns the session `s` (ADR-0015).
+macro_rules! owner {
+    () => {
+        "coalesce(s.started_by, (SELECT r.created_by FROM issues i
+             JOIN recurring_tasks r ON r.id = i.recurring_task_id
+             JOIN workspace_members m ON m.id = r.created_by AND m.deactivated_at IS NULL
+             JOIN team_members t ON t.team_id = i.team_id AND t.member_id = r.created_by
+             WHERE i.id = s.issue_id))"
+    };
+}
+pub(crate) use owner;
+
 /// The columns of a session `s`, with who owns it (ADR-0015) and who was invited to answer it.
 macro_rules! select {
     ($rest:literal) => {
         concat!(
             "SELECT s.*,
-                    coalesce(s.started_by, (SELECT r.created_by FROM issues i
-                         JOIN recurring_tasks r ON r.id = i.recurring_task_id
-                         JOIN workspace_members m ON m.id = r.created_by AND m.deactivated_at IS NULL
-                         JOIN team_members t ON t.team_id = i.team_id AND t.member_id = r.created_by
-                         WHERE i.id = s.issue_id)) AS owner,
+                    ",
+            owner!(),
+            " AS owner,
                     ARRAY(SELECT a.member_id FROM agent_session_answerers a WHERE a.session_id = s.id
                           ORDER BY a.member_id) AS invited
              FROM agent_sessions s ",

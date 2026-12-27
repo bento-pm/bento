@@ -12,8 +12,8 @@ use futures_core::Stream;
 
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
-    AuthRequest, Changes, Comment, CommentId, Credentials, Criterion, CriterionId, Cycle, CycleId, CycleSettings,
-    Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery, DueSuggestion,
+    AttentionItem, AuthRequest, Changes, Comment, CommentId, Credentials, Criterion, CriterionId, Cycle, CycleId,
+    CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery, DueSuggestion,
     EmailNotifications, Event, EventId, Export, ExportId, ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge,
     Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange,
     InitiativeDetails, InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter,
@@ -769,6 +769,10 @@ pub trait InboxStore: Send + Sync {
     async fn read_all(&self, workspace: WorkspaceId, member: MemberId) -> Result<()>;
     async fn subscribed(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId) -> Result<bool>;
     async fn subscribe(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId, on: bool) -> Result<()>;
+    /// What waits for them now, by `AttentionItem::rank`. Only about issues they see.
+    async fn attention(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<AttentionItem>>;
+    /// Takes a failed session of theirs out of it. `NotFound`: no such one.
+    async fn dismiss(&self, workspace: WorkspaceId, member: MemberId, session: AgentSessionId) -> Result<()>;
     /// Those archived before `before`, in every workspace. Returns how many were deleted.
     async fn purge_archived(&self, before: DateTime<Utc>) -> Result<u64>;
     /// What is due by email at `now`, for `limit` people at most, marked as sent (#244): notifications neither read

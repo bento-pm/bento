@@ -7,11 +7,12 @@ use crate::theme::{HAIRLINE, MINI_MEDIUM, SECTION, Theme, UI, radius};
 use crate::ui::{Tone, button, label};
 
 /// What each key does, in the order they are shown.
-fn shortcuts() -> [(&'static str, &'static str); 17] {
+fn shortcuts() -> [(&'static str, &'static str); 18] {
     [
         ("⌘ K", t!("shortcuts.open-palette")),
         ("/", t!("shortcuts.search")),
         ("C", t!("shortcuts.create-issue")),
+        (t!("shortcuts.keys-go-attention"), t!("shortcuts.go-attention")),
         (t!("shortcuts.keys-go-inbox"), t!("shortcuts.go-inbox")),
         (t!("shortcuts.keys-go-projects"), t!("shortcuts.go-projects")),
         (t!("shortcuts.keys-go-cycles"), t!("shortcuts.go-cycles")),

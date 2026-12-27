@@ -114,6 +114,13 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
         all.push(command("compose", t!("palette.create-issue"), glyph(t, &icons::COMPOSE), "C", Action::Compose));
     }
     all.push(command(
+        "attention",
+        t!("palette.go-attention"),
+        glyph(t, &icons::ATTENTION),
+        t!("palette.keys-go-attention"),
+        Action::Go(Route::Attention),
+    ));
+    all.push(command(
         "inbox",
         t!("palette.go-inbox"),
         glyph(t, &icons::INBOX),

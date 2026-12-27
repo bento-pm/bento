@@ -5,6 +5,7 @@ mod agent_sessions;
 mod agents;
 mod api_keys;
 mod attachments;
+mod attention;
 mod comments;
 mod cycles;
 mod exports;
@@ -39,6 +40,7 @@ pub use agent_sessions::{
 pub use agents::{Agent, AgentDetails, Grantee, LaunchMode, NewAgent, OnOwnerLeave};
 pub use api_keys::{ApiKey, KeyBearer, NewApiKey};
 pub use attachments::{Attachment, attachment_key, preview_key};
+pub use attention::{AttentionItem, AttentionKind, ToReview};
 pub use comments::Comment;
 pub use cycles::{Cycle, CycleSettings};
 pub use exports::{EXPORT_DAYS, EXPORT_FILES, Export, ExportStatus, export_key};

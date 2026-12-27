@@ -5,6 +5,7 @@ mod agent_sessions;
 mod agents;
 mod api_keys;
 mod attachments;
+mod attention;
 mod comments;
 mod cycles;
 mod docs;

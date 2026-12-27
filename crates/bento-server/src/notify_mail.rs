@@ -212,6 +212,12 @@ mod tests {
         async fn read_all(&self, _: WorkspaceId, _: MemberId) -> Result<()> {
             Err(StoreError::NotFound)
         }
+        async fn attention(&self, _: WorkspaceId, _: MemberId) -> Result<Vec<bento_domain::AttentionItem>> {
+            Err(StoreError::NotFound)
+        }
+        async fn dismiss(&self, _: WorkspaceId, _: MemberId, _: bento_domain::AgentSessionId) -> Result<()> {
+            Err(StoreError::NotFound)
+        }
         async fn subscribed(&self, _: WorkspaceId, _: MemberId, _: IssueId) -> Result<bool> {
             Err(StoreError::NotFound)
         }

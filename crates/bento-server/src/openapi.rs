@@ -263,6 +263,8 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(recurring_tasks::follow_task)
         .service(recurring_tasks::unfollow_task)
         .service(inbox::read_inbox)
+        .service(inbox::read_attention)
+        .service(inbox::dismiss_failure)
         .service(inbox::read_all)
         .service(inbox::change_notification)
         .service(inbox::archive_notification)

@@ -84,6 +84,7 @@ struct Rows {
     /// Who is told, what, and whether it was archived.
     inbox: Vec<(MemberId, bento_domain::Notification, bool)>,
     subscriptions: Vec<(MemberId, IssueId)>,
+    attention: Vec<(MemberId, bento_domain::AttentionItem)>,
     projects: Vec<(Project, String)>,
     milestones: Vec<Milestone>,
     cycle_settings: HashMap<TeamId, CycleSettings>,
@@ -641,6 +642,20 @@ impl InboxStore for Memory {
         let mut data = self.data();
         let found = data.inbox.iter_mut().find(|(to, n, gone)| *to == member && n.id == id && !gone);
         found.ok_or(StoreError::NotFound)?.2 = true;
+        Ok(())
+    }
+    async fn attention(&self, _: WorkspaceId, member: MemberId) -> Result<Vec<bento_domain::AttentionItem>> {
+        let data = self.data();
+        let mut items: Vec<_> = data.attention.iter().filter(|(to, _)| *to == member).map(|(_, i)| i.clone()).collect();
+        items.sort_by_key(bento_domain::AttentionItem::rank);
+        Ok(items)
+    }
+    async fn dismiss(&self, _: WorkspaceId, member: MemberId, session: bento_domain::AgentSessionId) -> Result<()> {
+        let mut data = self.data();
+        let failed = bento_domain::AttentionKind::Failed;
+        let at =
+            data.attention.iter().position(|(to, i)| *to == member && i.kind == failed && i.session == Some(session));
+        data.attention.remove(at.ok_or(StoreError::NotFound)?);
         Ok(())
     }
     async fn read_all(&self, _: WorkspaceId, member: MemberId) -> Result<()> {
@@ -3170,6 +3185,19 @@ async fn each_one_is_told_what_they_may_see() {
     assert_eq!((&a[0]["comment"]["id"], &a[0]["comment"]["body"]), (&json!(said), &json!("Ready?")));
     let (a, b) = told("comment", said, Upsert, comment(hidden)).await;
     assert_eq!((a[0]["comment"].is_object(), b), (true, json!([])));
+    let run = |team: TeamId, more: Value| {
+        let mut payload = json!({ "team": team, "issue": issue });
+        payload.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        payload
+    };
+    let steps = told("agent_session", said, Upsert, run(open, json!({ "steps": 2 }))).await.0;
+    assert_eq!(steps, json!([{ "agent_sessions": { "issue": issue } }]), "its steps move no one's queue");
+    let (a, b) = told("agent_session", said, Upsert, run(open, json!({ "answer": "Yes" }))).await;
+    assert_eq!((&a[1], &a), (&json!("attention"), &b), "answered: it leaves everyone's queue");
+    let (a, b) = told("links", issue, Upsert, run(hidden, json!({}))).await;
+    assert_eq!((&a[1], b), (&json!("attention"), json!([])), "reviewed or merged, for who sees the issue");
+    let (a, b) = told("attention", ann.0, Upsert, json!({})).await;
+    assert_eq!((a, b), (json!(["attention"]), json!([])), "dismissed: their own queue");
     let label = uuid::Uuid::now_v7();
     let (a, b) = told("label", label, Upsert, json!({ "team": null })).await;
     assert_eq!((&a, &b), (&json!(["labels"]), &json!(["labels"])), "a shared label");
@@ -5406,6 +5434,7 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
     assert_eq!(memory.data().runners.len(), 2);
 }
 
+mod attention;
 mod criteria;
 mod evidence;
 mod exports;

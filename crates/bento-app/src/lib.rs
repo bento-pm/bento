@@ -8,6 +8,7 @@ mod agents;
 mod api_keys;
 mod assist;
 mod attachments;
+mod attention;
 mod blocks;
 mod board;
 mod client;

@@ -45,6 +45,24 @@ start) and `follows` (an ended session of the same issue, of this agent or anoth
 claim's `follows` has the summary, the branch and the pull request of the session before: push to that branch rather
 than open a second pull request. `get_session` over [MCP](MCP) gives the same. A runner that ignores them starts over.
 
+## See what needs you
+
+**Needs you**, above the inbox (`G` then `N`), holds what waits for you now. The inbox says what happened; here, an item
+leaves for everyone once someone deals with it.
+
+| Kind | When | Leaves when |
+|---|---|---|
+| `answer` | An agent asks, and you launched it, were invited to answer, or are an admin and it has no owner | It is answered, or the run ends |
+| `review` | A merge request of your run or of an issue assigned to you is open, and no one reviewed its current commit | It is reviewed, merged or closed |
+| `failed` | Your run failed, and none came after it on the issue | You launch again, dismiss it, or the issue is closed |
+
+Questions come first, then the merge requests whose CI passed, then the rest, the oldest first in each. A merge request
+whose CI still runs is not there yet, nor one whose commit Bento does not know: send it as `head` with the issue's links.
+Pick an answer right there, or move with `J` and `K` and open with `Enter`.
+
+Over the API: `GET /api/v1/workspaces/{id}/attention`, 50 at a time, the next ones with `?after=` and the `next` of the
+page. `DELETE …/attention/{session}` dismisses a run that failed.
+
 ## Review what an agent did
 
 When a run ends with a merge request, whoever started it gets *has changes ready for your review* in their inbox. A

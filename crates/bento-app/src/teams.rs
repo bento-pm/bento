@@ -96,11 +96,13 @@ impl State {
         self.issues = Issues::default();
         self.compose = Compose::default();
         self.inbox = crate::inbox::Inbox::default();
+        self.attention = crate::attention::Attention::default();
         self.projects = crate::projects::Projects::default();
         self.views = crate::views::Views::default();
         self.follow(last);
         self.load_teams();
         self.load_inbox();
+        self.load_attention();
     }
 
     pub fn load_teams(&mut self) {

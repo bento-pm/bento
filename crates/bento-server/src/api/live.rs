@@ -752,6 +752,11 @@ pub(super) async fn next(
                     if !changes.contains(&change) {
                         changes.push(change);
                     }
+                    // Its steps move no one's queue.
+                    let moved = ["status", "answer", "member"].iter().any(|name| payload.get(name).is_some());
+                    if moved && !changes.contains(&Change::Attention) {
+                        changes.push(Change::Attention);
+                    }
                 }
             }
             ("agent_session", _) => {}
@@ -760,8 +765,16 @@ pub(super) async fn next(
                 if !changes.contains(&change) {
                     changes.push(change);
                 }
+                if !changes.contains(&Change::Attention) {
+                    changes.push(Change::Attention);
+                }
             }
             ("links", _) => {}
+            ("attention", _) => {
+                if change.entity_id == workspace.member.0 && !changes.contains(&Change::Attention) {
+                    changes.push(Change::Attention);
+                }
+            }
             ("suggestion", _) if seen(named("team")).is_some() => {
                 let change = Change::Suggestion { issue: change.entity_id.to_string() };
                 if !changes.contains(&change) {

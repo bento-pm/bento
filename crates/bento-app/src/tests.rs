@@ -182,8 +182,22 @@ impl App {
         }
     }
 
+    /// What needs them is asked with the workspace and by the live view: nothing, but for the tests of its page.
+    fn skip_attention(&mut self) {
+        let asked = |sent: &(crate::client::Request, _)| sent.0.method == "GET" && sent.0.path.ends_with("/attention");
+        while let Some(at) = self.0.state.client.sent.iter().position(asked) {
+            if self.0.state.route == Route::Attention {
+                return;
+            }
+            let (_, then) = self.0.state.client.sent.remove(at);
+            let reply = json(&bento_api::AttentionPage::default()).into_bytes();
+            self.0.update(move |s, tx| then(s, Ok(reply), tx));
+        }
+    }
+
     fn frame(&mut self) {
         self.1 += 1.0;
+        self.skip_attention();
         // The app's `poll` says these; the tests run no `poll`.
         if !self.0.state.said.is_empty() {
             self.0.update(crate::state::speak);
@@ -1858,6 +1872,74 @@ fn the_inbox_is_read_cleared_and_opens_the_issues() {
     app.changes(9, vec![Change::Inbox]);
     app.answer(&format!("GET {inbox}"), Ok(&json(&Vec::<Notification>::new())));
     assert!(app.0.find("empty-state").is_some());
+}
+
+#[test]
+fn what_needs_them_is_answered_dismissed_and_opened_with_the_keyboard() {
+    use bento_api::{AttentionItem, AttentionKind, AttentionPage, ToReview};
+    let item = |id: &str, kind| {
+        let of = told(id, NotificationKind::Assigned, false);
+        AttentionItem {
+            id: id.into(),
+            kind,
+            since: of.created_at,
+            issue: of.issue.unwrap(),
+            session: Some(format!("run-{id}")),
+            agent: of.actor,
+            question: (kind == AttentionKind::Answer).then(|| "Which one?".into()),
+            choices: if kind == AttentionKind::Answer { vec!["A".into(), "B".into()] } else { vec![] },
+            summary: None,
+            review: (kind == AttentionKind::Review).then(|| ToReview {
+                url: "https://g.example/1".into(),
+                title: None,
+                head: "abc".into(),
+                ci_status: bento_api::CiStatus::Failure,
+                ci_url: None,
+                diff_bytes: Some(2048),
+            }),
+            criteria: 3,
+            proved: 2,
+            cost_micros: 450_000,
+        }
+    };
+    let page = |items: Vec<AttentionItem>| AttentionPage { count: items.len(), items, next: None };
+    let all =
+        vec![item("q", AttentionKind::Answer), item("r", AttentionKind::Review), item("f", AttentionKind::Failed)];
+    let queue = "/api/v1/workspaces/a/attention";
+    let mut app = App::signed_in(Route::Attention, account(false));
+    app.answer(&format!("GET {queue}"), Ok(&json(&page(all.clone()))));
+    assert!(app.0.find("nav-attention-count").is_some());
+    let key = |app: &mut App, text: &str| {
+        let event = KeyEvent { key: Key::Text(text.into()), mods: Mods::default() };
+        app.0.update(|s, tx| _ = crate::shell::on_key(s, &event, tx));
+        app.frame();
+    };
+    key(&mut app, "j");
+    assert!(app.focused().ends_with("/attention-open-q"), "{}", app.focused());
+
+    // Answered from the list: it leaves at once, and the next one takes the focus.
+    app.click("attention-choice-q-1");
+    let sent = app.answer("POST /api/v1/workspaces/a/issues/1/agent-sessions/run-q/answer", Ok("[]"));
+    assert_eq!(sent, r#"{"answer":"B"}"#);
+    assert!(app.0.find("attention-q").is_none());
+    assert!(app.focused().ends_with("/attention-open-r"), "{}", app.focused());
+    app.answer(&format!("GET {queue}"), Ok(&json(&page(all[1..].to_vec()))));
+    key(&mut app, "j");
+    assert!(app.focused().ends_with("/attention-open-f"));
+    app.click("attention-dismiss-f");
+    app.answer(&format!("DELETE {queue}/run-f"), Ok(&json(&page(all[1..2].to_vec()))));
+    assert!(app.0.find("attention-f").is_none() && app.0.find("attention-r").is_some());
+
+    // Someone else reviewed it: it goes without a reload.
+    app.changes(9, vec![Change::Attention]);
+    app.answer(&format!("GET {queue}"), Ok(&json(&page(vec![]))));
+    assert!(app.0.find("empty-state").is_some() && app.0.find("nav-attention-count").is_none());
+
+    app.changes(10, vec![Change::Attention]);
+    app.answer(&format!("GET {queue}"), Ok(&json(&page(all))));
+    key(&mut app, "j");
+    app.press(Key::Enter);
+    assert_eq!(app.route(), &Route::Issue { workspace: "team-a".into(), identifier: "ENG-1".into() });
 }
 
 #[test]

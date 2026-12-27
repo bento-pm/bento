@@ -253,6 +253,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/{workspace}/team/{key}", get().to(client_page))
             .route("/{workspace}/view/{id}", get().to(client_page))
             .route("/inbox", get().to(client_page))
+            .route("/needs-you", get().to(client_page))
             .route("/projects", get().to(client_page))
             .route("/initiatives", get().to(client_page))
             .route("/docs", get().to(client_page))

@@ -13,6 +13,8 @@ pub enum Route {
     ConfirmSignUp(String),
     /// What the signed-in person is told about, in the current workspace.
     Inbox,
+    /// What needs them (#307).
+    Attention,
     /// The issues assigned to the signed-in person.
     Issues,
     CreatedIssues,
@@ -150,6 +152,7 @@ impl Route {
             ["sign-up"] => Self::SignUp,
             ["sign-up", token] => Self::ConfirmSignUp((*token).to_owned()),
             ["inbox"] => Self::Inbox,
+            ["needs-you"] => Self::Attention,
             ["projects"] => Self::Projects,
             ["initiatives"] => Self::Initiatives,
             ["docs"] => Self::Docs,
@@ -221,6 +224,7 @@ impl Route {
         matches!(
             self,
             Self::Inbox
+                | Self::Attention
                 | Self::Issues
                 | Self::CreatedIssues
                 | Self::TeamIssues { .. }
@@ -276,6 +280,7 @@ impl Route {
             Self::SignUp => "/sign-up",
             Self::ConfirmSignUp(token) => return format!("/sign-up/{token}"),
             Self::Inbox => "/inbox",
+            Self::Attention => "/needs-you",
             Self::Projects => "/projects",
             Self::Initiatives => "/initiatives",
             Self::Docs => "/docs",
@@ -335,6 +340,7 @@ impl Route {
             Self::SignUp => t!("route.create-your-account"),
             Self::ConfirmSignUp(_) => t!("route.confirm-your-account"),
             Self::Inbox => t!("route.inbox"),
+            Self::Attention => t!("route.attention"),
             Self::Projects => t!("route.projects"),
             Self::Initiatives | Self::Initiative { .. } => t!("route.initiatives"),
             Self::Docs | Self::Doc { .. } => t!("route.docs"),
@@ -387,6 +393,7 @@ impl Route {
             | Self::SignUp
             | Self::ConfirmSignUp(_)
             | Self::Inbox
+            | Self::Attention
             | Self::Projects
             | Self::Project { .. }
             | Self::Initiatives
@@ -449,6 +456,7 @@ mod tests {
             Route::SignUp,
             Route::ConfirmSignUp("abc123".into()),
             Route::Inbox,
+            Route::Attention,
             Route::Projects,
             Route::Initiatives,
             Route::Docs,

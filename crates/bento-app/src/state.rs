@@ -74,6 +74,7 @@ pub struct State {
     pub detail: Detail,
     pub compose: Compose,
     pub inbox: crate::inbox::Inbox,
+    pub attention: crate::attention::Attention,
     pub projects: crate::projects::Projects,
     pub cycles: crate::cycles::Cycles,
     pub insights: crate::insights::Insights,
@@ -130,6 +131,7 @@ impl Default for State {
             detail: Detail::default(),
             compose: Compose::default(),
             inbox: crate::inbox::Inbox::default(),
+            attention: crate::attention::Attention::default(),
             projects: crate::projects::Projects::default(),
             cycles: crate::cycles::Cycles::default(),
             insights: crate::insights::Insights::default(),
@@ -408,6 +410,7 @@ impl State {
                     self.open_issues(tx);
                 }
             }
+            Route::Attention => self.enter_attention(tx),
             Route::Inbox => {
                 // The workspace is followed and its inbox kept loaded: only the keyboard waits here.
                 if self.inbox.selected.is_none() {

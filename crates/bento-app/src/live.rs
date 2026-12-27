@@ -104,6 +104,7 @@ impl State {
                 self.issues.forget();
                 self.load_teams();
                 self.load_inbox();
+                self.load_attention();
             }
             Ok(LiveMessage::Changes { last, changes }) => {
                 self.live.last = Some(last);
@@ -133,6 +134,7 @@ impl State {
         let mut links_changed = false;
         let mut sessions_changed = false;
         let mut projects = false;
+        let mut attention = false;
         let mut cycles: Vec<String> = Vec::new();
         for change in changes {
             match change {
@@ -159,6 +161,10 @@ impl State {
                         open.id != issue.id
                             && (issue.parent.as_ref() == Some(&open.id) || self.detail.links.shows(&issue.id))
                     });
+                    // Closed, or given to them: a run that failed no longer matters, or a merge request is theirs.
+                    let me = self.account().and_then(|account| account.current()).map(|w| &w.member);
+                    attention |=
+                        self.attention.holds(&issue.id) || (issue.assignee.is_some() && issue.assignee.as_ref() == me);
                     self.issues.put(*issue);
                 }
                 Change::IssueGone { id } => {
@@ -178,6 +184,7 @@ impl State {
                 Change::Docs => self.docs_changed(),
                 Change::Cycles { team } => cycles.push(team),
                 Change::Inbox => self.load_inbox(),
+                Change::Attention => attention = true,
                 Change::AgentSessions { issue } => {
                     sessions_changed |= self.detail.issue().is_some_and(|open| open.id == issue);
                 }
@@ -204,6 +211,9 @@ impl State {
         cycles.dedup();
         for team in cycles {
             self.hear_cycles(&team);
+        }
+        if attention {
+            self.load_attention();
         }
         if projects {
             self.hear_projects();
