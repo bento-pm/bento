@@ -1554,6 +1554,8 @@ mod tests {
             ci_url: None,
             attachment: Some(shot.id),
             attachment_at: None,
+            mergeable: None,
+            merge: None,
             updated_at: Utc::now(),
         };
         let (written, replaced) = LinkStore::upsert(&f.pg, f.ws, f.root, &page, None).await.unwrap();

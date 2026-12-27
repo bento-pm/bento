@@ -1489,6 +1489,8 @@ impl LinkStore for Memory {
             session: link.session.or(old.as_ref().and_then(|o| o.session)),
             attachment: link.attachment.or(kept.and_then(|o| o.attachment)),
             attachment_at: attachment_at.or(kept.and_then(|o| o.attachment_at)),
+            mergeable: link.mergeable.or(old.as_ref().and_then(|o| o.mergeable)),
+            merge: old.as_ref().and_then(|o| o.merge.clone()),
             ..link.clone()
         };
         let replaced = old.and_then(|o| o.attachment).filter(|a| link.attachment.is_some_and(|new| new != *a));
@@ -1499,6 +1501,49 @@ impl LinkStore for Memory {
             data.link_commits.insert((link.issue, link.url.clone()), commits.clone());
         }
         Ok((new, replaced.into_iter().collect()))
+    }
+    async fn ask_merge(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        (issue, url, head): (IssueId, &str, &str),
+        message: &str,
+    ) -> Result<bento_domain::ExternalLink> {
+        let mut data = self.data();
+        let approved = data.reviews.iter().rfind(|r| r.said.issue == issue && r.said.url == url && r.said.head == head);
+        let approved = approved.is_some_and(|r| r.said.verdict == bento_domain::Verdict::Approved);
+        let link = data.external_links.iter_mut().find(|(w, l)| *w == workspace && l.issue == issue && l.url == url);
+        let link = &mut link.ok_or_else(|| StoreError::Invalid("link".into()))?.1;
+        if link.mergeable != Some(true) {
+            return Err(StoreError::Invalid("mergeable".into()));
+        }
+        if !approved {
+            return Err(StoreError::Invalid("review".into()));
+        }
+        link.merge = Some(bento_domain::LinkMerge {
+            head: head.into(),
+            by,
+            at: DateTime::UNIX_EPOCH,
+            message: message.into(),
+            state: bento_domain::MergeState::Asked,
+            refusal: None,
+        });
+        Ok(link.clone())
+    }
+    async fn refuse_merge(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        (issue, url, head): (IssueId, &str, &str),
+        why: &str,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let link = data.external_links.iter_mut().find(|(w, l)| *w == workspace && l.issue == issue && l.url == url);
+        let link = &mut link.ok_or(StoreError::NotFound)?.1;
+        if let Some(merge) = link.merge.as_mut().filter(|merge| merge.head == head) {
+            (merge.state, merge.refusal) = (bento_domain::MergeState::Refused, Some(why.into()));
+        }
+        Ok(())
     }
     async fn links_of_commit(
         &self,

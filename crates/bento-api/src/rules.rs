@@ -194,6 +194,9 @@ pub fn valid_commit(sha: &str) -> bool {
     !sha.is_empty() && sha.len() <= 100 && sha.chars().all(|c| c.is_ascii_graphic())
 }
 
+pub const MERGE_REFUSAL_MAX: usize = 1000;
+pub const MERGE_REFUSAL_INVALID: &str = "Say why, in 1000 characters at most.";
+
 pub const REVIEW_NOTES_MAX: usize = 100;
 pub const REVIEW_NOTES_INVALID: &str = "A review has up to 100 notes, each with a file, a line from 1, and a text.";
 pub const REVIEW_EMPTY: &str = "Say what to change, in the text or in a note.";

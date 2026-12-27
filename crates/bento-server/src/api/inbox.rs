@@ -36,6 +36,7 @@ fn kind(kind: Kind) -> NotificationKind {
         Kind::AutoClosed => NotificationKind::AutoClosed,
         Kind::AnswerWanted => NotificationKind::AnswerWanted,
         Kind::ReviewWanted => NotificationKind::ReviewWanted,
+        Kind::MergeRefused => NotificationKind::MergeRefused,
         Kind::SlaNear => NotificationKind::SlaNear,
         Kind::SlaMissed => NotificationKind::SlaMissed,
     }

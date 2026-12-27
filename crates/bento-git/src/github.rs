@@ -6,9 +6,10 @@ use async_trait::async_trait;
 use bento_sdk::types::{CiStatus, LinkProvider, LinkState};
 use serde::Deserialize;
 
+use crate::config::Method;
 use crate::forge::{
     COMMITS_MAX, Ci, Commits, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest,
-    RepoCommit, Told, landed, signed,
+    RepoCommit, Rights, Told, landed, let_in, merged, signed,
 };
 
 pub struct Github {
@@ -401,6 +402,21 @@ impl Forge for Github {
             .to(reqwest::Method::GET, &format!("/pulls/{}", mr.number))
             .header("Accept", "application/vnd.github.diff");
         Ok(Self::sent(request).await?.text().await?)
+    }
+
+    async fn may_merge(&self) -> Result<bool, ForgeError> {
+        // The repository tells what the account may do, not what its token may.
+        let probe = self.to(reqwest::Method::PUT, "/pulls/0/merge").json(&serde_json::json!({}));
+        Ok(self.get::<Rights>("", &[]).await?.push() && let_in(probe).await?)
+    }
+
+    async fn merge(&self, number: i64, sha: &str, method: Method, message: &str) -> Result<(), ForgeError> {
+        // A rebase has no commit of its own to say it.
+        let how = match method {
+            Method::Rebase => serde_json::json!({ "sha": sha, "merge_method": method.as_str() }),
+            _ => serde_json::json!({ "sha": sha, "merge_method": method.as_str(), "commit_message": message }),
+        };
+        merged(self.to(reqwest::Method::PUT, &format!("/pulls/{number}/merge")).json(&how)).await
     }
 }
 

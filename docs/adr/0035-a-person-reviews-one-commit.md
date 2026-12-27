@@ -20,7 +20,7 @@ It is the one step of the work that cannot be delegated, so it must be quick and
 4. **Asking for changes sends the work back**, in the same transaction: a session that follows the one behind the merge
    request, told the review, and the issue in its team's first started state. If the agent cannot start, the review is
    kept and the answer says why.
-5. **Approving does not merge.** Merging is another click, and another right (#309).
+5. **Approving does not merge.** Merging is asked for apart, by a person too, and only of an approved commit (ADR-0021).
 
 A review is only ever added. The last one of a commit counts, whoever wrote it.
 

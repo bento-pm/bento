@@ -72,7 +72,7 @@ struct Read {
 #[derive(Default)]
 pub struct Reviewing {
     /// Those of the issue, the last first; `None` until the server answers.
-    reviews: Option<Vec<Review>>,
+    pub reviews: Option<Vec<Review>>,
     /// The merge request, once known.
     url: Option<String>,
     /// The commit they read: the decision is about it.
@@ -443,7 +443,8 @@ impl State {
         tx.focus_when_shown(DIFF, false);
     }
 
-    fn decide(&mut self, verdict: Verdict) {
+    /// `merge`: once approved, asks for its merge too.
+    fn decide(&mut self, verdict: Verdict, merge: bool) {
         if self.blocked().is_some() || self.detail.review.sending {
             return;
         }
@@ -455,7 +456,7 @@ impl State {
         let (Some(url), Some(head)) = (page.url.clone(), page.head.clone()) else { return };
         let notes = page.draft.notes.iter().map(|noted| noted.note.clone()).collect();
         let text = page.draft.text.text.trim().to_owned();
-        let body = Body::json(&NewReview { url: url.clone(), head, verdict, text, notes });
+        let body = Body::json(&NewReview { url: url.clone(), head: head.clone(), verdict, text, notes });
         let path = format!("{workspace}/issues/{}/reviews", issue.id);
         self.detail.review.sending = true;
         self.change(request("POST", &path, body), move |s, sent: Result<ReviewSubmitted, Failure>, tx| {
@@ -465,11 +466,19 @@ impl State {
             }
             match sent {
                 Ok(sent) => {
+                    // Before the next one opens: it is of this issue.
+                    let merge = merge && here;
+                    if merge {
+                        s.ask_merge(url.clone(), head);
+                    }
                     if here {
                         s.detail.review.draft = Draft::default();
                         s.next_attention(&url, tx);
                     }
                     s.load_attention();
+                    if merge {
+                        return;
+                    }
                     s.done(match (verdict, sent.session, sent.not_sent_back) {
                         (Verdict::Approved, ..) => t!("review.approved"),
                         (_, Some(_), _) => t!("review.sent-back"),
@@ -591,6 +600,7 @@ fn look_at(s: &State, t: &Theme, link: &ExternalLink, run: Option<&bento_api::Ag
     let thread = run.and_then(|run| threads.iter().find(|thread| thread.iter().any(|other| other.id == run.id)));
     facts = facts.children(thread.map(|thread| crate::rounds::total(t, thread)));
     let mut part = col().w_full().gap(8.0).child(heading).child(facts);
+    part = part.children(crate::code::merging(s, t, link, "review"));
     let me = s.me().map(|me| &me.member);
     let mine = |review: &&Review| review.url == link.url && Some(&review.author) == me;
     if let Some(last) = page.reviews.iter().flatten().find(mine) {
@@ -858,9 +868,17 @@ fn decision(s: &State, t: &Theme) -> El {
     let on = blocked.is_none() && !page.sending;
     let ask = button(t, t!("review.ask-for-changes"), Tone::Secondary, on)
         .key("review-ask")
-        .on_press(|s: &mut State| s.decide(Verdict::ChangesRequested));
+        .on_press(|s: &mut State| s.decide(Verdict::ChangesRequested, false));
     let approve = button(t, t!("review.approve"), Tone::Primary, on)
         .key("review-approve")
-        .on_press(|s: &mut State| s.decide(Verdict::Approved));
-    bar.child(framed(field)).child(buttons.child(spacer()).child(ask).child(approve))
+        .on_press(|s: &mut State| s.decide(Verdict::Approved, false));
+    let passed =
+        |link: &&ExternalLink| matches!(link.ci_status, bento_api::CiStatus::Success | bento_api::CiStatus::None);
+    let link = s.reviewed_link().filter(|link| crate::code::waits_for_merge(link)).filter(passed);
+    let merge = link.map(|_| {
+        button(t, t!("review.approve-and-merge"), Tone::Secondary, on)
+            .key("review-approve-merge")
+            .on_press(|s: &mut State| s.decide(Verdict::Approved, true))
+    });
+    bar.child(framed(field)).child(buttons.child(spacer()).child(ask).children(merge).child(approve))
 }

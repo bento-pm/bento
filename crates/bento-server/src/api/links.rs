@@ -2,8 +2,10 @@
 
 use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path, Query};
-use actix_web::{HttpRequest, HttpResponse, delete, get, put};
-use bento_api::{CommitLink, ExternalLink, ExternalRef, Forge, Issue, LinkUpsert, Problem, rules};
+use actix_web::{HttpRequest, HttpResponse, delete, get, post, put};
+use bento_api::{
+    AskMerge, CommitLink, ExternalLink, ExternalRef, Forge, Issue, LinkMerge, LinkUpsert, Problem, RefuseMerge, rules,
+};
 use bento_domain::ports::StoreError;
 use bento_domain::{AgentSessionId, AttachmentId, LinkCommits, LinkProvider, Workspace, WorkspaceId, attachment_key};
 use serde::de::DeserializeOwned;
@@ -13,13 +15,33 @@ use uuid::Uuid;
 use super::issues::{date, find, full, own};
 use super::members::admin;
 use super::teams::{not_found, own_workspace};
-use super::{Answer, Refusal};
+use super::{Answer, Refusal, signed_in};
 use crate::Stores;
 use crate::storage::Storage;
 
 const TRASHED: &str = "This issue is in the trash.";
 const ATTACHMENT_INVALID: &str = "The attachment is not one of this issue.";
 const SESSION_INVALID: &str = "The session is not one of this issue.";
+
+const NOT_LINKED: &str = "This merge request is not linked to the issue.";
+const NOT_OPEN: &str = "This merge request is not open.";
+const HEAD_MOVED: &str = "This merge request is at another commit now: review it again.";
+const NOT_MERGEABLE: &str = "Bento may not merge in this repository.";
+const NOT_APPROVED: &str = "This commit is not approved.";
+const CI_NOT_PASSED: &str = "The CI of this commit has not passed.";
+
+fn merge_refusal(e: StoreError) -> Refusal {
+    let conflict = |why| Refusal::new(StatusCode::CONFLICT, why);
+    match e {
+        StoreError::Invalid(what) if what == "link" => Refusal::invalid(NOT_LINKED),
+        StoreError::Invalid(what) if what == "closed" => conflict(NOT_OPEN),
+        StoreError::Invalid(what) if what == "head" => conflict(HEAD_MOVED),
+        StoreError::Invalid(what) if what == "mergeable" => conflict(NOT_MERGEABLE),
+        StoreError::Invalid(what) if what == "review" => conflict(NOT_APPROVED),
+        StoreError::Invalid(what) if what == "ci" => conflict(CI_NOT_PASSED),
+        e => refusal(e),
+    }
+}
 
 fn refusal(e: StoreError) -> Refusal {
     match e {
@@ -44,6 +66,17 @@ pub(super) fn to_api<A: DeserializeOwned>(name: &str) -> Result<A, Refusal> {
         .map_err(|_| Refusal::failed(&StoreError::backend(format!("the API has no link value {name}"))))
 }
 
+fn merge(merge: bento_domain::LinkMerge) -> Result<LinkMerge, Refusal> {
+    Ok(LinkMerge {
+        head: merge.head,
+        by: merge.by.to_string(),
+        at: date(merge.at),
+        message: merge.message,
+        state: to_api(merge.state.as_str())?,
+        refusal: merge.refusal,
+    })
+}
+
 pub(super) fn body(link: bento_domain::ExternalLink) -> Result<ExternalLink, Refusal> {
     Ok(ExternalLink {
         issue: link.issue.to_string(),
@@ -58,6 +91,8 @@ pub(super) fn body(link: bento_domain::ExternalLink) -> Result<ExternalLink, Ref
         ci_url: link.ci_url,
         attachment: link.attachment.map(|a| a.to_string()),
         attachment_at: link.attachment_at.map(date),
+        mergeable: link.mergeable.unwrap_or_default(),
+        merge: link.merge.map(merge).transpose()?,
         updated_at: date(link.updated_at),
     })
 }
@@ -159,6 +194,8 @@ pub(super) async fn upsert(
         ci_url,
         attachment: uuid(sent.attachment.as_deref(), ATTACHMENT_INVALID)?.map(AttachmentId),
         attachment_at: None,
+        mergeable: sent.mergeable,
+        merge: None,
         updated_at: chrono::Utc::now(),
     };
     let (saved, gone) = stores.links.upsert(id, workspace.member, &link, commits).await.map_err(refusal)?;
@@ -243,6 +280,76 @@ pub async fn delete_external_link(
     for attachment in gone {
         files.delete(&attachment_key(id, attachment)).await;
     }
+    Ok(HttpResponse::NoContent().finish())
+}
+
+/// Merge a merge request
+///
+/// Asks the integration that writes the link to merge the commit that was approved. Only people ask: no API key does.
+/// What becomes of it is in the `merge` of the link, and the forge keeps the last word.
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "Asked", body = ExternalLink),
+    (status = 403, description = "Not a member of this team, the issue is in the trash, or an API key", body = Problem),
+    (status = 404, description = "No such issue", body = Problem),
+    (status = 409, description = "Not open, at another commit, not approved, its CI has not passed, or Bento may not merge there", body = Problem),
+    (status = 422, description = "No such merge request on this issue", body = Problem),
+), security(("session" = [])))]
+#[post("/api/v1/workspaces/{id}/issues/{issue}/external_links/merge")]
+pub async fn ask_merge(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+    sent: Json<AskMerge>,
+) -> Answer<ExternalLink> {
+    let person = signed_in(&req, &stores).await?;
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    let base = crate::workspace::public_url();
+    let message = format!(
+        "Merged from Bento, asked by {}.\n\n{}/{}/issue/{}",
+        person.name,
+        base.trim_end_matches('/'),
+        workspace.url_key,
+        issue.identifier()
+    );
+    let at = (issue.id, sent.url.trim(), sent.head.as_str());
+    let link = stores.links.ask_merge(id, workspace.member, at, &message).await.map_err(merge_refusal)?;
+    Ok(Json(body(link)?))
+}
+
+/// Say that a merge was not done
+///
+/// For the integration that was to do it: the forge refused. Who asked is told. Without effect when it was called off or
+/// asked again since.
+#[utoipa::path(tag = "external-links", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 204, description = "Kept"),
+    (status = 403, description = "Not a member of this team, or the issue is in the trash", body = Problem),
+    (status = 404, description = "No such issue", body = Problem),
+    (status = 422, description = "No reason, or one that is too long", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[post("/api/v1/workspaces/{id}/issues/{issue}/external_links/merge/refusal")]
+pub async fn refuse_merge(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+    sent: Json<RefuseMerge>,
+) -> Result<HttpResponse, Refusal> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let issue = own(&stores, &workspace, &name).await?;
+    let why = sent.reason.trim();
+    if why.is_empty() || why.chars().count() > rules::MERGE_REFUSAL_MAX {
+        return Err(Refusal::invalid(rules::MERGE_REFUSAL_INVALID));
+    }
+    let at = (issue.id, sent.url.trim(), sent.head.as_str());
+    stores.links.refuse_merge(id, workspace.member, at, why).await.map_err(refusal)?;
     Ok(HttpResponse::NoContent().finish())
 }
 

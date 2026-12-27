@@ -77,6 +77,7 @@ pub fn sentence(n: &Notification) -> String {
         NotificationKind::AutoClosed => t!("inbox.auto-closed").to_owned(),
         NotificationKind::AnswerWanted => t!("inbox.answer-wanted").to_owned(),
         NotificationKind::ReviewWanted => t!("inbox.review-wanted").to_owned(),
+        NotificationKind::MergeRefused => t!("inbox.merge-refused").to_owned(),
         NotificationKind::SlaNear => t!("inbox.sla-near").to_owned(),
         NotificationKind::SlaMissed => t!("inbox.sla-missed").to_owned(),
     }

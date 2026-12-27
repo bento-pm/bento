@@ -7402,6 +7402,186 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/external_links/merge": {
+      "post": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Merge a merge request",
+        "description": "Asks the integration that writes the link to merge the commit that was approved. Only people ask: no API key does.\nWhat becomes of it is in the `merge` of the link, and the forge keeps the last word.",
+        "operationId": "ask_merge",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskMerge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalLink"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team, the issue is in the trash, or an API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not open, at another commit, not approved, its CI has not passed, or Bento may not merge there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such merge request on this issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issues/{issue}/external_links/merge/refusal": {
+      "post": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Say that a merge was not done",
+        "description": "For the integration that was to do it: the forge refused. Who asked is told. Without effect when it was called off or\nasked again since.",
+        "operationId": "refuse_merge",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefuseMerge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Kept"
+          },
+          "403": {
+            "description": "Not a member of this team, or the issue is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No reason, or one that is too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/external_ref": {
       "get": {
         "tags": [
@@ -14535,6 +14715,24 @@
           }
         }
       },
+      "AskMerge": {
+        "type": "object",
+        "description": "Asks for a merge.",
+        "required": [
+          "url",
+          "head"
+        ],
+        "properties": {
+          "head": {
+            "type": "string",
+            "description": "The commit that was approved."
+          },
+          "url": {
+            "type": "string",
+            "description": "Of the link."
+          }
+        }
+      },
       "Attachment": {
         "type": "object",
         "description": "A file added to an issue, or to one of its comments. Download it from\n`/api/v1/workspaces/{workspace}/attachments/{id}`; an image `rules::has_preview` takes is also shown at\n`…/{id}/preview`.",
@@ -15801,6 +15999,21 @@
           "kind": {
             "$ref": "#/components/schemas/LinkKind"
           },
+          "merge": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkMerge",
+                "description": "The last merge someone asked for."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mergeable": {
+            "type": "boolean",
+            "description": "It can be merged from Bento, once approved."
+          },
           "provider": {
             "$ref": "#/components/schemas/LinkProvider"
           },
@@ -16923,6 +17136,45 @@
           "page"
         ]
       },
+      "LinkMerge": {
+        "type": "object",
+        "description": "A merge someone asked for, of the commit that was approved.",
+        "required": [
+          "head",
+          "by",
+          "at",
+          "message",
+          "state"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "RFC 3339 in UTC."
+          },
+          "by": {
+            "type": "string",
+            "description": "The member who asked."
+          },
+          "head": {
+            "type": "string",
+            "description": "The only commit to merge."
+          },
+          "message": {
+            "type": "string",
+            "description": "What the merge commit is to say: who asked, and the issue."
+          },
+          "refusal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why not, in the words of the forge."
+          },
+          "state": {
+            "$ref": "#/components/schemas/MergeState"
+          }
+        }
+      },
       "LinkProvider": {
         "type": "string",
         "description": "Where it is.",
@@ -16987,6 +17239,13 @@
           },
           "kind": {
             "$ref": "#/components/schemas/LinkKind"
+          },
+          "mergeable": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whoever writes it merges it when `merge` asks for it. None: as before."
           },
           "provider": {
             "oneOf": [
@@ -17361,6 +17620,15 @@
             "description": "They may make agents of their own."
           }
         }
+      },
+      "MergeState": {
+        "type": "string",
+        "description": "Where a merge someone asked for is.",
+        "enum": [
+          "asked",
+          "outdated",
+          "refused"
+        ]
       },
       "Milestone": {
         "type": "object",
@@ -18142,6 +18410,7 @@
           "auto_closed",
           "answer_wanted",
           "review_wanted",
+          "merge_refused",
           "sla_near",
           "sla_missed"
         ]
@@ -18887,6 +19156,29 @@
           "subscribed": {
             "type": "boolean",
             "description": "Told when one of its issues closes by itself."
+          }
+        }
+      },
+      "RefuseMerge": {
+        "type": "object",
+        "description": "Says that a merge was not done.",
+        "required": [
+          "url",
+          "head",
+          "reason"
+        ],
+        "properties": {
+          "head": {
+            "type": "string",
+            "description": "The commit it was asked for."
+          },
+          "reason": {
+            "type": "string",
+            "description": "The words of the forge, 1000 characters at most."
+          },
+          "url": {
+            "type": "string",
+            "description": "Of the link."
           }
         }
       },

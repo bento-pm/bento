@@ -634,6 +634,25 @@ pub trait LinkStore: Send + Sync {
         link: &ExternalLink,
         commits: Option<&LinkCommits>,
     ) -> Result<(ExternalLink, Vec<AttachmentId>)>;
+    /// Asks for the merge of this commit. `NotFound`: the issue is in the trash. `Invalid`: `link` (no such merge
+    /// request), `closed` (not open), `head` (at another commit), `mergeable`, `review` (its last one does not approve
+    /// it), or `ci` (it did not succeed, or has not run where others of the repository have a CI).
+    async fn ask_merge(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        (issue, url, head): (IssueId, &str, &str),
+        message: &str,
+    ) -> Result<ExternalLink>;
+    /// Says why the merge asked for at this commit was not done, and tells who asked. One called off or asked again
+    /// since keeps what it says. `NotFound`: no such link, or the issue is in the trash.
+    async fn refuse_merge(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        (issue, url, head): (IssueId, &str, &str),
+        why: &str,
+    ) -> Result<()>;
     /// The links that brought this commit, the oldest first, and whether only a part of their commits is known.
     async fn links_of_commit(&self, workspace: WorkspaceId, sha: &str) -> Result<Vec<(ExternalLink, bool)>>;
     /// Deletes it with its attachment and those kept for its reviews, whose ids it returns. `NotFound` when it is not there.

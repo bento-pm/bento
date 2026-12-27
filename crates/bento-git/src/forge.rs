@@ -4,10 +4,15 @@ use actix_web::http::header::HeaderMap;
 use async_trait::async_trait;
 use bento_sdk::types::{CiStatus, LinkProvider, LinkState};
 
+use crate::config::Method;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ForgeError {
     #[error("the forge answered {0}")]
     Status(u16),
+    /// It will not merge, in its words.
+    #[error("the forge refused: {0}")]
+    Refused(String),
     #[error(transparent)]
     Http(#[from] reqwest::Error),
 }
@@ -212,6 +217,60 @@ pub trait Forge: Send + Sync {
 
     /// The unified diff (git format) of the merge request, as the forge gives it.
     async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError>;
+
+    /// Whether the token may merge in the repository, as far as the forge tells.
+    async fn may_merge(&self) -> Result<bool, ForgeError>;
+
+    /// Merges it at this commit only. `Refused` when the forge will not; another error may pass.
+    async fn merge(&self, number: i64, sha: &str, method: Method, message: &str) -> Result<(), ForgeError>;
+}
+
+/// Sends a request to merge: an answer of the forge about it is a refusal, one about the moment is not.
+pub async fn merged(request: reqwest::RequestBuilder) -> Result<(), ForgeError> {
+    let answer = request.send().await?;
+    let status = answer.status().as_u16();
+    if answer.status().is_success() {
+        return Ok(());
+    }
+    let said = answer.text().await?;
+    if status == 408 || status == 429 || status >= 500 || said.contains("rate limit") {
+        return Err(ForgeError::Status(status));
+    }
+    // GitLab may say several things, or name fields.
+    let said = serde_json::from_str::<serde_json::Value>(&said).ok().and_then(|said| {
+        let message = said.get("message").or_else(|| said.get("error"))?;
+        Some(message.as_str().map_or_else(|| message.to_string(), str::to_owned))
+    });
+    let said = said.filter(|said| !said.trim().is_empty()).unwrap_or_else(|| format!("It answered {status}."));
+    Err(ForgeError::Refused(said))
+}
+
+/// The answer to a merge of a request that cannot exist: whether the token was let that far.
+pub async fn let_in(request: reqwest::RequestBuilder) -> Result<bool, ForgeError> {
+    match request.send().await?.status().as_u16() {
+        401 | 403 => Ok(false),
+        status if status >= 500 => Err(ForgeError::Status(status)),
+        _ => Ok(true),
+    }
+}
+
+/// What the repository says the token's account may do there, on GitHub and Forgejo.
+#[derive(serde::Deserialize)]
+pub struct Rights {
+    #[serde(default)]
+    pub permissions: Option<Push>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct Push {
+    #[serde(default)]
+    push: bool,
+}
+
+impl Rights {
+    pub fn push(&self) -> bool {
+        self.permissions.as_ref().is_none_or(|may| may.push)
+    }
 }
 
 /// Past this, a diff is kept as the list of its files (#187).

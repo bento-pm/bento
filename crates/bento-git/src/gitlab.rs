@@ -6,8 +6,10 @@ use async_trait::async_trait;
 use bento_sdk::types::{CiStatus, LinkProvider, LinkState};
 use serde::Deserialize;
 
+use crate::config::Method;
 use crate::forge::{
-    COMMITS_MAX, Ci, Commits, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest, Told,
+    COMMITS_MAX, Ci, Commits, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest,
+    Told, merged,
 };
 
 pub struct Gitlab {
@@ -381,6 +383,46 @@ impl Forge for Gitlab {
     async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError> {
         let files: Vec<FileDiff> = self.all(&format!("/merge_requests/{}/diffs", mr.number), &[]).await?;
         Ok(git_diff(&files))
+    }
+
+    async fn may_merge(&self) -> Result<bool, ForgeError> {
+        #[derive(Deserialize)]
+        struct Token {
+            scopes: Vec<String>,
+        }
+        #[derive(Deserialize)]
+        struct Project {
+            #[serde(default)]
+            permissions: Option<Permissions>,
+        }
+        #[derive(Deserialize)]
+        struct Permissions {
+            project_access: Option<Access>,
+            group_access: Option<Access>,
+        }
+        #[derive(Deserialize)]
+        struct Access {
+            access_level: u32,
+        }
+        let itself = self.at(reqwest::Method::GET, &format!("{}/personal_access_tokens/self", self.base));
+        let token: Token = Self::sent(itself).await?.json().await?;
+        let project: Project = self.get("", &[]).await?;
+        let level = project.permissions.and_then(|may| {
+            [may.project_access, may.group_access].into_iter().flatten().map(|access| access.access_level).max()
+        });
+        // 30: a developer. Whether they may merge in this branch is for the forge to say.
+        Ok(token.scopes.iter().any(|scope| scope == "api") && level.is_none_or(|level| level >= 30))
+    }
+
+    async fn merge(&self, number: i64, sha: &str, method: Method, message: &str) -> Result<(), ForgeError> {
+        let how = match method {
+            Method::Squash => serde_json::json!({
+                "sha": sha, "squash": true, "merge_commit_message": message, "squash_commit_message": message,
+            }),
+            // Whether it squashes then is the project's own setting.
+            _ => serde_json::json!({ "sha": sha, "merge_commit_message": message }),
+        };
+        merged(self.to(reqwest::Method::PUT, &format!("/merge_requests/{number}/merge")).json(&how)).await
     }
 }
 

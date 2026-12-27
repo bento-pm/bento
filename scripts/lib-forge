@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# What the tests against a real Forgejo share: sourced with E2E set to the name of the test. Starts Forgejo in a
+# container (host network) and a Bento server on a database of its own, with an agent that is bento-git, then tears
+# them down. `forge` and `bento` call their APIs.
+# Needs podman or docker, curl, jq, and DATABASE_URL: a Postgres whose user may create databases.
+set -euo pipefail
+[ -n "${TRACE:-}" ] && set -x
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+FORGE_IMAGE=${FORGE_IMAGE:-codeberg.org/forgejo/forgejo:16}
+FORGE=http://127.0.0.1:3300
+BENTO=http://127.0.0.1:8098
+GIT=http://127.0.0.1:8097
+ENGINE=$(command -v podman || command -v docker)
+WORK=$(mktemp -d)
+CONTAINER=bento-$E2E-$$
+DB_NAME=bento_${E2E//-/_}
+DB_URL="${DATABASE_URL%/*}/$DB_NAME"
+
+cleanup() {
+    [ -n "${GIT_PID:-}" ] && kill "$GIT_PID" 2>/dev/null
+    [ -n "${BENTO_PID:-}" ] && kill "$BENTO_PID" 2>/dev/null
+    "$ENGINE" rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
+}
+trap cleanup EXIT
+fail() { echo "FAIL: $*" >&2; echo "--- bento-git" >&2; tail -30 "$WORK/git.log" >&2 || true; exit 1; }
+# Waits up to 60 s for a command to succeed.
+until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
+
+cargo build -q --locked -p bento-server -p bento-git
+
+echo "Forgejo…"
+"$ENGINE" run -d --name "$CONTAINER" --network host \
+    -e FORGEJO__security__INSTALL_LOCK=true -e FORGEJO__server__HTTP_PORT=3300 \
+    -e FORGEJO__server__ROOT_URL=$FORGE/ -e FORGEJO__server__DISABLE_SSH=true \
+    -e FORGEJO__database__DB_TYPE=sqlite3 -e FORGEJO__webhook__ALLOWED_HOST_LIST=loopback \
+    -e FORGEJO__webhook__DELIVER_TIMEOUT=10 "$FORGE_IMAGE" >/dev/null
+until_ok "curl -sf $FORGE/api/v1/version" "Forgejo did not start"
+# Its API answers before its database is ready.
+until_ok "\"$ENGINE\" exec -u git $CONTAINER forgejo admin user create --admin --username bento \
+    --password e2e-password-1 --email e2e@forge.test --must-change-password=false" "Forgejo has no database"
+FORGE_TOKEN=$(curl -sf -u bento:e2e-password-1 -H 'content-type: application/json' \
+    -d '{"name":"e2e","scopes":["write:repository","write:issue","write:user"]}' "$FORGE/api/v1/users/bento/tokens" | jq -r .sha1)
+forge() { local method=$1 path=$2; shift 2; curl -sf -X "$method" -H "Authorization: token $FORGE_TOKEN" -H 'content-type: application/json' "$FORGE/api/v1$path" "$@"; }
+# bento-git writes as a user of its own: what it writes is not read back.
+"$ENGINE" exec -u git "$CONTAINER" forgejo admin user create --username bot --password e2e-password-1 \
+    --email bot@forge.test --must-change-password=false >/dev/null
+BOT_TOKEN=$(curl -sf -u bot:e2e-password-1 -H 'content-type: application/json' \
+    -d '{"name":"e2e","scopes":["write:repository","write:issue","read:user"]}' "$FORGE/api/v1/users/bot/tokens" | jq -r .sha1)
+
+echo "Bento…"
+psql "$DATABASE_URL" -qc "DROP DATABASE IF EXISTS $DB_NAME" -c "CREATE DATABASE $DB_NAME" 2>/dev/null \
+    || "$ENGINE" exec bento-dev-db psql -U bento -d bento -qc "DROP DATABASE IF EXISTS $DB_NAME" -c "CREATE DATABASE $DB_NAME"
+BENTO_CONFIG=/nonexistent BENTO__DATABASE__URL=$DB_URL BENTO__SERVER__PORT=8098 BENTO__SERVER__PUBLIC_URL=$BENTO \
+    BENTO__SERVER__WEBHOOK_PRIVATE_NETWORKS=127.0.0.0/8 BENTO__SERVER__INSTANCE_KEY=$(openssl rand -base64 32) \
+    ADMIN_PASSWORD=e2e-password-1 ./target/debug/bento >"$WORK/bento.log" 2>&1 &
+BENTO_PID=$!
+until_ok "curl -sf $BENTO/api/v1/instance" "Bento did not start"
+curl -sf -c "$WORK/jar" -H 'content-type: application/json' \
+    -d '{"email":"admin@bento.local","password":"e2e-password-1"}' "$BENTO/api/v1/session" >/dev/null
+bento() { local method=$1 path=$2; shift 2; curl -sf -b "$WORK/jar" -X "$method" -H 'content-type: application/json' "$BENTO/api/v1$path" "$@"; }
+WS=$(bento GET /me | jq -r .current_workspace)
+TEAM=$(bento GET "/workspaces/$WS/teams" | jq -r '.[0].id')
+AGENT=$(bento POST "/workspaces/$WS/agents" -d '{"name":"bento-git","mode":"headless"}')
+bento PUT "/workspaces/$WS/teams/$TEAM/members/$(echo "$AGENT" | jq -r .agent.id)" >/dev/null
+BENTO_SECRET=$(bento POST "/workspaces/$WS/webhooks" -d "{\"url\":\"$GIT/git/bento\"}" | jq -r .secret)
+
+# Tells bento-git of the repository bento/$1, where its account may write.
+connect() {
+    forge PUT "/repos/bento/$1/collaborators/bot" -d '{"permission":"write"}' >/dev/null
+    forge POST "/repos/bento/$1/hooks" -d "{\"type\":\"forgejo\",\"active\":true,
+        \"events\":[\"pull_request\",\"status\",\"issues\",\"issue_comment\",\"issue_label\",\"issue_assign\"],
+        \"config\":{\"url\":\"$GIT/git/webhooks\",\"content_type\":\"json\",\"secret\":\"hook-secret\"}}" >/dev/null
+}
+# Starts bento-git on the repository bento/$1, with these lines more in its configuration, as $BOT_TOKEN.
+git_up() {
+    cat >"$WORK/bento-git.toml" <<EOF
+listen = "127.0.0.1:8097"
+reconcile_seconds = 5
+[bento]
+url = "$BENTO"
+api_key = "env:E2E_BENTO_KEY"
+webhook_secret = "$BENTO_SECRET"
+[database]
+url = "$DB_URL"
+[[repository]]
+forge = "forgejo"
+url = "$FORGE"
+name = "bento/$1"
+token = "env:E2E_FORGE_TOKEN"
+webhook_secret = "hook-secret"
+$2
+EOF
+    E2E_BENTO_KEY=$(echo "$AGENT" | jq -r .token) E2E_FORGE_TOKEN=$BOT_TOKEN BENTO_GIT_CONFIG=$WORK/bento-git.toml \
+        ./target/debug/bento-git >>"$WORK/git.log" 2>&1 &
+    GIT_PID=$!
+    until_ok "curl -sf $GIT/health" "bento-git did not start"
+}
+git_down() { kill "$GIT_PID"; wait "$GIT_PID" 2>/dev/null || true; }

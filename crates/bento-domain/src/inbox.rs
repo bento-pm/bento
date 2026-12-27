@@ -21,6 +21,8 @@ pub enum Kind {
     AnswerWanted,
     /// A session they own ended with a merge request to review.
     ReviewWanted,
+    /// The forge refused a merge they asked for. The link says why.
+    MergeRefused,
     /// The deadline of an issue they are assigned to, or of their team when it has no assignee, is near: a quarter of
     /// its time is left. `payload`: `{ "due_at": date }`.
     SlaNear,
@@ -29,13 +31,14 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Assigned,
         Self::Commented,
         Self::StateChanged,
         Self::AutoClosed,
         Self::AnswerWanted,
         Self::ReviewWanted,
+        Self::MergeRefused,
         Self::SlaNear,
         Self::SlaMissed,
     ];
@@ -48,6 +51,7 @@ impl Kind {
             Self::AutoClosed => "auto_closed",
             Self::AnswerWanted => "answer_wanted",
             Self::ReviewWanted => "review_wanted",
+            Self::MergeRefused => "merge_refused",
             Self::SlaNear => "sla_near",
             Self::SlaMissed => "sla_missed",
         }

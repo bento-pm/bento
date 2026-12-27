@@ -32,6 +32,11 @@ token = "env:FORGEJO_TOKEN"
 # and assignees for two-way sync).
 webhook_secret = "env:FORGEJO_WEBHOOK_SECRET"
 
+# Optional: merge the approved merge requests that people ask to merge in Bento. The token must then write to the
+# repository, and its account must not be an administrator of it. merge_method: merge, squash or rebase.
+# merge = true
+# merge_method = "squash"
+
 # Optional: keep the repository's issues and a project's in sync, both ways. The token then needs write:issue.
 # [repository.issues]
 # team = "ENG"                 # where the forge's issues are made

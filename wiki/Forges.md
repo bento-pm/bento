@@ -39,6 +39,29 @@ bento-git backfill acme/billing     # one or more repositories of bento-git.toml
 
 It links each merged one that names an issue, ten a minute to stay under the forge's limits, and moves no issue.
 
+## Merge from Bento
+
+Off by default. With `merge = true` on a repository, an approved merge request can be merged from its review page or the
+issue's Code section. `merge_method` is `merge` (the default), `squash` or `rebase`; on GitLab, `merge` does what the
+project is set to, and `rebase` is refused at startup.
+
+| Forge | What the token needs |
+|---|---|
+| Forgejo, Gitea | `write:repository`, and write access to the repository for its account |
+| GitHub | fine-grained: Contents write, on top of the rest |
+| GitLab | `api`, and a role that may merge in the target branch |
+
+At startup, `bento-git` checks the token. If it may not merge, the log says so and Bento does not offer it.
+
+- **Only the approved commit is merged.** Its last review must approve it and its CI must have passed, or the repository
+  must have none. A push, a request for changes or closing it in the meantime calls the merge off.
+- **The forge has the last word.** If it refuses (a conflict, a protected branch, a missing review), its words show in
+  Bento and whoever asked is told in their inbox. It is not tried again until someone asks again.
+- **Do not make its account an administrator** of the repository: GitHub lets one past the branch protection.
+- The forge shows that account as the author of the merge. The merge or squash commit names who asked and links the
+  issue; a rebase has no commit to say it in.
+- With Bento's webhook (`[bento] webhook_secret`) it is merged at once; without it, at the next pass.
+
 ## Issues in sync
 
 With `[repository.issues]`, it also keeps the repository's issues and a project's in sync, both ways: title,
@@ -52,5 +75,5 @@ comments and edits would not reach Bento.
 
 ## Tested
 
-`task test:forge` runs it all against a real Forgejo in a container; GitHub and GitLab are tested on recorded
+`task test:loop` goes from an issue to its merge, with a scripted agent. `task test:forge` runs the rest against a real Forgejo in a container; GitHub and GitLab are tested on recorded
 answers of their APIs.

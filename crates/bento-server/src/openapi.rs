@@ -196,6 +196,8 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(links::upsert_external_link)
         .service(links::find_commit_links)
         .service(links::delete_external_link)
+        .service(links::ask_merge)
+        .service(links::refuse_merge)
         .service(reviews::read_reviews)
         .service(reviews::submit_review)
         .service(links::read_external_ref)

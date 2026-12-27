@@ -62,7 +62,10 @@ pub use issues::{
     RelationKind,
 };
 pub use labels::{Label, LabelDetails, LabelGroup};
-pub use links::{CiStatus, ExternalLink, ExternalRef, Forge, LinkCommits, LinkKind, LinkProvider, LinkState, host};
+pub use links::{
+    CiStatus, ExternalLink, ExternalRef, Forge, LinkCommits, LinkKind, LinkMerge, LinkProvider, LinkState, MergeState,
+    host,
+};
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
 pub use members::{Invitation, InvitationPreview, Member, NewInvitation};
 pub use names::{InvalidTeamKey, TeamKey};

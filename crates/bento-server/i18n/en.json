@@ -16,6 +16,7 @@
   "auto-closed": "{{what}} was closed by itself: its run had nothing to do",
   "answer-wanted": "{{who}} waits for your answer on {{what}}",
   "review-wanted": "{{who}} has changes ready for your review on {{what}}",
+  "merge-refused": "{{who}} could not merge {{what}}: the forge refused",
   "sla-near": "The deadline of {{what}} is near",
   "sla-missed": "The deadline of {{what}} was missed",
   "footer.all": "You get an email for each notification of what you have not read in Bento. To change it, open {{link}}",
