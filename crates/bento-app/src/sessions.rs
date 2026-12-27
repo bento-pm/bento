@@ -74,12 +74,16 @@ pub fn usage_of(tokens: i64, cost_micros: i64) -> Option<String> {
         }
         grouped.push(digit);
     }
-    let cost = match cost_micros {
-        0 => String::new(),
-        micros if micros < 10_000 => format!(" · {}", t!("sessions.under-cent")),
-        micros => format!(" · ${:.2}", micros as f64 / 1_000_000.0),
-    };
+    let cost = cost(cost_micros).map(|cost| format!(" · {cost}")).unwrap_or_default();
     Some(format!("{}{cost}", t!("sessions.tokens", tokens = grouped)))
+}
+
+pub fn cost(micros: i64) -> Option<String> {
+    match micros {
+        0 => None,
+        micros if micros < 10_000 => Some(t!("sessions.under-cent").to_owned()),
+        micros => Some(format!("${:.2}", micros as f64 / 1_000_000.0)),
+    }
 }
 
 #[cfg(test)]
@@ -550,7 +554,7 @@ fn answers(s: &State, t: &Theme, session: &AgentSession) -> El {
             .child(reply)
             .child(send.on_press(move |s: &mut State, _: &mut Tx| s.send_reply(&id)));
     }
-    let mut choices = row().gap(8.0).wrap().role("group").label(t!("sessions.answers"));
+    let mut choices = row().gap(8.0).flex_wrap().role("group").label(t!("sessions.answers"));
     for (at, choice) in session.choices.iter().enumerate() {
         let (id, answer) = (session.id.clone(), choice.clone());
         let tone = if at == 0 { Tone::Primary } else { Tone::Secondary };
@@ -562,7 +566,7 @@ fn answers(s: &State, t: &Theme, session: &AgentSession) -> El {
 
 /// Who else may answer, each to take off, and the members of the team to invite.
 fn invited(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El {
-    let mut line = row().gap(8.0).wrap().center_y().role("group").label(t!("sessions.invited-to-answer"));
+    let mut line = row().gap(8.0).flex_wrap().center_y().role("group").label(t!("sessions.invited-to-answer"));
     if !session.invited.is_empty() {
         line = line.child(label(t!("sessions.invited-to-answer-colon"), MINI, t.text_secondary));
     }

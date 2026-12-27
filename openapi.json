@@ -3684,6 +3684,136 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/attention": {
+      "get": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Read what needs one's attention",
+        "description": "The questions of agents they may answer, the merge requests to review, and their runs that failed: what is so now,\nwhere the inbox says what happened. An item leaves once someone deals with it.",
+        "operationId": "read_attention",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Answers first, then the reviews whose CI is green, then the rest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`after` is not one of a page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/attention/{session}": {
+      "delete": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Dismiss a run that failed",
+        "description": "It no longer needs their attention. The run itself does not change.",
+        "operationId": "dismiss_failure",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What is left, its first page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a session of theirs that failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/cycles/{cycle}": {
       "patch": {
         "tags": [
@@ -14452,6 +14582,137 @@
           }
         }
       },
+      "AttentionItem": {
+        "type": "object",
+        "description": "Something that waits for them, with enough to decide.",
+        "required": [
+          "id",
+          "kind",
+          "since",
+          "issue",
+          "choices",
+          "criteria",
+          "proved",
+          "cost_micros"
+        ],
+        "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationActor",
+                "description": "None: a person made the merge request."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The answers to pick from; empty: any text."
+          },
+          "cost_micros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of the session, in millionths of a dollar."
+          },
+          "criteria": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many criteria the issue has."
+          },
+          "id": {
+            "type": "string"
+          },
+          "issue": {
+            "$ref": "#/components/schemas/NotificationIssue"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AttentionKind"
+          },
+          "proved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them the agent says are met, as they are worded now and at this commit."
+          },
+          "question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an answer: what the agent asks."
+          },
+          "review": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToReview",
+                "description": "For a review: the merge request."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the session ended, in its words."
+          }
+        }
+      },
+      "AttentionKind": {
+        "type": "string",
+        "description": "Why something waits for a person.",
+        "enum": [
+          "answer",
+          "review",
+          "failed"
+        ]
+      },
+      "AttentionPage": {
+        "type": "object",
+        "description": "Answers first, then the reviews whose CI is green, then the rest; the oldest first in each.",
+        "required": [
+          "items",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "description": "How many there are in all.",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttentionItem"
+            },
+            "description": "50 at most."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "To send as `after` for the next ones. None: these are the last."
+          }
+        }
+      },
       "Burnup": {
         "type": "object",
         "description": "The scope of a cycle and what was done, day by day, up to today.",
@@ -14570,6 +14831,13 @@
             "description": "Their inbox changed: load it again.",
             "enum": [
               "inbox"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "What needs them may have changed: load it again.",
+            "enum": [
+              "attention"
             ]
           },
           {
@@ -20118,6 +20386,47 @@
               "null"
             ],
             "description": "Id of their account. None for an agent or an integration."
+          }
+        }
+      },
+      "ToReview": {
+        "type": "object",
+        "description": "A merge request to review.",
+        "required": [
+          "url",
+          "head",
+          "ci_status"
+        ],
+        "properties": {
+          "ci_status": {
+            "$ref": "#/components/schemas/CiStatus"
+          },
+          "ci_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "diff_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The size of its diff, in bytes, when Bento has it."
+          },
+          "head": {
+            "type": "string",
+            "description": "The commit it is at, to send with the review."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
           }
         }
       },

@@ -363,7 +363,10 @@ pub async fn read_session_log(
     };
     // Who may answer is not something the run did, and its proofs show with the session.
     let done = events.into_iter().filter(|e| {
-        !matches!(e.name.as_str(), "agent_session.invited" | "agent_session.uninvited" | "agent_session.proved")
+        !matches!(
+            e.name.as_str(),
+            "agent_session.invited" | "agent_session.uninvited" | "agent_session.proved" | "agent_session.dismissed"
+        )
     });
     Ok(Json(SessionLogPage { entries: done.map(entry).collect(), next, earlier }))
 }

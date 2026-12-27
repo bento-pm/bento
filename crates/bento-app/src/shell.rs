@@ -30,6 +30,8 @@ pub fn view(
     let sidebar = sidebar(s, t, account, workspace, layer);
     let main = if s.route == Route::Inbox {
         crate::inbox::view(s, t, narrow, layer)
+    } else if s.route == Route::Attention {
+        crate::attention::view(s, t)
     } else if s.route == Route::Projects {
         crate::projects::list(s, t, narrow, layer)
     } else if s.route == Route::Initiatives {
@@ -84,6 +86,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         match text.as_str() {
             "s" => s.go(Route::Preferences, tx),
             "i" => s.go(Route::Inbox, tx),
+            "n" => s.go(Route::Attention, tx),
             "p" => s.go(Route::Projects, tx),
             "c" => {
                 // The cycles of the team in sight, or of the first of theirs.
@@ -144,6 +147,10 @@ fn step(s: &mut State, down: bool, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    if s.route == Route::Attention {
+        s.step_attention(down, tx);
+        return true;
+    }
     if !listing(&s.route) {
         return false;
     }
@@ -177,6 +184,7 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
     });
     col()
         .child(top(s, t, account, workspace, layer))
+        .child(attention_item(s, t))
         .child(inbox_item(s, t))
         .child(link(nav_item(t, nav_icon(&icons::ISSUES), t!("shell.my-issues"), mine), Route::Issues))
         .child(nav_section(t, t!("shell.workspace")))
@@ -268,6 +276,19 @@ fn update_card(s: &State, t: &Theme) -> Option<El> {
 #[cfg(target_arch = "wasm32")]
 fn update_card(_: &State, _: &Theme) -> Option<El> {
     None
+}
+
+/// What needs them, with how many there are.
+fn attention_item(s: &State, t: &Theme) -> El {
+    let waiting = s.attention.count();
+    let name = if waiting > 0 { tn!("shell.attention-count", waiting) } else { t!("shell.attention").to_owned() };
+    let here = s.route == Route::Attention;
+    let mut item = nav_item(t, nav_icon(&icons::ATTENTION), t!("shell.attention"), here).key("nav-attention");
+    if waiting > 0 {
+        let count = if waiting > 99 { "99+".to_owned() } else { waiting.to_string() };
+        item = item.child(el().grow(1.0)).child(label(count, MINI, t.text_secondary).key("nav-attention-count"));
+    }
+    link(item.label(name), Route::Attention)
 }
 
 /// Inbox, with how many are unread.

@@ -12,15 +12,16 @@
 use async_trait::async_trait;
 use bento_domain::ports::{InboxStore, Result, StoreError};
 use bento_domain::{
-    Actor, ChangeOp, EmailNotifications, IssueId, IssueSummary, Kind, Mailing, MemberId, NewNotification, Notification,
-    NotificationId, StateCategory, UserId, WorkspaceId,
+    Actor, AgentSessionId, AttentionItem, ChangeOp, EmailNotifications, IssueId, IssueSummary, Kind, Mailing, MemberId,
+    NewNotification, Notification, NotificationId, StateCategory, UserId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, error, log};
+use crate::agent_sessions::owner;
+use crate::{Postgres, attention, error, log};
 
 /// Whether `m`, a row of `workspace_members`, may see the issue `i` of team `t`; `x` is `m` in `team_members`.
 macro_rules! sees {
@@ -28,6 +29,8 @@ macro_rules! sees {
         "(x.member_id IS NOT NULL OR m.role IN ('admin', 'owner') OR (NOT t.private AND m.role <> 'guest'))"
     };
 }
+
+pub(crate) use sees;
 
 /// The notifications `n`, to the member `m`, as `Row`s and the `extra` columns.
 macro_rules! select {
@@ -323,6 +326,34 @@ impl InboxStore for Postgres {
         }
         let name = if on { "issue.subscribed" } else { "issue.unsubscribed" };
         log::event(&mut tx, workspace, member, name, ("issue", issue.0), &json!({})).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn attention(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<AttentionItem>> {
+        attention::list(&self.0, workspace, member).await
+    }
+
+    async fn dismiss(&self, workspace: WorkspaceId, member: MemberId, session: AgentSessionId) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        let issue: Option<Uuid> = sqlx::query_scalar(concat!(
+            "WITH d AS (INSERT INTO attention_dismissals (workspace_id, member_id, session_id)
+                        SELECT s.workspace_id, $2, s.id FROM agent_sessions s
+                        WHERE s.workspace_id = $1 AND s.id = $3 AND s.status = 'failed' AND ",
+            owner!(),
+            " = $2 ON CONFLICT (member_id, session_id) DO UPDATE SET dismissed_at = now() RETURNING session_id)
+             SELECT s.issue_id FROM agent_sessions s JOIN d ON d.session_id = s.id"
+        ))
+        .bind(workspace.0)
+        .bind(member.0)
+        .bind(session.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error)?;
+        let issue = issue.ok_or(StoreError::NotFound)?;
+        let what = ("agent_session", session.0);
+        log::event(&mut tx, workspace, member, "agent_session.dismissed", what, &json!({ "issue": issue })).await?;
+        let theirs = json!({ "member": member });
+        log::change(&mut tx, workspace, ("attention", member.0), ChangeOp::Upsert, &theirs).await?;
         tx.commit().await.map_err(error)
     }
 

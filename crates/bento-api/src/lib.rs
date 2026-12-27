@@ -2309,6 +2309,8 @@ pub enum Change {
     Projects,
     /// Their inbox changed: load it again.
     Inbox,
+    /// What needs them may have changed: load it again.
+    Attention,
     /// The cycles of a team changed, or how it schedules them: read them again.
     Cycles { team: String },
     /// A session of an agent on this issue changed, or did something: read them again.
@@ -2390,6 +2392,74 @@ pub struct NotificationIssue {
     pub state: String,
     pub category: StateCategory,
     pub color: String,
+}
+
+/// Why something waits for a person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionKind {
+    /// A session waits for an answer they may give.
+    Answer,
+    /// An open merge request, of a session or an issue of theirs, that no one reviewed at its commit. One whose CI
+    /// still runs is not there yet.
+    Review,
+    /// A session of theirs failed, and none came after it on the issue.
+    Failed,
+}
+
+/// A merge request to review.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ToReview {
+    pub url: String,
+    pub title: Option<String>,
+    /// The commit it is at, to send with the review.
+    pub head: String,
+    pub ci_status: CiStatus,
+    pub ci_url: Option<String>,
+    /// The size of its diff, in bytes, when Bento has it.
+    pub diff_bytes: Option<i64>,
+}
+
+/// Something that waits for them, with enough to decide.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AttentionItem {
+    pub id: String,
+    pub kind: AttentionKind,
+    /// RFC 3339, in UTC.
+    pub since: String,
+    pub issue: NotificationIssue,
+    pub session: Option<String>,
+    /// None: a person made the merge request.
+    pub agent: Option<NotificationActor>,
+    /// For an answer: what the agent asks.
+    pub question: Option<String>,
+    /// The answers to pick from; empty: any text.
+    pub choices: Vec<String>,
+    /// How the session ended, in its words.
+    pub summary: Option<String>,
+    /// For a review: the merge request.
+    pub review: Option<ToReview>,
+    /// How many criteria the issue has.
+    pub criteria: i64,
+    /// How many of them the agent says are met, as they are worded now and at this commit.
+    pub proved: i64,
+    /// Of the session, in millionths of a dollar.
+    pub cost_micros: i64,
+}
+
+/// Answers first, then the reviews whose CI is green, then the rest; the oldest first in each.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AttentionPage {
+    /// 50 at most.
+    pub items: Vec<AttentionItem>,
+    /// How many there are in all.
+    pub count: usize,
+    /// To send as `after` for the next ones. None: these are the last.
+    pub next: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
