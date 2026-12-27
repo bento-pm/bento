@@ -186,6 +186,7 @@ pub async fn run(bento: &impl Bento, items: &[Item], apply: bool) -> Result<Summ
                     due_date: item.due_date.clone(),
                     assignee: assignee.map(str::to_owned),
                     labels: ids,
+                    criteria: item.criteria.clone(),
                     ..NewIssue::default()
                 };
                 let made = if apply {
@@ -435,6 +436,7 @@ mod tests {
             estimate: Some(5),
             due_date: Some("2026-12-31".into()),
             assignee: Some("ANN@example.com".into()),
+            criteria: Vec::new(),
             comments: vec!["Done\n\n— on Jira".into()],
         }
     }

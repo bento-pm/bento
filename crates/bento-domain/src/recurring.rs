@@ -63,6 +63,8 @@ pub struct IssueTemplate {
     pub priority: Priority,
     /// A member of the team; an agent opens a session on each issue.
     pub assignee: Option<MemberId>,
+    /// Copied to each issue.
+    pub criteria: Vec<String>,
 }
 
 /// What people edit in a recurring task.

@@ -65,6 +65,7 @@ pub struct Detail {
     /// Whether they hear of what happens to it; `None` until the server answers.
     pub subscribed: Option<bool>,
     pub links: crate::links::Links,
+    pub criteria: crate::criteria::Criteria,
     pub attachments: crate::attachments::Attachments,
     pub code: crate::code::Code,
     /// People or issues offered for the word typed at the caret.
@@ -428,6 +429,7 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     }
     let content = content
         .child(blocks::view(s, t, &issue.id, issue.description.as_deref().unwrap_or_default(), editable))
+        .children(crate::criteria::view(s, t, issue.description.as_deref().unwrap_or_default(), editable))
         .child(crate::links::view(s, t, issue, editable, layer))
         .children(crate::code::view(s, t))
         .children(crate::pages::view(s, t))
@@ -1162,6 +1164,7 @@ fn sentence(list: &Issues, projects: &Projects, cycles: &Cycles, change: &FieldC
             return Some(t!("issue.did-move", before = change.before.as_ref()?, after = change.after.as_ref()?));
         }
         IssueField::Description => return Some(t!("issue.did-describe").to_owned()),
+        IssueField::Criteria => return Some(t!("issue.did-change-criteria").to_owned()),
         IssueField::Attachments => {
             return match (&change.before, &change.after) {
                 (_, Some(name)) => Some(t!("issue.did-attach", name = name)),

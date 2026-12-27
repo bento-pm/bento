@@ -7,10 +7,11 @@ use bento_domain::AgentSessionId;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::work::with_criteria;
 use super::{Ctx, Done, Tool, text};
 use crate::api::Refusal;
 use crate::api::agent_sessions::{self as runs, body, refusal, state};
-use crate::api::issues::{find, full};
+use crate::api::issues::{criteria_of, find, full};
 
 const AGENTS_ONLY: &str = "Only an agent's key reports a session.";
 const CLAIM_INVALID: &str = "Send the `session` and the `claim` your runner gave you.";
@@ -62,7 +63,8 @@ pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "get_session",
-            description: "The session you run and its issue: the ask is the issue's title and description.",
+            description: "The session you run and its issue: the ask is the issue's title and description, and its \
+                          criteria say when it is done.",
             writes: true,
             input: || input(json!({}), &[]),
             run: |ctx, args| Box::pin(get_session(ctx, args)),
@@ -134,11 +136,13 @@ async fn get_session(ctx: &Ctx, args: Value) -> Result<Done, Refusal> {
         return Ok(said(now, "This session has ended: stop.".to_owned()));
     };
     let (issue, description, _) = find(&ctx.stores, &ctx.workspace, &found.issue.to_string()).await?;
+    let criteria = criteria_of(&ctx.stores, &ctx.workspace, issue.id).await?.0;
     let issue = full(issue, description);
-    Ok(Done {
+    let done = Done {
         text: format!("{} {}\n\n{}", issue.identifier, issue.title, issue.description.as_deref().unwrap_or_default()),
         data: json!({ "session": body(found), "issue": issue, "lease_seconds": now.lease_seconds }),
-    })
+    };
+    Ok(with_criteria(done, &criteria))
 }
 
 async fn report_step(ctx: &Ctx, args: Value) -> Result<Done, Refusal> {

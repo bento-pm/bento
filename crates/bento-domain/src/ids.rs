@@ -30,6 +30,7 @@ ids!(
     ApiKeyId,
     AttachmentId,
     CommentId,
+    CriterionId,
     CycleId,
     DocId,
     DocumentId,

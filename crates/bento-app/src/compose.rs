@@ -77,6 +77,7 @@ impl Compose {
             milestone: None,
             // A cycle is of one team: in another, the issue is in none.
             cycle: self.cycle.as_ref().filter(|(team, _)| *team == self.team).map(|(_, cycle)| cycle.clone()),
+            criteria: Vec::new(),
         })
     }
 }

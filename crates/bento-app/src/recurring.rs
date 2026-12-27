@@ -52,6 +52,8 @@ struct Form {
     name: TextEdit,
     title: TextEdit,
     description: TextEdit,
+    /// One per line.
+    criteria: TextEdit,
     cron: TextEdit,
     time_zone: TextEdit,
     priority: Priority,
@@ -77,6 +79,7 @@ impl Form {
             name: TextEdit::new(task.name.clone()),
             title: TextEdit::new(template.title.clone()),
             description: TextEdit::new(template.description.clone()),
+            criteria: TextEdit::new(template.criteria.join("\n")),
             cron: TextEdit::new(task.schedule.cron.clone()),
             time_zone: TextEdit::new(task.schedule.time_zone.clone()),
             priority: template.priority,
@@ -97,6 +100,11 @@ impl Form {
         if !rules::valid_title(&name) || !rules::valid_title(&title) {
             return Err(rules::TITLE_INVALID);
         }
+        let criteria = self.criteria.text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let criteria: Vec<String> = criteria.map(str::to_owned).collect();
+        if criteria.len() > rules::CRITERIA_MAX || !criteria.iter().all(|text| rules::valid_criterion(text)) {
+            return Err(rules::CRITERIA_INVALID);
+        }
         Ok(NewRecurringTask {
             name,
             projects: self.projects.clone(),
@@ -106,6 +114,7 @@ impl Form {
                 labels: self.labels.clone(),
                 priority: self.priority,
                 assignee: self.assignee.clone(),
+                criteria,
             },
             schedule: self.schedule(),
             paused: false,
@@ -329,7 +338,12 @@ impl State {
         let task = match form.task() {
             Ok(task) => task,
             Err(message) => {
-                tx.focus_when_shown(if form.name.text.trim().is_empty() { "task-name" } else { "task-title" }, true);
+                let at = match () {
+                    () if message == rules::CRITERIA_INVALID => "task-criteria",
+                    () if form.name.text.trim().is_empty() => "task-name",
+                    () => "task-title",
+                };
+                tx.focus_when_shown(at, true);
                 return self.fail(message);
             }
         };
@@ -721,6 +735,13 @@ impl Page<'_> {
             .on_edit_opt(|s: &mut State| s.recurring.form.as_mut().map(|f| &mut f.description));
         let description = setting(t, t!("recurring.issue-description"), help, description, narrow);
 
+        let help = t!("recurring.criteria-help");
+        let criteria = area_field(t, "task-criteria", t!("criteria.done-when"), &form.criteria)
+            .w(width)
+            .description(help)
+            .on_edit_opt(|s: &mut State| s.recurring.form.as_mut().map(|f| &mut f.criteria));
+        let criteria = setting(t, t!("criteria.done-when"), help, criteria, narrow);
+
         let options = PRIORITIES.map(|p| SelectOption::new(priority_id(p), priority_name(p)));
         let priority = self
             .select("task-priority", t!("common.priority"), &options, priority_id(form.priority), false)
@@ -745,7 +766,7 @@ impl Page<'_> {
             .build(&t.kit, self.layer);
         let assignee = setting(t, t!("common.assignee"), help, select_look(t, assignee), narrow);
 
-        let issue = [name, title, description, priority, assignee];
+        let issue = [name, title, description, criteria, priority, assignee];
         col()
             .child(section(t, if form.editing.is_some() { t!("recurring.change") } else { t!("recurring.new") }, true))
             .child(card(t, issue))
@@ -851,7 +872,7 @@ fn words_of(issue: &RunIssue) -> String {
 }
 
 /// A button waits while a change is on its way.
-fn pressable(button: El, busy: bool, press: impl FnOnce(El) -> El) -> El {
+pub fn pressable(button: El, busy: bool, press: impl FnOnce(El) -> El) -> El {
     if busy { button.disabled(true) } else { press(button) }
 }
 

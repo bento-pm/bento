@@ -60,7 +60,8 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 10] = [
+const SIDE: [&str; 11] = [
+    "/criteria",
     "/links",
     "/attachments",
     "/agent-sessions",
@@ -3304,6 +3305,54 @@ fn a_connected_app_is_listed_and_revoked_once_confirmed() {
     assert!(app.0.find("no-apps").is_some());
 }
 
+#[test]
+fn criteria_are_written_moved_and_removed_on_the_issue() {
+    let description = "- [ ] It saves\n- [x] It says so";
+    let open = issue("1", "eng-todo", Priority::None);
+    let mut app = App::with_issue("ENG-1", &open);
+    app.skip_links();
+    app.0.update(move |s, _| {
+        // As before the code that draws Markdown is there: the text shows as it was typed.
+        s.prose = crate::prose::Prose::default();
+        s.detail.issue.as_mut().unwrap().description = Some(description.into());
+    });
+    app.frame();
+    let path = format!("PUT /api/v1/workspaces/a/issues/{}/criteria", open.id);
+    let one = |id: &str, text: &str| bento_api::Criterion { id: id.into(), text: text.into(), author: None };
+    // What was sent, answered as the server would.
+    let save = |app: &mut App, saved: &[bento_api::Criterion]| {
+        let at = app.0.state.client.sent.iter().position(|(r, _)| r.method == "PUT").unwrap();
+        let sent = app.0.state.client.sent.remove(at);
+        app.0.state.client.sent.insert(0, sent);
+        app.answer(&path, Ok(&json(&saved)))
+    };
+
+    app.click("take-tasks");
+    let (a, b) = (one("c1", "It saves"), one("c2", "It says so"));
+    assert_eq!(save(&mut app, &[a.clone(), b.clone()]), r#"[{"text":"It saves"},{"text":"It says so"}]"#);
+    assert!(app.0.find("criterion-c1").is_some() && app.0.find("take-tasks").is_none());
+
+    app.click("down-criterion-c1");
+    let moved = save(&mut app, &[b.clone(), a.clone()]);
+    assert_eq!(moved, r#"[{"id":"c2","text":"It says so"},{"id":"c1","text":"It saves"}]"#);
+    app.frame();
+    assert!(app.focused().contains("up-criterion-c1"), "at the end, only up is left: {}", app.focused());
+
+    app.click("add-criterion");
+    app.type_in("criterion-field", "It is quick");
+    app.press(Key::Enter);
+    let added = save(&mut app, &[b.clone(), a.clone(), one("c3", "It is quick")]);
+    assert!(added.ends_with(r#"{"text":"It is quick"}]"#), "{added}");
+    assert!(app.focused().contains("criterion-field"), "ready for the next one: {}", app.focused());
+    app.press(Key::Escape);
+    assert!(app.0.find("criterion-field").is_none(), "Escape closes it");
+    assert!(app.focused().contains("add-criterion"), "{}", app.focused());
+
+    app.click("remove-criterion-c2");
+    assert!(!save(&mut app, &[a, one("c3", "It is quick")]).contains("c2"));
+    assert!(app.0.find("criterion-c2").is_none());
+}
+
 fn recurring_task(id: &str, name: &str, paused: bool) -> bento_api::RecurringTask {
     let runs: Vec<String> =
         if paused { vec![] } else { vec!["2026-12-28T08:00:00Z".into(), "2027-01-04T08:00:00Z".into()] };
@@ -3318,6 +3367,7 @@ fn recurring_task(id: &str, name: &str, paused: bool) -> bento_api::RecurringTas
             labels: vec![],
             priority: Priority::Low,
             assignee: Some("m2".into()),
+            criteria: vec!["CI is green".into()],
         },
         schedule: bento_api::Schedule { cron: "0 9 * * 1".into(), time_zone: "Europe/Paris".into() },
         paused,

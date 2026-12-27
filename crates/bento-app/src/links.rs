@@ -65,10 +65,11 @@ impl Links {
 }
 
 impl State {
-    /// Its links, and its attachments with them.
+    /// Its links, and its attachments and criteria with them.
     pub fn load_links(&mut self) {
         self.load_attachments();
         self.load_code();
+        self.load_criteria();
         let (Some(workspace), Some(issue)) = (self.workspace_path(), self.detail.issue()) else { return };
         let (path, id) = (format!("{workspace}/issues/{}/links", issue.id), issue.id.clone());
         self.get(&path, move |s, links: Result<IssueLinks, Failure>, _| s.show_links(&id, links));

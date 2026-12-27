@@ -129,6 +129,9 @@ fn query(file: &str) -> Option<String> {
                         t.recurring_task_id AS recurring_task, t.triage,
                         (SELECT COALESCE(jsonb_agg(il.label_id ORDER BY il.label_id), '[]')
                          FROM issue_labels il WHERE il.issue_id = t.id) AS labels,
+                        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', c.id, 'text', c.text, 'author', c.author_id)
+                                 ORDER BY c.position), '[]')
+                         FROM issue_criteria c WHERE c.issue_id = t.id) AS criteria,
                         (SELECT jsonb_build_object('provider', r.provider, 'repository', r.repository, 'number', r.number)
                          FROM issue_external_refs r WHERE r.issue_id = t.id) AS external_ref,
                         t.created_at, t.updated_at, t.started_at, t.completed_at, t.canceled_at,
@@ -167,7 +170,7 @@ fn query(file: &str) -> Option<String> {
         "recurring_tasks" => list(
             &format!(
                 "SELECT t.id, t.team_id AS team, t.name, t.title, t.description, {priority} AS priority,
-                        t.assignee_id AS assignee, t.cron, t.time_zone, t.paused, t.created_by, t.created_at,
+                        t.assignee_id AS assignee, t.cron, t.time_zone, t.paused, t.criteria, t.created_by, t.created_at,
                         (SELECT COALESCE(jsonb_agg(p.project_id ORDER BY p.project_id), '[]')
                          FROM recurring_task_projects p WHERE p.task_id = t.id) AS projects,
                         (SELECT COALESCE(jsonb_agg(l.label_id ORDER BY l.label_id), '[]')

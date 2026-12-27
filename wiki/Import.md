@@ -29,4 +29,5 @@ Jira writes descriptions in its own markup, not Markdown: they come over as they
 ## From a Bento export
 
 `bento-import bento export.tar.gz --team NEW --from-team ENG` reads a [Bento export](Export) back: the issues of one of
-its teams, with their states, labels, assignees and comments. Attached files are not read back.
+its teams, with their states, labels, assignees, criteria and comments. The criteria of an issue already imported stay
+as they are. Attached files are not read back.

@@ -20,13 +20,13 @@ The archive has one folder, `bento-export-<date>/`, which holds:
 | `cycles.json` | `[{id, team, number, name, starts_at, ends_at, closed_at}]` |
 | `initiatives.json` | `[{id, name, description, status, owner, target_date, creator, created_at, updated_at, deleted_at}]` |
 | `docs.json`, `docs/<id>.md` | `[{id, title, file, project, initiative, creator, created_at, updated_at, deleted_at}]`; `file` is the doc's Markdown. |
-| `issues.json` | `[{id, identifier, team, number, title, description, state, priority, estimate, due_date, creator, assignee, parent, project, milestone, cycle, recurring_task, triage, labels: [label id], external_ref, created_at, updated_at, started_at, completed_at, canceled_at, trashed_at}]` |
+| `issues.json` | `[{id, identifier, team, number, title, description, state, priority, estimate, due_date, creator, assignee, parent, project, milestone, cycle, recurring_task, triage, labels: [label id], criteria: [{id, text, author}], external_ref, created_at, updated_at, started_at, completed_at, canceled_at, trashed_at}]` |
 | `comments.json` | `[{id, issue, parent, author, body, created_at, edited_at}]`. Deleted comments are left out. |
 | `relations.json` | `[{issue, related, kind, created_at}]` |
 | `links.json` | `[{id, issue, session, kind, provider, url, title, state, ci_status, ci_url, attachment, updated_at}]`: external links. |
 | `attachments.json`, `attachments/<id>/<name>` | `[{id, issue, comment, file_name, content_type, size, uploaded_by, created_at, file}]`. `file` is the path of its bytes, or null when the storage had lost them. |
 | `views.json` | `[{id, team, owner, name, shared, filter, created_at, updated_at}]`. `filter` is as the API gives it. |
-| `recurring_tasks.json` | `[{id, team, name, title, description, priority, assignee, cron, time_zone, paused, created_by, created_at, projects: [project id], labels: [label id]}]` |
+| `recurring_tasks.json` | `[{id, team, name, title, description, priority, assignee, cron, time_zone, paused, criteria: [text], created_by, created_at, projects: [project id], labels: [label id]}]` |
 
 Fields that name something else hold its id, as a string, or null. Descriptions are Markdown. Dates are RFC 3339;
 days (`due_date`, `start_date`…) are `YYYY-MM-DD`. A priority is `none`, `urgent`, `high`, `medium` or `low`; a state's

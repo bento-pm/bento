@@ -2,7 +2,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
 use crate::{
-    CycleId, IssueId, LabelId, MemberId, MilestoneId, ProjectId, RecurringTaskId, TeamId, TeamKey, WorkflowStateId,
+    CriterionId, CycleId, IssueId, LabelId, MemberId, MilestoneId, ProjectId, RecurringTaskId, TeamId, TeamKey,
+    WorkflowStateId,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,6 +86,17 @@ pub struct NewIssue {
     pub cycle: Option<CycleId>,
     /// Set by the task that fires it, never by a client.
     pub recurring_task: Option<RecurringTaskId>,
+    /// What must be true for it to be done, in order.
+    pub criteria: Vec<String>,
+}
+
+/// One thing that must be true for an issue to be done: a line of Markdown. Its id stays when it is reworded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Criterion {
+    pub id: CriterionId,
+    pub text: String,
+    /// Who worded it last. None: the recurring task that made the issue.
+    pub author: Option<MemberId>,
 }
 
 /// The description of an issue, and which version of it this is.

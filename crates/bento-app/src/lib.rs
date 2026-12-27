@@ -16,6 +16,7 @@ mod comments;
 mod compose;
 mod connected_apps;
 mod consent;
+mod criteria;
 mod cycles;
 mod documents;
 mod exports;

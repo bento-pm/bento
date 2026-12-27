@@ -4,13 +4,13 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, delete, get, patch, post, put};
 use bento_api::{
-    Action, Activity, ActivityPage, FieldChange, Issue, IssueChange, IssueField, IssueLinks, IssuePage, NewIssue,
-    NewRelation, Priority, Problem, RelatedIssue, RelationKind, rules,
+    Action, Activity, ActivityPage, Criterion, CriterionDraft, FieldChange, Issue, IssueChange, IssueField, IssueLinks,
+    IssuePage, NewIssue, NewRelation, Priority, Problem, RelatedIssue, RelationKind, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    CycleId, Description, Event, EventId, IssueFilter, IssueId, IssueRef, LabelId, MemberId, MilestoneId, ProjectId,
-    RecurringTaskId, Relation, TeamId, WorkflowStateId, Workspace, WorkspaceId,
+    CriterionId, CycleId, Description, Event, EventId, IssueFilter, IssueId, IssueRef, LabelId, MemberId, MilestoneId,
+    ProjectId, RecurringTaskId, Relation, TeamId, WorkflowStateId, Workspace, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
@@ -32,6 +32,8 @@ const RELATED_INVALID: &str = "The other issue is not one out of the trash, or i
 const PROJECT_INVALID: &str = "This project is not one you see.";
 const MILESTONE_INVALID: &str = "This milestone is not one of the issue's project.";
 const CYCLE_INVALID: &str = "This cycle is not one of the issue's team, or it is over.";
+const AGENT_CRITERIA: &str = "Only people change the criteria of an issue: an agent gives them when it creates one.";
+const CRITERION_GONE: &str = "A criterion is no longer one of this issue's: read them again.";
 const OUTSIDE_FIELDS: &str = "Only the members of this team set the state, assignee or cycle of its issues.";
 /// Characters a search may hold.
 const SEARCH_MAX: usize = 200;
@@ -47,6 +49,8 @@ fn refusal(e: &StoreError) -> Refusal {
         StoreError::Invalid(what) if what == "project" => Refusal::invalid(PROJECT_INVALID),
         StoreError::Invalid(what) if what == "milestone" => Refusal::invalid(MILESTONE_INVALID),
         StoreError::Invalid(what) if what == "cycle" => Refusal::invalid(CYCLE_INVALID),
+        StoreError::Invalid(what) if what == "agent" => Refusal::new(StatusCode::FORBIDDEN, AGENT_CRITERIA),
+        StoreError::Invalid(what) if what == "criterion" => Refusal::invalid(CRITERION_GONE),
         StoreError::Invalid(what) if what == "version" => Refusal::new(StatusCode::CONFLICT, VERSION_OLD),
         StoreError::Invalid(what) if what == "granted" => {
             Refusal::new(StatusCode::FORBIDDEN, super::agent_sessions::NOT_GRANTED)
@@ -164,6 +168,14 @@ pub(super) fn description(text: String) -> Result<String, Refusal> {
         return Err(Refusal::invalid("The description holds a character that is not text."));
     }
     Ok(text)
+}
+
+pub(super) fn criteria(texts: Vec<String>) -> Result<Vec<String>, Refusal> {
+    let texts: Vec<String> = texts.iter().map(|text| text.trim().to_owned()).collect();
+    if texts.len() > rules::CRITERIA_MAX || !texts.iter().all(|text| rules::valid_criterion(text)) {
+        return Err(Refusal::invalid(rules::CRITERIA_INVALID));
+    }
+    Ok(texts)
 }
 
 pub(super) fn priority(priority: Priority) -> bento_domain::Priority {
@@ -493,6 +505,7 @@ pub(super) async fn create(stores: &Stores, workspace: &Workspace, team: TeamId,
         milestone: body.milestone.as_deref().map(milestone).transpose()?,
         cycle: body.cycle.as_deref().map(cycle).transpose()?,
         recurring_task: None,
+        criteria: criteria(body.criteria)?,
     };
     let issue = stores.issues.create(workspace.id, workspace.member, team, &new).await.map_err(|e| refusal(&e))?;
     answer(stores, workspace, issue).await
@@ -579,6 +592,80 @@ pub(super) async fn change(stores: &Stores, workspace: &Workspace, name: &str, b
     };
     stores.issues.change(workspace.id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
     answer(stores, workspace, issue.id).await
+}
+
+pub(super) async fn criteria_of(stores: &Stores, workspace: &Workspace, issue: IssueId) -> Answer<Vec<Criterion>> {
+    let list = stores.issues.criteria(workspace.id, issue).await.map_err(|e| refusal(&e))?;
+    let body = |criterion: bento_domain::Criterion| Criterion {
+        id: criterion.id.to_string(),
+        text: criterion.text,
+        author: criterion.author.map(|member| member.to_string()),
+    };
+    Ok(Json(list.into_iter().map(body).collect()))
+}
+
+/// Read the criteria of an issue
+///
+/// What must be true for it to be done, in order.
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "In order", body = Vec<Criterion>),
+    (status = 404, description = "No such issue", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/issues/{issue}/criteria")]
+pub async fn read_criteria(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+) -> Answer<Vec<Criterion>> {
+    let (id, name) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    let (issue, ..) = find(&stores, &workspace, &name).await?;
+    criteria_of(&stores, &workspace, issue.id).await
+}
+
+/// Write the criteria of an issue
+///
+/// The whole list, in order: one sent with its id stays, maybe reworded, one without is added, one left out is
+/// removed. An agent never changes them: it would edit what it is judged by.
+#[utoipa::path(tag = "issues", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
+), responses(
+    (status = 200, description = "What they are now", body = Vec<Criterion>),
+    (status = 403, description = "Not a member of its team, or an agent", body = Problem),
+    (status = 404, description = "No such issue, or it is in the trash", body = Problem),
+    (status = 422, description = "Too many, one is not valid, or one is no longer the issue's", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[put("/api/v1/workspaces/{id}/issues/{issue}/criteria")]
+pub async fn set_criteria(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, String)>,
+    body: Json<Vec<CriterionDraft>>,
+) -> Answer<Vec<Criterion>> {
+    let (id, name) = path.into_inner();
+    write_criteria(&stores, &own_workspace(&req, &stores, id).await?, &name, body.into_inner()).await
+}
+
+/// The route and the `criteria` of the `update_issue` tool.
+pub(super) async fn write_criteria(
+    stores: &Stores,
+    workspace: &Workspace,
+    name: &str,
+    sent: Vec<CriterionDraft>,
+) -> Answer<Vec<Criterion>> {
+    let issue = own(stores, workspace, name).await?;
+    let (ids, texts): (Vec<_>, Vec<_>) = sent.into_iter().map(|draft| (draft.id, draft.text)).unzip();
+    let id = |id: Option<String>| {
+        id.map(|id| Uuid::try_parse(&id).map(CriterionId).map_err(|_| Refusal::invalid(CRITERION_GONE))).transpose()
+    };
+    let ids: Vec<Option<CriterionId>> = ids.into_iter().map(id).collect::<Result<_, _>>()?;
+    let wanted: Vec<_> = ids.into_iter().zip(criteria(texts)?).collect();
+    stores.issues.set_criteria(workspace.id, workspace.member, issue.id, &wanted).await.map_err(|e| refusal(&e))?;
+    criteria_of(stores, workspace, issue.id).await
 }
 
 /// Put an issue in the trash

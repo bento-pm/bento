@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 use bento_domain::ports::{IssueStore, Result, StoreError};
 use bento_domain::{
-    ChangeOp, CiStatus, CycleId, Description, DocumentId, Issue, IssueChange, IssueFilter, IssueId, IssueRef, Kind,
-    LabelId, MemberId, MilestoneId, NewIssue, NewNotification, Priority, ProjectId, PurgedIssues, RecurringTaskId,
-    Relation, RelationKind, TeamId, TeamKey, WorkflowStateId, WorkspaceId,
+    ChangeOp, CiStatus, Criterion, CriterionId, CycleId, Description, DocumentId, Issue, IssueChange, IssueFilter,
+    IssueId, IssueRef, Kind, LabelId, MemberId, MilestoneId, NewIssue, NewNotification, Priority, ProjectId,
+    PurgedIssues, RecurringTaskId, Relation, RelationKind, TeamId, TeamKey, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
@@ -490,6 +490,56 @@ async fn tell(
     Ok(())
 }
 
+async fn criteria(tx: &mut PgConnection, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Criterion>> {
+    let rows: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, text, author_id FROM issue_criteria WHERE workspace_id = $1 AND issue_id = $2 ORDER BY position",
+    )
+    .bind(workspace.0)
+    .bind(issue.0)
+    .fetch_all(tx)
+    .await
+    .map_err(error)?;
+    let criterion = |(id, text, author): (Uuid, String, Option<Uuid>)| Criterion {
+        id: CriterionId(id),
+        text,
+        author: author.map(MemberId),
+    };
+    Ok(rows.into_iter().map(criterion).collect())
+}
+
+/// Makes these the criteria of the issue, in the caller's transaction, which holds it.
+async fn write_criteria(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: Option<MemberId>,
+    issue: IssueId,
+    (ids, texts): (&[Uuid], &[String]),
+) -> Result<()> {
+    sqlx::query("DELETE FROM issue_criteria WHERE issue_id = $1 AND id <> ALL($2)")
+        .bind(issue.0)
+        .bind(ids)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    sqlx::query(
+        "INSERT INTO issue_criteria (id, workspace_id, issue_id, position, text, author_id)
+         SELECT c.id, $1, $2, c.position, c.text, $5
+         FROM unnest($3::uuid[], $4::text[]) WITH ORDINALITY AS c(id, text, position)
+         ON CONFLICT (id) DO UPDATE SET position = excluded.position, text = excluded.text,
+             author_id = CASE WHEN issue_criteria.text = excluded.text THEN issue_criteria.author_id
+                              ELSE excluded.author_id END",
+    )
+    .bind(workspace.0)
+    .bind(issue.0)
+    .bind(ids)
+    .bind(texts)
+    .bind(by.map(|member| member.0))
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    Ok(())
+}
+
 /// Creates an issue, with its events, notifications and agent session, in the caller's transaction. `by` None: a
 /// scheduled tick of a recurring task, which acts as no one (ADR-0015).
 pub(crate) async fn insert(
@@ -552,9 +602,16 @@ pub(crate) async fn insert(
     if !new.labels.is_empty() {
         set_labels(tx, workspace, team, id, &sorted(&new.labels)).await?;
     }
+    let mut said = Map::new();
+    if !new.criteria.is_empty() {
+        let ids: Vec<Uuid> = new.criteria.iter().map(|_| CriterionId::new().0).collect();
+        write_criteria(tx, workspace, by, id, (&ids, &new.criteria)).await?;
+        said.insert("criteria".into(), json!(new.criteria));
+    }
     reckon_sla(tx, id).await?;
     let issue = lock(tx, workspace, id).await?;
-    log::event(tx, workspace, by, "issue.created", ("issue", id.0), &fields(&issue).into()).await?;
+    said.extend(fields(&issue));
+    log::event(tx, workspace, by, "issue.created", ("issue", id.0), &said.into()).await?;
     let followers: Vec<MemberId> = by.into_iter().chain(new.assignee).collect();
     inbox::subscribe(tx, workspace, id, &followers).await?;
     if let Some(assignee) = new.assignee {
@@ -781,6 +838,52 @@ impl IssueStore for Postgres {
         .await
         .map_err(error)?;
         Ok((issue, Description { text, version }))
+    }
+
+    async fn criteria(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Criterion>> {
+        criteria(&mut *self.0.acquire().await.map_err(error)?, workspace, issue).await
+    }
+
+    async fn set_criteria(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        issue: IssueId,
+        wanted: &[(Option<CriterionId>, String)],
+    ) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        lock_open(&mut tx, workspace, issue).await?;
+        let agent: bool = sqlx::query_scalar("SELECT kind = 'agent' FROM workspace_members WHERE id = $1")
+            .bind(by.0)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(error)?;
+        if agent {
+            return Err(StoreError::Invalid("agent".into()));
+        }
+        let old = criteria(&mut tx, workspace, issue).await?;
+        let mut left: Vec<CriterionId> = old.iter().map(|criterion| criterion.id).collect();
+        let (mut ids, mut texts) = (Vec::new(), Vec::new());
+        for (id, text) in wanted {
+            let id = match id {
+                Some(id) => {
+                    let at = left.iter().position(|known| known == id);
+                    left.remove(at.ok_or_else(|| StoreError::Invalid("criterion".into()))?)
+                }
+                None => CriterionId::new(),
+            };
+            ids.push(id.0);
+            texts.push(text.clone());
+        }
+        if old.iter().map(|criterion| (criterion.id.0, &criterion.text)).eq(ids.iter().copied().zip(&texts)) {
+            return Ok(());
+        }
+        write_criteria(&mut tx, workspace, Some(by), issue, (&ids, &texts)).await?;
+        let before: Vec<&String> = old.iter().map(|criterion| &criterion.text).collect();
+        let event = json!({ "before": { "criteria": before }, "after": { "criteria": texts } });
+        log::event(&mut tx, workspace, by, "issue.updated", ("issue", issue.0), &event).await?;
+        retold(&mut tx, workspace, issue).await?;
+        tx.commit().await.map_err(error)
     }
 
     async fn list(
@@ -1245,6 +1348,7 @@ mod tests {
             milestone: None,
             cycle: None,
             recurring_task: None,
+            criteria: Vec::new(),
         };
         let id = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
         let (issue, description) = f.pg.read(f.ws, &IssueRef::parse("BEN-1").unwrap()).await.unwrap();
@@ -1358,6 +1462,61 @@ mod tests {
         let key = attachment_key(f.ws, two.id);
         assert!(f.pg.files().await.unwrap().contains(&key), "copied when the storage changes");
         assert_eq!(WorkspaceStore::delete(&f.pg, f.ws).await.unwrap(), [key]);
+    }
+
+    #[sqlx::test]
+    async fn criteria_keep_their_id_and_only_people_change_them(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let new = NewIssue {
+            title: "Save".into(),
+            criteria: vec!["It saves".into(), "It says so".into()],
+            ..NewIssue::default()
+        };
+        let issue = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
+        assert_eq!(f.events(issue).await[0].payload["criteria"], json!(["It saves", "It says so"]));
+        let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
+        let set = async |by, wanted: &[(Option<CriterionId>, &str)]| {
+            let wanted: Vec<_> = wanted.iter().map(|(id, text)| (*id, (*text).to_owned())).collect();
+            f.pg.set_criteria(f.ws, by, issue, &wanted).await
+        };
+        let list = async || f.pg.criteria(f.ws, issue).await.unwrap();
+        let first = list().await;
+        let (saves, says) = (first[0].id, first[1].id);
+
+        // Reordered, one reworded, one new.
+        set(bob, &[(Some(says), "It says so"), (None, "It is quick"), (Some(saves), "It saves twice")]).await.unwrap();
+        let now = list().await;
+        let shown: Vec<_> = now.iter().map(|c| (c.text.as_str(), c.author)).collect();
+        assert_eq!(shown, [("It says so", Some(f.root)), ("It is quick", Some(bob)), ("It saves twice", Some(bob))]);
+        assert_eq!((now[0].id, now[2].id), (says, saves), "reworded, it is the same one");
+        let told = f.events(issue).await.last().cloned().unwrap();
+        assert_eq!(told.payload["before"]["criteria"], json!(["It saves", "It says so"]));
+        assert_eq!(told.payload["after"]["criteria"], json!(["It says so", "It is quick", "It saves twice"]));
+        let change = f.last_change().await;
+        assert_eq!((change.entity.as_str(), change.entity_id), ("issue", issue.0), "the clients read it again");
+
+        let same: Vec<_> = now.iter().map(|c| (Some(c.id), c.text.as_str())).collect();
+        set(f.root, &same).await.unwrap();
+        assert_eq!(f.events(issue).await.last().unwrap().id, told.id, "nothing changed, nothing told");
+        for bad in [vec![(Some(says), "A"), (Some(says), "B")], vec![(Some(CriterionId::new()), "A")]] {
+            assert!(matches!(set(f.root, &bad).await, Err(StoreError::Invalid(what)) if what == "criterion"));
+        }
+        let agent = MemberId::new();
+        sqlx::query("INSERT INTO workspace_members (id, workspace_id, kind, name, role) VALUES ($1, $2, 'agent', 'R', 'member')")
+            .bind(agent.0)
+            .bind(f.ws.0)
+            .execute(&f.pg.0)
+            .await
+            .unwrap();
+        assert!(matches!(set(agent, &[]).await, Err(StoreError::Invalid(what)) if what == "agent"));
+        assert_eq!(list().await, now);
+        let dumped = bento_domain::ports::ExportStore::dump(&f.pg, f.ws, "issues").await.unwrap();
+        assert_eq!(dumped[0]["criteria"][1]["text"], "It is quick");
+
+        set(f.root, &[]).await.unwrap();
+        assert!(list().await.is_empty());
+        f.pg.trash(f.ws, f.root, issue).await.unwrap();
+        assert!(matches!(set(f.root, &[(None, "A")]).await, Err(StoreError::NotFound)));
     }
 
     #[sqlx::test(migrations = "./migrations")]
