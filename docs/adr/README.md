@@ -11,7 +11,6 @@
 | [0007](0007-notifications-in-the-transaction-that-causes-them.md) | A notification is written in the transaction of what causes it | 2026-12-20 |
 | [0008](0008-accounts-from-openid-connect-providers.md) | An account is found by its issuer and subject, not by its email | 2026-12-21 |
 | [0009](0009-api-keys-act-as-a-member.md) | An API key acts as a member, in one workspace, on its content only | 2026-12-21 |
-| [0011](0011-runners-pull-agent-sessions-with-a-lease.md) | Runners pull agent sessions with a lease, with the agent's key | 2026-12-23 |
 | [0012](0012-mcp-hand-written-over-streamable-http.md) | MCP is a hand-written JSON-RPC route of the server, over Streamable HTTP | 2026-12-24 |
 | [0013](0013-bento-is-the-authorization-server-of-its-mcp.md) | Bento is the OAuth authorization server of its own `/mcp` | 2026-12-24 |
 | [0015](0015-recurring-tasks-create-issues-as-no-one.md) | A recurring task only creates issues, once per tick, as no one in particular | 2026-12-24 |
@@ -33,3 +32,4 @@
 | [0031](0031-a-discord-account-acts-as-its-member-through-an-oauth-grant.md) | A linked Discord account acts as its Bento member through an OAuth grant of their own | 2026-12-26 |
 | [0032](0032-each-service-beside-bento-serves-under-a-path-of-its-own.md) | Each service beside Bento serves under a path of its own, so that all can share one address | 2026-12-26 |
 | [0033](0033-a-service-beside-bento-keeps-its-state-in-a-schema-of-its-own.md) | A service beside Bento keeps its state in a schema of its own of Bento's database | 2026-12-27 |
+| [0034](0034-runners-an-admin-registers-pull-agent-sessions.md) | Runners an admin registers pull agent sessions with a lease, each with its own key | 2026-12-27 |

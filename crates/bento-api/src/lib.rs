@@ -679,11 +679,14 @@ pub struct SessionLogPage {
     pub earlier: Option<String>,
 }
 
-/// Who claims a session: a runner gives its name and labels, and Bento lists it among the agent's runners.
+/// Who claims a session: with the agent's key, a runner gives its name and labels, and Bento lists it among the
+/// agent's runners. With a registered runner's key, neither is read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Claim {
-    /// The runner's name, such as the machine's: a session whose `runs_on` names it goes to it.
+    /// The runner's name, such as the machine's: a session whose `runs_on` names it goes to it. Left out with a
+    /// registered runner's key.
+    #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub labels: Vec<String>,
@@ -842,6 +845,68 @@ pub struct Runner {
     pub running: i64,
     /// Heard from in the last 90 seconds.
     pub online: bool,
+}
+
+/// A machine an admin registered to run agents.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RegisteredRunner {
+    pub id: String,
+    pub name: String,
+    pub labels: Vec<String>,
+    /// Ids of the memberships of the agents it runs.
+    pub agents: Vec<String>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    /// None: it never called.
+    pub last_seen_at: Option<String>,
+    /// Heard from in the last 90 seconds.
+    pub online: bool,
+}
+
+/// What an admin says of a runner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerDetails {
+    /// Unique in the workspace, without spaces: a session whose `runs_on` names it goes to it.
+    pub name: String,
+    /// Up to 16, without spaces, such as `gpu`: a session whose `runs_on` names one may go to it.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// Ids of the memberships of the agents it runs. Their own keys no longer claim sessions.
+    #[serde(default)]
+    pub agents: Vec<String>,
+}
+
+/// A runner just registered. Its key is shown this once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerCreated {
+    pub runner: RegisteredRunner,
+    pub token: String,
+}
+
+/// The runner whose key calls, as it was registered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerSelf {
+    pub name: String,
+    pub labels: Vec<String>,
+    /// Id of its workspace.
+    pub workspace: String,
+    /// Empty while it runs no agent.
+    pub workspace_name: String,
+    /// By name.
+    pub agents: Vec<RunnerAgent>,
+}
+
+/// An agent a runner runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerAgent {
+    /// Id of its membership.
+    pub id: String,
+    pub name: String,
 }
 
 /// A session to open by hand: to run an issue again, or with another agent.

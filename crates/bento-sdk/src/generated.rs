@@ -17,11 +17,22 @@ impl Client {
         Self::json(request).await
     }
 
-    /// List the sessions of the agent whose key calls
+    /// Read the runner whose key calls
+    ///
+    /// What its admin registered: its name, its labels, its workspace and the agents it runs.
+    ///
+    /// `GET /api/v1/runner`
+    pub async fn read_runner(&self) -> Result<bento_api::RunnerSelf> {
+        let request = self.request(Method::GET, "/api/v1/runner");
+        Self::json(request).await
+    }
+
+    /// List the sessions of the agent or runner whose key calls
     ///
     /// With the agent's key: its sessions, the oldest first, with their issues: the open ones (pending, running, waiting),
     /// or those in `status`. An interactive runner lists the pending
-    /// ones for a person to pick, then claims that one.
+    /// ones for a person to pick, then claims that one. With a registered runner's key: the pending ones it may take, and
+    /// those it runs, of all its agents.
     ///
     /// - `id`: Id of the workspace
     /// - `status`: Only those in this status. Left out: the open ones
@@ -38,6 +49,9 @@ impl Client {
     /// session gets 409 and stops, and cannot hold it for the runner that took it next. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its
     /// labels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the
     /// session goes back to pending.
+    ///
+    /// With a registered runner's key: among the sessions of its agents, by the name and labels it was registered with;
+    /// `name` and `labels` are not read. Once an agent has a registered runner, the agent's own key gets 403.
     ///
     /// - `id`: Id of the workspace
     ///
@@ -58,6 +72,20 @@ impl Client {
     /// `PATCH /api/v1/workspaces/{id}/agent-sessions/{session}`
     pub async fn report_agent_session(&self, id: &str, session: &str, claim: &str, body: &bento_api::SessionReport) -> Result<bento_api::SessionState> {
         let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}", id = segment(id), session = segment(session))).query(&[Some(("claim", claim.to_string()))].into_iter().flatten().collect::<Vec<_>>()).json(body);
+        Self::json(request).await
+    }
+
+    /// Comment the issue of a session one runs
+    ///
+    /// With a registered runner's key: written as the agent of the session.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `session`: Id of the session
+    /// - `claim`: The `claim` the session was taken with
+    ///
+    /// `POST /api/v1/workspaces/{id}/agent-sessions/{session}/comments`
+    pub async fn comment_session_issue(&self, id: &str, session: &str, claim: &str, body: &bento_api::NewComment) -> Result<bento_api::Comment> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/comments", id = segment(id), session = segment(session))).query(&[Some(("claim", claim.to_string()))].into_iter().flatten().collect::<Vec<_>>()).json(body);
         Self::json(request).await
     }
 
@@ -86,6 +114,20 @@ impl Client {
     /// `POST /api/v1/workspaces/{id}/agent-sessions/{session}/heartbeat`
     pub async fn hold_agent_session(&self, id: &str, session: &str, claim: &str) -> Result<bento_api::SessionState> {
         let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/heartbeat", id = segment(id), session = segment(session))).query(&[Some(("claim", claim.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Read the issue of a session one runs
+    ///
+    /// With a registered runner's key: the only issues it reads.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `session`: Id of the session
+    /// - `claim`: The `claim` the session was taken with
+    ///
+    /// `GET /api/v1/workspaces/{id}/agent-sessions/{session}/issue`
+    pub async fn read_session_issue(&self, id: &str, session: &str, claim: &str) -> Result<bento_api::Issue> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}/issue", id = segment(id), session = segment(session))).query(&[Some(("claim", claim.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -1033,7 +1075,7 @@ impl Client {
     /// Say a runner is there
     ///
     /// With the agent's key, at least every 90 seconds, by a runner that waits for a person to pick a session rather than
-    /// claiming: it stays listed online.
+    /// claiming: it stays listed online. A registered runner need not: each of its calls says so.
     ///
     /// - `id`: Id of the workspace
     ///

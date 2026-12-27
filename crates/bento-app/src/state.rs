@@ -89,6 +89,7 @@ pub struct State {
     pub initiatives: crate::initiatives::Initiatives,
     pub ai: crate::workflow::AiForm,
     pub agents: crate::agents::Agents,
+    pub runners: crate::runners::Runners,
     pub recurring: crate::recurring::Recurring,
     pub images: Images,
     /// A newer desktop app, once GitHub said so.
@@ -144,6 +145,7 @@ impl Default for State {
             initiatives: crate::initiatives::Initiatives::default(),
             ai: crate::workflow::AiForm::default(),
             agents: crate::agents::Agents::default(),
+            runners: crate::runners::Runners::default(),
             recurring: crate::recurring::Recurring::default(),
             images: Images::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -270,7 +272,9 @@ impl State {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
-            Route::Webhooks | Route::Ai if !account.current().is_some_and(Workspace::is_admin) => Route::Workspaces,
+            Route::Webhooks | Route::Ai | Route::Runners if !account.current().is_some_and(Workspace::is_admin) => {
+                Route::Workspaces
+            }
             Route::Agents if !account.current().is_some_and(Workspace::makes_agents) => Route::Workspaces,
             Route::Storage | Route::Email | Route::SignIn if !account.is_admin => Route::NotFound,
             _ => route,
@@ -356,6 +360,7 @@ impl State {
             Route::Webhooks => self.open_webhooks(),
             Route::Ai => self.open_ai(),
             Route::Agents => self.open_agents(),
+            Route::Runners => self.open_runners(),
             Route::RecurringTasks(_) => self.open_recurring(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),

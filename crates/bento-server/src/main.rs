@@ -35,7 +35,7 @@ use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocStore, DocumentStore, EventStore, ExportStore, IdentityStore, InboxStore, InitiativeStore, InstanceStore,
     IssueStore, LabelStore, LinkStore, MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore,
-    SavedViewStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
+    RunnerStore, SavedViewStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -73,6 +73,7 @@ pub struct Stores {
     pub exports: Arc<dyn ExportStore>,
     pub agents: Arc<dyn AgentStore>,
     pub sessions: Arc<dyn AgentSessionStore>,
+    pub runners: Arc<dyn RunnerStore>,
     pub suggestions: Arc<dyn SuggestionStore>,
     pub openid: Arc<dyn OpenIdClient>,
 }
@@ -163,6 +164,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         exports: postgres.clone(),
         agents: postgres.clone(),
         sessions: postgres.clone(),
+        runners: postgres.clone(),
         suggestions: postgres.clone(),
         openid: Arc::new(OpenId::new()?),
     });

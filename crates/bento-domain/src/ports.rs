@@ -20,11 +20,11 @@ use crate::{
     LabelDetails, LabelGroup, LabelGroupId, LabelId, Mailing, Member, MemberId, Milestone, MilestoneChange,
     MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook, Notice, Notification,
     NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails,
-    ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, Relation, Role, Runner, RunnerSign,
-    SavedView, SavedViewDetails, SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step,
-    StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User,
-    UserId, Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
-    WorkspaceId,
+    ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, Role,
+    Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, SessionEnd, SessionReport,
+    SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId,
+    TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace,
+    WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -229,6 +229,45 @@ pub trait AgentStore: Send + Sync {
     ) -> Result<()>;
 }
 
+/// The machines that run agents, registered by an admin (ADR-0034). Each change writes `events` (ADR-0004); the caller
+/// checks first that `by` may do it.
+#[async_trait]
+pub trait RunnerStore: Send + Sync {
+    /// By name.
+    async fn registered(&self, workspace: WorkspaceId) -> Result<Vec<RegisteredRunner>>;
+    /// `Conflict`: another runner has that name. `Invalid("agents")`: one is no agent of this workspace.
+    async fn register(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        details: &RunnerDetails,
+        token_hash: &str,
+    ) -> Result<RunnerId>;
+    /// Its key stays. Refused as `register` is.
+    async fn change_runner(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: RunnerId,
+        details: &RunnerDetails,
+    ) -> Result<()>;
+    /// Its key stops at once: what it runs goes back to pending when its lease runs out.
+    async fn remove_runner(&self, workspace: WorkspaceId, by: MemberId, id: RunnerId) -> Result<()>;
+    /// Whose key this is; notes that it called.
+    async fn runner_bearer(&self, token_hash: &str) -> Result<Option<RegisteredRunner>>;
+    /// The pending sessions it may take, and those it runs, the oldest first: the first `AGENT_SESSIONS_MAX`.
+    async fn runner_sessions(&self, id: RunnerId) -> Result<Vec<AgentSession>>;
+    /// As `AgentSessionStore::claim`, among the sessions of its agents. `NotFound`: it was removed.
+    async fn claim_as(
+        &self,
+        id: RunnerId,
+        only: Option<AgentSessionId>,
+        lease: u16,
+    ) -> Result<Option<(AgentSession, uuid::Uuid)>>;
+    /// The agent and the issue of a session it took. `NotFound`: not its own, or it no longer runs this agent.
+    async fn held_by(&self, id: RunnerId, session: AgentSessionId) -> Result<(MemberId, IssueId)>;
+}
+
 /// The runs of agents on issues (#50). Each change writes `events` and `change_log` (ADR-0004). Assigning an issue
 /// to an agent opens a session too, in the transaction of the issue.
 #[async_trait]
@@ -278,7 +317,8 @@ pub trait AgentSessionStore: Send + Sync {
     // `Invalid("status")`: it is not running any more (canceled, ended).
 
     /// Takes the oldest pending session of `agent` whose `runs_on` the runner matches (its labels and its name), or
-    /// `only` that one, for `lease` seconds, with the token of this claim. `None`: none to take.
+    /// `only` that one, for `lease` seconds, with the token of this claim. `None`: none to take. `Invalid("registered")`:
+    /// the agent has registered runners, and only they take its sessions; `seen` too.
     async fn claim(
         &self,
         workspace: WorkspaceId,

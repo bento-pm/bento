@@ -3,7 +3,7 @@
 - Date: 2026-12-24
 - Deciders: Max Batleforc
 - Replaces: ADR-0014 (deleted, see git history)
-- Related: ADR-0004, ADR-0020, ADR-0011, #150, #183, #192
+- Related: ADR-0004, ADR-0020, ADR-0034, #150, #183, #192
 
 ## Context
 
@@ -18,7 +18,7 @@ stopped because one person left, and a removal from the team was not handled at 
 ## Decision
 
 A tick only **creates issues**, one per project, from the template. Bento never runs the work: an issue assigned to an
-agent opens a session, which a runner claims and runs, as for any assignment (ADR-0011).
+agent opens a session, which a runner claims and runs, as for any assignment (ADR-0034).
 
 A **scheduled tick acts as no one**: its issues have no creator (the app shows the task's name, or Bento once the task
 is gone), its agent sessions no one who started them, its events and notifications no actor. **Run now** acts as

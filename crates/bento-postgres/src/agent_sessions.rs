@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AgentSessionStore, Result, StoreError};
 use bento_domain::{
-    AgentSession, AgentSessionId, ChangeOp, Held, IssueChange, IssueId, Kind, MemberId, NewNotification, Runner,
-    RunnerSign, SessionEnd, SessionReport, SessionStatus, Step, TeamId, Usage, WorkflowStateId, WorkspaceId,
+    AgentSession, AgentSessionId, ChangeOp, Held, IssueChange, IssueId, Kind, MemberId, NewNotification,
+    RegisteredRunner, Runner, RunnerSign, SessionEnd, SessionReport, SessionStatus, Step, TeamId, Usage,
+    WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -91,8 +92,17 @@ macro_rules! select {
     };
 }
 
-/// Notes that a runner of `agent` is there, with its labels now.
+/// Notes that a runner of `agent` is there, with its labels now. `Invalid("registered")`: only the runners registered
+/// for this agent run it (ADR-0034), not whoever has its key.
 async fn seen(tx: &mut PgConnection, workspace: WorkspaceId, agent: MemberId, runner: &RunnerSign) -> Result<()> {
+    let registered: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM runner_agents WHERE agent_id = $1)")
+        .bind(agent.0)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+    if registered {
+        return Err(StoreError::Invalid("registered".into()));
+    }
     sqlx::query(
         "INSERT INTO agent_runners (workspace_id, agent_id, name, labels) VALUES ($1, $2, $3, $4)
          ON CONFLICT (agent_id, name) DO UPDATE SET labels = excluded.labels, last_seen_at = now()",
@@ -105,6 +115,87 @@ async fn seen(tx: &mut PgConnection, workspace: WorkspaceId, agent: MemberId, ru
     .await
     .map_err(error)?;
     Ok(())
+}
+
+/// Who takes sessions: with an agent's key, or a registered runner's.
+pub(crate) struct Taker<'a> {
+    workspace: Uuid,
+    agents: Vec<Uuid>,
+    name: &'a str,
+    /// Its labels, and its name.
+    matches: Vec<&'a str>,
+    registered: Option<Uuid>,
+}
+
+impl<'a> Taker<'a> {
+    fn new(workspace: WorkspaceId, agents: Vec<Uuid>, name: &'a str, labels: &'a [String]) -> Self {
+        let matches = labels.iter().map(String::as_str).chain([name]).collect();
+        Self { workspace: workspace.0, agents, name, matches, registered: None }
+    }
+
+    pub(crate) fn registered(runner: &'a RegisteredRunner) -> Self {
+        let details = &runner.details;
+        let agents = details.agents.iter().map(|agent| agent.0).collect();
+        Self { registered: Some(runner.id.0), ..Self::new(runner.workspace, agents, &details.name, &details.labels) }
+    }
+}
+
+/// The pending sessions a registered runner may take, and those it runs, the oldest first.
+pub(crate) async fn sessions_for(pool: &sqlx::PgPool, by: &Taker<'_>) -> Result<Vec<AgentSession>> {
+    let rows: Vec<Row> = sqlx::query_as(select!(
+        "WHERE s.workspace_id = $1 AND s.agent_id = ANY($2)
+           AND ((s.status = 'pending' AND s.runs_on <@ $3::text[])
+                OR (s.status IN ('running', 'waiting') AND s.runner_id = $4))
+         ORDER BY s.created_at, s.id LIMIT $5"
+    ))
+    .bind(by.workspace)
+    .bind(&by.agents)
+    .bind(&by.matches)
+    .bind(by.registered)
+    .bind(i64::from(bento_domain::AGENT_SESSIONS_MAX))
+    .fetch_all(pool)
+    .await
+    .map_err(error)?;
+    rows.into_iter().map(session).collect()
+}
+
+/// Takes the oldest pending session it may, or `only` that one, with the token of this claim.
+pub(crate) async fn take(
+    tx: &mut PgConnection,
+    by: &Taker<'_>,
+    only: Option<AgentSessionId>,
+    lease: u16,
+) -> Result<Option<(AgentSession, Uuid)>> {
+    let token = Uuid::new_v4();
+    let row: Option<Row> = sqlx::query_as(
+        "WITH next AS (
+             SELECT id FROM agent_sessions
+             WHERE workspace_id = $1 AND agent_id = ANY($2) AND status = 'pending' AND runs_on <@ $3::text[]
+               AND ($4::uuid IS NULL OR id = $4)
+             ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+         UPDATE agent_sessions s
+         SET status = 'running', runner = $5, lease_until = now() + make_interval(secs => $6),
+             claims = s.claims + 1, waiting_for = NULL, updated_at = now(), claim_id = $7, runner_id = $8
+         FROM next WHERE s.id = next.id RETURNING s.*",
+    )
+    .bind(by.workspace)
+    .bind(&by.agents)
+    .bind(&by.matches)
+    .bind(only.map(|id| id.0))
+    .bind(by.name)
+    .bind(seconds(lease))
+    .bind(token)
+    .bind(by.registered)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(error)?;
+    let Some(row) = row else { return Ok(None) };
+    let claimed = session(row)?;
+    let (workspace, agent) = (WorkspaceId(by.workspace), claimed.agent);
+    let payload = json!({ "issue": claimed.issue, "agent": agent, "status": "running", "runner": by.name });
+    log::event(tx, workspace, agent, "agent_session.claimed", ("agent_session", claimed.id.0), &payload).await?;
+    changed(tx, workspace, claimed.id.0, payload).await?;
+    Ok(Some((claimed, token)))
 }
 
 /// Writes what became of a session to `events` and `change_log`.
@@ -206,7 +297,7 @@ async fn insert(
     Ok(Some(id))
 }
 
-/// Cancels every open session of `agent`, deactivated: its runners stop at their next call (ADR-0011).
+/// Cancels every open session of `agent`, deactivated: its runners stop at their next call (ADR-0034).
 pub(crate) async fn cancel_open(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
@@ -316,7 +407,7 @@ async fn running(
 }
 
 /// A session succeeded with a pull request: the agent moves its issue to its team's review state, the last `started`
-/// one, as any change, in the caller's transaction (ADR-0011). An issue there already, closed, or of a team without
+/// one, as any change, in the caller's transaction (ADR-0034). An issue there already, closed, or of a team without
 /// one stays.
 async fn to_review(
     tx: &mut PgConnection,
@@ -536,7 +627,15 @@ impl AgentSessionStore for Postgres {
                     (SELECT count(*) FROM agent_sessions s
                      WHERE s.agent_id = r.agent_id AND s.runner = r.name AND s.status IN ('running', 'waiting')),
                     r.last_seen_at > now() - interval '90 seconds'
-             FROM agent_runners r WHERE r.workspace_id = $1 ORDER BY r.last_seen_at DESC, r.name",
+             FROM agent_runners r WHERE r.workspace_id = $1
+               AND NOT EXISTS (SELECT 1 FROM runner_agents x WHERE x.agent_id = r.agent_id)
+             UNION ALL
+             SELECT x.agent_id, r.name, r.labels, coalesce(r.last_seen_at, r.created_at),
+                    (SELECT count(*) FROM agent_sessions s
+                     WHERE s.agent_id = x.agent_id AND s.runner_id = r.id AND s.status IN ('running', 'waiting')),
+                    coalesce(r.last_seen_at > now() - interval '90 seconds', FALSE)
+             FROM runners r JOIN runner_agents x ON x.runner_id = r.id WHERE r.workspace_id = $1
+             ORDER BY 4 DESC, 2",
         )
         .bind(workspace.0)
         .fetch_all(&self.0)
@@ -565,40 +664,10 @@ impl AgentSessionStore for Postgres {
     ) -> Result<Option<(AgentSession, Uuid)>> {
         let mut tx = self.0.begin().await.map_err(error)?;
         seen(&mut tx, workspace, agent, runner).await?;
-        let token = Uuid::new_v4();
-        let matches: Vec<&str> = runner.labels.iter().map(String::as_str).chain([runner.name.as_str()]).collect();
-        let row: Option<Row> = sqlx::query_as(
-            "WITH next AS (
-                 SELECT id FROM agent_sessions
-                 WHERE workspace_id = $1 AND agent_id = $2 AND status = 'pending' AND runs_on <@ $3::text[]
-                   AND ($4::uuid IS NULL OR id = $4)
-                 ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-             UPDATE agent_sessions s
-             SET status = 'running', runner = $5, lease_until = now() + make_interval(secs => $6),
-                 claims = s.claims + 1, waiting_for = NULL, updated_at = now(), claim_id = $7
-             FROM next WHERE s.id = next.id RETURNING s.*",
-        )
-        .bind(workspace.0)
-        .bind(agent.0)
-        .bind(&matches)
-        .bind(only.map(|id| id.0))
-        .bind(&runner.name)
-        .bind(seconds(lease))
-        .bind(token)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(error)?;
-        let Some(row) = row else {
-            tx.commit().await.map_err(error)?;
-            return Ok(None);
-        };
-        let claimed = session(row)?;
-        let payload = json!({ "issue": claimed.issue, "agent": agent, "status": "running", "runner": runner.name });
-        log::event(&mut tx, workspace, agent, "agent_session.claimed", ("agent_session", claimed.id.0), &payload)
-            .await?;
-        changed(&mut tx, workspace, claimed.id.0, payload).await?;
+        let by = Taker::new(workspace, vec![agent.0], &runner.name, &runner.labels);
+        let taken = take(&mut tx, &by, only, lease).await?;
         tx.commit().await.map_err(error)?;
-        Ok(Some((claimed, token)))
+        Ok(taken)
     }
 
     async fn heartbeat(
@@ -756,6 +825,7 @@ impl AgentSessionStore for Postgres {
                  ended_at = CASE WHEN claims >= $1 THEN now() END,
                  summary = CASE WHEN claims >= $1 THEN 'Its runner stopped answering.' ELSE summary END,
                  runner = CASE WHEN claims >= $1 THEN runner END,
+                 runner_id = CASE WHEN claims >= $1 THEN runner_id END,
                  lease_until = NULL, waiting_for = NULL, choices = '{}', answer = NULL,
                  updated_at = now(), claim_id = NULL
              WHERE status IN ('running', 'waiting') AND lease_until < now()

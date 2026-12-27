@@ -3,7 +3,7 @@
 - Date: 2026-12-26
 - Deciders: Max Batleforc
 - Replaces: —
-- Related: ADR-0011, ADR-0015, ADR-0020
+- Related: ADR-0034, ADR-0015, ADR-0020
 
 ## Context
 

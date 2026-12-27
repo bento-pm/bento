@@ -1278,6 +1278,43 @@
         ]
       }
     },
+    "/api/v1/runner": {
+      "get": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "Read the runner whose key calls",
+        "description": "What its admin registered: its name, its labels, its workspace and the agents it runs.",
+        "operationId": "read_runner",
+        "responses": {
+          "200": {
+            "description": "The runner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerSelf"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a registered runner's key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/session": {
       "post": {
         "tags": [
@@ -1743,8 +1780,8 @@
         "tags": [
           "agent-sessions"
         ],
-        "summary": "List the sessions of the agent whose key calls",
-        "description": "With the agent's key: its sessions, the oldest first, with their issues: the open ones (pending, running, waiting),\nor those in `status`. An interactive runner lists the pending\nones for a person to pick, then claims that one.",
+        "summary": "List the sessions of the agent or runner whose key calls",
+        "description": "With the agent's key: its sessions, the oldest first, with their issues: the open ones (pending, running, waiting),\nor those in `status`. An interactive runner lists the pending\nones for a person to pick, then claims that one. With a registered runner's key: the pending ones it may take, and\nthose it runs, of all its agents.",
         "operationId": "read_own_sessions",
         "parameters": [
           {
@@ -1781,7 +1818,7 @@
             }
           },
           "403": {
-            "description": "Not an agent's key",
+            "description": "Not an agent's key, nor a runner's",
             "content": {
               "application/json": {
                 "schema": {
@@ -1814,7 +1851,7 @@
           "agent-sessions"
         ],
         "summary": "Take a session to run",
-        "description": "With the agent's key. Every later call about the session sends the `claim` of the answer: a runner that lost the\nsession gets 409 and stops, and cannot hold it for the runner that took it next. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its\nlabels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the\nsession goes back to pending.",
+        "description": "With the agent's key. Every later call about the session sends the `claim` of the answer: a runner that lost the\nsession gets 409 and stops, and cannot hold it for the runner that took it next. Takes the oldest pending session of the agent whose `runs_on` this runner matches (its\nlabels, or its name), or waits up to `wait` seconds for one. The runner then calls within `lease_seconds`, or the\nsession goes back to pending.\n\nWith a registered runner's key: among the sessions of its agents, by the name and labels it was registered with;\n`name` and `labels` are not read. Once an agent has a registered runner, the agent's own key gets 403.",
         "operationId": "claim_agent_session",
         "parameters": [
           {
@@ -1852,7 +1889,7 @@
             "description": "None to take in time: claim again"
           },
           "403": {
-            "description": "Not an agent's key, or one that only reads",
+            "description": "Not an agent's key nor a runner's, or one that only reads",
             "content": {
               "application/json": {
                 "schema": {
@@ -1938,7 +1975,7 @@
             }
           },
           "403": {
-            "description": "Not an agent's key, or one that only reads",
+            "description": "Not an agent's key nor a runner's, or one that only reads",
             "content": {
               "application/json": {
                 "schema": {
@@ -1948,7 +1985,7 @@
             }
           },
           "404": {
-            "description": "Not a session of this agent",
+            "description": "Not a session of this agent, or of this runner",
             "content": {
               "application/json": {
                 "schema": {
@@ -1969,6 +2006,112 @@
           },
           "422": {
             "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/agent-sessions/{session}/comments": {
+      "post": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "Comment the issue of a session one runs",
+        "description": "With a registered runner's key: written as the agent of the session.",
+        "operationId": "comment_session_issue",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "claim",
+            "in": "query",
+            "description": "The `claim` the session was taken with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewComment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Written, and the session held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a registered runner's key, or the agent is not in this team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a session of this runner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not this claim's any more, or not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Empty, too long, or an answer to a reply",
             "content": {
               "application/json": {
                 "schema": {
@@ -2044,7 +2187,7 @@
             }
           },
           "403": {
-            "description": "Not an agent's key, or one that only reads",
+            "description": "Not an agent's key nor a runner's, or one that only reads",
             "content": {
               "application/json": {
                 "schema": {
@@ -2054,7 +2197,7 @@
             }
           },
           "404": {
-            "description": "Not a session of this agent",
+            "description": "Not a session of this agent, or of this runner",
             "content": {
               "application/json": {
                 "schema": {
@@ -2140,7 +2283,7 @@
             }
           },
           "403": {
-            "description": "Not an agent's key, or one that only reads",
+            "description": "Not an agent's key nor a runner's, or one that only reads",
             "content": {
               "application/json": {
                 "schema": {
@@ -2150,7 +2293,93 @@
             }
           },
           "404": {
-            "description": "Not a session of this agent",
+            "description": "Not a session of this agent, or of this runner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not this claim's any more, or not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/agent-sessions/{session}/issue": {
+      "get": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "Read the issue of a session one runs",
+        "description": "With a registered runner's key: the only issues it reads.",
+        "operationId": "read_session_issue",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "claim",
+            "in": "query",
+            "description": "The `claim` the session was taken with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The issue, and the session held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Issue"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a registered runner's key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a session of this runner",
             "content": {
               "application/json": {
                 "schema": {
@@ -2236,7 +2465,7 @@
             }
           },
           "403": {
-            "description": "Not an agent's key, or one that only reads",
+            "description": "Not an agent's key nor a runner's, or one that only reads",
             "content": {
               "application/json": {
                 "schema": {
@@ -2246,7 +2475,7 @@
             }
           },
           "404": {
-            "description": "Not a session of this agent",
+            "description": "Not a session of this agent, or of this runner",
             "content": {
               "application/json": {
                 "schema": {
@@ -9828,6 +10057,297 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/registered-runners": {
+      "get": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "List the registered runners",
+        "operationId": "read_registered_runners",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RegisteredRunner"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "Register a runner",
+        "description": "A machine that runs agents, with a key of its own. It only sees and takes the sessions of these agents whose\n`runs_on` its name and labels cover. From then on, the keys of these agents no longer claim sessions: only their\nregistered runners do.",
+        "operationId": "register_runner",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Registered, with its key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerCreated"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another runner has this name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/registered-runners/{runner}": {
+      "delete": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "Remove a runner",
+        "description": "Its key stops at once, and the sessions it runs go back to pending. An agent left without a registered runner is\nrun with its own key again.",
+        "operationId": "remove_runner",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runner",
+            "in": "path",
+            "description": "Id of the runner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed: the runners left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RegisteredRunner"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such runner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "Change a runner",
+        "description": "Its key stays. A session it runs for an agent taken off is no longer its own: it goes back to pending.",
+        "operationId": "change_runner",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runner",
+            "in": "path",
+            "description": "Id of the runner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredRunner"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such runner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another runner has this name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/runners": {
       "get": {
         "tags": [
@@ -9897,7 +10417,7 @@
           "agent-sessions"
         ],
         "summary": "Say a runner is there",
-        "description": "With the agent's key, at least every 90 seconds, by a runner that waits for a person to pick a session rather than\nclaiming: it stays listed online.",
+        "description": "With the agent's key, at least every 90 seconds, by a runner that waits for a person to pick a session rather than\nclaiming: it stays listed online. A registered runner need not: each of its calls says so.",
         "operationId": "runner_presence",
         "parameters": [
           {
@@ -9925,7 +10445,7 @@
             "description": "Seen"
           },
           "403": {
-            "description": "Not an agent's key, or one that only reads",
+            "description": "Not an agent's key nor a runner's, or one that only reads",
             "content": {
               "application/json": {
                 "schema": {
@@ -13660,10 +14180,7 @@
       },
       "Claim": {
         "type": "object",
-        "description": "Who claims a session: a runner gives its name and labels, and Bento lists it among the agent's runners.",
-        "required": [
-          "name"
-        ],
+        "description": "Who claims a session: with the agent's key, a runner gives its name and labels, and Bento lists it among the\nagent's runners. With a registered runner's key, neither is read.",
         "properties": {
           "labels": {
             "type": "array",
@@ -13673,7 +14190,7 @@
           },
           "name": {
             "type": "string",
-            "description": "The runner's name, such as the machine's: a session whose `runs_on` names it goes to it."
+            "description": "The runner's name, such as the machine's: a session whose `runs_on` names it goes to it. Left out with a\nregistered runner's key."
           },
           "session": {
             "type": [
@@ -17246,6 +17763,54 @@
           }
         }
       },
+      "RegisteredRunner": {
+        "type": "object",
+        "description": "A machine an admin registered to run agents.",
+        "required": [
+          "id",
+          "name",
+          "labels",
+          "agents",
+          "created_at",
+          "online"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the memberships of the agents it runs."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "id": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None: it never called."
+          },
+          "name": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Heard from in the last 90 seconds."
+          }
+        }
+      },
       "RelatedIssue": {
         "type": "object",
         "required": [
@@ -17372,6 +17937,66 @@
           }
         }
       },
+      "RunnerAgent": {
+        "type": "object",
+        "description": "An agent a runner runs.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Id of its membership."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "RunnerCreated": {
+        "type": "object",
+        "description": "A runner just registered. Its key is shown this once.",
+        "required": [
+          "runner",
+          "token"
+        ],
+        "properties": {
+          "runner": {
+            "$ref": "#/components/schemas/RegisteredRunner"
+          },
+          "token": {
+            "type": "string"
+          }
+        }
+      },
+      "RunnerDetails": {
+        "type": "object",
+        "description": "What an admin says of a runner.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the memberships of the agents it runs. Their own keys no longer claim sessions."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 16, without spaces, such as `gpu`: a session whose `runs_on` names one may go to it."
+          },
+          "name": {
+            "type": "string",
+            "description": "Unique in the workspace, without spaces: a session whose `runs_on` names it goes to it."
+          }
+        }
+      },
       "RunnerPresence": {
         "type": "object",
         "description": "A runner that says it is there, without taking a session.",
@@ -17387,6 +18012,43 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "RunnerSelf": {
+        "type": "object",
+        "description": "The runner whose key calls, as it was registered.",
+        "required": [
+          "name",
+          "labels",
+          "workspace",
+          "workspace_name",
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunnerAgent"
+            },
+            "description": "By name."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Id of its workspace."
+          },
+          "workspace_name": {
+            "type": "string",
+            "description": "Empty while it runs no agent."
           }
         }
       },
@@ -18995,6 +19657,10 @@
     {
       "name": "agent-sessions",
       "description": "The runs of agents on issues"
+    },
+    {
+      "name": "runners",
+      "description": "The machines an admin registered to run agents"
     },
     {
       "name": "teams",

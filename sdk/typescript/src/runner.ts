@@ -1,4 +1,4 @@
-// The loop of a runner (#135, ADR-0011): claim a session of the agent, hold it while `handle` runs, report what it
+// The loop of a runner (#135, ADR-0034): claim a session of the agent, hold it while `handle` runs, report what it
 // does, finish it. The caffeine and hooked runners use it, or copy it.
 import type { Client } from "./client/client/index.ts";
 import { addSessionSteps, claimAgentSession, finishAgentSession, holdAgentSession, reportAgentSession } from "./client/sdk.gen.ts";

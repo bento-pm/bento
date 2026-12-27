@@ -44,6 +44,7 @@ pub mod members;
 pub mod oauth;
 pub mod projects;
 pub mod recurring_tasks;
+pub mod runners;
 pub mod sign_up;
 pub mod teams;
 pub mod views;
@@ -100,7 +101,13 @@ async fn signed_in(req: &HttpRequest, stores: &Stores) -> Result<User, Refusal> 
     match caller(req, stores).await? {
         Caller::Person(user) => Ok(user),
         Caller::Key(_) => Err(Refusal::new(StatusCode::FORBIDDEN, "An API key cannot do this.")),
+        Caller::Runner(_) => Err(runner_refused()),
     }
+}
+
+/// A registered runner's key on a route that is not about its sessions.
+fn runner_refused() -> Refusal {
+    Refusal::new(StatusCode::FORBIDDEN, "A runner's key only runs the sessions it takes.")
 }
 
 /// Instance admins only; anyone else gets the same 404 as an unknown page.
@@ -281,6 +288,7 @@ pub async fn read_account(req: HttpRequest, stores: Data<Stores>) -> Answer<Acco
     let bearer = match caller(&req, &stores).await? {
         Caller::Person(user) => return account_body(&user, &stores).await,
         Caller::Key(bearer) => bearer,
+        Caller::Runner(_) => return Err(runner_refused()),
     };
     let workspace = stores.workspaces.of_member(bearer.member).await.map_err(|e| Refusal::failed(&e))?;
     let workspace = workspace.ok_or_else(|| Refusal::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;

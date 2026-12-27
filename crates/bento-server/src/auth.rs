@@ -4,7 +4,7 @@ use actix_web::{HttpRequest, HttpResponse, get, web};
 use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use argon2::Argon2;
 use bento_domain::ports::StoreError;
-use bento_domain::{KeyBearer, User, UserId};
+use bento_domain::{KeyBearer, RegisteredRunner, User, UserId};
 use chrono::{TimeDelta, Utc};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -55,12 +55,16 @@ pub const KEY_PREFIX: &str = "bento_";
 /// OAuth tokens (ADR-0013). A key goes on in hexadecimal, which has no `t`.
 pub const ACCESS_PREFIX: &str = "bento_at_";
 pub const REFRESH_PREFIX: &str = "bento_rt_";
+/// The key of a registered runner (ADR-0034).
+pub const RUNNER_PREFIX: &str = "bento_run_";
 
 /// Who a request comes from.
 pub enum Caller {
     Person(User),
     /// A program, acting as someone in one workspace: with an API key or an OAuth access token.
     Key(KeyBearer),
+    /// A machine an admin registered. It acts as no one: only the routes of its sessions take it.
+    Runner(RegisteredRunner),
 }
 
 /// The token of an API key. Another `Authorization` is none of ours: a proxy in front may have its own.
@@ -73,6 +77,7 @@ fn key_token(req: &HttpRequest) -> Option<&str> {
 pub async fn caller(req: &HttpRequest, stores: &Stores) -> Option<Caller> {
     let found = match key_token(req) {
         Some(token) if token.starts_with(ACCESS_PREFIX) => stores.oauth.token_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
+        Some(token) if token.starts_with(RUNNER_PREFIX) => stores.runners.runner_bearer(&sha256(token)).await.map(|runner| runner.map(Caller::Runner)),
         Some(token) => stores.keys.key_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
         None => stores.accounts.session_user(&sha256(req.cookie_0_18(COOKIE)?.value())).await.map(|user| user.map(Caller::Person)),
     };
@@ -83,7 +88,7 @@ pub async fn caller(req: &HttpRequest, stores: &Stores) -> Option<Caller> {
 pub async fn current_user(req: &HttpRequest, stores: &Stores) -> Option<User> {
     match caller(req, stores).await? {
         Caller::Person(user) => Some(user),
-        Caller::Key(_) => None,
+        Caller::Key(_) | Caller::Runner(_) => None,
     }
 }
 

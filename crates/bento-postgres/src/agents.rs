@@ -142,7 +142,7 @@ async fn revoke_keys(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId
     Ok(())
 }
 
-/// Its keys stop, and its open sessions are canceled: its runners stop at their next call (ADR-0011). `payload` adds to
+/// Its keys stop, and its open sessions are canceled: its runners stop at their next call (ADR-0034). `payload` adds to
 /// what its event says.
 async fn deactivate(
     tx: &mut PgConnection,

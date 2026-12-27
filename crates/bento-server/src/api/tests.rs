@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, LinkStore, Mailer,
-    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, SavedViewStore, SuggestionStore,
-    TeamStore, WebhookStore, WorkspaceStore,
+    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, RunnerStore, SavedViewStore,
+    SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -103,6 +103,10 @@ struct Rows {
     agent_makers: Vec<MemberId>,
     runs: Vec<(WorkspaceId, bento_domain::AgentSession)>,
     runners: Vec<(WorkspaceId, bento_domain::Runner)>,
+    /// With the hash of their key.
+    registered: Vec<(bento_domain::RegisteredRunner, String)>,
+    /// The registered runner that took each session.
+    taken: HashMap<bento_domain::AgentSessionId, bento_domain::RunnerId>,
     /// The claim that holds each session.
     claims: HashMap<bento_domain::AgentSessionId, uuid::Uuid>,
     /// With their sealed secret.
@@ -1526,6 +1530,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         exports: memory.clone(),
         agents: memory.clone(),
         sessions: memory.clone(),
+        runners: memory.clone(),
         suggestions: memory.clone(),
         openid: memory.clone(),
     });
@@ -3817,6 +3822,9 @@ impl AgentSessionStore for Memory {
         _: u16,
     ) -> Result<Option<(bento_domain::AgentSession, uuid::Uuid)>> {
         let mut data = self.data();
+        if data.registered.iter().any(|(r, _)| r.details.agents.contains(&agent)) {
+            return Err(StoreError::Invalid("registered".into()));
+        }
         data.runners.retain(|(_, r)| !(r.agent == agent && r.name == runner.name));
         let seen = bento_domain::Runner {
             agent,
@@ -3915,6 +3923,105 @@ impl AgentSessionStore for Memory {
     }
     async fn release_expired(&self, _: i32) -> Result<u64> {
         Ok(0)
+    }
+}
+
+fn fits(runner: &bento_domain::RunnerDetails, session: &bento_domain::AgentSession) -> bool {
+    runner.agents.contains(&session.agent)
+        && session.runs_on.iter().all(|l| runner.labels.contains(l) || *l == runner.name)
+}
+
+#[async_trait]
+impl RunnerStore for Memory {
+    async fn registered(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::RegisteredRunner>> {
+        Ok(self.data().registered.iter().filter(|(r, _)| r.workspace == workspace).map(|(r, _)| r.clone()).collect())
+    }
+    async fn register(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        details: &bento_domain::RunnerDetails,
+        token_hash: &str,
+    ) -> Result<bento_domain::RunnerId> {
+        let mut data = self.data();
+        if data.registered.iter().any(|(r, _)| r.details.name == details.name) {
+            return Err(StoreError::Conflict("runners_name".into()));
+        }
+        let id = bento_domain::RunnerId::new();
+        let runner = bento_domain::RegisteredRunner {
+            id,
+            workspace,
+            details: details.clone(),
+            created_at: DateTime::UNIX_EPOCH,
+            last_seen_at: None,
+            online: false,
+        };
+        data.registered.push((runner, token_hash.into()));
+        Ok(id)
+    }
+    async fn change_runner(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        id: bento_domain::RunnerId,
+        details: &bento_domain::RunnerDetails,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let (found, _) = data.registered.iter_mut().find(|(r, _)| r.id == id).ok_or(StoreError::NotFound)?;
+        found.details = details.clone();
+        Ok(())
+    }
+    async fn remove_runner(&self, _: WorkspaceId, _: MemberId, id: bento_domain::RunnerId) -> Result<()> {
+        let mut data = self.data();
+        let before = data.registered.len();
+        data.registered.retain(|(r, _)| r.id != id);
+        if data.registered.len() == before { Err(StoreError::NotFound) } else { Ok(()) }
+    }
+    async fn runner_bearer(&self, token_hash: &str) -> Result<Option<bento_domain::RegisteredRunner>> {
+        Ok(self.data().registered.iter().find(|(_, hash)| hash == token_hash).map(|(r, _)| r.clone()))
+    }
+    async fn runner_sessions(&self, id: bento_domain::RunnerId) -> Result<Vec<bento_domain::AgentSession>> {
+        let data = self.data();
+        let (runner, _) = data.registered.iter().find(|(r, _)| r.id == id).ok_or(StoreError::NotFound)?;
+        let mine = |s: &bento_domain::AgentSession| match s.status {
+            bento_domain::SessionStatus::Pending => fits(&runner.details, s),
+            status => status.is_open() && data.taken.get(&s.id) == Some(&id),
+        };
+        Ok(data.runs.iter().filter(|(w, s)| *w == runner.workspace && mine(s)).map(|(_, s)| s.clone()).collect())
+    }
+    async fn claim_as(
+        &self,
+        id: bento_domain::RunnerId,
+        only: Option<bento_domain::AgentSessionId>,
+        _: u16,
+    ) -> Result<Option<(bento_domain::AgentSession, uuid::Uuid)>> {
+        let mut data = self.data();
+        let (runner, _) = data.registered.iter().find(|(r, _)| r.id == id).ok_or(StoreError::NotFound)?.clone();
+        let Some((_, found)) = data.runs.iter_mut().find(|(w, s)| {
+            *w == runner.workspace
+                && s.status == bento_domain::SessionStatus::Pending
+                && fits(&runner.details, s)
+                && only.is_none_or(|id| id == s.id)
+        }) else {
+            return Ok(None);
+        };
+        (found.status, found.runner) = (bento_domain::SessionStatus::Running, Some(runner.details.name));
+        let (found, token) = (found.clone(), uuid::Uuid::new_v4());
+        data.claims.insert(found.id, token);
+        data.taken.insert(found.id, id);
+        Ok(Some((found, token)))
+    }
+    async fn held_by(
+        &self,
+        id: bento_domain::RunnerId,
+        session: bento_domain::AgentSessionId,
+    ) -> Result<(MemberId, IssueId)> {
+        let data = self.data();
+        let (_, found) = data.runs.iter().find(|(_, s)| s.id == session).ok_or(StoreError::NotFound)?;
+        if data.taken.get(&session) != Some(&id) {
+            return Err(StoreError::NotFound);
+        }
+        Ok((found.agent, found.issue))
     }
 }
 
@@ -4852,6 +4959,95 @@ async fn only_its_owner_and_the_admins_cancel_a_session() {
     let cancel = launch().await;
     let (status, list) = bob.json(Method::POST, &cancel, Value::Null).await;
     assert_eq!((status, &list[0]["status"]), (200, &json!("canceled")));
+}
+
+#[actix_web::test]
+async fn a_registered_runner_runs_its_sessions_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+    let one = made["workspaces"].as_array().unwrap().iter().find(|w| w["url_key"] == "one").unwrap()["id"].clone();
+    let one = one.as_str().unwrap().to_owned();
+    let ws = format!("/api/v1/workspaces/{one}");
+    let team = ann.send(TestRequest::with_uri(&format!("{ws}/teams"))).await.1[0]["id"].as_str().unwrap().to_owned();
+    let issue = async |title: &str| {
+        let made = ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": title })).await.1;
+        made["identifier"].as_str().unwrap().to_owned()
+    };
+    let (first, secret) = (issue("Fix it").await, issue("Secret").await);
+    let made = ann.json(Method::POST, &format!("{ws}/agents"), json!({ "name": "R", "mode": "interactive" })).await.1;
+    let (agent, agent_key) =
+        (made["agent"]["id"].as_str().unwrap().to_owned(), made["token"].as_str().unwrap().to_owned());
+    // The agent is in the team, or it could not write there.
+    let member = MemberId(uuid::Uuid::parse_str(&agent).unwrap());
+    memory.data().teams.iter_mut().find(|t| t.1.to_string() == team).unwrap().3.push(member);
+
+    let registered = format!("{ws}/registered-runners");
+    let details = json!({ "name": "gpu-box", "labels": ["gpu", "gpu"], "agents": [agent] });
+    let by_key = TestRequest::post().uri(&registered).set_json(&details);
+    assert_eq!(with_key(&app, &agent_key, by_key).await.0, 403, "a person only");
+    assert_eq!(ann.json(Method::POST, &registered, json!({ "name": "two words" })).await.0, 422);
+    let (status, made) = ann.json(Method::POST, &registered, details.clone()).await;
+    assert_eq!((status, &made["runner"]["labels"]), (200, &json!(["gpu"])), "{made}");
+    let (id, token) = (made["runner"]["id"].as_str().unwrap().to_owned(), made["token"].as_str().unwrap().to_owned());
+    assert!(token.starts_with("bento_run_"));
+    assert_eq!(ann.json(Method::POST, &registered, details).await.0, 409, "a name once");
+    let call = async |method: Method, path: &str, body: Value| {
+        with_key(&app, &token, TestRequest::default().method(method).uri(path).set_json(body)).await
+    };
+
+    // Its key opens nothing but its sessions.
+    let (status, me) = call(Method::GET, "/api/v1/runner", Value::Null).await;
+    assert_eq!((status, &me["name"], &me["agents"][0]["name"]), (200, &json!("gpu-box"), &json!("R")));
+    assert_eq!((&me["workspace"], &me["workspace_name"]), (&json!(one), &json!("W")));
+    for path in ["/api/v1/me", &format!("{ws}/issues/{secret}"), &format!("{ws}/agents"), &registered] {
+        assert_eq!(call(Method::GET, path, Value::Null).await.0, 403, "{path}");
+    }
+    let nowhere = format!("/api/v1/workspaces/{}/agent-sessions", uuid::Uuid::new_v4());
+    assert_eq!(call(Method::GET, &nowhere, Value::Null).await.0, 404);
+
+    // It takes what its registered labels cover, whatever it says of itself; the agent's key takes no more.
+    let launch = async |issue: &str, on: &str| {
+        let sent = json!({ "agent": agent, "runs_on": [on] });
+        ann.json(Method::POST, &format!("{ws}/issues/{issue}/agent-sessions"), sent).await
+    };
+    launch(&secret, "vault").await;
+    let (sessions, claim) = (format!("{ws}/agent-sessions"), format!("{ws}/agent-sessions/claim"));
+    assert_eq!(call(Method::GET, &sessions, Value::Null).await.1, json!([]));
+    let liar = json!({ "name": "vault", "labels": ["vault"], "wait": 0 });
+    assert_eq!(call(Method::POST, &claim, liar.clone()).await.0, 204);
+    let with_agent = with_key(&app, &agent_key, TestRequest::post().uri(&claim).set_json(liar)).await;
+    assert_eq!(with_agent.0, 403, "{}", with_agent.1);
+    launch(&first, "gpu").await;
+    let listed = call(Method::GET, &sessions, Value::Null).await.1;
+    assert_eq!((listed.as_array().unwrap().len(), &listed[0]["issue"]["title"]), (1, &json!("Fix it")));
+    let (status, taken) = call(Method::POST, &claim, json!({ "wait": 0 })).await;
+    assert_eq!((status, &taken["session"]["runner"]), (200, &json!("gpu-box")), "{taken}");
+
+    // It reports on it, reads its issue and comments on it, as the agent.
+    let session = format!("{sessions}/{}", taken["session"]["id"].as_str().unwrap());
+    let held = format!("?claim={}", taken["claim"].as_str().unwrap());
+    assert_eq!(call(Method::POST, &format!("{session}/heartbeat{held}"), Value::Null).await.0, 200);
+    let (status, read) = call(Method::GET, &format!("{session}/issue{held}"), Value::Null).await;
+    assert_eq!((status, &read["title"]), (200, &json!("Fix it")), "{read}");
+    let comments = format!("{session}/comments");
+    let (status, said) = call(Method::POST, &format!("{comments}{held}"), json!({ "body": "On it" })).await;
+    assert_eq!((status, &said["author"]), (200, &json!(agent)), "{said}");
+    let old = format!("{comments}?claim={}", uuid::Uuid::new_v4());
+    assert_eq!(call(Method::POST, &old, json!({ "body": "Late" })).await.0, 409, "another claim's");
+    let with_agent = TestRequest::with_uri(&format!("{session}/issue{held}"));
+    assert_eq!(with_key(&app, &agent_key, with_agent).await.0, 403, "it reads issues itself");
+    let end = json!({ "status": "succeeded" });
+    assert_eq!(call(Method::POST, &format!("{session}/finish{held}"), end).await.0, 200);
+    let late = call(Method::POST, &format!("{comments}{held}"), json!({ "body": "More" })).await;
+    assert_eq!(late.0, 409, "ended: {}", late.1);
+
+    // Removed, its key stops at once.
+    assert_eq!(ann.bytes(Method::DELETE, &format!("{registered}/{id}"), b"").await.0, 200);
+    assert_eq!(call(Method::GET, &sessions, Value::Null).await.0, 401);
 }
 
 #[actix_web::test]

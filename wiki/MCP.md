@@ -35,7 +35,9 @@ Instead of mapping the agent's events, a runner can claim a session, then start 
 agent's key in its config (`claude mcp add --transport http bento https://bento.example.com/mcp --header
 "Authorization: Bearer bento_…"`), and the session id and the `claim` in its prompt. The agent then calls
 `get_session`, `report_step`, `ask`, `get_answer` and `finish` itself, each one a [runner call](Agents#sessions) with that claim.
-The runner still holds the lease with `heartbeat` while the agent thinks.
+The runner still holds the lease with `heartbeat` while the agent thinks. With a
+[registered runner](Agents#runners), the runner claims with its own key, which does not open `/mcp`: the coding agent
+still needs the agent's.
 
 What it publishes elsewhere, such as a page on Vitrine, it links to the issue with `link_issue`, and with the session
 and claim the link shows on the session too. The capture of the page is uploaded first, as an attachment of the issue,

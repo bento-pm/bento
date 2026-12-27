@@ -1,4 +1,4 @@
-//! The session tools: the runner protocol (ADR-0011) for the agent itself, with the `session` and `claim` its runner
+//! The session tools: the runner protocol (ADR-0034) for the agent itself, with the `session` and `claim` its runner
 //! hands it.
 
 use actix_web::http::StatusCode;

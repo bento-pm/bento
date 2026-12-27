@@ -301,7 +301,7 @@ impl State {
     }
 }
 
-/// Launch: each agent of the team on any of its runners, then on each runner it has.
+/// Launch: each agent of the team on any of its runners, then on each label they carry, then on each runner.
 fn launcher(s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
     let agents: Vec<_> = s.detail.startable(&s.issues).collect();
     if agents.is_empty() {
@@ -322,8 +322,17 @@ fn launcher(s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
         let item =
             MenuItem::new(t!("sessions.on-any-runner", agent = agent.name)).key(format!("agent-launch-{}", agent.id));
         menu = menu.item(item.icon(&icons::AGENT).on_select(move |s: &mut State| s.launch_agent(id.clone(), vec![])));
-        let shown =
-            runners.iter().filter(|runner| runner.agent == agent.id && (runner.online || s.detail.sessions.offline));
+        let shown: Vec<_> = runners
+            .iter()
+            .filter(|runner| runner.agent == agent.id && (runner.online || s.detail.sessions.offline))
+            .collect();
+        let labels: std::collections::BTreeSet<&String> = shown.iter().flat_map(|runner| &runner.labels).collect();
+        for name in labels {
+            let (id, on) = (agent.id.clone(), name.clone());
+            let item = MenuItem::new(t!("sessions.on-label", agent = agent.name, label = name))
+                .key(format!("agent-launch-{}-label-{name}", agent.id));
+            menu = menu.item(item.on_select(move |s: &mut State| s.launch_agent(id.clone(), vec![on.clone()])));
+        }
         for runner in shown {
             let (id, name) = (agent.id.clone(), runner.name.clone());
             let words = if runner.online {

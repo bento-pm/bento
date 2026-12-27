@@ -125,6 +125,7 @@ pub async fn follow(
         Caller::Person(user) => user.name,
         Caller::Key(key) if key.writes => key.name,
         Caller::Key(_) => return Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads.").into()),
+        Caller::Runner(_) => return Err(super::runner_refused().into()),
     };
     let member = own_workspace(&req, &stores, *id).await?.member;
     // Before the first read: a change made in between is not missed.
