@@ -324,7 +324,7 @@ impl Page<'_> {
             .px(16.0)
             .gap(12.0)
             .center_y()
-            .child(team_mark())
+            .child(team_mark(&team.key, 20.0))
             .child(words);
         let mut name = format!("{}, {}, {count}", team.name, team.key);
         if !self.narrow() {

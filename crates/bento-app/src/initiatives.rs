@@ -5,16 +5,18 @@ use bento_api::{
     Doc, DocChange, Initiative, InitiativeChange, InitiativeStatus, NewDoc, NewInitiative, Project, ProjectChange,
     rules,
 };
-use rune::{Autofill, El, ScrollSpec, TextEdit, Tx, col, icon, row, spacer, text_input};
+use rune::{Autofill, Color, El, ScrollSpec, TextEdit, Tx, col, icon, row, spacer, text_input};
 use rune_kit::{Menu, MenuItem, MenuState};
 
 use crate::blocks;
 use crate::client::{Body, Failure};
 use crate::icons;
-use crate::projects::{bar, chip, failed, lead_photo, line, person_name, section_title, short_day, typed_day};
+use crate::projects::{
+    LEAD, bar, chip, columns, failed, lead_photo, line, person_name, section_title, short_day, typed_day,
+};
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{MINI, TITLE, Theme, UI, UI_MEDIUM, radius};
+use crate::theme::{MINI, TITLE, Theme, UI, UI_MEDIUM, hue, radius};
 use crate::ui::{Tone, empty_state, label, link, notice, small_button};
 
 /// How the live connection names the description of an initiative, and the text of a doc.
@@ -46,6 +48,16 @@ pub struct Initiatives {
     pub project_menu: MenuState,
     /// They pressed delete once: the button asks again.
     deleting: bool,
+}
+
+/// The mark of an initiative, in the color of its status.
+fn status_mark(t: &Theme, status: InitiativeStatus) -> El {
+    let color = match status {
+        InitiativeStatus::Planned | InitiativeStatus::Canceled => t.text_secondary,
+        InitiativeStatus::Active => t.started,
+        InitiativeStatus::Completed => t.ink(Color::srgb(hue::DONE)),
+    };
+    icon(&icons::INITIATIVE, 16.0).color(color).a11y_hidden()
 }
 
 fn status_name(status: InitiativeStatus) -> &'static str {
@@ -414,6 +426,12 @@ fn list_of(key: &str, name: &str, rows: impl IntoIterator<Item = El>) -> El {
         .children(rows)
 }
 
+/// A list under the names of its columns. A phone keeps the last one alone.
+fn with_columns(t: &Theme, names: &[(&str, f32)], list: El) -> El {
+    let names = if crate::ui::compact() { names.last().map(std::slice::from_ref).unwrap_or_default() } else { names };
+    col().grow(1.0).min_h(0.0).child(columns(t, names)).child(list)
+}
+
 fn row_line(t: &Theme) -> El {
     row().h(40.0).grow(1.0).min_w(0.0).px(16.0).gap(16.0).center_y().radius(radius::CONTROL).hover_fill(t.translucent)
 }
@@ -453,33 +471,47 @@ pub fn list(s: &State, t: &Theme) -> El {
             t!("initiatives.no-initiatives-help"),
             create("initiatives-empty-new", t!("initiatives.create-initiative")),
         ),
-        Some(list) => list_of(
-            "initiatives-list",
-            t!("initiatives.initiatives"),
-            list.iter().map(|initiative| {
-                let count = initiative.projects.len();
-                let projects = tn!("initiatives.projects", count);
-                let target = initiative.target_date.as_deref().map(short_day).unwrap_or_default();
-                let mut line = row_line(t)
-                    .child(icon(&icons::INITIATIVE, 16.0).color(t.text_secondary).a11y_hidden())
-                    .child(label(initiative.name.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0));
-                // A phone shows the name and how far it went; the rest is on its page.
-                if !crate::ui::compact() {
-                    line = line
-                        .child(label(status_name(initiative.status), MINI, t.text_secondary).w(72.0))
-                        .child(row().w(28.0).child(lead_photo(s, initiative.owner.as_deref())))
-                        .child(label(target.clone(), MINI, t.text_secondary).w(72.0))
-                        .child(label(projects.clone(), MINI, t.text_secondary).w(72.0));
-                }
-                let line = line.child(percent(t, initiative.progress));
-                let mut words = format!("{}, {}", initiative.name, status_name(initiative.status));
-                if !target.is_empty() {
-                    words = t!("initiatives.row-target", words = words, target = target);
-                }
-                let words =
-                    t!("initiatives.row", words = words, projects = projects, percent = initiative.progress.percent());
-                linked(line, format!("initiative-{}", initiative.id), words, s.initiative_route(&initiative.id))
-            }),
+        Some(list) => with_columns(
+            t,
+            &[
+                (t!("common.status"), 72.0),
+                (t!("common.owner"), LEAD),
+                (t!("initiatives.target-date"), 72.0),
+                (t!("initiatives.projects-title"), 72.0),
+                (t!("projects.progress"), 92.0),
+            ],
+            list_of(
+                "initiatives-list",
+                t!("initiatives.initiatives"),
+                list.iter().map(|initiative| {
+                    let count = initiative.projects.len();
+                    let projects = tn!("initiatives.projects", count);
+                    let target = initiative.target_date.as_deref().map(short_day).unwrap_or_default();
+                    let mut line = row_line(t)
+                        .child(status_mark(t, initiative.status))
+                        .child(label(initiative.name.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0));
+                    // A phone shows the name and how far it went; the rest is on its page.
+                    if !crate::ui::compact() {
+                        line = line
+                            .child(label(status_name(initiative.status), MINI, t.text_secondary).w(72.0))
+                            .child(row().w(LEAD).child(lead_photo(s, t, initiative.owner.as_deref())))
+                            .child(label(target.clone(), MINI, t.text_secondary).w(72.0))
+                            .child(label(projects.clone(), MINI, t.text_secondary).w(72.0));
+                    }
+                    let line = line.child(percent(t, initiative.progress));
+                    let mut words = format!("{}, {}", initiative.name, status_name(initiative.status));
+                    if !target.is_empty() {
+                        words = t!("initiatives.row-target", words = words, target = target);
+                    }
+                    let words = t!(
+                        "initiatives.row",
+                        words = words,
+                        projects = projects,
+                        percent = initiative.progress.percent()
+                    );
+                    linked(line, format!("initiative-{}", initiative.id), words, s.initiative_route(&initiative.id))
+                }),
+            ),
         ),
     };
     page_frame(
@@ -548,7 +580,11 @@ pub fn docs(s: &State, t: &Theme) -> El {
             t!("initiatives.no-docs-help"),
             create("docs-empty-new", t!("initiatives.create-doc")),
         ),
-        Some(list) => list_of("docs-list", t!("initiatives.docs"), doc_rows(s, t, list.iter())),
+        Some(list) => with_columns(
+            t,
+            &[(t!("initiatives.belongs-to"), 160.0), (t!("initiatives.changed"), 72.0)],
+            list_of("docs-list", t!("initiatives.docs"), doc_rows(s, t, list.iter())),
+        ),
     };
     page_frame(s, t, "docs", header(t, t!("initiatives.docs"), create("docs-new", t!("initiatives.new-doc"))), body)
 }
@@ -695,7 +731,7 @@ fn properties(s: &State, t: &Theme, initiative: &Initiative, editable: bool, lay
     let owner = person_name(s, initiative.owner.as_deref());
     let owner_chip = chip(
         t,
-        lead_photo(s, initiative.owner.as_deref()),
+        lead_photo(s, t, initiative.owner.as_deref()),
         owner.clone().unwrap_or(t!("common.owner").into()),
         owner.is_some(),
     );
@@ -776,7 +812,7 @@ fn projects_of(s: &State, t: &Theme, initiative: &Initiative) -> El {
         .iter()
         .map(|project| {
             let line = row_line(t)
-                .child(crate::projects::mark(&project.color, 16.0))
+                .child(crate::projects::mark(t, &project.color, 16.0))
                 .child(label(project.name.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0))
                 .child(percent(t, project.progress));
             let words = t!("initiatives.project-row", name = project.name, percent = project.progress.percent());

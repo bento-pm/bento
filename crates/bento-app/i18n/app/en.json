@@ -386,6 +386,7 @@
   "inbox.unread-only": "Show unread only",
   "inbox.unsubscribed": "Unsubscribed from the issue.",
   "initiatives.belongs-to": "Belongs to",
+  "initiatives.changed": "Changed",
   "initiatives.create-doc": "Create doc",
   "initiatives.create-initiative": "Create initiative",
   "initiatives.delete": "Delete…",

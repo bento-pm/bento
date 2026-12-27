@@ -11,7 +11,9 @@ use std::cell::Cell;
 use crate::icons;
 use crate::route::Route;
 use crate::state::{Images, Notice, State};
-use crate::theme::{APPEAR, DISAPPEAR, HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM, hue, radius, vivid};
+use crate::theme::{
+    APPEAR, DISAPPEAR, HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM, identity, letters_on, radius, vivid,
+};
 
 pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
     text(content.into()).font(style).color(color)
@@ -171,7 +173,7 @@ pub fn locked_field(t: &Theme, key: &str, name: &str, value: &str) -> El {
 
 /// The box of a checkbox, which its row makes pressable.
 pub fn tick(t: &Theme, on: bool) -> El {
-    let border = if on { t.accent } else { t.border_solid_hover };
+    let border = if on { t.accent } else { t.field_border };
     let tick = el().size(14.0, 14.0).radius(radius::SMALL).center().border(HAIRLINE, border);
     if on { tick.fill(t.accent).child(el().size(6.0, 6.0).radius(2.0).fill(t.accent_text)) } else { tick }
 }
@@ -191,7 +193,7 @@ fn badge(look: &Badge, image: Option<&rune::Image>) -> El {
         return shape.pixels_fit(image.pixels(), SurfaceFit::Fill);
     }
     let style = TextStyle::new(look.letters, 600.0).lh(look.letters);
-    shape.fill(look.color).child(label(initials(look.name), style, Color::WHITE))
+    shape.fill(look.color).child(label(initials(look.name), style, letters_on(look.color)))
 }
 
 /// The photo of the person, or their initials: a circle of 28px.
@@ -200,7 +202,7 @@ pub fn avatar(images: &Images, account: &Account) -> El {
 }
 
 pub fn photo(name: &str, image: Option<&rune::Image>) -> El {
-    badge(&Badge { size: 28.0, radius: 14.0, letters: 12.0, name, color: vivid("indigo") }, image)
+    badge(&Badge { size: 28.0, radius: 14.0, letters: 11.0, name, color: identity(name) }, image)
 }
 
 /// Menus and dialogs come in as Linear's: a fade and a 4px rise in 80ms, out in 60ms.
@@ -221,7 +223,7 @@ pub fn opens_on(menu: rune_kit::Menu, first: impl Into<String>) -> rune_kit::Men
 
 /// A circle of 18px, for the rows of a list.
 pub fn small_photo(name: &str, image: Option<&rune::Image>) -> El {
-    badge(&Badge { size: 18.0, radius: 9.0, letters: 8.0, name, color: vivid("indigo") }, image)
+    badge(&Badge { size: 18.0, radius: 9.0, letters: 8.0, name, color: identity(name) }, image)
 }
 
 /// The sizes of a workspace's logo: in the menu, the sidebar and the settings.
@@ -251,12 +253,8 @@ pub fn section(t: &Theme, name: &str, first: bool) -> El {
 
 /// Rows in a frame, with a line between them that stops 16px short of its edges.
 pub fn card(t: &Theme, rows: impl IntoIterator<Item = El>) -> El {
-    let card = col()
-        .w_full()
-        .radius(radius::CARD)
-        .clip_rounded(radius::CARD)
-        .fill(t.shade_hover)
-        .border(HAIRLINE, t.border_solid);
+    let card =
+        col().w_full().radius(radius::CARD).clip_rounded(radius::CARD).fill(t.card).border(HAIRLINE, t.border_solid);
     rows.into_iter().enumerate().fold(card, |card, (at, row)| {
         let card = if at == 0 { card } else { card.child(el().h(HAIRLINE).mx(16.0).fill(t.border)) };
         card.child(row)
@@ -332,14 +330,15 @@ pub fn frame(s: &State, t: &Theme, window: (f32, f32), sidebar: El, main: El, la
     let sidebar = sidebar.w(sidebar_width(narrow)).h_full();
     let main = main
         .grow(1.0)
-        .min_w(0.0)
-        .my(8.0)
-        .mr(8.0)
+        .min_h(0.0)
+        .w_full()
         .radius(radius::DIALOG)
-        .clip_rounded(12.0)
+        .clip_rounded(radius::DIALOG)
         .fill(t.base)
         .border(HAIRLINE, t.border)
         .role("main");
+    // Padding around the panel, not margins on it: a page as high as its parent would go over them.
+    let main = col().grow(1.0).min_w(0.0).h_full().py(8.0).pr(8.0).child(main);
     row().w_full().h_full().items_stretch().child(sidebar).child(main)
 }
 
@@ -421,9 +420,28 @@ pub fn pill(t: &Theme, name: &str) -> El {
     ))
 }
 
-/// The square beside a team's name.
-pub fn team_mark() -> El {
-    el().size(16.0, 16.0).radius(radius::SMALL).fill(Color::srgb(hue::TEAM)).a11y_hidden()
+/// The square beside a team's name: the first letter of its key, on a color of its own.
+pub fn team_mark(key: &str, size: f32) -> El {
+    let letter = key.chars().next().map(String::from).unwrap_or_default();
+    let style = TextStyle::new(size * 0.6, 600.0).lh(size);
+    el().size(size, size)
+        .radius(radius::SMALL)
+        .center()
+        .fill(identity(key))
+        .child(label(letter, style, Color::WHITE))
+        .a11y_hidden()
+}
+
+/// A tab of a header, a pill 28px high. `words` is what it shows, `name` what it is called.
+pub fn tab(t: &Theme, name: &str, words: &str, active: bool) -> El {
+    let ink = if active { t.title } else { t.text_secondary };
+    let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name).child(label(words, MINI_MEDIUM, ink));
+    if active {
+        // The rim, and not the fill alone, tells the selected one: 3:1 with the page.
+        tab.fill(t.tertiary_selected).border(HAIRLINE, t.field_border)
+    } else {
+        tab.border(HAIRLINE, t.border).hover_fill(t.tertiary_hover)
+    }
 }
 
 pub fn chevron(t: &Theme) -> El {

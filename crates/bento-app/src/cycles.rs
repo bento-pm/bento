@@ -348,7 +348,7 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
                     .py(12.0)
                     .radius(radius::FLOATING)
                     .center_y()
-                    .fill(t.shade_hover)
+                    .fill(t.card)
                     .border(HAIRLINE, t.border_solid)
                     .child(label(t!("cycles.off-banner"), UI, t.text_secondary).grow(1.0).wrap());
                 sections = sections.child(match enable() {
@@ -385,16 +385,16 @@ fn section(t: &Theme, name: &str, first: bool) -> El {
 /// What it holds, started and done, in numbers.
 fn counts(t: &Theme, cycle: &Cycle) -> El {
     let p = cycle.progress;
-    let figure = |name: &str, n: u32, mark: Option<u32>| {
-        let mark = mark.map(|hue| el().size(8.0, 8.0).radius(4.0).fill(Color::srgb(hue)).a11y_hidden());
+    let figure = |name: &str, n: u32, mark: Option<Color>| {
+        let mark = mark.map(|color| el().size(8.0, 8.0).radius(4.0).fill(color).a11y_hidden());
         let name = row().gap(6.0).center_y().children(mark).child(label(name.to_owned(), MINI, t.text_tertiary));
         col().gap(2.0).child(name).child(label(n.to_string(), SECTION.features("'tnum' 1"), t.text))
     };
     row()
         .gap(32.0)
         .child(figure(t!("cycles.scope"), p.issues, None))
-        .child(figure(t!("cycles.started"), p.started, Some(hue::STARTED)))
-        .child(figure(t!("cycles.completed"), p.completed, Some(hue::DONE)))
+        .child(figure(t!("cycles.started"), p.started, Some(t.started)))
+        .child(figure(t!("cycles.completed"), p.completed, Some(Color::srgb(hue::DONE))))
 }
 
 /// The cycle that runs, larger: how far it is and how long it has left.
@@ -420,7 +420,7 @@ fn current_card(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         .px(16.0)
         .py(16.0)
         .radius(10.0)
-        .fill(t.shade_hover)
+        .fill(t.card)
         .border(HAIRLINE, t.border_solid)
         .hover_border(t.border_solid_hover)
         .child(title)
@@ -463,7 +463,7 @@ fn rows(s: &State, t: &Theme, cycles: &[&Cycle], narrow: bool) -> El {
 
 fn cycle_row(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
     let percent = cycle.progress.percent();
-    let mut name = row().grow(1.0).min_w(0.0).gap(10.0).center_y().child(mark(t, cycle.state)).child(label(
+    let mut name = row().min_w(0.0).gap(10.0).center_y().child(mark(t, cycle.state)).child(label(
         t!("cycles.cycle-number", number = cycle.number),
         UI_MEDIUM,
         t.text,
@@ -471,14 +471,14 @@ fn cycle_row(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
     if let Some(given) = &cycle.name {
         name = name.child(label(given.clone(), UI, t.text_secondary).truncate().shrink());
     }
-    let mut line = row()
-        .h(44.0)
-        .px(16.0)
-        .gap(16.0)
-        .center_y()
-        .hover_fill(t.translucent)
-        .child(name)
-        .child(label(dates(cycle), MINI, t.text_secondary).truncate().w(if narrow { 150.0 } else { 180.0 }));
+    let mut line = row().h(44.0).px(16.0).gap(16.0).center_y().hover_fill(t.translucent);
+    let when = label(dates(cycle), MINI, t.text_secondary).truncate();
+    // A phone has room for the dates under the name only.
+    line = if crate::ui::compact() {
+        line.h(56.0).child(col().grow(1.0).min_w(0.0).gap(2.0).child(name).child(when))
+    } else {
+        line.child(name.grow(1.0)).child(when.w(180.0))
+    };
     if !narrow {
         let moved = if cycle.moved > 0 {
             tn!("cycles.moved", usize::try_from(cycle.moved).unwrap_or(usize::MAX))
@@ -529,6 +529,7 @@ pub fn issues_header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
             .label(t!("cycles.cycle-name"))
             .w(width)
             .h(28.0)
+            .align_y(rune::Align::Center)
             .px(6.0)
             .radius(radius::CONTROL)
             .hover_fill(t.tertiary_hover)
@@ -561,6 +562,10 @@ pub fn issues_header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
         header = header.child(label(dates(cycle), MINI, t.text_secondary));
     }
     header = header.child(spacer());
+    // A phone keeps the name: how far the cycle is shows in the list of cycles.
+    if crate::ui::compact() {
+        return Some(header);
+    }
     match cycle.state {
         CycleState::Current => header = header.child(pill(t, &days_left(cycle.days_left), Color::srgb(hue::STARTED))),
         CycleState::Upcoming => header = header.child(pill(t, t!("cycles.upcoming"), t.text_secondary)),

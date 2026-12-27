@@ -300,11 +300,11 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .child(col().px(PADDING).pt(6.0).gap(10.0).child(title).child(description));
 
     let chips = [
-        state_menu(s).trigger(state_chip(s, t)).build(&t.kit, &mut menus),
+        state_menu(s, t).trigger(state_chip(s, t)).build(&t.kit, &mut menus),
         priority_menu(s, t).trigger(priority_chip(s, t)).build(&t.kit, &mut menus),
         assignee_menu(s, t).trigger(assignee_chip(s, t)).build(&t.kit, &mut menus),
         project_menu(s, t).trigger(project_chip(s, t)).build(&t.kit, &mut menus),
-        typed_chip(t, &icons::ESTIMATE, "compose-estimate", t!("compose.estimate"), &form.estimate, 3, 52.0, |input| {
+        typed_chip(t, &icons::ESTIMATE, "compose-estimate", t!("compose.estimate"), &form.estimate, 3, 60.0, |input| {
             input.on_edit(|s: &mut State| &mut s.compose.estimate).on_submit(State::create_issue)
         }),
         typed_chip(
@@ -463,7 +463,7 @@ fn team_chip(s: &State, t: &Theme) -> El {
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.tertiary_hover)
         .focus_ring(1.0, -1.0, t.accent)
-        .child(team_mark().size(12.0, 12.0).radius(3.0))
+        .child(team_mark(&key, 14.0))
         .child(label(key, MINI_MEDIUM, t.text))
 }
 
@@ -476,7 +476,7 @@ fn team_menu(s: &State) -> Menu {
             let id = team.id.clone();
             let item = MenuItem::new(team.name.clone())
                 .key(format!("compose-team-{id}"))
-                .lead(team_mark().size(14.0, 14.0).radius(radius::SMALL))
+                .lead(team_mark(&team.key, 16.0))
                 .checked(team.id == form.team);
             menu.item(item.on_select(move |s: &mut State| s.set_compose_team(id.clone())))
         })
@@ -493,14 +493,14 @@ fn chosen_state(s: &State) -> Option<&bento_api::WorkflowState> {
 
 fn state_chip(s: &State, t: &Theme) -> El {
     match chosen_state(s) {
-        Some(state) => chip(t, state_icon(state.category, &state.color), state.name.clone(), true),
+        Some(state) => chip(t, state_icon(t, state.category, &state.color), state.name.clone(), true),
         None => {
             chip(t, icon(&icons::STATE_BACKLOG, 16.0).color(t.text_secondary).a11y_hidden(), t!("common.status"), false)
         }
     }
 }
 
-fn state_menu(s: &State) -> Menu {
+fn state_menu(s: &State, t: &Theme) -> Menu {
     let form = &s.compose;
     let chosen = chosen_state(s).map(|state| state.id.clone()).unwrap_or_default();
     let menu = menu("compose-state", t!("common.status"), format!("compose-state-{chosen}"), &form.state_menu, |s| {
@@ -510,7 +510,7 @@ fn state_menu(s: &State) -> Menu {
         let id = state.id.clone();
         let item = MenuItem::new(state.name.clone())
             .key(format!("compose-state-{id}"))
-            .lead(state_icon(state.category, &state.color))
+            .lead(state_icon(t, state.category, &state.color))
             .checked(state.id == chosen);
         menu.item(item.on_select(move |s: &mut State| s.compose.state = Some(id.clone())))
     })
@@ -576,7 +576,7 @@ fn assignee_menu(s: &State, t: &Theme) -> Menu {
 
 fn project_chip(s: &State, t: &Theme) -> El {
     match s.compose.project.as_deref().and_then(|id| s.projects.get(id)) {
-        Some(project) => chip(t, crate::projects::mark(&project.color, 16.0), project.name.clone(), true),
+        Some(project) => chip(t, crate::projects::mark(t, &project.color, 16.0), project.name.clone(), true),
         None => {
             chip(t, icon(&icons::PROJECTS, 16.0).color(t.text_secondary).a11y_hidden(), t!("common.project"), false)
         }
@@ -600,7 +600,7 @@ fn project_menu(s: &State, t: &Theme) -> Menu {
         let id = project.id.clone();
         let item = MenuItem::new(project.name.clone())
             .key(format!("compose-project-{id}"))
-            .lead(crate::projects::mark(&project.color, 16.0))
+            .lead(crate::projects::mark(t, &project.color, 16.0))
             .checked(form.project.as_deref() == Some(id.as_str()));
         menu.item(item.on_select(move |s: &mut State| s.compose.project = Some(id.clone())))
     })

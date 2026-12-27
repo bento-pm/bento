@@ -153,13 +153,16 @@ fn step(s: &mut State, down: bool, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &mut Vec<El>) -> El {
-    let nothing_yet = |glyph, name| nav_item(t, nav_icon(glyph), name, false).role("link").aria_disabled(true);
+    let nothing_yet =
+        |glyph, name| nav_item(t, nav_icon(glyph), name, false).role("link").aria_disabled(true).layer_opacity(0.5);
     let mine = matches!(s.route, Route::Issues | Route::CreatedIssues);
     let teams = s.teams.list.iter().flatten().filter(|team| team.joined);
     let teams = teams.flat_map(|team| {
         let to = Route::TeamIssues { workspace: workspace.url_key.clone(), key: team.key.clone() };
-        let mut items =
-            vec![link(nav_item(t, team_mark(), &team.name, s.route == to).key(format!("team-{}", team.id)), to)];
+        let mut items = vec![link(
+            nav_item(t, team_mark(&team.key, 16.0), &team.name, s.route == to).key(format!("team-{}", team.id)),
+            to,
+        )];
         // As in Linear, its cycles under it once it works in them.
         let here = matches!(&s.route, Route::Cycles { key, .. } | Route::Cycle { key, .. } if *key == team.key);
         if team.cycles || here {
@@ -222,7 +225,7 @@ fn offline_card(s: &State, t: &Theme) -> Option<El> {
             .py(12.0)
             .gap(4.0)
             .radius(radius::CARD)
-            .fill(t.shade_hover)
+            .fill(t.card)
             .border(HAIRLINE, t.border_solid)
             .role("status")
             .child(label(t!("shell.offline"), UI_MEDIUM, t.text))
@@ -254,7 +257,7 @@ fn update_card(s: &State, t: &Theme) -> Option<El> {
         .py(12.0)
         .gap(4.0)
         .radius(radius::CARD)
-        .fill(t.shade_hover)
+        .fill(t.card)
         .border(HAIRLINE, t.border_solid)
         .role("status")
         .child(label(t!("shell.update-available"), UI_MEDIUM, t.text))
@@ -371,7 +374,7 @@ fn signed_in(s: &State, t: &Theme, account: &Account, workspace: &Workspace) -> 
         .grow(1.0)
         .min_w(0.0)
         .child(label(account.name.clone(), UI_MEDIUM.lh(17.0), t.text).truncate())
-        .child(label(format!("{} · {role}", workspace.name), MINI.lh(16.0), t.text_secondary).truncate());
+        .child(label(role, MINI.lh(16.0), t.text_secondary).truncate());
     let settings = icon_button(t, &icons::SETTINGS, t!("common.settings"))
         .radius(radius::FLOATING)
         .border(HAIRLINE, t.border_solid)

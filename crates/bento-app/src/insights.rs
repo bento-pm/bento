@@ -246,7 +246,7 @@ pub fn page(s: &State, t: &Theme) -> El {
                 },
                 Series {
                     name: t!("insights.lead-time"),
-                    ink: Color::srgb(hue::TEAM),
+                    ink: Color::srgb(hue::SECOND),
                     values: times.weeks.iter().map(|w| w.lead_days).collect(),
                 },
             ];

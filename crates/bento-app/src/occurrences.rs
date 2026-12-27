@@ -97,7 +97,7 @@ pub fn view(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
 /// An occurrence: its state, identifier and title, and a link to it.
 fn line(s: &State, t: &Theme, issue: &Issue) -> El {
     let state = s.issues.state(issue);
-    let mark = state.map_or_else(|| row().size(14.0, 14.0), |state| state_icon(state.category, &state.color));
+    let mark = state.map_or_else(|| row().size(14.0, 14.0), |state| state_icon(t, state.category, &state.color));
     let state = state.map(|state| state.name.clone()).unwrap_or_default();
     let words = row()
         .gap(8.0)

@@ -22,7 +22,7 @@ use crate::route::Route;
 use crate::state::{State, request};
 use crate::theme::{HAIRLINE, LARGE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM, hue, radius};
 use crate::ui::{
-    Tone, button, empty_state, icon_button, label, link, notice, opens_on, small_button, small_photo, team_mark,
+    Tone, button, empty_state, icon_button, label, link, notice, opens_on, small_button, small_photo, tab, team_mark,
 };
 
 pub const PAGE: &str = "project-page";
@@ -174,17 +174,18 @@ pub fn status_icon(t: &Theme, status: ProjectStatus) -> El {
         ProjectStatus::Completed => (&icons::STATE_COMPLETED, Color::srgb(hue::DONE)),
         ProjectStatus::Canceled => (&icons::STATE_CANCELED, Color::srgb(hue::IDLE)),
     };
-    icon(glyph, 16.0).color(color).a11y_hidden()
+    icon(glyph, 16.0).color(t.ink(color)).a11y_hidden()
 }
 
 /// The tile of a project, in its color.
-pub fn mark(color: &str, size: f32) -> El {
+pub fn mark(t: &Theme, color: &str, size: f32) -> El {
+    let color = labels::color(color);
     row()
         .size(size, size)
         .center()
         .radius(size / 4.0)
-        .fill(labels::color(color).alpha(0.16))
-        .child(icon(&icons::PROJECTS, size * 0.7).color(labels::color(color)))
+        .fill(color.alpha(0.16))
+        .child(icon(&icons::PROJECTS, size * 0.7).color(t.ink(color)))
         .a11y_hidden()
 }
 
@@ -613,17 +614,6 @@ pub(crate) fn line(t: &Theme, key: &str) -> El {
     el().key(key.to_owned()).h(HAIRLINE).fill(t.border)
 }
 
-fn tab(t: &Theme, name: &str, active: bool) -> El {
-    let ink = if active { t.title } else { t.text_secondary };
-    let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name).child(label(name, MINI_MEDIUM, ink));
-    if active {
-        // The rim, and not the fill alone, tells the selected one: 3:1 with the page.
-        tab.fill(t.tertiary_selected).border(1.0, t.text_secondary)
-    } else {
-        tab.border(HAIRLINE, t.border).hover_fill(t.tertiary_hover)
-    }
-}
-
 pub(crate) fn failed(t: &Theme, error: &str, retry: fn(&mut State, &mut Tx)) -> El {
     let words = label(error.to_owned(), UI, t.danger_text).wrap().role("alert");
     let again = small_button(t, t!("projects.try-again"), Tone::Secondary).key("projects-retry").on_press(retry);
@@ -638,7 +628,7 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
             let on = page.tab == tab_;
             let key = format!("projects-tab-{end}");
             bar.child(
-                tab(t, tab_.name(), on)
+                tab(t, tab_.name(), tab_.name(), on)
                     .key(key)
                     .role("button")
                     .checked(on)
@@ -689,21 +679,13 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
             empty_state(t, &icons::PROJECTS, t!("projects.empty-view-title"), t!("projects.empty-view-text"), Some(all))
         }
         Some(_) => {
-            let head = |name: &str, w: f32| label(name.to_owned(), MINI, t.text_tertiary).w(w);
-            let mut columns = row()
-                .key("projects-columns")
-                .h(32.0)
-                .px(24.0)
-                .gap(16.0)
-                .center_y()
-                .child(label(t!("common.name"), MINI, t.text_tertiary).grow(1.0));
-            if !narrow {
-                columns = columns
-                    .child(head(t!("projects.lead"), 28.0))
-                    .child(head(t!("projects.target-date"), 96.0))
-                    .child(head(t!("projects.teams"), 72.0));
-            }
-            let columns = columns.child(head(t!("projects.progress"), 92.0));
+            let progress = (t!("projects.progress"), 92.0);
+            let columns = if narrow {
+                columns(t, &[progress])
+            } else {
+                let lead = (t!("projects.lead"), LEAD);
+                columns(t, &[lead, (t!("projects.target-date"), 96.0), (t!("projects.teams"), 72.0), progress])
+            };
             let rows = page.shown().map(|project| {
                 // The row itself is a link: the line of the list is around it.
                 col()
@@ -712,7 +694,7 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
                     .role("listitem")
                     .child(project_row(s, t, project, narrow))
             });
-            col().grow(1.0).min_h(0.0).child(columns).child(line(t, "projects-columns-line")).child(
+            col().grow(1.0).min_h(0.0).child(columns).child(
                 col()
                     .key("projects-list")
                     .grow(1.0)
@@ -729,12 +711,26 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     view.child(body)
 }
 
-pub(crate) fn lead_photo(s: &State, lead: Option<&str>) -> El {
+/// How wide the column of a photo is: that of its name.
+pub(crate) const LEAD: f32 = 76.0;
+
+/// The names of the columns over a list, each as wide as its column. The name of the row takes what is left.
+pub(crate) fn columns(t: &Theme, names: &[(&str, f32)]) -> El {
+    let head = |name: &str| label(name.to_owned(), MINI, t.text_tertiary).truncate();
+    let line_of = row().h(32.0).px(24.0).gap(16.0).center_y().child(head(t!("common.name")).grow(1.0));
+    col()
+        .key("columns")
+        .w_full()
+        .child(line_of.children(names.iter().map(|&(name, width)| head(name).w(width))))
+        .child(line(t, "columns-line"))
+}
+
+pub(crate) fn lead_photo(s: &State, t: &Theme, lead: Option<&str>) -> El {
     let person = lead.and_then(|id| s.issues.people().into_iter().find(|person| person.id == id));
     match person {
         Some(person) => small_photo(&person.name, person.avatar.as_deref().and_then(|path| s.images.get(path)))
             .help(person.name.clone()),
-        None => icon(&icons::NOBODY, 16.0).color(Color::srgb(hue::IDLE)).a11y_hidden(),
+        None => icon(&icons::NOBODY, 16.0).color(t.text_tertiary).a11y_hidden(),
     }
 }
 
@@ -745,7 +741,7 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
         .min_w(0.0)
         .gap(10.0)
         .center_y()
-        .child(mark(&project.color, 20.0))
+        .child(mark(t, &project.color, 20.0))
         .child(label(project.name.clone(), UI_MEDIUM, t.text).truncate().shrink());
     if !narrow && !project.summary.is_empty() {
         name = name.child(label(project.summary.clone(), UI, t.text_tertiary).truncate().shrink().grow(1.0).min_w(0.0));
@@ -770,7 +766,7 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
         told.extend((!target.is_empty()).then(|| t!("projects.target-told", day = target)));
         told.extend((!names.is_empty()).then(|| names.join(", ")));
         line = line
-            .child(row().w(28.0).child(lead_photo(s, project.lead.as_deref())))
+            .child(row().w(LEAD).child(lead_photo(s, t, project.lead.as_deref())))
             .child(label(target, MINI, t.text_secondary).w(96.0))
             .child(label(names.join(", "), MINI, t.text_secondary).truncate().w(72.0));
     }
@@ -884,7 +880,7 @@ fn teams_menu(s: &State, c: &Choices, toggle: impl Fn(&mut State, String) + Clon
     s.teams.list.iter().flatten().fold(menu, |menu, team| {
         let (id, toggle) = (team.id.clone(), toggle.clone());
         let item = MenuItem::new(team.name.clone()).key(format!("{}-team-{id}", c.prefix));
-        let item = item.lead(team_mark().size(14.0, 14.0).radius(radius::SMALL)).checked(c.teams.contains(&id));
+        let item = item.lead(team_mark(&team.key, 16.0)).checked(c.teams.contains(&id));
         menu.item(item.close_on_select(false).on_select(move |s: &mut State| toggle(s, id.clone())))
     })
 }
@@ -917,6 +913,12 @@ fn color_name(color: &str) -> &'static str {
         "#f7c8c1" => t!("projects.color-pink"),
         _ => t!("projects.color-purple"),
     }
+}
+
+/// The mark of the first of the teams, which `team_names` names.
+fn teams_mark(s: &State, teams: &[String]) -> El {
+    let first = teams.iter().find_map(|id| s.teams.list.iter().flatten().find(|team| team.id == *id));
+    first.map_or_else(|| icon(&icons::TEAMS, 14.0).a11y_hidden(), |team| team_mark(&team.key, 14.0))
 }
 
 fn team_names(s: &State, teams: &[String]) -> String {
@@ -965,7 +967,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
                 .hover_fill(t.tertiary_hover)
                 .on_press(|s: &mut State| s.projects.form.open = false),
         );
-    let tile = mark(&form.color, 32.0);
+    let tile = mark(t, &form.color, 32.0);
     let name = text_input(&form.name, LARGE)
         .single_line()
         .key(NEW_NAME)
@@ -1010,7 +1012,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
         .trigger(
             chip(
                 t,
-                lead_photo(s, form.lead.as_deref()),
+                lead_photo(s, t, form.lead.as_deref()),
                 lead_name.clone().unwrap_or(t!("projects.lead").into()),
                 lead_name.is_some(),
             )
@@ -1023,7 +1025,7 @@ fn dialog(s: &State, t: &Theme, layer: &mut Vec<El>) {
     })
     .open_state(&form.teams_menu, |s: &mut State| &mut s.projects.form.teams_menu)
     .trigger(
-        chip(t, team_mark().size(14.0, 14.0).radius(radius::SMALL), team_names(s, &form.teams), !form.teams.is_empty())
+        chip(t, teams_mark(s, &form.teams), team_names(s, &form.teams), !form.teams.is_empty())
             .key("project-new-teams-button"),
     )
     .build(&t.kit, &mut menus);
@@ -1120,10 +1122,10 @@ fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, l
         .gap(8.0)
         .center_y()
         .min_w(0.0)
-        .child(mark(&project.color, 18.0))
+        .child(mark(t, &project.color, 18.0))
         .child(label(project.name.clone(), UI_MEDIUM, t.text).truncate().role("heading").level(1));
     let page = |name: &'static str, on: bool, key: &str| {
-        let tab = tab(t, name, on).key(key.to_owned());
+        let tab = tab(t, name, name, on).key(key.to_owned());
         let tab = if on { tab.current(rune::Current::Page) } else { tab };
         match s.project_route(&project.id, key == "project-tab-issues") {
             Some(to) => link(tab, to),
@@ -1165,7 +1167,10 @@ fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, l
         more = more.separator().item(delete.on_select(|s: &mut State| s.projects.deleting = Some(Deleting::Project)));
     }
     let more = more.trigger(button(&icons::MORE, t!("projects.actions"), "project-more-button")).build(&t.kit, layer);
-    row()
+    let compact = crate::ui::compact();
+    // On a phone the tabs go below, where they fit.
+    let (beside, below) = if compact { (None, Some(row().px(16.0).pb(8.0).child(tabs))) } else { (Some(tabs), None) };
+    let line = row()
         .key("project-header")
         .h(44.0)
         .px(16.0)
@@ -1174,12 +1179,12 @@ fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, l
         .child(crumb)
         .child(crate::ui::chevron(t))
         .child(name)
-        .child(el().w(8.0))
-        .child(tabs)
+        .children(beside.map(|tabs| tabs.ml(8.0)))
         .child(spacer())
         .children(others)
         .child(copy_link)
-        .child(more)
+        .child(more);
+    col().w_full().child(line).children(below)
 }
 
 /// The issues tab: the header of the project over the list of its issues.
@@ -1229,7 +1234,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     if let Some(message) = &s.notice {
         content = content.child(notice(t, message).mb(0.0));
     }
-    content = content.child(mark(&project.color, 36.0)).child(identity(s, t, project, editable));
+    content = content.child(mark(t, &project.color, 36.0)).child(identity(s, t, project, editable));
     content = content.child(properties(s, t, project, editable, layer));
     content = content.child(progress(s, t, project));
     let name = format!("{PROJECT}{}", project.id);
@@ -1313,12 +1318,12 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
     let lead_name = person_name(s, project.lead.as_deref());
     let lead_chip = chip(
         t,
-        lead_photo(s, project.lead.as_deref()),
+        lead_photo(s, t, project.lead.as_deref()),
         lead_name.clone().unwrap_or(t!("projects.lead").into()),
         lead_name.is_some(),
     );
     let status_chip = chip(t, status_icon(t, project.status), status_name(project.status), true);
-    let teams_chip = chip(t, team_mark().size(14.0, 14.0).radius(radius::SMALL), team_names(s, &project.teams), true);
+    let teams_chip = chip(t, teams_mark(s, &project.teams), team_names(s, &project.teams), true);
     let row_ = row().key("project-properties").role("group").label(t!("projects.properties")).gap(6.0).flex_wrap();
     if !editable {
         let date = |value: &Option<String>, none: &str, some: fn(String) -> String| {
@@ -1425,7 +1430,8 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
         .child(status_icon(t, project.status))
         .child(label(status_name(project.status), UI_MEDIUM, t.text))
         .child(spacer())
-        .child(label(dates.join(" · "), MINI, t.text_secondary))
+        // On a phone there is no room for them, and they are in the properties above.
+        .children((!crate::ui::compact()).then(|| label(dates.join(" · "), MINI, t.text_secondary)))
         .children(issues);
     let numbers = row()
         .gap(8.0)
@@ -1438,7 +1444,7 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
         .padding(16.0)
         .gap(12.0)
         .radius(10.0)
-        .fill(t.shade_hover)
+        .fill(t.card)
         .border(HAIRLINE, t.border_solid)
         .role("group")
         .label(t!("projects.progress-label", percent = percent, facts = facts.join(", ")))
