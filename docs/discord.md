@@ -29,10 +29,17 @@ only what people do with its commands and buttons.
    Developer Mode**, then **Copy Server ID** in the server's menu.
 4. **Its configuration.** Write `bento-discord.toml` from [the example](../crates/bento-discord/bento-discord.example.toml),
    or set the same as `BENTO_DISCORD__<SECTION>__<NAME>` variables: Bento's URL and the agent's key, a webhook secret
-   you choose, the application id, public key and bot token, the server ids in `guilds`, and `public_url`, the address
-   it is reached at, for linking accounts.
-5. **Run it**: `ghcr.io/bento-pm/bento-discord`, with a volume at `/var/lib/bento-discord` (its subscriptions and the
-   linked members' tokens), or `cargo run -p bento-discord`. It listens on port 8092 and registers its commands in
+   you choose, the application id, public key and bot token, the server ids in `guilds`, `public_url`, the address it
+   is reached at, for linking accounts, and `[database]`: Bento's database URL and a key, `openssl rand -base64 32`,
+   which the linked members' tokens are sealed with. It keeps the subscriptions and the linked accounts in a schema of
+   its own there, `discord`, which it makes at start if it may (ADR-0033). To give it a role of its own instead, which
+   can touch nothing of Bento's:
+
+   ```sql
+   CREATE ROLE bento_discord LOGIN PASSWORD '…';
+   CREATE SCHEMA discord AUTHORIZATION bento_discord;
+   ```
+5. **Run it**: `ghcr.io/bento-pm/bento-discord`, or `cargo run -p bento-discord`. It listens on port 8092 and registers its commands in
    each server at start. Everything it serves is under `/discord` (ADR-0032), so it can share Bento's
    address: have your reverse proxy send `/discord/` to it and the rest to Bento, and set `public_url` to Bento's own
    URL. Discord must reach `/discord/interactions` over HTTPS, and members' browsers `/discord/oauth/callback`. On a
@@ -70,4 +77,6 @@ With `require_link = true`, nothing is filed, shown or searched as the agent: wh
   rate limit is waited for.
 - No message it writes mentions anyone, whatever an issue's title or a comment says.
 
-The linked members' tokens are in its volume, readable by its user only: back it up as a secret.
+The linked members' tokens are sealed in the database with `database.key`: a backup of Bento's database holds them
+(and the subscriptions, in the schema `discord`) but cannot use them without it. Lost, the key only means that members
+link again.

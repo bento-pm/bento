@@ -19,6 +19,9 @@ docker compose exec -T db pg_dump -U bento -Fc bento > bento.dump
 docker compose exec -T app tar -C /data/uploads -cf - . > uploads.tar
 ```
 
+The dump holds what `bento-discord` keeps too, in its schema `discord` (ADR-0033); its members' tokens there are
+sealed with its `database.key`, which is backed up with its other secrets.
+
 With S3, copy the bucket with any S3 tool instead of the `tar`, such as
 `aws s3 sync s3://bento ./uploads` (add `--endpoint-url` for something other than AWS).
 

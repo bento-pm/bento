@@ -1,6 +1,9 @@
 # ADR-0032: Each service beside Bento serves under a path of its own
 
-Date: 2026-12-26
+- Date: 2026-12-26
+- Deciders: Max Batleforc
+- Replaces: —
+- Related: ADR-0013, ADR-0021, ADR-0026, ADR-0030
 
 ## Context
 

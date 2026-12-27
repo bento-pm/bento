@@ -8,7 +8,7 @@ metadata:
   labels: {{- include "bento.labels" $ | nindent 4 }}
     app.kubernetes.io/component: discord
 spec:
-  # One writer of its files.
+  # One refresh of a member's tokens at a time: a refresh token used twice revokes the grant (ADR-0033).
   replicas: 1
   strategy: { type: Recreate }
   selector:
@@ -42,6 +42,13 @@ spec:
             - { name: BENTO_DISCORD__PUBLIC_URL, value: {{ . | quote }} }
             {{- end }}
             - { name: BENTO_DISCORD__REQUIRE_LINK, value: {{ .requireLink | quote }} }
+            {{- if .database.shared }}
+            # Bento's own database, its tables in a schema of their own (ADR-0033).
+            - name: BENTO_DISCORD__DATABASE__URL
+              valueFrom:
+                secretKeyRef: { name: {{ include "bento.databaseSecret" $ }}, key: {{ $.Values.database.existingSecretKey }} }
+            {{- end }}
+            - { name: BENTO_DISCORD__DATABASE__SCHEMA, value: {{ .database.schema | quote }} }
             {{- range $key, $value := .env }}
             - { name: {{ $key }}, value: {{ $value | quote }} }
             {{- end }}
@@ -52,11 +59,6 @@ spec:
           livenessProbe:
             httpGet: { path: /health, port: http }
           resources: {{- toYaml .resources | nindent 12 }}
-          volumeMounts:
-            - { name: data, mountPath: /var/lib/bento-discord }
-      volumes:
-        - name: data
-          persistentVolumeClaim: { claimName: {{ $name }} }
 ---
 apiVersion: v1
 kind: Service
@@ -67,18 +69,5 @@ spec:
   selector: { app.kubernetes.io/name: bento-discord, app.kubernetes.io/instance: {{ $.Release.Name }} }
   ports:
     - { name: http, port: 8092, targetPort: http }
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: {{ $name }}
-  labels: {{- include "bento.labels" $ | nindent 4 }}
-spec:
-  accessModes: [ReadWriteOnce]
-  {{- with .persistence.storageClass }}
-  storageClassName: {{ . }}
-  {{- end }}
-  resources:
-    requests: { storage: {{ .persistence.size }} }
 {{- end }}
 {{- end }}

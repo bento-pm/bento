@@ -78,8 +78,6 @@ openssl genpkey -algorithm ed25519 -out "$WORK/app.pem" 2>/dev/null
 PUBLIC_KEY=$(openssl pkey -in "$WORK/app.pem" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
 cat >"$WORK/bento-discord.toml" <<TOML
 listen = "127.0.0.1:8093"
-subscriptions = "$WORK/subscriptions.json"
-links = "$WORK/links.json"
 public_url = "$BOT"
 [bento]
 url = "$BENTO"
@@ -91,11 +89,17 @@ public_key = "$PUBLIC_KEY"
 bot_token = "e2e-bot-token"
 api_url = "$DISCORD"
 guilds = ["$GUILD"]
+[database]
+url = "$DB_URL"
+key = "$(openssl rand -base64 32)"
 TOML
-E2E_BENTO_KEY=$(echo "$AGENT" | jq -r .token) BENTO_DISCORD_CONFIG=$WORK/bento-discord.toml \
-    ./target/debug/bento-discord >"$WORK/bot.log" 2>&1 &
-BOT_PID=$!
-until_ok "curl -sf $BOT/health" "bento-discord did not start"
+start_bot() {
+    E2E_BENTO_KEY=$(echo "$AGENT" | jq -r .token) BENTO_DISCORD_CONFIG=$WORK/bento-discord.toml \
+        ./target/debug/bento-discord >>"$WORK/bot.log" 2>&1 &
+    BOT_PID=$!
+    until_ok "curl -sf $BOT/health" "bento-discord did not start"
+}
+start_bot
 
 [ -n "$(seen ".method==\"PUT\" and .path==\"/applications/$APP/guilds/$GUILD/commands\" and .auth==\"Bot e2e-bot-token\"")" ] \
     || fail "its commands were not registered"
@@ -150,6 +154,11 @@ REQUEST=${CONSENT##*request=}
 BACK=$(bento POST "/oauth/requests/$REQUEST/allow" -d "{\"workspace\":\"$WS\",\"scope\":\"write\"}" | jq -r .redirect_to)
 curl -sf "$BACK" | grep -q "now acts as" || fail "the callback did not link the account"
 echo "  linked"
+
+echo "bento-discord restarted: what it keeps is in Bento's database, schema discord…"
+kill "$BOT_PID" && wait "$BOT_PID" 2>/dev/null || true
+start_bot
+echo "  started again: the link and the subscription below are the ones kept"
 
 echo "Assign to me, from the message…"
 ISSUE_ID=$(bento GET "/workspaces/$WS/issues/$KEY" | jq -r .id)
