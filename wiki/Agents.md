@@ -32,6 +32,19 @@ and a registered one with any call.
 A session `waiting` for a person, with its `choices`, is answered on the issue by who started it or an admin, and its
 runner gets the answer with its next call (`ask` in `runAgent`).
 
+## Another round
+
+**Launch → Write instructions first…** says what to do this time, on top of the issue. **Follow up**, on a run that
+ended, launches its agent again to go on from there. The runs then show as one thread, *round 1, round 2*, with the cost
+of the whole. The instructions are in the activity of the issue too.
+
+Over the API, `POST …/issues/{issue}/agent-sessions` takes `instructions` (Markdown, 16 KiB at most), `branch` (where to
+start) and `follows` (an ended session of the same issue, of this agent or another; its branch is then the default).
+
+**A runner must** hand `session.instructions` to its agent, and check out `session.from_branch` when there is one. The
+claim's `follows` has the summary, the branch and the pull request of the session before: push to that branch rather
+than open a second pull request. `get_session` over [MCP](MCP) gives the same. A runner that ignores them starts over.
+
 ## Criteria
 
 Under **Done when**, an issue says what must be true for it to be done: up to 20 lines, each one checkable. Agents read

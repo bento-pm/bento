@@ -4,9 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use bento_api::{
-    AgentSession, NewAgentSession, Runner, SessionAnswer, SessionInvite, SessionLogEntry, SessionLogPage, SessionStatus,
-};
+use bento_api::{AgentSession, Runner, SessionAnswer, SessionInvite, SessionLogEntry, SessionLogPage, SessionStatus};
 use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Menu, MenuItem, MenuState};
 
@@ -37,6 +35,8 @@ pub struct Sessions {
     invite_menus: HashMap<String, MenuState>,
     /// What they type to a run that waits for any text, per run.
     replies: HashMap<String, TextEdit>,
+    /// The instructions being written.
+    pub order: Option<crate::rounds::Order>,
     /// The proofs unfolded, by the key of their line.
     pub proofs: BTreeSet<String>,
     error: Option<String>,
@@ -53,14 +53,17 @@ pub fn status_name(status: SessionStatus) -> &'static str {
     }
 }
 
-fn is_open(status: SessionStatus) -> bool {
+pub fn is_open(status: SessionStatus) -> bool {
     matches!(status, SessionStatus::Pending | SessionStatus::Running | SessionStatus::Waiting)
 }
 
 /// `12,345 tokens · $0.42`; nothing before a runner reports.
 pub fn usage(session: &AgentSession) -> Option<String> {
-    let tokens = session.input_tokens.saturating_add(session.output_tokens);
-    if tokens == 0 && session.cost_micros == 0 {
+    usage_of(session.input_tokens.saturating_add(session.output_tokens), session.cost_micros)
+}
+
+pub fn usage_of(tokens: i64, cost_micros: i64) -> Option<String> {
+    if tokens == 0 && cost_micros == 0 {
         return None;
     }
     let digits = tokens.to_string();
@@ -71,7 +74,7 @@ pub fn usage(session: &AgentSession) -> Option<String> {
         }
         grouped.push(digit);
     }
-    let cost = match session.cost_micros {
+    let cost = match cost_micros {
         0 => String::new(),
         micros if micros < 10_000 => format!(" · {}", t!("sessions.under-cent")),
         micros => format!(" · ${:.2}", micros as f64 / 1_000_000.0),
@@ -201,7 +204,7 @@ impl State {
 
     pub fn launch_agent(&mut self, agent: String, runs_on: Vec<String>) {
         let Some(path) = self.sessions_path() else { return };
-        let body = Body::json(&NewAgentSession { agent, runs_on });
+        let body = Body::json(&self.ordered(agent, runs_on));
         let asked = path.clone();
         self.change(request("POST", &path, body), move |s, list: Result<Vec<AgentSession>, Failure>, _| {
             if s.sessions_path() != Some(asked) {
@@ -210,6 +213,7 @@ impl State {
             match list {
                 Ok(list) => {
                     s.detail.sessions.list = list;
+                    s.detail.sessions.order = None;
                     s.done(t!("sessions.launched"));
                 }
                 Err(failure) => s.fail(failure.message),
@@ -315,6 +319,10 @@ fn launcher(s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
         .gutter(4.0)
         .min_width(240.0)
         .open_state(&s.detail.sessions.launch_menu, |s: &mut State| &mut s.detail.sessions.launch_menu);
+    if s.detail.sessions.order.is_none() {
+        let item = MenuItem::new(t!("rounds.write")).key("agent-launch-write");
+        menu = menu.item(item.on_select_tx(|s: &mut State, tx: &mut Tx| s.write_order(None, tx))).separator();
+    }
     let runners = &s.detail.sessions.runners;
     let offline = runners.iter().filter(|runner| !runner.online).count();
     for (at, agent) in agents.into_iter().enumerate() {
@@ -387,21 +395,23 @@ fn step(t: &Theme, entry: &SessionLogEntry) -> El {
         .child(label(what, MINI, tone).wrap().grow(1.0).min_w(0.0))
 }
 
-fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El {
+fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool, layer: &mut Vec<El>) -> El {
     let sessions = &s.detail.sessions;
     let agent = s.issues.person_name(Some(&session.agent));
     let mut head = row()
         .gap(8.0)
+        .flex_wrap()
         .center_y()
         .child(rune::icon(&icons::AGENT, 16.0).color(t.text_secondary).a11y_hidden())
         .child(label(agent, UI_MEDIUM, t.text))
-        .child(pill(t, status_name(session.status)).key(format!("agent-status-{}", session.id)));
+        .child(pill(t, status_name(session.status)).key(format!("agent-status-{}", session.id)))
+        .children(crate::rounds::round(&sessions.list, session).map(|round| pill(t, &round)));
     let place = match (&session.runner, session.runs_on.as_slice()) {
         (Some(runner), _) => t!("sessions.place-runner", runner = runner, moment = moment(&session.created_at)),
         (None, []) => moment(&session.created_at),
         (None, labels) => t!("sessions.place-labels", labels = labels.join(", "), moment = moment(&session.created_at)),
     };
-    head = head.child(label(place, MINI, t.text_secondary).grow(1.0).min_w(0.0));
+    head = head.child(label(place, MINI, t.text_secondary).truncate().grow(1.0).min_w(210.0));
     if let Some(url) = session.external_url.clone() {
         let open = small_button(t, t!("sessions.open"), Tone::Secondary).key(format!("agent-open-{}", session.id));
         head = head.child(open.on_press(move |s: &mut State, tx: &mut Tx| {
@@ -414,6 +424,9 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
         let id = session.id.clone();
         let cancel = small_button(t, t!("common.cancel"), Tone::Secondary).key(format!("agent-cancel-{}", session.id));
         head = head.child(cancel.on_press(move |s: &mut State, _: &mut Tx| s.cancel_session(&id)));
+    }
+    if editable {
+        head = head.children(crate::rounds::follow_button(s, t, session));
     }
     let shown = sessions.shown.contains(&session.id);
     let id = session.id.clone();
@@ -430,6 +443,9 @@ fn card(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) -> El
         .border(crate::theme::HAIRLINE, t.border)
         .role("listitem")
         .child(head);
+    let order = sessions.order.as_ref().filter(|order| editable && order.follows.as_ref() == Some(&session.id));
+    card = card.children(order.map(|order| crate::rounds::form(t, order, None)));
+    card = card.children(crate::rounds::told(s, t, session));
     if session.status == SessionStatus::Waiting {
         card = card.child(waiting(s, t, session, layer));
     }
@@ -597,12 +613,16 @@ pub fn view(s: &State, t: &Theme, editable: bool, layer: &mut Vec<El>) -> Option
     if sessions.list.is_empty() && launcher.is_none() {
         return None;
     }
+    // While instructions are written, the menu that takes them is at the end of the field.
+    let order = sessions.order.as_ref().filter(|order| order.follows.is_none() && launcher.is_some());
+    let (above, within) = if order.is_some() { (None, launcher) } else { (launcher, None) };
     let heading = row()
         .gap(8.0)
         .center_y()
         .child(label(t!("sessions.agents"), SECTION, t.title).role("heading").level(2).grow(1.0))
-        .children(launcher);
+        .children(above);
     let mut section = col().key("agent-sessions").mt(24.0).gap(12.0).child(heading);
+    section = section.children(order.map(|order| crate::rounds::form(t, order, within)));
     if let Some(error) = &sessions.error {
         section = section.child(label(error.clone(), UI, t.danger_text).wrap().role("alert"));
     }
@@ -611,7 +631,13 @@ pub fn view(s: &State, t: &Theme, editable: bool, layer: &mut Vec<El>) -> Option
         return Some(section.child(none.wrap()));
     }
     let list = col().gap(8.0).role("list").label(t!("sessions.agent-runs"));
-    let cards: Vec<El> = sessions.list.iter().map(|session| card(s, t, session, layer)).collect();
+    let mut cards = Vec::new();
+    for thread in crate::rounds::threads(&sessions.list) {
+        if thread.len() > 1 {
+            cards.push(crate::rounds::total(t, &thread).role("listitem"));
+        }
+        cards.extend(thread.into_iter().map(|session| card(s, t, session, editable, layer)));
+    }
     Some(section.child(list.children(cards)))
 }
 
@@ -630,6 +656,9 @@ mod tests {
             suggest: false,
             status: SessionStatus::Running,
             runs_on: vec![],
+            instructions: None,
+            from_branch: None,
+            follows: None,
             runner: None,
             external_url: None,
             input_tokens: input,

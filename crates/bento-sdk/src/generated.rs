@@ -469,7 +469,8 @@ impl Client {
     /// Launch an agent on an issue
     ///
     /// Opens a pending session for a runner of the agent to take: to run the issue again, or with another agent than its
-    /// assignee. Assigning the issue to an agent does the same.
+    /// assignee. Assigning the issue to an agent does the same, without an order. `follows` goes on from an earlier session,
+    /// on its branch, and its runner gets what that one made.
     ///
     /// - `id`: Id of the workspace
     /// - `issue`: Id or identifier of the issue, such as ENG-123

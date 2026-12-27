@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::work::with_criteria;
 use super::{Ctx, Done, Tool, text};
 use crate::api::Refusal;
-use crate::api::agent_sessions::{self as runs, body, refusal, state};
+use crate::api::agent_sessions::{self as runs, body, earlier, refusal, state};
 use crate::api::issues::{criteria_of, find, full};
 
 const AGENTS_ONLY: &str = "Only an agent's key reports a session.";
@@ -64,7 +64,8 @@ pub fn tools() -> Vec<Tool> {
         Tool {
             name: "get_session",
             description: "The session you run and its issue: the ask is the issue's title and description, and its \
-                          criteria say when it is done.",
+                          criteria say when it is done. Its instructions say what to do this time. If it has a \
+                          from_branch, check that branch out and go on from there: do not start over.",
             writes: true,
             input: || input(json!({}), &[]),
             run: |ctx, args| Box::pin(get_session(ctx, args)),
@@ -162,10 +163,23 @@ async fn get_session(ctx: &Ctx, args: Value) -> Result<Done, Refusal> {
     let (issue, description, _) = find(&ctx.stores, &ctx.workspace, &found.issue.to_string()).await?;
     let criteria = criteria_of(&ctx.stores, &ctx.workspace, issue.id).await?.0;
     let issue = full(issue, description);
-    let done = Done {
-        text: format!("{} {}\n\n{}", issue.identifier, issue.title, issue.description.as_deref().unwrap_or_default()),
-        data: json!({ "session": body(found), "issue": issue, "lease_seconds": now.lease_seconds }),
-    };
+    let follows = earlier(&ctx.stores, &ctx.workspace, &found).await?;
+    let session = body(found);
+    let mut text =
+        format!("{} {}\n\n{}", issue.identifier, issue.title, issue.description.as_deref().unwrap_or_default());
+    for (what, value) in [
+        ("This time, do this:\n", session.instructions.as_ref()),
+        ("Start from the branch ", session.from_branch.as_ref()),
+        ("Its pull request: ", follows.as_ref().and_then(|f| f.pull_request.as_ref())),
+        ("The session before said:\n", follows.as_ref().and_then(|f| f.summary.as_ref())),
+    ] {
+        if let Some(value) = value {
+            text = format!("{text}\n\n{what}{value}");
+        }
+    }
+    let lease = now.lease_seconds;
+    let done =
+        Done { text, data: json!({ "session": session, "issue": issue, "follows": follows, "lease_seconds": lease }) };
     Ok(with_criteria(done, &criteria))
 }
 

@@ -103,7 +103,7 @@ fn line(s: &State, t: &Theme, run: &AgentSession, now: Option<&Criterion>, evide
     };
     let mut what = col().grow(1.0).min_w(0.0).gap(4.0).child(markdown(s, t, &format!("{key}-text"), &words));
     if !marks.is_empty() {
-        what = what.child(row().gap(4.0).wrap().children(marks.into_iter().map(|mark| pill(t, mark))));
+        what = what.child(row().gap(4.0).flex_wrap().children(marks.into_iter().map(|mark| pill(t, mark))));
     }
     let said = evidence.map_or(t!("evidence.none"), |e| result_name(e.result));
     let said = row()
