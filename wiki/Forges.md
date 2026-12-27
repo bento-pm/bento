@@ -10,7 +10,9 @@ issue's **Code** section, as a dot in the lists, and on the run of the agent tha
 
 1. In **Settings → Agents**, make an agent for it and add it to the teams whose issues it links. Keep its key.
 2. Write `bento-git.toml` from [the example](https://github.com/bento-pm/bento/blob/main/crates/bento-git/bento-git.example.toml): Bento's URL and the key, then
-   each repository with a forge token (`read:repository`) and a webhook secret.
+   each repository with a forge token (`read:repository`) and a webhook secret. With `[database]`, Bento's database
+   URL, it keeps where each pass left off in a schema of its own, `git` ([ADR-0033](https://github.com/bento-pm/bento/blob/main/docs/adr/0033-a-service-beside-bento-keeps-its-state-in-a-schema-of-its-own.md)), and a restart reads only what
+   changed since.
 3. Run it: `ghcr.io/bento-pm/bento-git`, with the file at `/etc/bento-git/bento-git.toml`, or `cargo run -p
    bento-git`. Everything it serves is under `/git` ([ADR-0032](https://github.com/bento-pm/bento/blob/main/docs/adr/0032-each-service-beside-bento-serves-under-a-path-of-its-own.md)), so it can share Bento's address.
 4. On each repository, add a webhook to `http://<bento-git>:8090/git/webhooks`, as JSON, with the secret (see below).

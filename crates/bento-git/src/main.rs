@@ -8,6 +8,7 @@ mod forge;
 mod forgejo;
 mod github;
 mod gitlab;
+mod marks;
 mod sync;
 mod track;
 
@@ -199,6 +200,8 @@ enum StartError {
     #[error("{0}")]
     Sync(String),
     #[error(transparent)]
+    Marks(#[from] marks::MarksError),
+    #[error(transparent)]
     Http(#[from] reqwest::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
@@ -219,6 +222,13 @@ async fn main() -> Result<(), StartError> {
         .build()?;
     let sdk = Sdk { client, workspace };
     let me = me(&sdk).await?;
+    let marks = match &config.database {
+        Some(database) => {
+            let options = database.url.expose().parse().map_err(marks::MarksError::Database)?;
+            Some(std::sync::Arc::new(marks::Marks::connect(options, &database.schema).await?))
+        }
+        None => None,
+    };
     let mut repos = Vec::new();
     let mut projects = Vec::new();
     for repo in &config.repositories {
@@ -230,7 +240,10 @@ async fn main() -> Result<(), StartError> {
                     return Err(StartError::Sync(format!("two repositories sync with the project {}", issues.project)));
                 }
                 projects.push(synced.project.clone());
-                Some(synced)
+                Some(match &marks {
+                    Some(marks) => synced.keeping(marks.clone()),
+                    None => synced,
+                })
             }
             None => None,
         };
