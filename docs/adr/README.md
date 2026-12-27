@@ -34,3 +34,4 @@
 | [0033](0033-a-service-beside-bento-keeps-its-state-in-a-schema-of-its-own.md) | A service beside Bento keeps its state in a schema of its own of Bento's database | 2026-12-27 |
 | [0034](0034-runners-an-admin-registers-pull-agent-sessions.md) | Runners an admin registers pull agent sessions with a lease, each with its own key | 2026-12-27 |
 | [0035](0035-a-person-reviews-one-commit.md) | A person reviews one commit, and a review is never changed | 2026-12-27 |
+| [0036](0036-bt-is-a-client-of-the-public-api-and-keeps-one-token-per-workspace.md) | `bt` is a client of the public API, and keeps one token per workspace | 2026-12-27 |

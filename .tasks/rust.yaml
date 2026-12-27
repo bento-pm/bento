@@ -39,6 +39,11 @@ tasks:
     cmds:
       - scripts/discord-e2e
 
+  test:bt:
+    desc: Run bt against two real Bento servers (needs curl, jq, git, and `task db`)
+    cmds:
+      - scripts/bt-e2e
+
   test:vitrine:
     desc: Run an agent's page from a real Vitrine in a container to a Bento issue (needs podman or docker, jq, npx, and `task db`)
     cmds:

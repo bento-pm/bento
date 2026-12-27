@@ -1,6 +1,6 @@
 name: Desktop
 
-# The desktop app's packages (#54): built on each version tag and attached to its GitHub release, with their
+# The desktop app's packages (#54), and `bt` for the terminal (#312): built on each version tag and attached to its GitHub release, with their
 # checksums signed by cosign. By hand, they stay as the run's artifacts. A platform whose signing secrets are
 # missing still gets its package, unsigned: wiki/Releasing.md lists them.
 on:
@@ -98,6 +98,17 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      # `bt`, alone in its archive.
+      - run: |
+          cargo build --release -p bento-cli --target "$TARGET"
+          cd "target/$TARGET/release"
+          # An Intel binary runs on an Apple silicon runner too, through Rosetta.
+          ./bt --version
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "$GITHUB_WORKSPACE/dist/bt-$TARGET.zip" bt.exe
+          else
+            tar -czf "$GITHUB_WORKSPACE/dist/bt-$TARGET.tar.gz" bt
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ matrix.target }}
@@ -111,6 +122,7 @@ jobs:
             dist/*.deb.sig
             dist/*.AppImage
             dist/*.AppImage.sig
+            dist/bt-*
           if-no-files-found: error
 
   release:

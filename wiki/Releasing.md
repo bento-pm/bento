@@ -38,4 +38,7 @@ publishes the rest unsigned. Settings → Secrets and variables → Actions:
 | `UPDATE_PRIVATE_KEY`, `UPDATE_PRIVATE_KEY_PASSWORD` | secrets | The key that signs updates, from `cargo packager signer generate`: the content of the key file, and its password. |
 | `BENTO_UPDATE_KEY` | variable | The public half of it (the `.pub` file). Built into the app: without it, the app opens the release page instead of installing. |
 
+It also attaches `bt` for each of these systems (`bt-<target>.tar.gz`, `.zip` on Windows), covered by the same signed
+checksums. The binary itself carries no Apple or Windows signature yet.
+
 What an unsigned app does: [Apps](Apps#desktop).

@@ -18,6 +18,7 @@
 - [Vitrine](Vitrine)
 
 **Connect it**
+- [Terminal](Terminal)
 - [Forges](Forges)
 - [Slack](Slack)
 - [Discord](Discord)
