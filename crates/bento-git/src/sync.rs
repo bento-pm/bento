@@ -6,7 +6,7 @@
 //! pass compares whole issues: the side written last wins the fields that differ.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use bento_sdk::types::{
@@ -16,6 +16,7 @@ use bento_sdk::types::{
 use chrono::{DateTime, Utc};
 
 use crate::forge::{Field, ForgeError, ForgeIssue, IssueEdit, Issues};
+use crate::marks::Marks;
 use crate::track::TrackError;
 
 /// What sync needs of Bento, in one workspace.
@@ -86,7 +87,7 @@ fn time(rfc3339: &str) -> Option<DateTime<Utc>> {
 }
 
 /// Where a pass left off, on each side's own clock.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Since {
     forge: Option<String>,
     bento: Option<DateTime<Utc>>,
@@ -109,6 +110,8 @@ pub struct Mirror {
     pub me_forge: String,
     pub me_bento: String,
     since: Mutex<Since>,
+    /// Where `since` is kept across restarts, if a database is set.
+    marks: Option<Arc<Marks>>,
     /// A webhook and the pass may compare the same comments at once: both would make the missing mirror.
     commenting: tokio::sync::Mutex<()>,
 }
@@ -137,8 +140,15 @@ impl Mirror {
             me_forge,
             me_bento,
             since: Mutex::default(),
+            marks: None,
             commenting: tokio::sync::Mutex::default(),
         }
+    }
+
+    /// Keeps where each pass left off in `marks`, and starts from there.
+    #[must_use]
+    pub fn keeping(self, marks: Arc<Marks>) -> Self {
+        Self { marks: Some(marks), ..self }
     }
 
     fn external(&self, number: i64) -> ExternalRef {
@@ -411,7 +421,14 @@ impl Mirror {
     /// Compares what changed on either side since the last pass, and makes what is missing: the first pass imports
     /// the repository's open issues (all of them if asked) and exports the project's.
     pub async fn reconcile(&self) {
-        let since = self.since.lock().map(|since| since.clone()).unwrap_or_default();
+        let mut since = self.since.lock().map(|since| since.clone()).unwrap_or_default();
+        if let (Some(marks), Since { forge: None, bento: None }) = (&self.marks, &since) {
+            match marks.load(&self.project).await {
+                Ok(Some((forge, bento))) => since = Since { forge, bento },
+                Ok(None) => {}
+                Err(e) => tracing::warn!(repository = self.repository, "where the last pass left off: {e}"),
+            }
+        }
         let first = since.forge.is_none() && since.bento.is_none();
         let mut next = since.clone();
         // A side with an issue that failed keeps its mark, so that the next pass lists that issue again.
@@ -488,10 +505,15 @@ impl Mirror {
             Err(e) => warn("the project's issues", &e),
         }
         if forge_failed {
-            next.forge = since.forge;
+            next.forge = since.forge.clone();
         }
         if bento_failed {
             next.bento = since.bento;
+        }
+        if let Some(marks) = self.marks.as_ref().filter(|_| next != since)
+            && let Err(e) = marks.save(&self.project, &(next.forge.clone(), next.bento)).await
+        {
+            tracing::warn!(repository = self.repository, "where this pass left off is not kept: {e}");
         }
         if let Ok(mut since) = self.since.lock() {
             *since = next;
@@ -667,6 +689,8 @@ pub mod tests {
         pub forge_comments: Arc<Mutex<Vec<(i64, ForgeComment)>>>,
         /// Bento issues whose next read fails, as a dropped connection would.
         pub failing_reads: Arc<Mutex<Vec<String>>>,
+        /// The `since` of each listing of the forge's issues.
+        pub listed_since: Arc<Mutex<Vec<Option<String>>>>,
     }
 
     impl Both {
@@ -836,7 +860,8 @@ pub mod tests {
         async fn me(&self) -> Result<String, ForgeError> {
             Ok("bot".into())
         }
-        async fn issues(&self, _: Option<&str>, closed: bool) -> Result<Vec<ForgeIssue>, ForgeError> {
+        async fn issues(&self, since: Option<&str>, closed: bool) -> Result<Vec<ForgeIssue>, ForgeError> {
+            self.listed_since.lock().unwrap().push(since.map(str::to_owned));
             Ok(self.forge.lock().unwrap().iter().filter(|i| closed || i.open).cloned().collect())
         }
         async fn issue(&self, number: i64) -> Result<ForgeIssue, ForgeError> {
@@ -896,6 +921,20 @@ pub mod tests {
             self.forge_comments.lock().unwrap().retain(|(_, c)| c.id != id);
             Ok(())
         }
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn after_a_restart_the_pass_starts_where_the_last_one_left_off(
+        _: sqlx::postgres::PgPoolOptions,
+        options: sqlx::postgres::PgConnectOptions,
+    ) {
+        let marks = Arc::new(Marks::connect(options, "git").await.unwrap());
+        let both = Both::default();
+        both.forge.lock().unwrap().push(forge_issue(1, "Login is slow", true, "2026-12-25T10:00:00Z"));
+        both.sync(Vec::new()).keeping(marks.clone()).reconcile().await;
+        // Started again: nothing in memory, the mark from the database.
+        both.sync(Vec::new()).keeping(marks).reconcile().await;
+        assert_eq!(*both.listed_since.lock().unwrap(), [None, Some("2026-12-25T10:00:00Z".to_owned())]);
     }
 
     #[tokio::test]
