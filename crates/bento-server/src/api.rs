@@ -102,6 +102,7 @@ async fn signed_in(req: &HttpRequest, stores: &Stores) -> Result<User, Refusal> 
     match caller(req, stores).await? {
         Caller::Person(user) => Ok(user),
         Caller::Key(_) => Err(Refusal::new(StatusCode::FORBIDDEN, "An API key cannot do this.")),
+        Caller::Sessions(_) => Err(sessions_refused()),
         Caller::Runner(_) => Err(runner_refused()),
     }
 }
@@ -109,6 +110,11 @@ async fn signed_in(req: &HttpRequest, stores: &Stores) -> Result<User, Refusal> 
 /// A registered runner's key on a route that is not about its sessions.
 fn runner_refused() -> Refusal {
     Refusal::new(StatusCode::FORBIDDEN, "A runner's key only runs the sessions it takes.")
+}
+
+/// A grant with the `sessions` scope alone, on a route that is not about them.
+fn sessions_refused() -> Refusal {
+    Refusal::new(StatusCode::FORBIDDEN, "This application may only run the agent sessions you start.")
 }
 
 /// Instance admins only; anyone else gets the same 404 as an unknown page.
@@ -289,6 +295,7 @@ pub async fn read_account(req: HttpRequest, stores: Data<Stores>) -> Answer<Acco
     let bearer = match caller(&req, &stores).await? {
         Caller::Person(user) => return account_body(&user, &stores).await,
         Caller::Key(bearer) => bearer,
+        Caller::Sessions(_) => return Err(sessions_refused()),
         Caller::Runner(_) => return Err(runner_refused()),
     };
     let workspace = stores.workspaces.of_member(bearer.member).await.map_err(|e| Refusal::failed(&e))?;

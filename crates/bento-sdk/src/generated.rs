@@ -53,6 +53,9 @@ impl Client {
     /// With a registered runner's key: among the sessions of its agents, by the name and labels it was registered with;
     /// `name` and `labels` are not read. Once an agent has a registered runner, the agent's own key gets 403.
     ///
+    /// With an OAuth token that has the `sessions` scope: only a `session` the person started, of an interactive agent they
+    /// may start.
+    ///
     /// - `id`: Id of the workspace
     ///
     /// `POST /api/v1/workspaces/{id}/agent-sessions/claim`
@@ -74,6 +77,19 @@ impl Client {
     /// `GET /api/v1/workspaces/{id}/agent-sessions/seen`
     pub async fn read_seen_sessions(&self, id: &str, issue: Option<&str>, agent: Option<&str>, mine: Option<bool>, all: Option<bool>) -> Result<Vec<bento_api::SessionWithIssue>> {
         let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/agent-sessions/seen", id = segment(id))).query(&[issue.map(|v| ("issue", v.to_string())), agent.map(|v| ("agent", v.to_string())), mine.map(|v| ("mine", v.to_string())), all.map(|v| ("all", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Read a session, with its issue
+    ///
+    /// On an issue one sees. With an OAuth token that has only the `sessions` scope: one the person may run.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `session`: Id of the session
+    ///
+    /// `GET /api/v1/workspaces/{id}/agent-sessions/{session}`
+    pub async fn read_agent_session(&self, id: &str, session: &str) -> Result<bento_api::SessionWithIssue> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/agent-sessions/{session}", id = segment(id), session = segment(session)));
         Self::json(request).await
     }
 

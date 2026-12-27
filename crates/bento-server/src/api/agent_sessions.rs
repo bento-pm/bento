@@ -21,10 +21,11 @@ use bento_domain::{
 use chrono::{DateTime, Utc};
 
 use super::issues::{body as issue_body, criteria_of, date, find, full, own};
-use super::runners::{calling, reporter};
+use super::runners::{calling, driver, driving, reporter};
 use super::teams::{not_found, own_workspace};
-use super::{Answer, Refusal};
+use super::{Answer, Refusal, caller};
 use crate::Stores;
+use crate::auth::Caller;
 
 const AGENT_INVALID: &str = "Pick an agent of this workspace that sees this issue: add it to the team first.";
 const OPEN: &str = "This agent already has a session open on this issue.";
@@ -35,6 +36,7 @@ const ATTACHMENT_INVALID: &str = "An attachment is not one of this issue.";
 const ENDED: &str = "This session has already ended.";
 pub(super) const NOT_RUNNING: &str =
     "This session is not running: canceled, ended, or taken back after its lease ran out.";
+const SESSION_NEEDED: &str = "Say which session: this application only runs those you started.";
 const AGENTS_ONLY: &str = "Only an agent's API key runs sessions.";
 const NOT_YOURS: &str = "Only its owner, an admin, or those they invited answer this session.";
 const NOT_OWNER: &str = "Only the owner of this session, or an admin, invites others to answer it.";
@@ -368,6 +370,32 @@ pub(super) async fn one(
     let filter = SessionFilter { id: Some(session), ..SessionFilter::default() };
     let found = stores.sessions.seen_sessions(workspace.id, workspace.member, &filter).await;
     found.map_err(|e| refusal(&e))?.pop().ok_or_else(not_found)
+}
+
+/// Read a session, with its issue
+///
+/// On an issue one sees. With an OAuth token that has only the `sessions` scope: one the person may run.
+#[utoipa::path(tag = "agent-sessions", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("session" = String, Path, description = "Id of the session"),
+), responses(
+    (status = 200, description = "The session, and its issue with its description", body = SessionWithIssue),
+    (status = 404, description = "No such session, or not one this application may run", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/agent-sessions/{session}")]
+pub async fn read_agent_session(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, AgentSessionId)>,
+) -> Answer<SessionWithIssue> {
+    let (id, session) = path.into_inner();
+    let workspace = match caller(&req, &stores).await? {
+        Caller::Sessions(_) => reporter(&req, &stores, id, session).await?,
+        _ => own_workspace(&req, &stores, id).await?,
+    };
+    let session = one(&stores, &workspace, session).await?;
+    let (issue, description, _) = find(&stores, &workspace, &session.issue.to_string()).await?;
+    Ok(Json(SessionWithIssue { session: body(session), issue: full(issue, description) }))
 }
 
 #[derive(serde::Deserialize)]
@@ -790,9 +818,12 @@ fn usage(u: bento_api::SessionUsage) -> bento_domain::Usage {
     }
 }
 
-/// Who claims: an agent's key, for the machine that says it is so, or a registered runner's.
+/// Who claims: an agent's key, for the machine that says it is so, a person's application (#285), or a registered
+/// runner's key.
 enum Claimer {
     Agent(MemberId, bento_domain::RunnerSign),
+    /// The member, for the session they started.
+    Person(MemberId, AgentSessionId, bento_domain::RunnerSign),
     Registered(bento_domain::RunnerId),
 }
 
@@ -805,6 +836,9 @@ enum Claimer {
 ///
 /// With a registered runner's key: among the sessions of its agents, by the name and labels it was registered with;
 /// `name` and `labels` are not read. Once an agent has a registered runner, the agent's own key gets 403.
+///
+/// With an OAuth token that has the `sessions` scope: only a `session` the person started, of an interactive agent they
+/// may start.
 #[utoipa::path(tag = "agent-sessions", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "Taken", body = ClaimedSession),
     (status = 204, description = "None to take in time: claim again"),
@@ -821,14 +855,18 @@ pub async fn claim_agent_session(
 ) -> Result<actix_web::HttpResponse, Refusal> {
     let id = path.into_inner();
     let Claim { name, labels, session, wait } = sent.into_inner();
-    let (by, agents) = if let Some(runner) = calling(&req, &stores, id).await? {
+    let only = session.map(|s| s.parse().map(AgentSessionId)).transpose().map_err(|_| not_found())?;
+    let (by, agents) = if let Some(member) = driver(&req, &stores, id).await? {
+        let session = only.ok_or_else(|| Refusal::invalid(SESSION_NEEDED))?;
+        let agent = driving(&stores, id, member, session).await?.member;
+        (Claimer::Person(member, session, sign(&name, &labels)?), vec![agent])
+    } else if let Some(runner) = calling(&req, &stores, id).await? {
         (Claimer::Registered(runner.id), runner.details.agents)
     } else {
         let workspace = own_workspace(&req, &stores, id).await?;
         let agent = agent(&stores, &workspace).await?.id;
         (Claimer::Agent(agent, sign(&name, &labels)?), vec![agent])
     };
-    let only = session.map(|s| s.parse().map(AgentSessionId)).transpose().map_err(|_| not_found())?;
     // Listening before looking: a session opened in between still wakes it. A waiting claim holds no connection to
     // the database, and looks again only when a session of its agent is pending, whichever server opened it.
     let mut heard = live.hear();
@@ -837,6 +875,11 @@ pub async fn claim_agent_session(
     let claimed = loop {
         let found = match &by {
             Claimer::Agent(agent, runner) => stores.sessions.claim(id, *agent, runner, only, LEASE_SECONDS).await,
+            Claimer::Person(member, session, runner) => {
+                // Again after each wait: what they may do can change in between.
+                let agent = driving(&stores, id, *member, *session).await?.member;
+                stores.sessions.claim(id, agent, runner, only, LEASE_SECONDS).await
+            }
             Claimer::Registered(runner) => stores.runners.claim_as(*runner, only, LEASE_SECONDS).await,
         };
         let found = found.map_err(|e| refusal(&e))?;

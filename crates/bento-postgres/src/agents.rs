@@ -15,7 +15,7 @@ use crate::{Postgres, agent_sessions, api_keys, error, log};
 /// Whether the member `$by` may start the agent `a` (ADR-0016): they own it, are an admin or owner of the workspace,
 /// or a grant covers them, a team they are in, or the workspace. `$by` NULL is a scheduled tick acting as the team
 /// `$team`: a grant to that team or to the workspace.
-macro_rules! may_start {
+macro_rules! startable {
     ($by:literal, $team:literal) => {
         concat!(
             "(coalesce(a.owner_id = ",
@@ -40,6 +40,8 @@ macro_rules! may_start {
     };
 }
 
+pub(crate) use startable;
+
 /// Whether `by` (none: a scheduled tick of `team`) may start a session of `agent`. Yes when `agent` is no agent:
 /// there is nothing to start.
 pub(crate) async fn may_start(
@@ -50,7 +52,7 @@ pub(crate) async fn may_start(
 ) -> Result<bool> {
     sqlx::query_scalar(concat!(
         "SELECT coalesce((SELECT ",
-        may_start!("$1::uuid", "$2::uuid"),
+        startable!("$1::uuid", "$2::uuid"),
         " FROM agents a WHERE a.member_id = $3), TRUE)"
     ))
     .bind(by.map(|member| member.0))
@@ -205,7 +207,7 @@ impl AgentStore for Postgres {
                     (SELECT coalesce(jsonb_agg(jsonb_build_array(g.member_id, g.team_id)
                                                ORDER BY g.team_id NULLS FIRST, g.member_id NULLS FIRST), '[]')
                      FROM agent_grants g WHERE g.agent_id = a.member_id) AS grants, ",
-            may_start!("$2::uuid", "NULL::uuid"),
+            startable!("$2::uuid", "NULL::uuid"),
             " AS may_start
              FROM agents a JOIN workspace_members m ON m.id = a.member_id
              WHERE a.workspace_id = $1 AND m.deactivated_at IS NULL
@@ -375,7 +377,10 @@ mod tests {
         assert!(pg.members(workspace).await.unwrap().iter().all(|m| m.id != id));
 
         let bearer = pg.key_bearer("a1").await.unwrap().unwrap();
-        assert_eq!((bearer.member, bearer.name.as_str(), bearer.user, bearer.writes), (id, "Reviewer", None, true));
+        assert_eq!(
+            (bearer.member, bearer.name.as_str(), bearer.user, bearer.scopes.write),
+            (id, "Reviewer", None, true)
+        );
         let seen = pg.of_member(id).await.unwrap().unwrap();
         assert_eq!((seen.id, seen.member, seen.members), (workspace, id, 1));
 

@@ -45,6 +45,10 @@ where
 }
 
 fn authorize(client: &str, redirect: &str) -> TestRequest {
+    authorize_for(client, redirect, "")
+}
+
+fn authorize_for(client: &str, redirect: &str, scope: &str) -> TestRequest {
     let query = [
         ("response_type", "code"),
         ("client_id", client),
@@ -52,6 +56,7 @@ fn authorize(client: &str, redirect: &str) -> TestRequest {
         ("code_challenge", &challenge()),
         ("code_challenge_method", "S256"),
         ("state", "xyz"),
+        ("scope", scope),
         ("resource", "http://localhost:8080/mcp"),
     ];
     let query = query.iter().map(|(k, v)| format!("{k}={}", urlencode(v))).collect::<Vec<_>>().join("&");
@@ -68,9 +73,19 @@ where
     S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = Error>,
     B: MessageBody,
 {
-    let (status, to) =
-        status_and_location(ann.app, authorize(client, "http://127.0.0.1:51234/cb").cookie_0_18(ann.cookie.clone()))
-            .await;
+    consent_for(ann, client, "").await
+}
+
+async fn consent_for<S, B>(ann: &Client<'_, S>, client: &str, scope: &str) -> String
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = Error>,
+    B: MessageBody,
+{
+    let (status, to) = status_and_location(
+        ann.app,
+        authorize_for(client, "http://127.0.0.1:51234/cb", scope).cookie_0_18(ann.cookie.clone()),
+    )
+    .await;
     assert_eq!(status, 303);
     to.strip_prefix("/oauth/consent?request=").unwrap().to_owned()
 }
@@ -268,4 +283,174 @@ async fn a_person_denies_or_revokes_and_a_reader_does_not_write() {
     assert_eq!((status, left), (200, json!([])));
     assert_eq!(with_key(&app, &access, whoami()).await.0, 401, "revoked");
     assert_eq!(ann.send(TestRequest::delete().uri(&format!("{grants}/{id}"))).await.0, 404);
+}
+
+/// A token of `who`'s, for a client that asks for `scope` and gets `given`.
+async fn granted<S, B>(who: &Client<'_, S>, client: &str, scope: &str, given: Value) -> (Value, String)
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = Error>,
+    B: MessageBody,
+{
+    let request = consent_for(who, client, scope).await;
+    let (status, said) = who.json(Method::POST, &format!("/api/v1/oauth/requests/{request}/allow"), given).await;
+    assert_eq!(status, 200, "{said}");
+    let back = url::Url::parse(said["redirect_to"].as_str().unwrap()).unwrap();
+    let code = back.query_pairs().find(|(k, _)| k == "code").unwrap().1.into_owned();
+    let issued = tokens(who.app, client, &code, VERIFIER).await.1;
+    let access = issued["access_token"].as_str().unwrap().to_owned();
+    (issued, access)
+}
+
+#[actix_web::test]
+async fn a_person_allows_no_more_than_what_is_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let (workspace, client) = ready(&app, &ann).await;
+
+    for (asks, access, sessions) in
+        [("", true, false), ("offline_access", true, false), ("sessions", false, true), ("read sessions", true, true)]
+    {
+        let request = consent_for(&ann, &client, asks).await;
+        let at = format!("/api/v1/oauth/requests/{request}");
+        let asked = ann.send(TestRequest::with_uri(&at)).await.1;
+        assert_eq!((&asked["access"], &asked["sessions"]), (&json!(access), &json!(sessions)), "{asks}");
+        let mut more = vec![json!({ "workspace": workspace })];
+        if !access {
+            more.push(json!({ "workspace": workspace, "scope": "read", "sessions": true }));
+        }
+        if !sessions {
+            more.push(json!({ "workspace": workspace, "scope": "read", "sessions": true }));
+        }
+        for sent in more {
+            assert_eq!(ann.json(Method::POST, &format!("{at}/allow"), sent.clone()).await.0, 422, "{asks}: {sent}");
+        }
+    }
+    let both = json!({ "workspace": workspace, "scope": "write", "sessions": true });
+    let (issued, access) = granted(&ann, &client, "write sessions", both).await;
+    assert_eq!(issued["scope"], "read write sessions");
+    assert_eq!(with_key(&app, &access, whoami()).await.1["result"]["structuredContent"]["access"], "read-write");
+    let listed = ann.send(TestRequest::with_uri(&format!("/api/v1/workspaces/{workspace}/oauth-grants"))).await.1;
+    assert_eq!((&listed[0]["scope"], &listed[0]["sessions"]), (&json!("write"), &json!(true)));
+}
+
+#[actix_web::test]
+async fn a_sessions_token_runs_the_interactive_sessions_its_person_started_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let (id, client) = ready(&app, &ann).await;
+    let ws = format!("/api/v1/workspaces/{id}");
+    let user = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
+    {
+        let mut data = memory.data();
+        let at = data.workspaces.iter().position(|(w, _, _)| w.id.to_string() == id).unwrap();
+        data.workspaces[at].1.push((user, Role::Member));
+        let of = data.workspaces[at].0.id;
+        data.teams.iter_mut().find(|t| t.0 == of).unwrap().3.push(MemberId(user.0));
+    }
+    let bob = sign_in_as(&app, "bob@b.c").await;
+    let team = ann.send(TestRequest::with_uri(&format!("{ws}/teams"))).await.1[0]["id"].as_str().unwrap().to_owned();
+    let mut agents = Vec::new();
+    for (name, mode) in [("Shell", "interactive"), ("Robot", "headless")] {
+        let made = ann.json(Method::POST, &format!("{ws}/agents"), json!({ "name": name, "mode": mode })).await.1;
+        let agent = made["agent"]["id"].as_str().unwrap().to_owned();
+        let grant = json!({ "member": user.0.to_string() });
+        assert!(ann.json(Method::POST, &format!("{ws}/agents/{agent}/grants"), grant).await.0 < 300);
+        agents.push(agent);
+    }
+    // One session per issue: each its own agent and person.
+    let mut runs = Vec::new();
+    for (who, agent) in [(&bob, &agents[0]), (&ann, &agents[0]), (&bob, &agents[1])] {
+        let made = ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": "T" })).await.1;
+        let on = format!("{ws}/issues/{}/agent-sessions", made["identifier"].as_str().unwrap());
+        let (status, made) = who.json(Method::POST, &on, json!({ "agent": agent })).await;
+        assert_eq!(status, 200, "{made}");
+        runs.push(made[0]["id"].as_str().unwrap().to_owned());
+    }
+    let [mine, anns, headless] = [&runs[0], &runs[1], &runs[2]];
+    let (issued, token) = granted(&bob, &client, "sessions", json!({ "workspace": id, "sessions": true })).await;
+    assert_eq!(issued["scope"], "sessions");
+    let call = async |method: Method, path: &str, body: Value| {
+        let request = TestRequest::with_uri(&format!("{ws}{path}")).method(method).set_json(body);
+        with_key(&app, &token, request).await
+    };
+    let claim = async |session: Option<&String>| {
+        let sent = json!({ "name": "browser", "session": session, "wait": 0 });
+        call(Method::POST, "/agent-sessions/claim", sent).await
+    };
+
+    assert_eq!(claim(None).await.0, 422, "it says which");
+    for other in [anns, headless] {
+        assert_eq!(claim(Some(other)).await.0, 404);
+        assert_eq!(call(Method::GET, &format!("/agent-sessions/{other}"), Value::Null).await.0, 404);
+    }
+    let (status, read) = call(Method::GET, &format!("/agent-sessions/{mine}"), Value::Null).await;
+    assert_eq!((status, &read["issue"]["title"]), (200, &json!("T")), "{read}");
+    let (status, taken) = claim(Some(mine)).await;
+    assert_eq!(status, 200, "{taken}");
+    let at = |what: &str| format!("/agent-sessions/{mine}{what}?claim={}", taken["claim"].as_str().unwrap());
+    assert_eq!(call(Method::POST, &at("/heartbeat"), Value::Null).await.0, 200);
+    let steps = json!({ "steps": [{ "kind": "message", "text": "Hi" }] });
+    assert_eq!(call(Method::POST, &at("/steps"), steps).await.0, 200);
+    let step = memory.data().events.iter().rfind(|e| e.name == "agent_session.step").cloned().unwrap();
+    assert_eq!(step.actor.unwrap().to_string(), agents[0], "the agent's, as from its own key");
+    let waits = json!({ "status": "waiting", "waiting_for": "Which?" });
+    assert_eq!(call(Method::PATCH, &at(""), waits).await.0, 200);
+
+    // Every other route of the API, and /mcp.
+    let (mut tried, mut open) = (Vec::new(), Vec::new());
+    let own = ["claim", "{session}", "heartbeat", "steps", "evidence", "finish"];
+    let spec: Value = serde_json::from_str(include_str!("../../../../../openapi.json")).unwrap();
+    for (path, operations) in spec["paths"].as_object().unwrap() {
+        let runs = path.strip_prefix("/api/v1/workspaces/{id}/agent-sessions/");
+        let mine = runs.is_some_and(|rest| own.contains(&rest.rsplit('/').next().unwrap()));
+        for (method, operation) in operations.as_object().unwrap() {
+            if mine || operation["security"].as_array().is_none_or(Vec::is_empty) {
+                continue;
+            }
+            let mut to = path.replacen("{id}", &id, 1);
+            while let Some((before, rest)) = to.split_once('{') {
+                to = format!("{before}{}{}", uuid::Uuid::now_v7(), rest.split_once('}').unwrap().1);
+            }
+            let method = Method::from_bytes(method.to_uppercase().as_bytes()).unwrap();
+            let request = TestRequest::with_uri(&to).method(method.clone()).set_json(json!({}));
+            let status = with_status(&app, &token, request).await;
+            if !(400..500).contains(&status) {
+                open.push(format!("{method} {path}"));
+            }
+            tried.push(path);
+        }
+    }
+    assert!(tried.len() > 100, "{tried:?}");
+    let public = [
+        "GET /api/v1/instance",
+        "DELETE /api/v1/session",
+        "GET /auth/callback",
+        "GET /auth/start/{id}",
+        "GET /health",
+        "GET /ready",
+    ];
+    assert_eq!(open, public, "only what is open to anyone, signed in or not");
+    for path in ["/teams", "/agents", "/agent-sessions/seen", "/runners", "/search?q=T"] {
+        assert_eq!(call(Method::GET, path, Value::Null).await.0, 403, "{path}");
+    }
+    assert_eq!(with_key(&app, &token, whoami()).await.0, 403);
+
+    // They lose the agent: it stops at the next call.
+    memory.data().agents.iter_mut().for_each(|a| a.1.grants.clear());
+    assert_eq!(call(Method::POST, &at("/heartbeat"), Value::Null).await.0, 404);
+    assert_eq!(call(Method::POST, &at("/finish"), json!({ "status": "succeeded" })).await.0, 404);
+}
+
+/// Only the status: some answers are not JSON.
+async fn with_status<S, B>(app: &S, token: &str, request: TestRequest) -> u16
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = Error>,
+    B: MessageBody,
+{
+    let request = request.insert_header(("Authorization", format!("Bearer {token}")));
+    app.call(request.to_request()).await.map_or_else(|e| e.as_response_error().status_code(), |r| r.status()).as_u16()
 }

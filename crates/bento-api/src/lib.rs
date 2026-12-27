@@ -475,6 +475,10 @@ pub struct OAuthRequest {
     pub client_site: Option<String>,
     /// Where the browser goes back to.
     pub redirect_uri: String,
+    /// It asks to read, or to read and write: the person picks which.
+    pub access: bool,
+    /// It asks to run the interactive agent sessions the person starts.
+    pub sessions: bool,
     /// Those it may act in, one of them.
     pub workspaces: Vec<Workspace>,
 }
@@ -485,7 +489,12 @@ pub struct OAuthRequest {
 pub struct OAuthConsent {
     /// Id of the workspace.
     pub workspace: String,
-    pub scope: KeyScope,
+    /// None when it does not ask for it.
+    #[serde(default)]
+    pub scope: Option<KeyScope>,
+    /// To run the interactive agent sessions they start. Only when it asks for it.
+    #[serde(default)]
+    pub sessions: bool,
 }
 
 /// Where to send the browser now: back to the application, with a code or an error.
@@ -502,7 +511,11 @@ pub struct OAuthGrant {
     pub id: String,
     pub client_name: String,
     pub client_site: Option<String>,
-    pub scope: KeyScope,
+    /// None: it neither reads nor writes the workspace.
+    pub scope: Option<KeyScope>,
+    /// It runs the interactive agent sessions the member starts, as their agent.
+    #[serde(default)]
+    pub sessions: bool,
     /// RFC 3339, in UTC.
     pub created_at: String,
     /// RFC 3339, in UTC, to the minute.

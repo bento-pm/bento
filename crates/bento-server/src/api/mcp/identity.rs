@@ -17,7 +17,7 @@ pub fn tools() -> Vec<Tool> {
 
 async fn whoami(ctx: &Ctx) -> Result<Done, crate::api::Refusal> {
     let (key, workspace) = (&ctx.key, &ctx.workspace);
-    let access = if key.writes { "read-write" } else { "read" };
+    let access = if key.scopes.write { "read-write" } else { "read" };
     let kind = if key.user.is_some() { "person" } else { "agent" };
     Ok(Done {
         text: format!("{} ({kind}) in the workspace {}, {access}.", key.name, workspace.name),

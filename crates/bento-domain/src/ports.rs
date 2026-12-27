@@ -22,7 +22,7 @@ use crate::{
     NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome,
     Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask,
     RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, Review, Role, Runner, RunnerDetails, RunnerId,
-    RunnerSign, SavedView, SavedViewDetails, SavedViewId, SentBack, SessionEnd, SessionFilter, SessionOrder,
+    RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder,
     SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails,
     TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within,
     WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
@@ -182,10 +182,10 @@ pub trait OAuthStore: Send + Sync {
     async fn take_code(&self, code_hash: &str) -> Result<Option<Allowed>>;
     /// The grant and its first tokens. `NotFound`: the member left.
     async fn open_grant(&self, allowed: &Allowed, tokens: &NewTokens) -> Result<OAuthGrantId>;
-    /// Trades a refresh token of `client_id` for new tokens, and returns whether they write. `NotFound`: unknown,
+    /// Trades a refresh token of `client_id` for new tokens, and returns what they may do. `NotFound`: unknown,
     /// expired, of another client, its grant revoked or its member gone. `Invalid`: it was traded already, which
     /// revokes its grant.
-    async fn refresh(&self, client_id: &str, refresh_hash: &str, tokens: &NewTokens) -> Result<bool>;
+    async fn refresh(&self, client_id: &str, refresh_hash: &str, tokens: &NewTokens) -> Result<Scopes>;
     /// Who an access token acts as, and that its grant was used. `None`: unknown, expired, revoked, or its member left.
     async fn token_bearer(&self, access_hash: &str) -> Result<Option<KeyBearer>>;
     /// Those of a member not revoked, the last first.
@@ -290,6 +290,9 @@ pub trait AgentSessionStore: Send + Sync {
         member: MemberId,
         filter: &SessionFilter,
     ) -> Result<Vec<AgentSession>>;
+    /// The agent of a session `member` may run themselves: interactive, started by them, on an issue they see, of an
+    /// agent they may still start (ADR-0016). `NotFound`: another one.
+    async fn driven_by(&self, workspace: WorkspaceId, member: MemberId, session: AgentSessionId) -> Result<MemberId>;
     /// A pending session. `runs_on` empty: the agent's own. `Conflict`: one of this agent is open on the issue;
     /// `Invalid("agent")`: no such agent in use, or it does not see the issue.
     async fn launch(

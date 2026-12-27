@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bento_api::{KeyScope, OAuthConsent, OAuthGrant, OAuthRedirect, OAuthRequest, Problem};
 use bento_domain::ports::StoreError;
-use bento_domain::{Allowed, AuthRequest, NewTokens, OAuthClient, OAuthGrantId, WorkspaceId};
+use bento_domain::{Allowed, AuthRequest, NewTokens, OAuthClient, OAuthGrantId, Scopes, WorkspaceId};
 use chrono::{TimeDelta, Utc};
 use reqwest::{Client, Url};
 use serde::Deserialize;
@@ -33,6 +33,7 @@ const CODE_MINUTES: i64 = 1;
 /// A metadata document is a few hundred bytes.
 const DOCUMENT_MAX: usize = 5 * 1024;
 const REDIRECT_URIS_MAX: usize = 10;
+const SCOPES_INVALID: &str = "Allow something, and no more than the application asks for.";
 
 static OUTSIDE: LazyLock<reqwest::Result<Client>> = LazyLock::new(|| webhooks::outside(true, "Bento-OAuth"));
 
@@ -60,6 +61,7 @@ async fn resource_metadata() -> HttpResponse {
         "resource": resource(),
         "authorization_servers": [issuer()],
         "bearer_methods_supported": ["header"],
+        // Those of `/mcp` only: clients ask for all they read here.
         "scopes_supported": ["read", "write"],
         "resource_name": "Bento",
     }))
@@ -76,7 +78,7 @@ async fn server_metadata() -> HttpResponse {
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
-        "scopes_supported": ["read", "write"],
+        "scopes_supported": ["read", "write", "sessions"],
         "client_id_metadata_document_supported": true,
         "authorization_response_iss_parameter_supported": true,
     }))
@@ -263,7 +265,15 @@ pub struct Authorize {
     code_challenge: Option<String>,
     code_challenge_method: Option<String>,
     state: Option<String>,
+    scope: Option<String>,
     resource: Option<String>,
+}
+
+/// What a client asks for. One that asks for nothing Bento knows is one from before the scopes: it reads or writes.
+fn asked_scopes(scope: Option<&str>) -> Scopes {
+    let names: Vec<&str> = scope.unwrap_or_default().split_whitespace().collect();
+    let asked = Scopes::of(&names);
+    if asked == Scopes::default() { Scopes::key(true) } else { asked }
 }
 
 /// `uri` with these added to its query.
@@ -334,6 +344,7 @@ async fn authorize(
         redirect_uri: redirect_uri.clone(),
         challenge,
         state: asked.state.clone(),
+        scopes: asked_scopes(asked.scope.as_deref()),
     };
     let token = auth::random_token();
     let kept = match Utc::now().checked_add_signed(TimeDelta::minutes(REQUEST_MINUTES)) {
@@ -384,13 +395,13 @@ fn new_tokens() -> Option<(String, String, NewTokens)> {
     Some((access, refresh, tokens))
 }
 
-fn issued(access: &str, refresh: &str, writes: bool) -> HttpResponse {
+fn issued(access: &str, refresh: &str, scopes: Scopes) -> HttpResponse {
     HttpResponse::Ok().insert_header((CACHE_CONTROL, "no-store")).json(json!({
         "access_token": access,
         "token_type": "Bearer",
         "expires_in": ACCESS_SECONDS,
         "refresh_token": refresh,
-        "scope": if writes { "read write" } else { "read" },
+        "scope": scopes.names().join(" "),
     }))
 }
 
@@ -427,7 +438,7 @@ async fn token(stores: Data<Stores>, sent: Result<Form<TokenAsk>, actix_web::Err
                 return invalid("invalid_grant", "The code is not for this client, redirect_uri or code_verifier.");
             }
             match stores.oauth.open_grant(&allowed, &tokens).await {
-                Ok(_) => issued(&access, &refresh, allowed.writes),
+                Ok(_) => issued(&access, &refresh, allowed.scopes),
                 Err(StoreError::NotFound) => invalid("invalid_grant", "The member is no longer in the workspace."),
                 Err(e) => failed(&e),
             }
@@ -437,7 +448,7 @@ async fn token(stores: Data<Stores>, sent: Result<Form<TokenAsk>, actix_web::Err
                 return invalid("invalid_request", "Send the refresh_token.");
             };
             match stores.oauth.refresh(client_id, &auth::sha256(old), &tokens).await {
-                Ok(writes) => issued(&access, &refresh, writes),
+                Ok(scopes) => issued(&access, &refresh, scopes),
                 Err(StoreError::NotFound | StoreError::Invalid(_)) => {
                     invalid("invalid_grant", "The refresh token was used, revoked, or is too old: sign in again.")
                 }
@@ -476,6 +487,8 @@ pub async fn read_oauth_request(req: HttpRequest, stores: Data<Stores>, token: P
         client_name: asked.client_name,
         client_site: asked.client_site,
         redirect_uri: asked.redirect_uri,
+        access: asked.scopes.read,
+        sessions: asked.scopes.sessions,
         workspaces: workspaces.into_iter().map(workspace_body).collect(),
     }))
 }
@@ -486,6 +499,7 @@ pub async fn read_oauth_request(req: HttpRequest, stores: Data<Stores>, token: P
 #[utoipa::path(tag = "oauth", params(("token" = String, Path, description = "The request, from the consent page's URL")), responses(
     (status = 200, description = "Where to send the browser: back to the application, with a code", body = OAuthRedirect),
     (status = 404, description = "No such request, or not a member of this workspace", body = Problem),
+    (status = 422, description = "Nothing allowed, or more than it asks for", body = Problem),
 ), security(("session" = [])))]
 #[post("/api/v1/oauth/requests/{token}/allow")]
 pub async fn allow_oauth_request(
@@ -503,8 +517,13 @@ pub async fn allow_oauth_request(
     let expires_at = Utc::now()
         .checked_add_signed(TimeDelta::minutes(CODE_MINUTES))
         .ok_or_else(|| Refusal::failed(&StoreError::backend("date")))?;
-    let writes = sent.scope == KeyScope::Write;
-    let allowed = Allowed { request: asked.clone(), workspace: id, member: workspace.member, writes };
+    let scopes =
+        Scopes { read: sent.scope.is_some(), write: sent.scope == Some(KeyScope::Write), sessions: sent.sessions };
+    if scopes == Scopes::default() || (scopes.read && !asked.scopes.read) || (scopes.sessions && !asked.scopes.sessions)
+    {
+        return Err(Refusal::invalid(SCOPES_INVALID));
+    }
+    let allowed = Allowed { request: asked.clone(), workspace: id, member: workspace.member, scopes };
     stores
         .oauth
         .allow(&auth::sha256(&token), &auth::sha256(&code), &allowed, expires_at)
@@ -532,7 +551,12 @@ fn grant_body(grant: bento_domain::OAuthGrant) -> OAuthGrant {
         id: grant.id.to_string(),
         client_name: grant.client_name,
         client_site: grant.client_site,
-        scope: if grant.writes { KeyScope::Write } else { KeyScope::Read },
+        scope: match grant.scopes {
+            Scopes { write: true, .. } => Some(KeyScope::Write),
+            Scopes { read: true, .. } => Some(KeyScope::Read),
+            _ => None,
+        },
+        sessions: grant.scopes.sessions,
         created_at: date(grant.created_at),
         last_used_at: grant.last_used_at.map(date),
     }

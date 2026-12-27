@@ -63,6 +63,9 @@ pub enum Caller {
     Person(User),
     /// A program, acting as someone in one workspace: with an API key or an OAuth access token.
     Key(KeyBearer),
+    /// An application that may only run the sessions its member started (#285): no scope to read the workspace. It is
+    /// refused by every route but those of these sessions.
+    Sessions(KeyBearer),
     /// A machine an admin registered. It acts as no one: only the routes of its sessions take it.
     Runner(RegisteredRunner),
 }
@@ -76,7 +79,9 @@ fn key_token(req: &HttpRequest) -> Option<&str> {
 /// A request with a key is its key's, whatever its cookies.
 pub async fn caller(req: &HttpRequest, stores: &Stores) -> Option<Caller> {
     let found = match key_token(req) {
-        Some(token) if token.starts_with(ACCESS_PREFIX) => stores.oauth.token_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
+        Some(token) if token.starts_with(ACCESS_PREFIX) => stores.oauth.token_bearer(&sha256(token)).await.map(|bearer| {
+            bearer.map(|key| if key.scopes.read { Caller::Key(key) } else { Caller::Sessions(key) })
+        }),
         Some(token) if token.starts_with(RUNNER_PREFIX) => stores.runners.runner_bearer(&sha256(token)).await.map(|runner| runner.map(Caller::Runner)),
         Some(token) => stores.keys.key_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
         None => stores.accounts.session_user(&sha256(req.cookie_0_18(COOKIE)?.value())).await.map(|user| user.map(Caller::Person)),
@@ -88,7 +93,7 @@ pub async fn caller(req: &HttpRequest, stores: &Stores) -> Option<Caller> {
 pub async fn current_user(req: &HttpRequest, stores: &Stores) -> Option<User> {
     match caller(req, stores).await? {
         Caller::Person(user) => Some(user),
-        Caller::Key(_) | Caller::Runner(_) => None,
+        Caller::Key(_) | Caller::Sessions(_) | Caller::Runner(_) => None,
     }
 }
 

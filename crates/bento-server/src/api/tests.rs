@@ -21,7 +21,7 @@ use bento_domain::{
     IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
     IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId,
     Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange,
-    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, SavedView, SavedViewDetails, SavedViewId, Sign,
+    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, SavedView, SavedViewDetails, SavedViewId, Scopes, Sign,
     SignInAttempt, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WebhookId,
     WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId, attachment_key, preview_key,
 };
@@ -3709,12 +3709,12 @@ impl ApiKeyStore for Memory {
     async fn key_bearer(&self, token_hash: &str) -> Result<Option<KeyBearer>> {
         let data = self.data();
         let Some((workspace, key, _)) = data.keys.iter().find(|k| k.2 == token_hash) else { return Ok(None) };
-        let (member, workspace, writes) = (key.member, *workspace, key.writes);
+        let (member, workspace, scopes) = (key.member, *workspace, Scopes::key(key.writes));
         if let Some((_, agent)) = data.agents.iter().find(|(_, a)| a.id == member) {
-            return Ok(Some(KeyBearer { member, name: agent.name.clone(), user: None, workspace, writes }));
+            return Ok(Some(KeyBearer { member, name: agent.name.clone(), user: None, workspace, scopes }));
         }
         let user = data.users.iter().find(|(u, _)| u.id.0 == member.0).map(|(u, _)| u.clone());
-        Ok(user.map(|user| KeyBearer { member, name: user.name.clone(), user: Some(user), workspace, writes }))
+        Ok(user.map(|user| KeyBearer { member, name: user.name.clone(), user: Some(user), workspace, scopes }))
     }
 }
 
@@ -3767,7 +3767,7 @@ impl OAuthStore for Memory {
             client_name: allowed.request.client_name.clone(),
             client_site: allowed.request.client_site.clone(),
             member: allowed.member,
-            writes: allowed.writes,
+            scopes: allowed.scopes,
             created_at: DateTime::UNIX_EPOCH,
             last_used_at: None,
         };
@@ -3777,7 +3777,7 @@ impl OAuthStore for Memory {
         data.oauth_tokens.push((tokens.refresh_hash.clone(), id, true, false));
         Ok(id)
     }
-    async fn refresh(&self, client_id: &str, refresh_hash: &str, tokens: &bento_domain::NewTokens) -> Result<bool> {
+    async fn refresh(&self, client_id: &str, refresh_hash: &str, tokens: &bento_domain::NewTokens) -> Result<Scopes> {
         let mut data = self.data();
         let (_, id, _, used) =
             data.oauth_tokens.iter().find(|t| t.0 == refresh_hash && t.2).cloned().ok_or(StoreError::NotFound)?;
@@ -3787,11 +3787,11 @@ impl OAuthStore for Memory {
             grant.3 = true;
             return Err(StoreError::Invalid("reused".into()));
         }
-        let writes = grant.1.writes;
+        let scopes = grant.1.scopes;
         data.oauth_tokens.iter_mut().filter(|t| t.0 == refresh_hash).for_each(|t| t.3 = true);
         data.oauth_tokens.push((tokens.access_hash.clone(), id, false, false));
         data.oauth_tokens.push((tokens.refresh_hash.clone(), id, true, false));
-        Ok(writes)
+        Ok(scopes)
     }
     async fn token_bearer(&self, access_hash: &str) -> Result<Option<KeyBearer>> {
         let mut data = self.data();
@@ -3802,9 +3802,9 @@ impl OAuthStore for Memory {
             return Ok(None);
         };
         grant.last_used_at = Some(Utc::now());
-        let (member, workspace, writes) = (grant.member, *workspace, grant.writes);
+        let (member, workspace, scopes) = (grant.member, *workspace, grant.scopes);
         let user = data.users.iter().find(|(u, _)| u.id.0 == member.0).map(|(u, _)| u.clone());
-        Ok(user.map(|user| KeyBearer { member, name: user.name.clone(), user: Some(user), workspace, writes }))
+        Ok(user.map(|user| KeyBearer { member, name: user.name.clone(), user: Some(user), workspace, scopes }))
     }
     async fn grants(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<bento_domain::OAuthGrant>> {
         let data = self.data();
@@ -3902,6 +3902,19 @@ impl AgentSessionStore for Memory {
                 && (!filter.open || s.status.is_open())
         });
         Ok(wanted.map(|(_, s)| s.clone()).collect())
+    }
+    async fn driven_by(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        session: bento_domain::AgentSessionId,
+    ) -> Result<MemberId> {
+        let filter = bento_domain::SessionFilter { id: Some(session), ..Default::default() };
+        let run = self.seen_sessions(workspace, member, &filter).await?.pop().ok_or(StoreError::NotFound)?;
+        let agents = AgentStore::agents(self, workspace, member).await?;
+        let agent = agents.into_iter().find(|a| a.id == run.agent).ok_or(StoreError::NotFound)?;
+        let may = agent.may_start && agent.mode == bento_domain::LaunchMode::Interactive;
+        if may && run.started_by == Some(member) { Ok(agent.id) } else { Err(StoreError::NotFound) }
     }
     async fn launch_with(
         &self,

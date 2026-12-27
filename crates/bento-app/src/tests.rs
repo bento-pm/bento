@@ -3421,6 +3421,8 @@ fn oauth_request() -> bento_api::OAuthRequest {
         client_name: "Claude Code".into(),
         client_site: Some("https://claude.ai/code".into()),
         redirect_uri: "http://127.0.0.1:33418/callback".into(),
+        access: true,
+        sessions: false,
         workspaces: vec![workspace("a", Role::Admin), workspace("b", Role::Member)],
     }
 }
@@ -3451,7 +3453,7 @@ fn an_application_is_allowed_in_the_chosen_workspace_and_the_browser_goes_back_t
         app.answer(&format!("POST {path}/allow"), Ok(&json(&bento_api::OAuthRedirect { redirect_to: back.into() })));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
-        serde_json::json!({ "workspace": "b", "scope": "write" })
+        serde_json::json!({ "workspace": "b", "scope": "write", "sessions": false })
     );
     assert_eq!(app.0.take_url_requests(), [back]);
     assert!(app.0.state.busy && app.0.find("consent-leaving").is_some(), "answered: nothing left to press");
@@ -3462,6 +3464,26 @@ fn an_application_is_allowed_in_the_chosen_workspace_and_the_browser_goes_back_t
     let back = "http://127.0.0.1:33418/callback?error=access_denied";
     app.answer(&format!("DELETE {path}"), Ok(&json(&bento_api::OAuthRedirect { redirect_to: back.into() })));
     assert_eq!(app.0.take_url_requests(), [back]);
+}
+
+#[test]
+fn an_application_that_only_runs_sessions_gets_nothing_else() {
+    let mut app = consent_at("ab12");
+    let path = "/api/v1/oauth/requests/ab12";
+    app.answer(&format!("GET {path}"), Ok(&json(&oauth_request())));
+    assert!(app.0.find("consent-sessions").is_none(), "not asked for");
+
+    let mut app = consent_at("ab12");
+    let asked = bento_api::OAuthRequest { access: false, sessions: true, ..oauth_request() };
+    app.answer(&format!("GET {path}"), Ok(&json(&asked)));
+    assert!(app.0.find("consent-sessions").is_some() && app.0.find("consent-scope-read").is_none());
+    app.click("consent-allow");
+    let back = bento_api::OAuthRedirect { redirect_to: "http://127.0.0.1:33418/callback?code=c".into() };
+    let sent = app.answer(&format!("POST {path}/allow"), Ok(&json(&back)));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
+        serde_json::json!({ "workspace": "a", "scope": null, "sessions": true })
+    );
 }
 
 #[test]
@@ -3513,7 +3535,8 @@ fn a_connected_app_is_listed_and_revoked_once_confirmed() {
         id: id.into(),
         client_name: name.into(),
         client_site: Some("https://cursor.com".into()),
-        scope: KeyScope::Read,
+        scope: Some(KeyScope::Read),
+        sessions: false,
         created_at: "2026-12-21T10:00:00Z".into(),
         last_used_at: Some("2026-12-23T09:30Z".into()),
     };

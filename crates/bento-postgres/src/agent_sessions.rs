@@ -680,6 +680,27 @@ impl AgentSessionStore for Postgres {
         with_evidence(&self.0, rows).await
     }
 
+    async fn driven_by(&self, workspace: WorkspaceId, member: MemberId, session: AgentSessionId) -> Result<MemberId> {
+        sqlx::query_scalar(concat!(
+            "SELECT s.agent_id FROM agent_sessions s JOIN agents a ON a.member_id = s.agent_id
+             JOIN issues i ON i.id = s.issue_id JOIN teams t ON t.id = i.team_id
+             JOIN workspace_members m ON m.workspace_id = s.workspace_id AND m.id = $2 AND m.deactivated_at IS NULL
+             LEFT JOIN team_members x ON x.team_id = t.id AND x.member_id = m.id
+             WHERE s.workspace_id = $1 AND s.id = $3 AND s.started_by = $2 AND a.mode = 'interactive'
+               AND i.deleted_at IS NULL AND ",
+            sees!(),
+            " AND ",
+            agents::startable!("$2", "t.id")
+        ))
+        .bind(workspace.0)
+        .bind(member.0)
+        .bind(session.0)
+        .fetch_one(&self.0)
+        .await
+        .map(MemberId)
+        .map_err(error)
+    }
+
     async fn launch_with(
         &self,
         workspace: WorkspaceId,
@@ -1100,6 +1121,52 @@ mod tests {
 
     use super::*;
     use crate::schema_tests::first_workspace;
+
+    #[sqlx::test]
+    async fn one_runs_the_interactive_sessions_one_started_while_one_may(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0).id;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
+        let user = crate::schema_tests::new_user(&pg, "bob@b.c").await;
+        let mut tx = pg.0.begin().await.unwrap();
+        crate::members::enter(&mut tx, ws, user, "member", &[], json!({})).await.unwrap();
+        tx.commit().await.unwrap();
+        let bob = pg.members(ws).await.unwrap().into_iter().find(|m| m.user == user).unwrap().id;
+        let issue = async || {
+            let new = NewIssue { title: "T".into(), ..NewIssue::default() };
+            IssueStore::create(&pg, ws, admin, team, &new).await.unwrap()
+        };
+        let agent = async |name: &str, mode: LaunchMode| {
+            let details = AgentDetails {
+                name: name.into(),
+                mode,
+                settings: Default::default(),
+                on_owner_leave: Default::default(),
+            };
+            let key = NewApiKey { name: name.into(), writes: true, token_hash: name.into(), expires_at: None };
+            let agent = pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap();
+            pg.join(ws, admin, team, agent).await.unwrap();
+            pg.grant_agent(ws, admin, agent, bento_domain::Grantee::Member(bob), true).await.unwrap();
+            agent
+        };
+        let (shell, robot) =
+            (agent("Shell", LaunchMode::Interactive).await, agent("Robot", LaunchMode::Headless).await);
+        let mine = pg.launch(ws, bob, issue().await, shell, &[]).await.unwrap();
+        let admins = pg.launch(ws, admin, issue().await, shell, &[]).await.unwrap();
+        let headless = pg.launch(ws, bob, issue().await, robot, &[]).await.unwrap();
+
+        assert_eq!(pg.driven_by(ws, bob, mine).await.unwrap(), shell);
+        let refused = async |session| matches!(pg.driven_by(ws, bob, session).await, Err(StoreError::NotFound));
+        assert!(refused(admins).await && refused(headless).await);
+        pg.grant_agent(ws, admin, shell, bento_domain::Grantee::Member(bob), false).await.unwrap();
+        assert!(refused(mine).await, "the agent is no longer theirs to start");
+        pg.grant_agent(ws, admin, shell, bento_domain::Grantee::Member(bob), true).await.unwrap();
+        assert!(!refused(mine).await);
+        sqlx::query("UPDATE teams SET private = TRUE").execute(&pg.0).await.unwrap();
+        sqlx::query("DELETE FROM team_members WHERE member_id = $1").bind(bob.0).execute(&pg.0).await.unwrap();
+        assert!(refused(mine).await, "nor is the issue theirs to read");
+    }
 
     #[sqlx::test]
     async fn one_lists_the_sessions_of_the_issues_one_sees(pool: PgPool) {
