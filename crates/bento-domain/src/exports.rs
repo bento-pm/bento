@@ -6,7 +6,7 @@ use crate::{ExportId, MemberId, WorkspaceId};
 pub const EXPORT_DAYS: u16 = 7;
 
 /// The JSON files of an archive, each the list of one kind of thing (wiki/Export.md).
-pub const EXPORT_FILES: [&str; 15] = [
+pub const EXPORT_FILES: [&str; 16] = [
     "workspace",
     "members",
     "teams",
@@ -19,6 +19,7 @@ pub const EXPORT_FILES: [&str; 15] = [
     "comments",
     "relations",
     "links",
+    "reviews",
     "attachments",
     "views",
     "recurring_tasks",

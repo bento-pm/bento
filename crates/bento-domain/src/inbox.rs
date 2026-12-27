@@ -19,6 +19,8 @@ pub enum Kind {
     AutoClosed,
     /// An agent's session on the issue waits for an answer they may give: they own it, or were invited to.
     AnswerWanted,
+    /// A session they own ended with a merge request to review.
+    ReviewWanted,
     /// The deadline of an issue they are assigned to, or of their team when it has no assignee, is near: a quarter of
     /// its time is left. `payload`: `{ "due_at": date }`.
     SlaNear,
@@ -27,12 +29,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Assigned,
         Self::Commented,
         Self::StateChanged,
         Self::AutoClosed,
         Self::AnswerWanted,
+        Self::ReviewWanted,
         Self::SlaNear,
         Self::SlaMissed,
     ];
@@ -44,6 +47,7 @@ impl Kind {
             Self::StateChanged => "state_changed",
             Self::AutoClosed => "auto_closed",
             Self::AnswerWanted => "answer_wanted",
+            Self::ReviewWanted => "review_wanted",
             Self::SlaNear => "sla_near",
             Self::SlaMissed => "sla_missed",
         }

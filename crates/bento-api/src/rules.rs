@@ -193,6 +193,17 @@ pub fn valid_commit(sha: &str) -> bool {
     !sha.is_empty() && sha.len() <= 100 && sha.chars().all(|c| c.is_ascii_graphic())
 }
 
+pub const REVIEW_NOTES_MAX: usize = 100;
+pub const REVIEW_NOTES_INVALID: &str = "A review has up to 100 notes, each with a file, a line from 1, and a text.";
+pub const REVIEW_EMPTY: &str = "Say what to change, in the text or in a note.";
+pub const REVIEW_TOO_LONG: &str = "A review and its notes take 16 KiB at most.";
+
+pub fn valid_review_note(note: &crate::ReviewNote) -> bool {
+    let path = &note.path;
+    let named = !path.trim().is_empty() && path.len() <= 1024 && !path.chars().any(char::is_control);
+    named && note.line > 0 && !note.text.trim().is_empty()
+}
+
 pub const REPOSITORY_INVALID: &str = "Give a provider, a repository such as owner/name, and a number from 1.";
 pub const FORGES_MAX: usize = 50;
 pub const FORGES_INVALID: &str =

@@ -15,6 +15,7 @@
   "state-changed": "{{who}} a passé {{what}} de {{from}} à {{to}}",
   "auto-closed": "{{what}} s’est fermé tout seul : son exécution n’avait rien à faire",
   "answer-wanted": "{{who}} attend votre réponse sur {{what}}",
+  "review-wanted": "{{who}} a des modifications à vous faire relire sur {{what}}",
   "sla-near": "L’échéance de {{what}} approche",
   "sla-missed": "L’échéance de {{what}} est dépassée",
   "footer.all": "Vous recevez un e-mail pour chaque notification non lue dans Bento. Pour changer cela, ouvrez {{link}}",

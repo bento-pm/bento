@@ -7793,6 +7793,164 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/reviews": {
+      "get": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "List the reviews of an issue",
+        "description": "Those of all its merge requests. For each, the one that counts is neither `outdated` nor `replaced`.",
+        "operationId": "read_reviews",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The last first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Review"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Review a merge request",
+        "description": "Approves the commit that was read, or asks for changes. Only people review: no API key does. A review is never\nchanged: a later one of the same commit takes its place. Asking for changes moves the issue to its team's first\nstarted state, and launches the agent behind the merge request again, told the text and every note. Approving does\nnot merge.",
+        "operationId": "submit_review",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kept, with what became of the agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewSubmitted"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team, the issue is in the trash, or an API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The merge request is at another commit, merged or closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not valid, or no such merge request on this issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/subscription": {
       "get": {
         "tags": [
@@ -17468,6 +17626,38 @@
         },
         "additionalProperties": false
       },
+      "NewReview": {
+        "type": "object",
+        "required": [
+          "url",
+          "head",
+          "verdict"
+        ],
+        "properties": {
+          "head": {
+            "type": "string",
+            "description": "The commit that was read: the `head` of the link."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewNote"
+            },
+            "description": "100 at most. With the text, 16 KiB at most."
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown. To ask for changes, a text or a note is needed."
+          },
+          "url": {
+            "type": "string",
+            "description": "The URL of a merge request linked to the issue."
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/Verdict"
+          }
+        }
+      },
       "NewSavedView": {
         "type": "object",
         "required": [
@@ -17539,6 +17729,15 @@
             "description": "`https://` or `http://`, outside of any private network."
           }
         }
+      },
+      "NotSentBack": {
+        "type": "string",
+        "description": "Why the agent behind a merge request was not launched again.",
+        "enum": [
+          "not_granted",
+          "busy",
+          "gone"
+        ]
       },
       "Notification": {
         "type": "object",
@@ -17674,6 +17873,7 @@
           "state_changed",
           "auto_closed",
           "answer_wanted",
+          "review_wanted",
           "sla_near",
           "sla_missed"
         ]
@@ -18497,6 +18697,129 @@
           "duplicated_by"
         ]
       },
+      "Review": {
+        "type": "object",
+        "description": "What a person decided on a merge request, at one commit. It counts while it is neither `outdated` nor `replaced`.",
+        "required": [
+          "id",
+          "url",
+          "head",
+          "author",
+          "verdict",
+          "text",
+          "notes",
+          "created_at",
+          "outdated",
+          "replaced"
+        ],
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Id of the member."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "head": {
+            "type": "string",
+            "description": "The commit they read."
+          },
+          "id": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewNote"
+            }
+          },
+          "outdated": {
+            "type": "boolean",
+            "description": "The merge request is at another commit now, or is no longer linked."
+          },
+          "replaced": {
+            "type": "boolean",
+            "description": "A later review is of the same commit."
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session behind the merge request at the time, if any."
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown, maybe empty."
+          },
+          "url": {
+            "type": "string",
+            "description": "The URL of the merge request, as in the links of the issue."
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/Verdict"
+          }
+        }
+      },
+      "ReviewNote": {
+        "type": "object",
+        "description": "A remark on a line of the diff.",
+        "required": [
+          "path",
+          "line",
+          "text"
+        ],
+        "properties": {
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From 1."
+          },
+          "path": {
+            "type": "string"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "ReviewSubmitted": {
+        "type": "object",
+        "description": "A review was kept. Neither `session` nor `not_sent_back`: it approved, or no agent made the merge request.",
+        "required": [
+          "reviews"
+        ],
+        "properties": {
+          "not_sent_back": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotSentBack"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Review"
+            },
+            "description": "Those of the issue, the last first."
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session the agent goes on in."
+          }
+        }
+      },
       "Role": {
         "type": "string",
         "enum": [
@@ -19128,6 +19451,14 @@
             "$ref": "#/components/schemas/AgentSession"
           }
         }
+      },
+      "Side": {
+        "type": "string",
+        "description": "Which version of the file the line of a note is of.",
+        "enum": [
+          "old",
+          "new"
+        ]
       },
       "SignInCode": {
         "type": "object",
@@ -19805,6 +20136,13 @@
           }
         }
       },
+      "Verdict": {
+        "type": "string",
+        "enum": [
+          "approved",
+          "changes_requested"
+        ]
+      },
       "ViewFilter": {
         "type": "object",
         "description": "Which issues of the team a view keeps, and how it shows them: what the filter and display menus of an issue list\nhold. An empty list keeps every issue; an issue must match one value of each list that is not empty. Fields left\nout take their default, so that a filter saved before a field existed still reads.",
@@ -20356,6 +20694,10 @@
     {
       "name": "external-links",
       "description": "What is outside Bento, linked to an issue or a session, and where an issue is on a forge"
+    },
+    {
+      "name": "reviews",
+      "description": "What people decided on the merge requests of an issue"
     },
     {
       "name": "labels",

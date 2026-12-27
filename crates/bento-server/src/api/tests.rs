@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, LinkStore, Mailer,
-    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, RunnerStore, SavedViewStore,
-    SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
+    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, ReviewStore, RunnerStore,
+    SavedViewStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -69,6 +69,7 @@ struct Rows {
     comments: Vec<Comment>,
     attachments: Vec<(WorkspaceId, Attachment)>,
     external_links: Vec<(WorkspaceId, bento_domain::ExternalLink)>,
+    reviews: Vec<bento_domain::Review>,
     link_commits: HashMap<(IssueId, String), bento_domain::LinkCommits>,
     external_refs: Vec<(WorkspaceId, IssueId, bento_domain::ExternalRef)>,
     forges: Vec<(WorkspaceId, bento_domain::Forge)>,
@@ -1546,6 +1547,64 @@ impl LinkStore for Memory {
     }
 }
 
+#[async_trait]
+impl ReviewStore for Memory {
+    async fn reviews(&self, _: WorkspaceId, issue: IssueId) -> Result<Vec<bento_domain::Review>> {
+        let data = self.data();
+        let own: Vec<_> = data.reviews.iter().filter(|r| r.said.issue == issue).collect();
+        let head = |url: &str| {
+            let link = data.external_links.iter().find(|(_, l)| l.issue == issue && l.url == url);
+            link.and_then(|(_, l)| l.head.clone())
+        };
+        let marked = own.iter().enumerate().map(|(at, r)| bento_domain::Review {
+            outdated: head(&r.said.url).as_ref() != Some(&r.said.head),
+            replaced: own.iter().skip(at).skip(1).any(|n| n.said.url == r.said.url && n.said.head == r.said.head),
+            ..(*r).clone()
+        });
+        Ok(marked.rev().collect())
+    }
+    async fn review(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        new: &bento_domain::NewReview,
+    ) -> Result<bento_domain::SentBack> {
+        use bento_domain::SentBack;
+        let found = LinkStore::list(self, workspace, new.issue).await?.into_iter().find(|l| l.url == new.url);
+        let link = found.ok_or_else(|| StoreError::Invalid("link".into()))?;
+        if link.state == Some(bento_domain::LinkState::Merged) {
+            return Err(StoreError::Invalid("closed".into()));
+        }
+        if link.head.as_ref() != Some(&new.head) {
+            return Err(StoreError::Invalid("head".into()));
+        }
+        self.data().reviews.push(bento_domain::Review {
+            id: bento_domain::ReviewId::new(),
+            author: by,
+            session: link.session,
+            said: new.clone(),
+            created_at: DateTime::UNIX_EPOCH,
+            outdated: false,
+            replaced: false,
+        });
+        let agent = self.data().runs.iter().find(|(_, s)| Some(s.id) == link.session).map(|(_, s)| s.agent);
+        let (Some(agent), bento_domain::Verdict::ChangesRequested) = (agent, new.verdict) else {
+            return Ok(SentBack::No);
+        };
+        let order = bento_domain::SessionOrder {
+            instructions: Some(new.instructions()),
+            follows: link.session,
+            ..Default::default()
+        };
+        match self.launch_with(workspace, by, new.issue, agent, &order).await {
+            Ok(next) => Ok(SentBack::To(next)),
+            Err(StoreError::Invalid(what)) if what == "granted" => Ok(SentBack::NotGranted),
+            Err(StoreError::Conflict(_)) => Ok(SentBack::Busy),
+            Err(e) => Err(e),
+        }
+    }
+}
+
 /// An instance admin `ann@b.c` and a member `bob@b.c`, whose files live in `dir`.
 async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Storage>) {
     let memory = Arc::new(Memory::default());
@@ -1562,6 +1621,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         comments: memory.clone(),
         attachments: memory.clone(),
         links: memory.clone(),
+        reviews: memory.clone(),
         labels: memory.clone(),
         views: memory.clone(),
         projects: memory.clone(),
@@ -5356,6 +5416,7 @@ mod mcp_links;
 mod mcp_session;
 mod mcp_work;
 mod oauth;
+mod reviews;
 mod rounds;
 
 /// Checks the schedule only: what it holds, and firing, are tested with the database.

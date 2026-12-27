@@ -24,6 +24,7 @@ The archive has one folder, `bento-export-<date>/`, which holds:
 | `comments.json` | `[{id, issue, parent, author, body, created_at, edited_at}]`. Deleted comments are left out. |
 | `relations.json` | `[{issue, related, kind, created_at}]` |
 | `links.json` | `[{id, issue, session, kind, provider, url, title, state, head, ci_status, ci_url, attachment, commits: [commit id], commits_partial, updated_at}]`: external links. |
+| `reviews.json` | `[{id, issue, url, session, head, author, verdict, text, notes: [{path, line, side, text}], created_at}]`: what people decided on merge requests. |
 | `attachments.json`, `attachments/<id>/<name>` | `[{id, issue, comment, file_name, content_type, size, uploaded_by, created_at, file}]`. `file` is the path of its bytes, or null when the storage had lost them. |
 | `views.json` | `[{id, team, owner, name, shared, filter, created_at, updated_at}]`. `filter` is as the API gives it. |
 | `recurring_tasks.json` | `[{id, team, name, title, description, priority, assignee, cron, time_zone, paused, criteria: [text], created_by, created_at, projects: [project id], labels: [label id]}]` |

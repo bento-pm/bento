@@ -402,6 +402,7 @@
   "inbox.preview-help": "J et K passent d’une notification à l’autre. Entrée ouvre le ticket.",
   "inbox.read": "lue",
   "inbox.read-all": "Tout marquer comme lu",
+  "inbox.review-wanted": "a des modifications à vous faire relire",
   "inbox.show-all": "Tout afficher",
   "inbox.sla-missed": "signale que son échéance est dépassée",
   "inbox.sla-near": "signale que son échéance approche",

@@ -402,6 +402,7 @@
   "inbox.preview-help": "J and K move between notifications. Return opens the issue.",
   "inbox.read": "read",
   "inbox.read-all": "Mark all as read",
+  "inbox.review-wanted": "has changes ready for your review",
   "inbox.show-all": "Show all",
   "inbox.sla-missed": "says its deadline was missed",
   "inbox.sla-near": "says its deadline is near",

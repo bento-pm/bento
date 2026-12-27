@@ -775,6 +775,19 @@ impl Client {
         Self::json(request).await
     }
 
+    /// List the reviews of an issue
+    ///
+    /// Those of all its merge requests. For each, the one that counts is neither `outdated` nor `replaced`.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/reviews`
+    pub async fn read_reviews(&self, id: &str, issue: &str) -> Result<Vec<bento_api::Review>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/reviews", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
     /// Whether one follows an issue
     ///
     /// Its creator, its assignee and who commented follow it until they stop.
