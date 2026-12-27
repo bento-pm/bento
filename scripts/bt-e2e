@@ -2,7 +2,7 @@
 # `bt` against two real Bento servers (#312): signing in with the browser, which a stub answers over HTTP, and with an
 # API key; every command; the issue of the branch; an expired token renewed by several `bt` at once; a grant revoked;
 # the exit codes; an agent launched, followed through a restart of the server, answered, reviewed, sent back, approved
-# and merged; work taken over from an agent and handed back, on a git remote; `bt watch` in tmux when there is one; and no token in what it prints. Tears everything down.
+# and merged; work taken over from an agent and handed back, on a git remote; `bt setup claude` with a stub of its command; `bt watch` in tmux when there is one; and no token in what it prints. Tears everything down.
 # Needs curl, jq, git, and DATABASE_URL: a Postgres whose user may create databases.
 set -euo pipefail
 [ -n "${TRACE:-}" ] && set -x
@@ -266,6 +266,31 @@ agent PUT "/issues/$CIRCLE/external_links" -d '{"kind":"merge_request","url":"ht
 has "$(bt take --list)" "merged, can go: git worktree remove \"$WORK/shop-basket\""
 cd "$WORK/shop"; has "$(bt handoff "$CIRCLE" -m "Main" || true)" "is not a branch to hand off"
 cd "$WORK/repo"
+
+echo "Claude Code, set up and back…"
+cat >"$WORK/bin/claude" <<STUB
+#!/usr/bin/env bash
+at="$WORK/claude-server"
+case "\$1 \$2" in
+"mcp get") [ -f "\$at" ] || exit 1; printf 'bento:\n  Type: http\n  URL: %s\n' "\$(cat "\$at")" ;;
+"mcp add") echo "\${*: -1}" >"\$at" ;;
+"mcp remove") rm "\$at" ;;
+esac
+STUB
+export CLAUDE_CONFIG_DIR="$WORK/claude-home"
+SKILL=$CLAUDE_CONFIG_DIR/skills/bento/SKILL.md
+code 2 bt setup claude </dev/null
+[ ! -e "$SKILL" ] && [ ! -e "$WORK/claude-server" ] || fail "it did not wait for a yes"
+has "$(bt setup claude --yes)" "it needs HTTPS"
+[ "$(cat "$WORK/claude-server")" = "$ONE/mcp" ] || fail "not the server: $(cat "$WORK/claude-server")"
+has "$(bt setup claude </dev/null)" "nothing was changed"
+echo mine >>"$SKILL"
+has "$(bt setup claude --remove --yes)" "it stays"
+[ -f "$SKILL" ] && [ ! -e "$WORK/claude-server" ] || fail "what it removed is not right"
+bt setup claude --yes >/dev/null; bt setup claude --remove --yes >/dev/null
+[ ! -e "$CLAUDE_CONFIG_DIR/skills/bento" ] && [ ! -e "$WORK/claude-server" ] || fail "something is left"
+echo https://other.example/mcp >"$WORK/claude-server"
+has "$(bt setup claude --yes || true)" "already, https://other.example/mcp"
 
 if command -v tmux >/dev/null; then
     echo "bt watch, at 80 columns in tmux…"

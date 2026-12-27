@@ -19,6 +19,7 @@
 
 **Connect it**
 - [Terminal](Terminal)
+- [From anywhere](From-Anywhere)
 - [Forges](Forges)
 - [Slack](Slack)
 - [Discord](Discord)

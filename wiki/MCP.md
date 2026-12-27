@@ -8,6 +8,8 @@ Or it sends an API key, which only reads unless you made it read and write.
 
 ## Claude Code
 
+`bt setup claude` does it for you, and adds a skill that teaches Claude [how to work with Bento](From-Anywhere). By hand:
+
 ```bash
 claude mcp add --transport http bento https://bento.example.com/mcp
 ```

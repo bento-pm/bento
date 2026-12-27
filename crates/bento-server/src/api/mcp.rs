@@ -189,3 +189,20 @@ async fn call(
         Err(refusal) => json!({ "content": [{ "type": "text", "text": refusal.to_string() }], "isError": true }),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The skill `bt setup claude` installs names tools: they must be there, under these names.
+    #[test]
+    fn the_skill_names_tools_there_are() {
+        let skill = include_str!("../../../../skills/bento/SKILL.md");
+        let all: Vec<_> = tools().map(|tool| tool.name).collect();
+        let named = skill.split('`').skip(1).step_by(2).filter(|word| word.contains('_')).collect::<Vec<_>>();
+        assert!(named.len() > 8, "{named:?}");
+        for name in named {
+            assert!(all.contains(&name), "{name}");
+        }
+    }
+}

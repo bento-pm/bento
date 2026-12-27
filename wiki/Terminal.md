@@ -72,6 +72,11 @@ changed; run it again to approve them. When you read it elsewhere, say which com
 - The branch is the one of the last session. If there is none, a new one is made from the default branch, such as
   `eng-42-fix-login`. A branch made by [hooked](Hooked), `bento/eng-42`, is found the same way.
 
+## With Claude
+
+`bt setup claude` connects Claude Code to Bento, after asking you, and adds a skill that teaches it how to work with it.
+`--remove` undoes it. See [Bento from anywhere](From-Anywhere).
+
 ## The issue of your branch
 
 **Without an issue, it is the one your branch names**, such as `eng-42-fix-login`, read as [bento-git](Forges) reads it.

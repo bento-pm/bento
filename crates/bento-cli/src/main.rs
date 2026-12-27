@@ -7,6 +7,7 @@ mod live;
 mod login;
 mod out;
 mod review;
+mod setup;
 mod watch;
 
 use std::collections::HashMap;
@@ -261,8 +262,24 @@ enum Do {
         #[command(flatten)]
         which: Which,
     },
+    /// Connect an assistant to Bento, and teach it how to work with it
+    Setup {
+        #[arg(value_enum)]
+        assistant: Assistant,
+        /// Undo it
+        #[arg(long)]
+        remove: bool,
+        /// Do not ask first
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Print the completions of a shell
     Completions { shell: clap_complete::Shell },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Assistant {
+    Claude,
 }
 
 /// A merge request.
@@ -325,6 +342,7 @@ async fn run(cli: Cli) -> Result<(), Stop> {
             Ok(())
         }
         Some(Do::Use { name }) => choose(name.as_deref(), json),
+        Some(Do::Setup { assistant: Assistant::Claude, remove, yes }) => setup::set_up(wanted, remove, yes).await,
         Some(Do::Completions { shell }) => {
             let mut script = Vec::new();
             clap_complete::generate(shell, &mut Cli::command(), "bt", &mut script);
