@@ -39,8 +39,8 @@ Bento runs the same without it. It acts through the public API, as one agent.
    Bento's URL and the agent's key, a webhook secret you choose, the Slack webhook URL and the signing secret.
 4. **Run it**: `ghcr.io/bento-pm/bento-slack`, with the file at `/etc/bento-slack/bento-slack.toml`, or `cargo run -p
    bento-slack`. It listens on port 8091. Slack must reach `/slack/command` over HTTPS: put it behind your reverse
-   proxy at the URL of the manifest.
-5. **A Bento webhook.** In **Settings → Webhooks**, send to `http://<bento-slack>:8091/bento`, with the secret of step
+   proxy at the URL of the manifest. Everything it serves is under `/slack` (ADR-0032), so it can share Bento's address.
+5. **A Bento webhook.** In **Settings → Webhooks**, send to `http://<bento-slack>:8091/slack/bento`, with the secret of step
    3, and the events `issue.created`, `issue.updated` and `comment.created` (it ignores the others). For Bento to send
    to a private address, whoever runs the server lists its range in `server.webhook_private_networks`.
 

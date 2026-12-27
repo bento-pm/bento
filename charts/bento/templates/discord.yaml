@@ -38,7 +38,7 @@ spec:
             - { name: BENTO_DISCORD__BENTO__URL, value: {{ $.Values.publicUrl | quote }} }
             - { name: BENTO_DISCORD__DISCORD__APPLICATION_ID, value: {{ required "discord.applicationId is required" .applicationId | quote }} }
             - { name: BENTO_DISCORD__DISCORD__GUILDS, value: {{ join "," .guilds | quote }} }
-            {{- with .publicUrl }}
+            {{- with .publicUrl | default $.Values.publicUrl }}
             - { name: BENTO_DISCORD__PUBLIC_URL, value: {{ . | quote }} }
             {{- end }}
             - { name: BENTO_DISCORD__REQUIRE_LINK, value: {{ .requireLink | quote }} }

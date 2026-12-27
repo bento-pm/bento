@@ -1,7 +1,8 @@
 # bento-git: ties the merge requests and CI of your repositories to Bento issues. Copy to bento-git.toml.
 # A secret is `env:NAME` (an environment variable), `file:/path` (a mounted secret), or the value itself.
 
-# Where forges send their webhooks: http://<this host>:8090/webhooks
+# Where forges send their webhooks: http://<this host>:8090/git/webhooks, and Bento its own to /git/bento
+# (ADR-0032; /webhooks and /bento still work).
 listen = "0.0.0.0:8090"
 # Every open merge request is read again this often (seconds): what a lost webhook dropped comes back.
 reconcile_seconds = 300

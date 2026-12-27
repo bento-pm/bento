@@ -298,13 +298,13 @@ mod tests {
             workspace: "w".into(),
             client: Registered {
                 client_id: "0199-client".into(),
-                redirect_uri: "https://discord-bot.example.com/oauth/callback".into(),
+                redirect_uri: "https://discord-bot.example.com/discord/oauth/callback".into(),
             },
         };
         assert_eq!(
             oauth.authorize_url("s t", "c"),
             "https://bento.example.com/oauth/authorize?response_type=code&client_id=0199-client\
-             &redirect_uri=https%3A%2F%2Fdiscord-bot.example.com%2Foauth%2Fcallback&code_challenge=c\
+             &redirect_uri=https%3A%2F%2Fdiscord-bot.example.com%2Fdiscord%2Foauth%2Fcallback&code_challenge=c\
              &code_challenge_method=S256&state=s%20t&resource=https%3A%2F%2Fbento.example.com%2Fmcp"
         );
     }
