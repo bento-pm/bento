@@ -152,8 +152,10 @@ fn query(file: &str) -> Option<String> {
             "x.issue, x.related, x.kind",
         ),
         "links" => list(
-            "SELECT id, issue_id AS issue, session_id AS session, kind, provider, url, title, state, ci_status, ci_url,
-                    attachment_id AS attachment, updated_at
+            "SELECT id, issue_id AS issue, session_id AS session, kind, provider, url, title, state, head, ci_status, ci_url,
+                    attachment_id AS attachment, commits_partial, updated_at,
+                    (SELECT COALESCE(jsonb_agg(c.sha ORDER BY c.sha), '[]') FROM link_commits c
+                     WHERE c.link_id = external_links.id) AS commits
              FROM external_links WHERE workspace_id = $1",
             "x.issue, x.url",
         ),

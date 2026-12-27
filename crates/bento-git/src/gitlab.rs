@@ -6,7 +6,9 @@ use async_trait::async_trait;
 use bento_sdk::types::{CiStatus, LinkProvider, LinkState};
 use serde::Deserialize;
 
-use crate::forge::{Ci, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest, Told};
+use crate::forge::{
+    COMMITS_MAX, Ci, Commits, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest, Told,
+};
 
 pub struct Gitlab {
     http: reqwest::Client,
@@ -187,6 +189,25 @@ impl From<Mr> for MergeRequest {
     }
 }
 
+/// What a merge request says once merged.
+#[derive(Deserialize)]
+struct Merged {
+    sha: Option<String>,
+    merge_commit_sha: Option<String>,
+    #[serde(default)]
+    squash_commit_sha: Option<String>,
+}
+
+/// GitLab rebases on the source branch, before it merges: its commits are always the ones that landed.
+fn landed(mr: Merged, branch: Vec<LastCommit>) -> Commits {
+    let merged = [mr.squash_commit_sha, mr.merge_commit_sha].into_iter().flatten();
+    if branch.len() > COMMITS_MAX {
+        let shas: Vec<String> = merged.collect();
+        return Commits { shas: if shas.is_empty() { mr.sha.into_iter().collect() } else { shas }, partial: true };
+    }
+    Commits { shas: branch.into_iter().map(|commit| commit.id).chain(merged).collect(), partial: false }
+}
+
 #[derive(Deserialize)]
 struct Commit {
     #[serde(default)]
@@ -341,6 +362,18 @@ impl Forge for Gitlab {
         Ok(mrs.into_iter().map(MergeRequest::from).collect())
     }
 
+    async fn merged(&self, page: usize) -> Result<Option<Vec<MergeRequest>>, ForgeError> {
+        let page = page.to_string();
+        let mrs: Vec<Mr> =
+            self.get("/merge_requests", &[("state", "merged"), ("per_page", "100"), ("page", &page)]).await?;
+        Ok((!mrs.is_empty()).then(|| mrs.into_iter().map(MergeRequest::from).collect()))
+    }
+
+    async fn merged_commits(&self, number: i64) -> Result<Commits, ForgeError> {
+        let mr = self.get(&format!("/merge_requests/{number}"), &[]).await?;
+        Ok(landed(mr, self.all(&format!("/merge_requests/{number}/commits"), &[]).await?))
+    }
+
     async fn ci(&self, sha: &str) -> Result<Ci, ForgeError> {
         Ok(ci_of(self.get(&format!("/repository/commits/{sha}"), &[]).await?))
     }
@@ -468,6 +501,21 @@ mod tests {
         );
         assert_eq!(read(&commit.replace(r#""status": "failed""#, r#""status": "manual""#)).status, CiStatus::Pending);
         assert_eq!(read(r#"{"id":"8a1b2c3d","last_pipeline":null}"#), Ci::default());
+    }
+
+    #[test]
+    fn a_merged_one_says_which_commits_landed() {
+        let mr = |fields: &str| serde_json::from_str::<Merged>(&format!(r#"{{"sha":"b2",{fields}}}"#)).unwrap();
+        let commits = include_str!("../tests/fixtures/gitlab/merge_request_commits.json");
+        let read = |fields: &str| landed(mr(fields), serde_json::from_str(commits).unwrap()).shas;
+        let ours = ["ed899a2f4b50b4370feeea94676502b42383c746", "6104942438c14ec7bd21c6cd5bd995272b3faff6"];
+        assert_eq!(read(r#""merge_commit_sha":"m","squash_commit_sha":null"#), [ours[0], ours[1], "m"]);
+        assert_eq!(read(r#""merge_commit_sha":"m","squash_commit_sha":"s""#), [ours[0], ours[1], "s", "m"]);
+        assert_eq!(read(r#""merge_commit_sha":null"#), ours, "rebased, then fast-forward");
+        let many = || (0..251).map(|n| LastCommit { id: n.to_string() }).collect::<Vec<_>>();
+        let only = |sha: &str| Commits { shas: vec![sha.into()], partial: true };
+        assert_eq!(landed(mr(r#""merge_commit_sha":"m""#), many()), only("m"));
+        assert_eq!(landed(mr(r#""merge_commit_sha":null"#), many()), only("b2"));
     }
 
     #[test]

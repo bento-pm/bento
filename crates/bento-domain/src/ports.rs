@@ -17,14 +17,15 @@ use crate::{
     EmailNotifications, Event, EventId, Export, ExportId, ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge,
     Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange,
     InitiativeDetails, InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter,
-    IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, Mailing, Member, MemberId,
-    Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens, NewWebhook,
-    Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project,
-    ProjectChange, ProjectDetails, ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId,
-    RegisteredRunner, Relation, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails,
-    SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Suggestion,
-    SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook,
-    WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkCommits, Mailing, Member,
+    MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewTokens,
+    NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence,
+    Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, RecurringTask, RecurringTaskDetails,
+    RecurringTaskId, RegisteredRunner, Relation, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView,
+    SavedViewDetails, SavedViewId, SessionEnd, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage,
+    Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId,
+    Webhook, WebhookDeliveryId, WebhookId, Within, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
+    WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -601,13 +602,16 @@ pub trait LinkStore: Send + Sync {
     async fn list(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<ExternalLink>>;
     /// Adds it, or changes the one of the issue at its URL. Without an attachment it keeps the one it had; with a new
     /// one it deletes the old, whose id it returns. `NotFound`: the issue is in the trash. `Invalid("attachment")` or
-    /// `Invalid("session")`: one of another issue.
+    /// `Invalid("session")`: one of another issue. `commits` replace the ones it had; none: it keeps them.
     async fn upsert(
         &self,
         workspace: WorkspaceId,
         by: MemberId,
         link: &ExternalLink,
+        commits: Option<&LinkCommits>,
     ) -> Result<(ExternalLink, Option<AttachmentId>)>;
+    /// The links that brought this commit, the oldest first, and whether only a part of their commits is known.
+    async fn links_of_commit(&self, workspace: WorkspaceId, sha: &str) -> Result<Vec<(ExternalLink, bool)>>;
     /// Deletes it with its attachment, whose id it returns. `NotFound` when it is not there.
     async fn delete(
         &self,

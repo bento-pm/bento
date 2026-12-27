@@ -53,8 +53,35 @@ async fn links_are_kept_once_per_url_by_the_team() {
     assert!(files.get(&key(&shot)).await.is_none());
     let mr = json!({ "url": "https://github.com/o/r/pull/1", "kind": "merge_request", "state": "merged",
         "ci_status": "success", "ci_url": "https://github.com/o/r/actions/runs/1" });
-    let (_, link) = ann.json(Method::PUT, &of, mr).await;
+    let (_, link) = ann.json(Method::PUT, &of, mr.clone()).await;
     assert_eq!((&link["provider"], &link["state"]), (&json!("github"), &json!("merged")));
+    assert_eq!(link["head"], Value::Null, "who does not say it still writes links");
+
+    // The commits it brought lead back to it, for who sees its issue.
+    let with = |head: &str, commits: Value| {
+        let mut mr = mr.clone();
+        (mr["head"], mr["commits"]) = (json!(head), commits);
+        mr
+    };
+    let (_, link) = ann.json(Method::PUT, &of, with("abc", json!(["abc", "def"]))).await;
+    assert_eq!(link["head"], "abc");
+    for bad in [with("a b", json!([])), with("abc", json!([""])), with("abc", json!(vec!["a"; 301]))] {
+        assert_eq!(ann.json(Method::PUT, &of, bad).await.0, 422);
+    }
+    let brought = async |who: &Client<_>, sha: &str| {
+        let (status, found) = who.send(TestRequest::with_uri(&format!("{ws}/external_links?commit={sha}"))).await;
+        assert_eq!(status, 200);
+        found
+    };
+    let found = brought(&bob, "def").await;
+    assert_eq!(
+        (&found[0]["link"]["url"], &found[0]["partial"]),
+        (&json!("https://github.com/o/r/pull/1"), &json!(false))
+    );
+    assert_eq!(brought(&ann, "fed").await, json!([]));
+    memory.data().teams[0].2.private = true;
+    assert_eq!(brought(&bob, "def").await, json!([]), "as one that is not there");
+    memory.data().teams[0].2.private = false;
     let (_, list) = ann.send(TestRequest::with_uri(&of)).await;
     assert_eq!(list.as_array().map(Vec::len), Some(2));
 

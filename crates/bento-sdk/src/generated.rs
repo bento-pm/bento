@@ -296,6 +296,19 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Find the links that brought a commit
+    ///
+    /// The merge requests, of the issues they see, that this commit was merged with.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `commit`: Its whole id
+    ///
+    /// `GET /api/v1/workspaces/{id}/external_links`
+    pub async fn find_commit_links(&self, id: &str, commit: &str) -> Result<Vec<bento_api::CommitLink>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/external_links", id = segment(id))).query(&[Some(("commit", commit.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
     /// Find the issue at a place on a forge
     ///
     /// - `id`: Id of the workspace

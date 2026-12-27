@@ -69,6 +69,7 @@ struct Rows {
     comments: Vec<Comment>,
     attachments: Vec<(WorkspaceId, Attachment)>,
     external_links: Vec<(WorkspaceId, bento_domain::ExternalLink)>,
+    link_commits: HashMap<(IssueId, String), bento_domain::LinkCommits>,
     external_refs: Vec<(WorkspaceId, IssueId, bento_domain::ExternalRef)>,
     forges: Vec<(WorkspaceId, bento_domain::Forge)>,
     labels: Vec<Label>,
@@ -1452,6 +1453,7 @@ impl LinkStore for Memory {
         workspace: WorkspaceId,
         _: MemberId,
         link: &bento_domain::ExternalLink,
+        commits: Option<&bento_domain::LinkCommits>,
     ) -> Result<(bento_domain::ExternalLink, Option<AttachmentId>)> {
         let mut data = self.data();
         let attachment_at = match link.attachment {
@@ -1476,7 +1478,21 @@ impl LinkStore for Memory {
         let replaced = old.and_then(|o| o.attachment).filter(|a| link.attachment.is_some_and(|new| new != *a));
         data.attachments.retain(|(_, a)| Some(a.id) != replaced);
         data.external_links.push((workspace, new.clone()));
+        if let Some(commits) = commits {
+            data.link_commits.insert((link.issue, link.url.clone()), commits.clone());
+        }
         Ok((new, replaced))
+    }
+    async fn links_of_commit(
+        &self,
+        workspace: WorkspaceId,
+        sha: &str,
+    ) -> Result<Vec<(bento_domain::ExternalLink, bool)>> {
+        let data = self.data();
+        let of = |l: &bento_domain::ExternalLink| data.link_commits.get(&(l.issue, l.url.clone()));
+        let links = data.external_links.iter().filter(|(w, _)| *w == workspace);
+        let brought = links.filter_map(|(_, l)| of(l).filter(|c| c.shas.iter().any(|s| s == sha)).map(|c| (l, c)));
+        Ok(brought.map(|(l, c)| (l.clone(), c.partial)).collect())
     }
     async fn delete(
         &self,

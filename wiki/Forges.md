@@ -20,13 +20,24 @@ issue's **Code** section, as a dot in the lists, and on the run of the agent tha
 | Forge | `forge` | Token | Webhook events |
 |---|---|---|---|
 | Forgejo, Gitea | `forgejo` | `read:repository` (`write:issue` to sync issues) | Pull requests, commit statuses; issues, their comments, labels, assignees to sync them. A forge on your network may need to allow the host (`[webhook] ALLOWED_HOST_LIST`) |
-| GitHub | `github` | fine-grained: Pull requests and Commit statuses, Checks read (Issues write to sync them) | Pull requests, statuses, check suites; issues and issue comments to sync them. `url` is `https://github.com` or your Enterprise server |
+| GitHub | `github` | fine-grained: Pull requests, Commit statuses, Checks and Contents read (Contents since the commits of a merge are kept: without it they are not) (Issues write to sync them) | Pull requests, statuses, check suites; issues and issue comments to sync them. `url` is `https://github.com` or your Enterprise server |
 | GitLab | `gitlab` | `read_api` (`api` to sync issues) | Merge request, pipeline events; issue and comment events to sync them. GitLab sends the secret as is, in `X-Gitlab-Token` |
 
 ## What a merge request brings
 
 Each merge request's diff at its last push is kept in Bento, under its link: **Changes** shows it file by file,
 without asking the forge. Past 1 MiB or 300 files, only the list of its files is kept.
+
+Its link also says the commit it is at and, once merged, the commits that landed on the target branch, whether it was
+merged, squashed or rebased: `GET …/external_links?commit=<id>` finds the merge request, and its issue, from one of
+them. Past 250 commits, only the merged one is kept. For the merge requests merged before, or while `bento-git` was
+down, run it once by hand with the same configuration, next to the one that runs:
+
+```sh
+bento-git backfill acme/billing     # one or more repositories of bento-git.toml
+```
+
+It links each merged one that names an issue, ten a minute to stay under the forge's limits, and moves no issue.
 
 ## Issues in sync
 

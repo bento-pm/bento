@@ -7,7 +7,8 @@ use bento_sdk::types::{CiStatus, LinkProvider, LinkState};
 use serde::Deserialize;
 
 use crate::forge::{
-    Ci, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest, Told, signed,
+    COMMITS_MAX, Ci, Commits, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest,
+    RepoCommit, Told, landed, signed,
 };
 
 pub struct Forgejo {
@@ -52,6 +53,16 @@ impl Forgejo {
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<Vec<T>, ForgeError> {
+        self.first(path, query, 1000).await
+    }
+
+    /// The first pages of a list, until they hold this many items.
+    async fn first<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        wanted: usize,
+    ) -> Result<Vec<T>, ForgeError> {
         let mut all = Vec::new();
         for page in 1..=20 {
             let page = page.to_string();
@@ -59,7 +70,7 @@ impl Forgejo {
             let items: Vec<T> = self.get(path, &query).await?;
             let last = items.len() < 50;
             all.extend(items);
-            if last {
+            if last || all.len() >= wanted {
                 break;
             }
         }
@@ -160,6 +171,16 @@ struct Pull {
     #[serde(default)]
     draft: bool,
     head: Head,
+}
+
+/// What a pull request says once merged.
+#[derive(Deserialize)]
+struct Merged {
+    /// The merge or squashed commit, or the last of those rebased.
+    merge_commit_sha: Option<String>,
+    /// How many its branch has: the list stops at 250 on GitHub.
+    #[serde(default)]
+    commits: usize,
 }
 
 #[derive(Deserialize)]
@@ -298,6 +319,32 @@ impl Forge for Forgejo {
     async fn open_merge_requests(&self) -> Result<Vec<MergeRequest>, ForgeError> {
         let pulls: Vec<Pull> = self.all("/pulls", &[("state", "open")]).await?;
         Ok(pulls.into_iter().map(MergeRequest::from).collect())
+    }
+
+    async fn merged(&self, page: usize) -> Result<Option<Vec<MergeRequest>>, ForgeError> {
+        let page = page.to_string();
+        let pulls: Vec<Pull> = self.get("/pulls", &[("state", "closed"), ("limit", "50"), ("page", &page)]).await?;
+        let merged = |mr: &MergeRequest| mr.state == LinkState::Merged;
+        Ok((!pulls.is_empty()).then(|| pulls.into_iter().map(MergeRequest::from).filter(merged).collect()))
+    }
+
+    async fn merged_commits(&self, number: i64) -> Result<Commits, ForgeError> {
+        let pull: Merged = self.get(&format!("/pulls/{number}"), &[]).await?;
+        let path = format!("/pulls/{number}/commits");
+        let branch: Vec<RepoCommit> = self.first(&path, &[], COMMITS_MAX.saturating_add(1)).await?;
+        let Some(merged) = pull.merge_commit_sha else { return Ok(landed(&branch, &[])) };
+        if pull.commits.max(branch.len()) > COMMITS_MAX {
+            return Ok(Commits { shas: vec![merged], partial: true });
+        }
+        let as_many = branch.len().saturating_add(1);
+        let history: Vec<RepoCommit> = self
+            .first(
+                "/commits",
+                &[("sha", merged.as_str()), ("stat", "false"), ("verification", "false"), ("files", "false")],
+                as_many,
+            )
+            .await?;
+        Ok(landed(&branch, &history))
     }
 
     async fn ci(&self, sha: &str) -> Result<Ci, ForgeError> {

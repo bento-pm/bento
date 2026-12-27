@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use bento_domain::ports::{LinkStore, Result, StoreError};
 use bento_domain::{
-    AgentSessionId, AttachmentId, ChangeOp, CiStatus, ExternalLink, ExternalRef, Forge, IssueId, LinkKind,
+    AgentSessionId, AttachmentId, ChangeOp, CiStatus, ExternalLink, ExternalRef, Forge, IssueId, LinkCommits, LinkKind,
     LinkProvider, LinkState, MemberId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
@@ -21,18 +21,20 @@ struct Row {
     url: String,
     title: Option<String>,
     state: Option<String>,
+    head: Option<String>,
     ci_status: String,
     ci_url: Option<String>,
     attachment_id: Option<Uuid>,
     attachment_at: Option<DateTime<Utc>>,
+    commits_partial: bool,
     updated_at: DateTime<Utc>,
 }
 
 macro_rules! select {
     ($rest:literal) => {
         concat!(
-            "SELECT l.issue_id, l.session_id, l.kind, l.provider, l.url, l.title, l.state, l.ci_status, l.ci_url,
-                    l.attachment_id, a.created_at AS attachment_at, l.updated_at
+            "SELECT l.issue_id, l.session_id, l.kind, l.provider, l.url, l.title, l.state, l.head, l.ci_status, l.ci_url,
+                    l.attachment_id, a.created_at AS attachment_at, l.commits_partial, l.updated_at
              FROM external_links l LEFT JOIN attachments a ON a.id = l.attachment_id ",
             $rest
         )
@@ -52,6 +54,7 @@ fn link(row: Row) -> Result<ExternalLink> {
         url: row.url,
         title: row.title,
         state: row.state.map(|s| LinkState::parse(&s).ok_or_else(|| unknown("state", &s))).transpose()?,
+        head: row.head,
         ci_status: CiStatus::parse(&row.ci_status).ok_or_else(|| unknown("CI status", &row.ci_status))?,
         ci_url: row.ci_url,
         attachment: row.attachment_id.map(AttachmentId),
@@ -63,7 +66,7 @@ fn link(row: Row) -> Result<ExternalLink> {
 fn body(link: &ExternalLink) -> Value {
     json!({
         "session": link.session, "kind": link.kind.as_str(), "provider": link.provider.as_str(), "url": link.url,
-        "title": link.title, "state": link.state.map(LinkState::as_str), "ci_status": link.ci_status.as_str(),
+        "title": link.title, "state": link.state.map(LinkState::as_str), "head": link.head, "ci_status": link.ci_status.as_str(),
         "ci_url": link.ci_url, "attachment": link.attachment,
     })
 }
@@ -117,12 +120,12 @@ pub(crate) async fn write(
     let old = one(tx, new.issue, &new.url).await?;
     sqlx::query(
         "INSERT INTO external_links (id, workspace_id, issue_id, session_id, kind, provider, url, title, state,
-                                     ci_status, ci_url, attachment_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                                     ci_status, ci_url, attachment_id, head)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          ON CONFLICT (issue_id, url) DO UPDATE SET
              session_id = coalesce(EXCLUDED.session_id, external_links.session_id), kind = EXCLUDED.kind,
              provider = EXCLUDED.provider, title = EXCLUDED.title, state = EXCLUDED.state,
-             ci_status = EXCLUDED.ci_status, ci_url = EXCLUDED.ci_url,
+             ci_status = EXCLUDED.ci_status, ci_url = EXCLUDED.ci_url, head = EXCLUDED.head,
              attachment_id = coalesce(EXCLUDED.attachment_id, external_links.attachment_id), updated_at = now()",
     )
     .bind(Uuid::now_v7())
@@ -137,6 +140,7 @@ pub(crate) async fn write(
     .bind(new.ci_status.as_str())
     .bind(&new.ci_url)
     .bind(new.attachment.map(|a| a.0))
+    .bind(&new.head)
     .execute(&mut *tx)
     .await
     .map_err(|e| match error(e) {
@@ -150,6 +154,41 @@ pub(crate) async fn write(
     let now = one(tx, new.issue, &new.url).await?.ok_or(StoreError::NotFound)?;
     told(tx, workspace, by, new.issue, (old.as_ref(), Some(&now))).await?;
     Ok((now, replaced))
+}
+
+/// Makes these the commits of the link, in the caller's transaction, which wrote it.
+async fn write_commits(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    link: &ExternalLink,
+    commits: &LinkCommits,
+) -> Result<()> {
+    let id: Uuid = sqlx::query_scalar(
+        "UPDATE external_links SET commits_partial = $3 WHERE issue_id = $1 AND url = $2 RETURNING id",
+    )
+    .bind(link.issue.0)
+    .bind(&link.url)
+    .bind(commits.partial)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(error)?;
+    sqlx::query("DELETE FROM link_commits WHERE link_id = $1 AND sha <> ALL($2)")
+        .bind(id)
+        .bind(&commits.shas)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    sqlx::query(
+        "INSERT INTO link_commits (workspace_id, link_id, sha) SELECT $1, $2, unnest($3::text[])
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(workspace.0)
+    .bind(id)
+    .bind(&commits.shas)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    Ok(())
 }
 
 /// A session's pull request, in the caller's transaction: a link of the session and of its issue. One there already
@@ -172,6 +211,7 @@ pub(crate) async fn pull_request(
             url: url.to_owned(),
             title: None,
             state: Some(LinkState::Open),
+            head: None,
             ci_status: CiStatus::None,
             ci_url: None,
             attachment: None,
@@ -246,12 +286,32 @@ impl LinkStore for Postgres {
         workspace: WorkspaceId,
         by: MemberId,
         link: &ExternalLink,
+        commits: Option<&LinkCommits>,
     ) -> Result<(ExternalLink, Option<AttachmentId>)> {
         let mut tx = self.0.begin().await.map_err(error)?;
         lock_open(&mut tx, workspace, link.issue).await?;
         let written = write(&mut tx, workspace, by, link).await?;
+        if let Some(commits) = commits {
+            write_commits(&mut tx, workspace, link, commits).await?;
+        }
         tx.commit().await.map_err(error)?;
         Ok(written)
+    }
+
+    async fn links_of_commit(&self, workspace: WorkspaceId, sha: &str) -> Result<Vec<(ExternalLink, bool)>> {
+        let rows: Vec<Row> = sqlx::query_as(select!(
+            "JOIN link_commits c ON c.link_id = l.id WHERE c.workspace_id = $1 AND c.sha = $2 ORDER BY l.id"
+        ))
+        .bind(workspace.0)
+        .bind(sha)
+        .fetch_all(&self.0)
+        .await
+        .map_err(error)?;
+        let partly = |row: Row| {
+            let partial = row.commits_partial;
+            Ok((link(row)?, partial))
+        };
+        rows.into_iter().map(partly).collect()
     }
 
     async fn delete(

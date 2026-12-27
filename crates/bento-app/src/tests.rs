@@ -3899,6 +3899,7 @@ fn forge_link(url: &str, kind: bento_api::LinkKind, ci: bento_api::CiStatus) -> 
         url: url.into(),
         title: Some(format!("Title of {url}")),
         state: Some(bento_api::LinkState::Open),
+        head: None,
         ci_status: ci,
         ci_url: None,
         attachment: None,

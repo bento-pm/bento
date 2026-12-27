@@ -6,7 +6,7 @@ use bento_sdk::types::{
     AgentSession, Issue, IssueChange, LinkKind, LinkState, LinkUpsert, StateCategory, WorkflowState,
 };
 
-use crate::forge::{Forge, ForgeError, MergeRequest, closed_keys, issue_keys, snapshot};
+use crate::forge::{Commits, Forge, ForgeError, MergeRequest, closed_keys, issue_keys, snapshot};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TrackError {
@@ -86,16 +86,29 @@ pub fn diff_name(sha: &str) -> String {
     format!("diff-{sha}.diff")
 }
 
-/// Links the merge request to every issue it names, in its branch, title or description. Returns how many.
+/// Links the merge request to every issue it names, and completes those its merge closes. Returns how many it names.
 pub async fn track(bento: &dyn Bento, forge: &dyn Forge, mr: &MergeRequest) -> Result<usize, TrackError> {
-    let keys = issue_keys(&format!("{} {} {}", mr.branch, mr.title, mr.body));
-    if keys.is_empty() {
-        return Ok(0);
-    }
-    let ci = forge.ci(&mr.sha).await?;
+    let linked = link(bento, forge, mr).await?;
     let closes =
         if mr.state == LinkState::Merged { closed_keys(&format!("{}\n{}", mr.title, mr.body)) } else { Vec::new() };
-    let mut linked = 0usize;
+    for (key, issue) in &linked {
+        if closes.contains(key) {
+            complete(bento, issue).await?;
+        }
+    }
+    Ok(linked.len())
+}
+
+/// Links the merge request to every issue it names, in its branch, title or description, and returns them by key.
+pub async fn link(bento: &dyn Bento, forge: &dyn Forge, mr: &MergeRequest) -> Result<Vec<(String, Issue)>, TrackError> {
+    let keys = issue_keys(&format!("{} {} {}", mr.branch, mr.title, mr.body));
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ci = forge.ci(&mr.sha).await?;
+    let mut linked = Vec::new();
+    // Asked once for all the issues, as the diff.
+    let mut commits: Option<Commits> = None;
     let name = diff_name(&mr.sha);
     // Fetched once for all the issues, and only for those that do not have it at this commit.
     let mut diff: Option<Option<Vec<u8>>> = None;
@@ -118,22 +131,29 @@ pub async fn track(bento: &dyn Bento, forge: &dyn Forge, mr: &MergeRequest) -> R
                 attachment = Some(bento.attach(&issue.id, &name, body.clone()).await?);
             }
         }
+        if mr.state == LinkState::Merged && commits.is_none() {
+            commits = Some(forge.merged_commits(mr.number).await.unwrap_or_else(|e| {
+                tracing::warn!(url = %mr.url, error = %e, "cannot read its commits; `bento-git backfill` tries again");
+                Commits::default()
+            }));
+        }
+        let Commits { shas, partial } = commits.clone().unwrap_or_default();
         let link = LinkUpsert {
             url: mr.url.clone(),
             kind: LinkKind::MergeRequest,
             provider: Some(forge.provider()),
             title: Some(mr.title.clone()),
             state: Some(mr.state),
+            head: Some(mr.sha.clone()).filter(|sha| !sha.is_empty()),
             ci_status: ci.status,
             ci_url: ci.url.clone(),
             session,
             attachment,
+            commits: shas,
+            commits_partial: partial,
         };
         bento.link(&issue.id, &link).await?;
-        linked = linked.saturating_add(1);
-        if closes.contains(&key) {
-            complete(bento, &issue).await?;
-        }
+        linked.push((key, issue));
     }
     Ok(linked)
 }
@@ -265,6 +285,12 @@ pub mod tests {
         async fn open_merge_requests(&self) -> Result<Vec<MergeRequest>, ForgeError> {
             Ok(Vec::new())
         }
+        async fn merged(&self, page: usize) -> Result<Option<Vec<MergeRequest>>, ForgeError> {
+            Ok((page == 1).then(|| vec![mr(LinkState::Merged, "Closes ENG-1")]))
+        }
+        async fn merged_commits(&self, _: i64) -> Result<Commits, ForgeError> {
+            Ok(Commits { shas: vec!["abc".into(), "merge".into()], partial: false })
+        }
         async fn ci(&self, _: &str) -> Result<Ci, ForgeError> {
             Ok(Ci { status: CiStatus::Failure, url: Some("https://ci/1".into()) })
         }
@@ -294,6 +320,7 @@ pub mod tests {
         let (issue, link) = &links[0];
         assert_eq!((issue.as_str(), link.kind, link.state), ("ENG-1", LinkKind::MergeRequest, Some(LinkState::Open)));
         assert_eq!((link.ci_status, link.ci_url.as_deref()), (CiStatus::Failure, Some("https://ci/1")));
+        assert_eq!((link.head.as_deref(), link.commits.len()), (Some("abc"), 0), "at its head, nothing landed yet");
         assert_eq!(link.session.as_deref(), Some("s1"), "the run that pushed the branch");
         assert_eq!(links[1].1.session, None);
         assert!(bento.moved.lock().unwrap().is_empty(), "open: nothing is closed");
@@ -323,6 +350,7 @@ pub mod tests {
         let bento = FakeBento::default();
         track(&bento, &FakeForge, &mr(LinkState::Merged, "Closes ENG-1, fixes ENG-2")).await.unwrap();
         assert_eq!(*bento.moved.lock().unwrap(), [("ENG-1".to_owned(), "done".to_owned())], "ENG-2 is done already");
+        assert_eq!(bento.links.lock().unwrap()[1].1.commits, ["abc", "merge"], "on each issue");
         let bento = FakeBento::default();
         track(&bento, &FakeForge, &mr(LinkState::Closed, "Closes ENG-1")).await.unwrap();
         assert!(bento.moved.lock().unwrap().is_empty(), "closed without merging closes nothing");

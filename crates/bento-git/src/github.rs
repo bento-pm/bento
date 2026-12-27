@@ -7,7 +7,8 @@ use bento_sdk::types::{CiStatus, LinkProvider, LinkState};
 use serde::Deserialize;
 
 use crate::forge::{
-    Ci, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest, Told, signed,
+    COMMITS_MAX, Ci, Commits, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest,
+    RepoCommit, Told, landed, signed,
 };
 
 pub struct Github {
@@ -64,6 +65,16 @@ impl Github {
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<Vec<T>, ForgeError> {
+        self.first(path, query, 1000).await
+    }
+
+    /// The first pages of a list, until they hold this many items.
+    async fn first<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        wanted: usize,
+    ) -> Result<Vec<T>, ForgeError> {
         let mut all = Vec::new();
         for page in 1..=10 {
             let page = page.to_string();
@@ -71,7 +82,7 @@ impl Github {
             let items: Vec<T> = self.get(path, &query).await?;
             let last = items.len() < 100;
             all.extend(items);
-            if last {
+            if last || all.len() >= wanted {
                 break;
             }
         }
@@ -151,6 +162,16 @@ struct Pull {
     #[serde(default)]
     draft: bool,
     head: Head,
+}
+
+/// What a pull request says once merged.
+#[derive(Deserialize)]
+struct Merged {
+    /// The merge or squashed commit, or the last of those rebased.
+    merge_commit_sha: Option<String>,
+    /// How many its branch has: the list stops at 250 on GitHub.
+    #[serde(default)]
+    commits: usize,
 }
 
 #[derive(Deserialize)]
@@ -349,6 +370,26 @@ impl Forge for Github {
         Ok(pulls.into_iter().map(MergeRequest::from).collect())
     }
 
+    async fn merged(&self, page: usize) -> Result<Option<Vec<MergeRequest>>, ForgeError> {
+        let page = page.to_string();
+        let pulls: Vec<Pull> = self.get("/pulls", &[("state", "closed"), ("per_page", "100"), ("page", &page)]).await?;
+        let merged = |mr: &MergeRequest| mr.state == LinkState::Merged;
+        Ok((!pulls.is_empty()).then(|| pulls.into_iter().map(MergeRequest::from).filter(merged).collect()))
+    }
+
+    async fn merged_commits(&self, number: i64) -> Result<Commits, ForgeError> {
+        let pull: Merged = self.get(&format!("/pulls/{number}"), &[]).await?;
+        let path = format!("/pulls/{number}/commits");
+        let branch: Vec<RepoCommit> = self.first(&path, &[], COMMITS_MAX.saturating_add(1)).await?;
+        let Some(merged) = pull.merge_commit_sha else { return Ok(landed(&branch, &[])) };
+        if pull.commits.max(branch.len()) > COMMITS_MAX {
+            return Ok(Commits { shas: vec![merged], partial: true });
+        }
+        let as_many = branch.len().saturating_add(1);
+        let history: Vec<RepoCommit> = self.first("/commits", &[("sha", &merged)], as_many).await?;
+        Ok(landed(&branch, &history))
+    }
+
     async fn ci(&self, sha: &str) -> Result<Ci, ForgeError> {
         let combined = self.get(&format!("/commits/{sha}/status"), &[]).await?;
         let checks = self.get(&format!("/commits/{sha}/check-runs"), &[("per_page", "100")]).await?;
@@ -461,6 +502,21 @@ mod tests {
         assert_eq!(pull(&closed).state, LinkState::Closed);
         let merged = closed.replace(r#""merged_at": null"#, r#""merged_at": "2026-12-25T11:00:00Z""#);
         assert_eq!(pull(&merged).state, LinkState::Merged);
+    }
+
+    #[test]
+    fn a_merged_one_says_which_commits_landed() {
+        let merged: Merged = serde_json::from_str(PULL).unwrap();
+        let sha = merged.merge_commit_sha.unwrap();
+        assert_eq!((sha.as_str(), merged.commits), ("e5bd3914e2e596debea16f433f57875b5b90bcd6", 2));
+        let read = |json: &str| serde_json::from_str::<Vec<RepoCommit>>(json).unwrap();
+        let json = include_str!("../tests/fixtures/github/pull_commits.json");
+        let branch = read(json);
+        // The target's history once rebased: other ids, the latest first.
+        let mut target = read(&json.replace("6dcb09b5", "e5bd3914").replace("7638417d", "aaaaaaaa"));
+        target.reverse();
+        let shas = landed(&branch, &target).shas;
+        assert_eq!(shas.iter().map(|sha| &sha[..8]).collect::<Vec<_>>(), ["e5bd3914", "aaaaaaaa"]);
     }
 
     #[test]

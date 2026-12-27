@@ -121,6 +121,8 @@ pub struct ExternalLink {
     pub title: Option<String>,
     /// None for a `Page`.
     pub state: Option<LinkState>,
+    /// The commit a merge request is at: its CI and its diff are of this one.
+    pub head: Option<String>,
     pub ci_status: CiStatus,
     /// The run of the CI.
     pub ci_url: Option<String>,
@@ -129,6 +131,14 @@ pub struct ExternalLink {
     /// When its attachment was uploaded. Read only: the store fills it.
     pub attachment_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// The commits a merge request brought to its target branch, once merged.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LinkCommits {
+    pub shas: Vec<String>,
+    /// There were too many: only the one it was merged as is there.
+    pub partial: bool,
 }
 
 #[cfg(test)]

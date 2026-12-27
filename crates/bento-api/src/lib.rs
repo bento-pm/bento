@@ -1868,6 +1868,8 @@ pub struct ExternalLink {
     pub title: Option<String>,
     /// None for a `page`.
     pub state: Option<LinkState>,
+    /// The commit a merge request is at: its CI and its diff are of this one. None when who wrote it did not say.
+    pub head: Option<String>,
     pub ci_status: CiStatus,
     /// The run of the CI.
     pub ci_url: Option<String>,
@@ -1889,6 +1891,9 @@ pub struct LinkUpsert {
     pub title: Option<String>,
     /// Not for a `page`.
     pub state: Option<LinkState>,
+    /// The commit a merge request is at, whose CI and diff these are.
+    #[serde(default)]
+    pub head: Option<String>,
     #[serde(default)]
     pub ci_status: CiStatus,
     pub ci_url: Option<String>,
@@ -1896,6 +1901,22 @@ pub struct LinkUpsert {
     pub session: Option<String>,
     /// An attachment of this issue: it replaces the one the link had, which is deleted. None: it keeps it.
     pub attachment: Option<String>,
+    /// Once merged, the commits it brought to its target branch, 300 at most, instead of those the link had. Empty:
+    /// it keeps them.
+    #[serde(default)]
+    pub commits: Vec<String>,
+    /// There were too many commits: `commits` only has the one it was merged as.
+    #[serde(default)]
+    pub commits_partial: bool,
+}
+
+/// A link that brought a commit to its target branch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CommitLink {
+    pub link: ExternalLink,
+    /// It had too many commits: the others do not lead to it.
+    pub partial: bool,
 }
 
 /// Where an issue is on a forge: the number of an issue of a repository. Unique in a workspace: sync finds the Bento
