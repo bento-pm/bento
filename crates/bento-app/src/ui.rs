@@ -211,11 +211,23 @@ pub fn pop_in(overlay: El) -> El {
     overlay.transition(rune::Transition::offset(0.0, 4.0).combined(rune::Transition::opacity()).springs(springs))
 }
 
-/// Opens the menu on the item keyed `first`. With `Cx::web_focus` a menu keeps the focus to itself, where the
+/// A menu that opens on its first item. With `Cx::web_focus` one of `Menu::new` keeps the focus to itself, where the
 /// arrows do nothing.
-pub fn opens_on(menu: rune_kit::Menu, first: impl Into<String>) -> rune_kit::Menu {
+#[expect(clippy::disallowed_methods, reason = "the one place that gives it the focus")]
+pub fn menu(key: impl Into<String>) -> rune_kit::Menu {
+    let key = key.into();
+    let surface = format!("{key}-menu");
+    rune_kit::Menu::new(key).on_toggle_tx(move |_: &mut State, tx: &mut Tx| {
+        let ring = tx.focus_visible();
+        tx.focus_next_in(&surface, ring);
+    })
+}
+
+/// A menu that opens on its item keyed `first`: the one chosen, or a field.
+#[expect(clippy::disallowed_methods, reason = "it gives it the focus")]
+pub fn opens_on(key: impl Into<String>, first: impl Into<String>) -> rune_kit::Menu {
     let first = first.into();
-    menu.on_toggle_tx(move |_: &mut State, tx: &mut Tx| {
+    rune_kit::Menu::new(key).on_toggle_tx(move |_: &mut State, tx: &mut Tx| {
         let ring = tx.focus_visible();
         tx.focus_when_shown(&first, ring);
     })

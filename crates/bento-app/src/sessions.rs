@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use bento_api::{AgentSession, Runner, SessionAnswer, SessionInvite, SessionLogEntry, SessionLogPage, SessionStatus};
 use rune::{El, TextEdit, Tx, col, row};
-use rune_kit::{Menu, MenuItem, MenuState};
+use rune_kit::{MenuItem, MenuState};
 
 use crate::client::{Body, Failure};
 use crate::icons;
@@ -318,7 +318,7 @@ fn launcher(s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
     if agents.is_empty() {
         return None;
     }
-    let mut menu = Menu::new("agent-launch")
+    let mut menu = crate::ui::menu("agent-launch")
         .label(t!("sessions.launch-an-agent"))
         .gutter(4.0)
         .min_width(240.0)
@@ -590,7 +590,7 @@ fn invited(s: &State, t: &Theme, session: &AgentSession, layer: &mut Vec<El>) ->
     }
     let id = session.id.clone();
     let open = s.detail.sessions.invite_menus.get(&session.id).cloned().unwrap_or_default();
-    let mut menu = Menu::new(format!("agent-invite-{}", session.id))
+    let mut menu = crate::ui::menu(format!("agent-invite-{}", session.id))
         .label(t!("sessions.invite-to-answer"))
         .gutter(4.0)
         .min_width(200.0)

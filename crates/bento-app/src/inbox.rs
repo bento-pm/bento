@@ -4,7 +4,7 @@
 
 use bento_api::{Notification, NotificationKind, ReadChange, Subscription};
 use rune::{El, Key, KeyEvent, Mods, ScrollSpec, Tx, col, el, row, spacer};
-use rune_kit::{Menu, MenuItem, MenuState};
+use rune_kit::{MenuItem, MenuState};
 
 use crate::client::{Body, Failure};
 use crate::icons;
@@ -310,7 +310,7 @@ pub fn view(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
 }
 
 fn more_menu(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
-    let menu = Menu::new("inbox-more")
+    let menu = crate::ui::menu("inbox-more")
         .label(t!("inbox.actions"))
         .gutter(4.0)
         .min_width(220.0)

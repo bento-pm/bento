@@ -3,7 +3,7 @@
 
 use bento_api::{NewSavedView, SavedView, SavedViewChange, Team, rules};
 use rune::{Autofill, El, TextEdit, Tx, col, el, row, spacer};
-use rune_kit::{Menu, MenuItem, MenuState, Switch};
+use rune_kit::{MenuItem, MenuState, Switch};
 
 use crate::client::{Body, Failure};
 use crate::icons;
@@ -226,7 +226,7 @@ pub fn header(s: &State, t: &Theme, header: El, layer: &mut Vec<El>) -> El {
     if !s.may_edit_view(view) {
         return header;
     }
-    let more = Menu::new("view-more")
+    let more = crate::ui::menu("view-more")
         .label(t!("views.actions"))
         .gutter(4.0)
         .min_width(200.0)

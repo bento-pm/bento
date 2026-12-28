@@ -230,7 +230,7 @@ fn toolbar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
 
 fn filter_menu(s: &State, t: &Theme) -> Menu {
     let list = &s.issues;
-    let menu = Menu::new("filter-menu")
+    let menu = crate::ui::menu("filter-menu")
         .label(t!("list.filter"))
         .gutter(4.0)
         .min_width(224.0)
@@ -433,7 +433,7 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
     };
     let layouts = row().px(8.0).py(4.0).gap(4.0).role("group").label(t!("list.layout"));
     let layouts = layouts.child(layout(false, t!("list.list"))).child(layout(true, t!("list.board")));
-    opens_on(Menu::new("display-menu"), "grouping")
+    opens_on("display-menu", "grouping")
         .label(t!("list.display"))
         .gutter(4.0)
         .min_width(260.0)
@@ -689,7 +689,7 @@ fn bulk_bar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
     // States belong to a team: offered when the checked issues are all of one.
     let mut teams = list.checked_issues().map(|issue| issue.team.as_str());
     if let Some(team) = teams.next().filter(|team| teams.all(|other| other == *team)) {
-        let menu = Menu::new("bulk-state")
+        let menu = crate::ui::menu("bulk-state")
             .label(t!("common.status"))
             .gutter(4.0)
             .min_width(176.0)
@@ -702,7 +702,7 @@ fn bulk_bar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
         let trigger = icon_small_button(t, &icons::STATE_STARTED, t!("common.status"), Tone::Ghost);
         bar = bar.child(menu.trigger(trigger).build(&t.kit, layer));
     }
-    let menu = Menu::new("bulk-priority")
+    let menu = crate::ui::menu("bulk-priority")
         .label(t!("common.priority"))
         .gutter(4.0)
         .min_width(176.0)
@@ -715,7 +715,7 @@ fn bulk_bar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
     });
     let trigger = icon_small_button(t, &icons::PRIORITY_HIGH, t!("common.priority"), Tone::Ghost);
     bar = bar.child(menu.trigger(trigger).build(&t.kit, layer));
-    let menu = Menu::new("bulk-assignee")
+    let menu = crate::ui::menu("bulk-assignee")
         .label(t!("common.assignee"))
         .gutter(4.0)
         .min_width(200.0)

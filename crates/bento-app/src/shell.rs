@@ -365,7 +365,7 @@ fn top(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &m
 fn menu(s: &State, account: &Account, current: &Workspace) -> Menu {
     let to =
         |name: &str, route: Route| MenuItem::new(name).on_select_tx(move |s: &mut State, tx| s.go(route.clone(), tx));
-    let menu = opens_on(Menu::new("workspace-menu"), "workspace-menu-item0")
+    let menu = opens_on("workspace-menu", "workspace-menu-item0")
         .label(t!("shell.workspace"))
         .gutter(4.0)
         .min_width(224.0)

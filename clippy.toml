@@ -5,3 +5,6 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-dbg-in-tests = true
+disallowed-methods = [
+  { path = "rune_kit::Menu::new", reason = "it opens with no item focused, where the arrows do nothing: use ui::menu or ui::opens_on" },
+]
