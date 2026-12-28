@@ -5,8 +5,10 @@ Bento is one server and a Postgres database. The browser client comes with the s
 ## With Docker
 
 ```bash
-git clone https://github.com/bento-pm/bento && cd bento
-POSTGRES_PASSWORD=change-me docker compose up -d --build
+mkdir bento && cd bento
+curl -fsSLO https://raw.githubusercontent.com/bento-pm/bento/main/docker-compose.yml
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
+docker compose up -d --wait
 ```
 
 Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL` / `ADMIN_PASSWORD`
@@ -14,16 +16,34 @@ Open http://localhost:8080. On first boot an admin is created from `ADMIN_EMAIL`
 
 Next: the [settings](Configuration), [storage and email](Storage-and-Email), [who can sign in](Sign-In), and a [backup](Backup).
 
+## Update
+
+Make a [backup](Backup), then, in the same folder:
+
+```bash
+docker compose pull && docker compose up -d --wait
+```
+
+The data is in the volumes `bento-db` and `bento-uploads`, which Docker names after the folder: from another folder, or a
+renamed one, Bento starts empty.
+
+**An install that built Bento from a clone** changes nothing but the command: `git pull`, then the one above. If you gave
+`POSTGRES_PASSWORD` on the command line, write the same one in `.env` first: the database keeps the one it was made with.
+
 ## The published image
 
-The command above builds the image from the source. CI publishes it too, as `ghcr.io/bento-pm/bento`: `edge` follows
-`main`, `X.Y.Z` and `X.Y` follow the version tags, each scanned for known flaws and signed. To check one:
+CI publishes `ghcr.io/bento-pm/bento` for amd64 and arm64: `edge` follows `main`, which is what `docker-compose.yml` runs,
+and `X.Y.Z` and `X.Y` follow the version tags. To stay on a version, set `BENTO_VERSION` in `.env`. Each image is scanned
+for known flaws and signed. To check one:
 
 ```bash
 cosign verify ghcr.io/bento-pm/bento:edge \
   --certificate-identity-regexp '^https://github.com/bento-pm/bento/\.github/workflows/image\.yaml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+To build it from the source instead, in a clone: `task up`, or
+`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
 ## Behind a reverse proxy
 

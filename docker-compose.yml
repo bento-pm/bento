@@ -1,3 +1,5 @@
+# Bento from its published images: this file is all it takes. To build them from the source instead, add
+# docker-compose.build.yml (`task up`).
 services:
   db:
     restart: unless-stopped
@@ -12,7 +14,8 @@ services:
       test: ["CMD-SHELL", "pg_isready -U bento"]
       interval: 2s
   app:
-    build: .
+    # `edge` follows main. Set BENTO_VERSION to a version to stay on it.
+    image: ghcr.io/bento-pm/bento:${BENTO_VERSION:-edge}
     depends_on:
       db: { condition: service_healthy }
     environment:
@@ -74,7 +77,7 @@ services:
   # Bento in Discord, for `docker compose --profile discord up`: wiki/Discord.md. Discord must reach it over https.
   discord:
     profiles: [discord]
-    build: { context: ., target: bento-discord }
+    image: ghcr.io/bento-pm/bento-discord:${BENTO_VERSION:-edge}
     depends_on: [app]
     environment:
       # Bento's public URL, as people's browsers reach it, for linking accounts; http://app:8080 does without.

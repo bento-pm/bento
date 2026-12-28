@@ -59,15 +59,17 @@ page. You approve one commit, and a push after that calls the merge off. Do it i
 
 ## Quick start
 
-With Docker:
+With Docker, on amd64 or arm64:
 
 ```bash
-git clone https://github.com/bento-pm/bento && cd bento
-POSTGRES_PASSWORD=change-me docker compose up -d --build
+mkdir bento && cd bento
+curl -fsSLO https://raw.githubusercontent.com/bento-pm/bento/main/docker-compose.yml
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
+docker compose up -d --wait
 docker compose logs app | grep 'admin created'
 ```
 
-The first build compiles Bento, which takes a while. Then open <http://localhost:8080> and sign in as
+Then open <http://localhost:8080> and sign in as
 `admin@bento.local`, with the password the last command shows.
 
 For a real install, read [Install](https://github.com/bento-pm/bento/wiki/Install) (signed images, HTTPS, Kubernetes)

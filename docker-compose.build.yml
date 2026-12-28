@@ -1,0 +1,9 @@
+# The images of docker-compose.yml, built from this source: `task up`, or
+# docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  app:
+    image: bento:local
+    build: .
+  discord:
+    image: bento-discord:local
+    build: { context: ., target: bento-discord }
