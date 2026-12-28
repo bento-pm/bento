@@ -1,4 +1,6 @@
 {
+  "admin.not-loaded": "Cette page ne s’est pas chargée.",
+  "admin.try-again": "Réessayer",
   "agents.a-team": "Une équipe",
   "agents.agents": "Agents",
   "agents.change-agent": "Modifier l’agent",

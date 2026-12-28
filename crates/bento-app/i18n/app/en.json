@@ -1,4 +1,6 @@
 {
+  "admin.not-loaded": "This page did not load.",
+  "admin.try-again": "Try again",
   "agents.a-team": "A team",
   "agents.agents": "Agents",
   "agents.change-agent": "Change the agent",

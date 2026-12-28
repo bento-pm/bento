@@ -37,6 +37,7 @@ pub enum Notice {
 pub struct State {
     pub client: Client,
     pub prose: crate::prose::Prose,
+    pub admin: crate::admin::Admin,
     pub session: Session,
     pub instance: Option<Instance>,
     pub route: Route,
@@ -108,6 +109,7 @@ impl Default for State {
         Self {
             client: Client::default(),
             prose: crate::prose::Prose::default(),
+            admin: crate::admin::Admin::default(),
             session: Session::Unknown,
             instance: None,
             route: preference::current_route(),
@@ -187,6 +189,7 @@ impl State {
         self.images.symbol_dark = Some(cache.load(&include_bytes!("../../../assets/img/bento-symbol-256.png")[..]));
         self.images.cache = Some(cache);
         self.prose.setup(wake.clone());
+        self.admin.setup(wake.clone());
         self.client.set_waker(wake);
     }
 
@@ -666,6 +669,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.tell_place(now, tx);
     s.check_exports(now, tx);
     changed |= s.prose.poll(tx);
+    changed |= s.admin.poll(&s.route, tx);
     speak(s, tx);
     changed
 }
