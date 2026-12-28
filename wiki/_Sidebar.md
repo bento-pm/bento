@@ -18,6 +18,7 @@
 - [Vitrine](Vitrine)
 
 **Connect it**
+- [Extensions](Extensions)
 - [Terminal](Terminal)
 - [From anywhere](From-Anywhere)
 - [Forges](Forges)

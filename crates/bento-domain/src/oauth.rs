@@ -19,6 +19,16 @@ impl Scopes {
         Self { read: true, write: writes, ..Self::default() }
     }
 
+    /// What both hold.
+    pub fn both(self, other: Self) -> Self {
+        Self {
+            read: self.read && other.read,
+            write: self.write && other.write,
+            sessions: self.sessions && other.sessions,
+            review: self.review && other.review,
+        }
+    }
+
     pub fn names(self) -> Vec<&'static str> {
         let all = [(self.read, "read"), (self.write, "write"), (self.sessions, "sessions"), (self.review, "review")];
         all.into_iter().filter(|(on, _)| *on).map(|(_, name)| name).collect()

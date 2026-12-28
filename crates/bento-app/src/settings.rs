@@ -188,6 +188,8 @@ impl Page<'_> {
             sidebar = sidebar.child(item(&icons::AGENT, t!("settings.runners"), Route::Runners, active));
             let active = *route == Route::MergeRules;
             sidebar = sidebar.child(item(&icons::AGENT, t!("settings.merge-rules"), Route::MergeRules, active));
+            let active = *route == Route::Extensions;
+            sidebar = sidebar.child(item(&icons::LINK, t!("settings.extensions"), Route::Extensions, active));
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;

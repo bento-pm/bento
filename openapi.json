@@ -4889,6 +4889,423 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/extensions": {
+      "get": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "List the extensions",
+        "operationId": "read_extensions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Extension"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "Add an extension",
+        "description": "Its manifest is read again. Of what it asks for, only the `scopes` sent are approved: the rest waits. Members then\nallow it one by one, as any application, and never more than what is approved.",
+        "operationId": "add_extension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewExtension"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Added: all the extensions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Extension"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is there already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No manifest there that Bento can take, or too many extensions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/extensions/read": {
+      "post": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "Look at an extension before adding it",
+        "description": "Reads its manifest and keeps nothing: what it is, what it asks for and where it shows.",
+        "operationId": "look_at_extension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadExtension"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Its manifest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionManifest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No manifest there that Bento can take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/extensions/{extension}": {
+      "delete": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "Remove an extension",
+        "description": "Every grant members of this workspace made to it stops at once.",
+        "operationId": "remove_extension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "extension",
+            "in": "path",
+            "description": "Id of the extension",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed: the extensions left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Extension"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/extensions/{extension}/refresh": {
+      "post": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "Read an extension's manifest again",
+        "description": "Bento does it every day. New scopes wait for an approval. If it cannot be taken, the last one stays, with the\n`problem`.",
+        "operationId": "refresh_extension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "extension",
+            "in": "path",
+            "description": "Id of the extension",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read: all the extensions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Extension"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/extensions/{extension}/scopes": {
+      "post": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "Approve what an extension asks for",
+        "description": "Those it does not ask for are left out.",
+        "operationId": "approve_extension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "extension",
+            "in": "path",
+            "description": "Id of the extension",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveScopes"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Approved: all the extensions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Extension"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/external_links": {
       "get": {
         "tags": [
@@ -15476,6 +15893,68 @@
           "restored"
         ]
       },
+      "ActionOpen": {
+        "type": "string",
+        "description": "Where an action opens.",
+        "enum": [
+          "tab",
+          "panel"
+        ]
+      },
+      "ActionTarget": {
+        "type": "string",
+        "description": "What an action is shown on.",
+        "enum": [
+          "issue",
+          "agent_session",
+          "project"
+        ]
+      },
+      "ActionWhen": {
+        "type": "object",
+        "description": "When an action is shown: all that is said must hold.",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LaunchMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runs_on": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StartedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "Activity": {
         "type": "object",
         "description": "What happened to an issue.",
@@ -16082,6 +16561,21 @@
           "token": {
             "type": "string",
             "description": "To send as `Authorization: Bearer <token>`."
+          }
+        }
+      },
+      "ApproveScopes": {
+        "type": "object",
+        "description": "What an admin approves.",
+        "required": [
+          "scopes"
+        ],
+        "properties": {
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionScope"
+            }
           }
         }
       },
@@ -17420,6 +17914,127 @@
           "running",
           "done",
           "failed"
+        ]
+      },
+      "Extension": {
+        "type": "object",
+        "description": "An extension of a workspace, as its manifest was last read.",
+        "required": [
+          "id",
+          "manifest",
+          "waiting",
+          "read_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ExtensionManifest"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why its manifest could not be taken since. None: it was."
+          },
+          "read_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionScope"
+            },
+            "description": "Of what it asks for, what no admin approved yet: nobody can give it that."
+          }
+        }
+      },
+      "ExtensionAction": {
+        "type": "object",
+        "description": "Where an extension shows in the client: a label that opens a URL.",
+        "required": [
+          "on",
+          "label",
+          "url"
+        ],
+        "properties": {
+          "label": {
+            "type": "object",
+            "description": "By language, always with `en`.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "on": {
+            "$ref": "#/components/schemas/ActionTarget"
+          },
+          "open": {
+            "$ref": "#/components/schemas/ActionOpen"
+          },
+          "url": {
+            "type": "string",
+            "description": "Values such as `{session.id}` come after the address of the site, never in it."
+          },
+          "when": {
+            "$ref": "#/components/schemas/ActionWhen"
+          }
+        }
+      },
+      "ExtensionManifest": {
+        "type": "object",
+        "description": "What an extension says of itself, in the manifest it serves.",
+        "required": [
+          "url",
+          "name",
+          "site",
+          "version",
+          "scopes",
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionAction"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionScope"
+            },
+            "description": "What it asks for."
+          },
+          "site": {
+            "type": "string",
+            "description": "`https://example.com`: where it is served from."
+          },
+          "url": {
+            "type": "string",
+            "description": "URL of the manifest, which is its OAuth client id."
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "ExtensionScope": {
+        "type": "string",
+        "description": "What an extension asks for, or got. `write` comes with `read`.",
+        "enum": [
+          "read",
+          "write",
+          "sessions",
+          "review"
         ]
       },
       "ExternalLink": {
@@ -19650,6 +20265,27 @@
         "description": "What asks for an export: `{}`. A JSON body, so that a form of another site cannot ask for one.",
         "additionalProperties": false
       },
+      "NewExtension": {
+        "type": "object",
+        "description": "The extension to add.",
+        "required": [
+          "url",
+          "scopes"
+        ],
+        "properties": {
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionScope"
+            },
+            "description": "What the admin saw it ask for, and approves. If it asks for more by then, the rest waits."
+          },
+          "url": {
+            "type": "string",
+            "description": "Its address, or that of its manifest."
+          }
+        }
+      },
       "NewInitiative": {
         "type": "object",
         "required": [
@@ -20814,6 +21450,19 @@
         "properties": {
           "read": {
             "type": "boolean"
+          }
+        }
+      },
+      "ReadExtension": {
+        "type": "object",
+        "description": "The extension to look at, before it is added.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Its address, or that of its manifest."
           }
         }
       },
@@ -22089,6 +22738,13 @@
         },
         "additionalProperties": false
       },
+      "StartedBy": {
+        "type": "string",
+        "description": "Who started a session.",
+        "enum": [
+          "me"
+        ]
+      },
       "StateCategory": {
         "type": "string",
         "enum": [
@@ -23334,6 +23990,10 @@
     {
       "name": "agent-sessions",
       "description": "The runs of agents on issues"
+    },
+    {
+      "name": "extensions",
+      "description": "Services beside Bento that an admin added to a workspace"
     },
     {
       "name": "runners",

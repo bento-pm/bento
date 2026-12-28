@@ -9,9 +9,9 @@ use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
-    self, Refusal, agent_sessions, agents, api_keys, attachments, budgets, comments, cycles, exports, first_steps,
-    flow, identity, inbox, initiatives, insights, issues, labels, links, live, mail, members, merge_rules, oauth,
-    projects, recurring_tasks, reviews, runners, sign_up, teams, views, webhooks, why,
+    self, Refusal, agent_sessions, agents, api_keys, attachments, budgets, comments, cycles, exports, extensions,
+    first_steps, flow, identity, inbox, initiatives, insights, issues, labels, links, live, mail, members, merge_rules,
+    oauth, projects, recurring_tasks, reviews, runners, sign_up, teams, views, webhooks, why,
 };
 
 #[derive(OpenApi)]
@@ -28,6 +28,7 @@ use crate::api::{
         (name = "exports", description = "Archives of a whole workspace"),
         (name = "agents", description = "Members of a workspace that are programs"),
         (name = "agent-sessions", description = "The runs of agents on issues"),
+        (name = "extensions", description = "Services beside Bento that an admin added to a workspace"),
         (name = "runners", description = "The machines an admin registered to run agents"),
         (name = "teams", description = "Teams of a workspace, and who is in them"),
         (name = "issues", description = "Issues of a team, and its trash"),
@@ -204,6 +205,12 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(links::refuse_merge)
         .service(reviews::read_reviews)
         .service(reviews::submit_review)
+        .service(extensions::read_extensions)
+        .service(extensions::look_at_extension)
+        .service(extensions::add_extension)
+        .service(extensions::refresh_extension)
+        .service(extensions::approve_extension)
+        .service(extensions::remove_extension)
         .service(merge_rules::read_merge_rules)
         .service(merge_rules::set_merge_ruling)
         .service(merge_rules::create_merge_rule)

@@ -3,6 +3,8 @@
 pub mod diff;
 pub mod rules;
 
+use std::collections::BTreeMap;
+
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -1085,6 +1087,134 @@ pub struct RegisteredRunner {
     pub last_seen_at: Option<String>,
     /// Heard from in the last 90 seconds.
     pub online: bool,
+}
+
+/// What an extension asks for, or got. `write` comes with `read`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionScope {
+    Read,
+    Write,
+    /// Runs the interactive sessions their person started, and reads nothing else.
+    Sessions,
+    /// Approves and merges code in a person's name.
+    Review,
+}
+
+/// What an action is shown on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ActionTarget {
+    Issue,
+    AgentSession,
+    Project,
+}
+
+/// Where an action opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ActionOpen {
+    #[default]
+    Tab,
+    /// In the web client's dock, where there is one. A tab otherwise.
+    Panel,
+}
+
+/// Who started a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StartedBy {
+    Me,
+}
+
+/// When an action is shown: all that is said must hold.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ActionWhen {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<StartedBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<LaunchMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// Where an extension shows in the client: a label that opens a URL.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ExtensionAction {
+    pub on: ActionTarget,
+    #[serde(default)]
+    pub when: ActionWhen,
+    /// By language, always with `en`.
+    pub label: BTreeMap<String, String>,
+    /// Values such as `{session.id}` come after the address of the site, never in it.
+    pub url: String,
+    #[serde(default)]
+    pub open: ActionOpen,
+}
+
+/// What an extension says of itself, in the manifest it serves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ExtensionManifest {
+    /// URL of the manifest, which is its OAuth client id.
+    pub url: String,
+    pub name: String,
+    /// `https://example.com`: where it is served from.
+    pub site: String,
+    pub version: String,
+    /// What it asks for.
+    pub scopes: Vec<ExtensionScope>,
+    pub actions: Vec<ExtensionAction>,
+}
+
+/// An extension of a workspace, as its manifest was last read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Extension {
+    pub id: String,
+    pub manifest: ExtensionManifest,
+    /// Of what it asks for, what no admin approved yet: nobody can give it that.
+    pub waiting: Vec<ExtensionScope>,
+    /// RFC 3339, in UTC.
+    pub read_at: String,
+    /// Why its manifest could not be taken since. None: it was.
+    pub problem: Option<String>,
+}
+
+/// The extension to look at, before it is added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ReadExtension {
+    /// Its address, or that of its manifest.
+    pub url: String,
+}
+
+/// The extension to add.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewExtension {
+    /// Its address, or that of its manifest.
+    pub url: String,
+    /// What the admin saw it ask for, and approves. If it asks for more by then, the rest waits.
+    pub scopes: Vec<ExtensionScope>,
+}
+
+/// What an admin approves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ApproveScopes {
+    pub scopes: Vec<ExtensionScope>,
 }
 
 /// What an admin says of a runner.

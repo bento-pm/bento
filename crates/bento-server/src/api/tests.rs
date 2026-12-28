@@ -11,9 +11,9 @@ use actix_web::{App, Error};
 use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
-    DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, LinkStore, Mailer,
-    MemberStore, MergeRuleStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, ReviewStore,
-    RunnerStore, SavedViewStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
+    DocumentStore, EventStore, ExtensionStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore,
+    LinkStore, Mailer, MemberStore, MergeRuleStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result,
+    ReviewStore, RunnerStore, SavedViewStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -112,6 +112,7 @@ struct Rows {
     runners: Vec<(WorkspaceId, bento_domain::Runner)>,
     /// With the hash of their key.
     registered: Vec<(bento_domain::RegisteredRunner, String)>,
+    extensions: Vec<bento_domain::Extension>,
     /// The registered runner that took each session.
     taken: HashMap<bento_domain::AgentSessionId, bento_domain::RunnerId>,
     /// The claim that holds each session.
@@ -1782,6 +1783,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         agents: memory.clone(),
         sessions: memory.clone(),
         runners: memory.clone(),
+        extensions: memory.clone(),
         suggestions: memory.clone(),
         openid: memory.clone(),
     });
@@ -5718,6 +5720,7 @@ mod budgets;
 mod criteria;
 mod evidence;
 mod exports;
+mod extensions;
 mod first_steps;
 mod links;
 mod mcp;

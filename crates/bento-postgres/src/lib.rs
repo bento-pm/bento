@@ -12,6 +12,7 @@ mod cycles;
 mod docs;
 mod documents;
 mod exports;
+mod extensions;
 mod identity;
 pub mod inbox;
 mod initiatives;

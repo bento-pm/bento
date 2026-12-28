@@ -26,6 +26,7 @@ mod decisions;
 mod documents;
 mod evidence;
 mod exports;
+mod extensions;
 mod first_steps;
 mod forms;
 mod icons;

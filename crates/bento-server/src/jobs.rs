@@ -139,6 +139,28 @@ pub async fn release_sessions(stores: Data<Stores>) {
     }
 }
 
+/// Reads the manifests of the extensions again, each once a day (#284). At most ten a minute, one after the other.
+pub async fn read_extensions(stores: Data<Stores>) {
+    let mut each_minute = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        each_minute.tick().await;
+        let due = match stores.extensions.extensions_to_read(10).await {
+            Ok(due) => due,
+            Err(e) => {
+                tracing::error!(error = ?e, "cannot read the extensions, next try in a minute");
+                continue;
+            }
+        };
+        for extension in &due {
+            match crate::api::extensions::reread(&stores, extension, None).await {
+                // Removed in between.
+                Ok(()) | Err(StoreError::NotFound) => {}
+                Err(e) => tracing::error!(error = ?e, "cannot keep the manifest of an extension, next try in a day"),
+            }
+        }
+    }
+}
+
 /// Creates the issues of the recurring tasks that are due, every 30 seconds (ADR-0015).
 pub async fn fire_recurring(tasks: Arc<dyn RecurringTaskStore>) {
     let mut every = tokio::time::interval(Duration::from_secs(30));
