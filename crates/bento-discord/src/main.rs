@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 use crate::discord::{Discord, DiscordError, Rest};
-use crate::link::{Accounts, Linked, OAuth, OAuthError, Pending};
+use crate::link::{Accounts, Client, Linked, OAuth, OAuthError, Pending};
 use crate::store::{Store, StoreError};
 
 /// What it needs of Bento, in one workspace.
@@ -889,6 +889,15 @@ async fn oauth_callback(service: Data<Service>, back: actix_web::web::Query<Call
     )
 }
 
+/// What Bento reads to know it, as an OAuth client and in Settings → Extensions. Without a `public_url`, it has none.
+#[get("/discord/.well-known/bento-extension.json")]
+async fn manifest(client: Data<Option<Client>>) -> HttpResponse {
+    client
+        .as_ref()
+        .as_ref()
+        .map_or_else(|| HttpResponse::NotFound().finish(), |c| HttpResponse::Ok().json(c.manifest()))
+}
+
 #[get("/health")]
 async fn health() -> HttpResponse {
     HttpResponse::Ok().body("ok")
@@ -906,8 +915,6 @@ enum StartError {
     PublicKey,
     #[error("Discord: {0}")]
     Discord(#[from] reqwest::Error),
-    #[error("Bento's OAuth server: {0}")]
-    OAuth(#[from] OAuthError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -952,21 +959,11 @@ async fn main() -> Result<(), StartError> {
     let options: sqlx::postgres::PgConnectOptions = database.url.expose().parse().map_err(StoreError::Database)?;
     let store = store::Postgres::connect(options, &database.schema, database.key.expose()).await?;
     let bento_url = config.bento.url.trim_end_matches('/').to_owned();
-    let accounts: Option<Box<dyn Accounts>> = match &config.public_url {
-        Some(public) => {
-            let redirect_uri = format!("{}/discord/oauth/callback", public.trim_end_matches('/'));
-            let client = match store.client().await? {
-                Some(client) if client.redirect_uri == redirect_uri => client,
-                _ => {
-                    let client = OAuth::register(&http, &bento_url, &redirect_uri).await?;
-                    store.set_client(&client).await?;
-                    client
-                }
-            };
-            Some(Box::new(OAuth { http: http.clone(), bento: bento_url, workspace: workspace.clone(), client }))
-        }
-        None => None,
-    };
+    let itself = config.public_url.as_deref().map(Client::at);
+    let accounts = itself.clone().map(|client| -> Box<dyn Accounts> {
+        Box::new(OAuth { http: http.clone(), bento: bento_url, workspace: workspace.clone(), client })
+    });
+    let itself = Data::new(itself);
     let discord = Rest {
         http,
         api: config.discord.api_url.trim_end_matches('/').to_owned(),
@@ -991,9 +988,11 @@ async fn main() -> Result<(), StartError> {
     HttpServer::new(move || {
         App::new()
             .app_data(service.clone())
+            .app_data(itself.clone())
             .service(interactions)
             .service(bento_webhook)
             .service(oauth_callback)
+            .service(manifest)
             .service(health)
     })
     .bind(&config.listen)?
@@ -1437,6 +1436,24 @@ mod tests {
     }
 
     const MASON: &str = "53908232506183680";
+
+    #[actix_web::test]
+    async fn its_manifest_is_the_client_it_signs_in_as() {
+        let read = async |public_url: Option<&str>| {
+            let client = Data::new(public_url.map(Client::at));
+            let app = init_service(App::new().app_data(client).service(manifest)).await;
+            let request = TestRequest::get().uri("/discord/.well-known/bento-extension.json").to_request();
+            let response = call_service(&app, request).await;
+            (response.status().as_u16(), serde_json::from_slice(&read_body(response).await).unwrap_or(Value::Null))
+        };
+        assert_eq!(read(None).await.0, 404, "no address, no manifest");
+        let (status, said) = read(Some("https://bento.example.com/")).await;
+        let at = "https://bento.example.com/discord";
+        assert_eq!((status, &said["client_id"]), (200, &json!(format!("{at}/.well-known/bento-extension.json"))));
+        assert_eq!(said["redirect_uris"], json!([format!("{at}/oauth/callback")]));
+        let version = said["bento"]["version"].as_str().unwrap();
+        assert!(version.split('.').filter(|n| n.parse::<u32>().is_ok()).count() == 3, "{version}");
+    }
 
     #[actix_web::test]
     async fn a_member_links_their_account_and_files_as_themselves() {

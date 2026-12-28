@@ -37,5 +37,5 @@ certificate, one DNS name, one Ingress), they could not be routed apart.
 - A new service beside Bento takes a name that Bento adds to the reserved URLs.
 - On a shared address the browser sends Bento's session cookie to the services too: they never read it, and the docs
   ask the proxy to drop it.
-- `bento-discord` registers a new OAuth client when its redirect URI changes, so members linked on an older path link
-  again.
+- Each service's manifest is under its path, and its URL is its OAuth client id (ADR-0031): members linked at an older
+  address of `bento-discord` link again.

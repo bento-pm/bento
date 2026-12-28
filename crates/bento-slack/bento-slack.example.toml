@@ -4,6 +4,8 @@
 # Bento sends its webhook to http://<this host>:8091/slack/bento (/bento still works), Slack its slash command to
 # /slack/command: all under /slack, so it can share Bento's address (ADR-0032).
 listen = "0.0.0.0:8091"
+# Its own address, https:// or Bento's: Bento reads its manifest there, to list it in Settings → Extensions. Optional.
+# public_url = "https://bento.example.com"
 
 [bento]
 url = "https://bento.example.com"

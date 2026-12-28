@@ -252,6 +252,28 @@ async fn webhook(service: Data<Service>, req: HttpRequest, body: Bytes) -> HttpR
     HttpResponse::NotFound().body("No such repository is connected.")
 }
 
+/// Its own address, if it was given one.
+struct PublicUrl(Option<String>);
+
+/// What Bento reads to list it in Settings → Extensions (#287). It asks for nothing: it acts with its agent's key.
+#[get("/git/.well-known/bento-extension.json")]
+async fn manifest(public_url: Data<PublicUrl>) -> HttpResponse {
+    let Some(public_url) = &public_url.0 else { return HttpResponse::NotFound().finish() };
+    // A manifest's version is three numbers: no `-beta.1`.
+    let version = concat!(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_MINOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_PATCH")
+    );
+    HttpResponse::Ok().json(serde_json::json!({
+        "client_id": format!("{}/git/.well-known/bento-extension.json", public_url.trim_end_matches('/')),
+        "client_name": "Forges (bento-git)",
+        "bento": { "version": version, "api": "1" },
+    }))
+}
+
 #[get("/health")]
 async fn health() -> HttpResponse {
     HttpResponse::Ok().body("ok")
@@ -357,7 +379,11 @@ async fn main() -> Result<(), StartError> {
         }
     });
     tracing::info!(repositories = config.repositories.len(), "bento-git listening on {}", config.listen);
-    HttpServer::new(move || App::new().app_data(service.clone()).configure(routes)).bind(&config.listen)?.run().await?;
+    let public_url = Data::new(PublicUrl(config.public_url));
+    HttpServer::new(move || App::new().app_data(service.clone()).app_data(public_url.clone()).configure(routes))
+        .bind(&config.listen)?
+        .run()
+        .await?;
     Ok(())
 }
 
@@ -426,7 +452,9 @@ async fn synced(
 /// Under `/git`, so that it can share Bento's address (ADR-0032). The paths without it stay for the webhooks that
 /// forges and Bento were given before.
 fn routes(cfg: &mut ServiceConfig) {
-    cfg.service(scope("/git").service(webhook).service(bento_webhook))
+    // Before the scope, which would take its path.
+    cfg.service(manifest)
+        .service(scope("/git").service(webhook).service(bento_webhook))
         .service(webhook)
         .service(bento_webhook)
         .service(health);
@@ -434,7 +462,7 @@ fn routes(cfg: &mut ServiceConfig) {
 
 #[cfg(test)]
 mod tests {
-    use actix_web::test::{TestRequest, call_service, init_service};
+    use actix_web::test::{TestRequest, call_service, init_service, read_body};
     use bento_sdk::types::LinkState;
 
     use super::*;
@@ -617,5 +645,20 @@ mod tests {
         assert!(!bento_signed("whsec", &sign(now - 600, "{}"), b"{}", now), "sent again later");
         assert!(!bento_signed("other", &sign(now, "{}"), b"{}", now));
         assert!(!bento_signed("whsec", "v1=00", b"{}", now));
+    }
+
+    #[actix_web::test]
+    async fn its_manifest_is_served_at_its_own_address() {
+        let read = async |public_url: Option<&str>| {
+            let public_url = Data::new(PublicUrl(public_url.map(Into::into)));
+            let app = init_service(App::new().app_data(public_url).configure(routes)).await;
+            let request = TestRequest::get().uri("/git/.well-known/bento-extension.json").to_request();
+            let response = call_service(&app, request).await;
+            (response.status().as_u16(), String::from_utf8(read_body(response).await.to_vec()).unwrap())
+        };
+        assert_eq!(read(None).await.0, 404);
+        let (status, said) = read(Some("https://bento.example.com/")).await;
+        let client = r#""client_id":"https://bento.example.com/git/.well-known/bento-extension.json""#;
+        assert!(status == 200 && said.contains(client), "{said}");
     }
 }

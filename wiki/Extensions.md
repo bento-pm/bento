@@ -29,6 +29,12 @@ A link shows only where it applies, such as on the interactive sessions you star
 from the desktop app. Its address says which object you come from, by its id; to read more, the extension asks for your
 permission.
 
+## Those that come with Bento
+
+[Discord](Discord), [Slack](Slack) and [the forges](Forges) are services you run beside Bento. Each has its manifest, at
+`…/discord`, `…/slack` and `…/git`, once its `public_url` is set. Adding one does not set it up: its guide does. Only
+Discord asks for rights, to act as the members who link their account.
+
 ## What an approval does
 
 Members give an extension their own rights, one by one. **Nobody can give it more than what you approved here**, whatever

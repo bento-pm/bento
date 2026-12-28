@@ -22,6 +22,9 @@ pub struct Config {
     /// Where forges send their webhooks.
     #[serde(default = "listen")]
     pub listen: String,
+    /// Its own address, where Bento reads its manifest. None: it has none.
+    #[serde(default)]
+    pub public_url: Option<String>,
     /// How often every open merge request is read again, in seconds: what a missed webhook dropped comes back.
     #[serde(default = "reconcile_seconds")]
     pub reconcile_seconds: u64,

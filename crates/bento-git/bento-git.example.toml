@@ -4,6 +4,8 @@
 # Where forges send their webhooks: http://<this host>:8090/git/webhooks, and Bento its own to /git/bento
 # (ADR-0032; /webhooks and /bento still work).
 listen = "0.0.0.0:8090"
+# Its own address, https:// or Bento's: Bento reads its manifest there, to list it in Settings → Extensions. Optional.
+# public_url = "https://bento.example.com"
 # Every open merge request is read again this often (seconds): what a lost webhook dropped comes back.
 reconcile_seconds = 300
 

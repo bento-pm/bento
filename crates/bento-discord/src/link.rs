@@ -26,12 +26,44 @@ pub struct Linked {
     pub tokens: Tokens,
 }
 
-/// The OAuth client it registered, so that it registers once.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Registered {
+/// The OAuth client it is to Bento: its manifest, by its URL, which Bento reads there (#287).
+#[derive(Clone, Debug)]
+pub struct Client {
     pub client_id: String,
     pub redirect_uri: String,
 }
+
+impl Client {
+    /// At its own address, such as `https://bento.example.com`.
+    pub fn at(public_url: &str) -> Self {
+        let at = format!("{}/discord", public_url.trim_end_matches('/'));
+        Self {
+            client_id: format!("{at}/.well-known/bento-extension.json"),
+            redirect_uri: format!("{at}/oauth/callback"),
+        }
+    }
+
+    pub fn manifest(&self) -> serde_json::Value {
+        // A manifest's version is three numbers: no `-beta.1`.
+        let version = concat!(
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            ".",
+            env!("CARGO_PKG_VERSION_MINOR"),
+            ".",
+            env!("CARGO_PKG_VERSION_PATCH")
+        );
+        serde_json::json!({
+            "client_id": self.client_id,
+            "client_name": "Bento in Discord",
+            "redirect_uris": [self.redirect_uri],
+            "scope": SCOPE,
+            "bento": { "version": version, "api": "1", "actions": [] },
+        })
+    }
+}
+
+/// It files, assigns and moves issues as the member who linked.
+const SCOPE: &str = "read write";
 
 #[derive(Debug, thiserror::Error)]
 pub enum OAuthError {
@@ -60,7 +92,7 @@ pub struct OAuth {
     /// Such as `https://bento.example.com`.
     pub bento: String,
     pub workspace: String,
-    pub client: Registered,
+    pub client: Client,
 }
 
 #[derive(Deserialize)]
@@ -90,16 +122,6 @@ impl OAuth {
             expires_at: chrono::Utc::now().timestamp().saturating_add(issued.expires_in),
         })
     }
-
-    /// Registers it with Bento (RFC 7591), for `redirect_uri`.
-    pub async fn register(http: &reqwest::Client, bento: &str, redirect_uri: &str) -> Result<Registered, OAuthError> {
-        let body = serde_json::json!({ "redirect_uris": [redirect_uri], "client_name": "Bento's Discord bot" });
-        let response = http.post(format!("{bento}/oauth/register")).json(&body).send().await?.error_for_status()?;
-        let registered: serde_json::Value = response.json().await?;
-        let id = registered.get("client_id").and_then(serde_json::Value::as_str);
-        let id = id.ok_or_else(|| OAuthError::Refused("no client_id".into()))?;
-        Ok(Registered { client_id: id.to_owned(), redirect_uri: redirect_uri.to_owned() })
-    }
 }
 
 #[async_trait]
@@ -112,6 +134,7 @@ impl Accounts for OAuth {
             ("code_challenge", challenge),
             ("code_challenge_method", "S256"),
             ("state", state),
+            ("scope", SCOPE),
             ("resource", &self.resource()),
         ];
         let query = query.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect::<Vec<_>>().join("&");
@@ -235,16 +258,14 @@ mod tests {
             http: reqwest::Client::new(),
             bento: "https://bento.example.com".into(),
             workspace: "w".into(),
-            client: Registered {
-                client_id: "0199-client".into(),
-                redirect_uri: "https://discord-bot.example.com/discord/oauth/callback".into(),
-            },
+            client: Client::at("https://bento.example.com/"),
         };
         assert_eq!(
             oauth.authorize_url("s t", "c"),
-            "https://bento.example.com/oauth/authorize?response_type=code&client_id=0199-client\
-             &redirect_uri=https%3A%2F%2Fdiscord-bot.example.com%2Fdiscord%2Foauth%2Fcallback&code_challenge=c\
-             &code_challenge_method=S256&state=s%20t&resource=https%3A%2F%2Fbento.example.com%2Fmcp"
+            "https://bento.example.com/oauth/authorize?response_type=code&client_id=\
+             https%3A%2F%2Fbento.example.com%2Fdiscord%2F.well-known%2Fbento-extension.json\
+             &redirect_uri=https%3A%2F%2Fbento.example.com%2Fdiscord%2Foauth%2Fcallback&code_challenge=c\
+             &code_challenge_method=S256&state=s%20t&scope=read%20write&resource=https%3A%2F%2Fbento.example.com%2Fmcp"
         );
     }
 }

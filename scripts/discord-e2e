@@ -2,13 +2,15 @@
 # bento-discord against a real Bento (#269), with a stub in place of Discord: it records what the bot writes, and the
 # interactions Discord would send are signed here with the application's key. Covers the commands registered, the
 # signed PING, a channel subscribed, an event posted, an issue filed, an account linked over OAuth, and a button that
-# acts as that member and whose event edits the message clicked. Tears everything down.
+# acts as that member and whose event edits the message clicked. bento-slack and bento-git run beside it, all behind one
+# address as in ADR-0032, and an admin adds the three as extensions from their manifests. Tears everything down.
 # Needs curl, jq, openssl 3, python3, and DATABASE_URL: a Postgres whose user may create databases.
 set -euo pipefail
 [ -n "${TRACE:-}" ] && set -x
 cd "$(dirname "$0")/.."
 
-BENTO=http://127.0.0.1:8094
+# The public address: a proxy in front of Bento (8094), bento-discord (8093), bento-slack (8095) and bento-git (8098).
+BENTO=http://127.0.0.1:8097
 BOT=http://127.0.0.1:8093
 DISCORD=http://127.0.0.1:8096
 ENGINE=$(command -v podman || command -v docker || true)
@@ -17,7 +19,7 @@ DB_URL="${DATABASE_URL%/*}/bento_discord_e2e"
 APP=1234567890123456789 GUILD=1234567890123456780 CHANNEL=1322156700000000001 USER_ID=53908232506183680
 
 cleanup() {
-    for pid in "${BOT_PID:-}" "${BENTO_PID:-}" "${DISCORD_PID:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null; done
+    for pid in "${BOT_PID:-}" "${SLACK_PID:-}" "${GIT_PID:-}" "${BENTO_PID:-}" "${PROXY_PID:-}" "${DISCORD_PID:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null; done
     if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
 }
 trap cleanup EXIT
@@ -29,7 +31,30 @@ fail() {
 }
 until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
 
-cargo build -q --locked -p bento-server -p bento-discord
+cargo build -q --locked -p bento-server -p bento-discord -p bento-slack -p bento-git
+
+python3 -I - >"$WORK/proxy.log" 2>&1 <<'PY' &
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+PORTS = {"discord": 8093, "slack": 8095, "git": 8098}
+class Proxy(BaseHTTPRequestHandler):
+    def forward(self):
+        body = self.rfile.read(int(self.headers.get("content-length") or 0))
+        to = http.client.HTTPConnection("127.0.0.1", PORTS.get(self.path.split("/")[1], 8094), timeout=30)
+        try:
+            to.request(self.command, self.path, body, dict(self.headers))
+            answer = to.getresponse(); out = answer.read()
+        except OSError:
+            return self.send_error(502)
+        self.send_response(answer.status)
+        for name, value in answer.getheaders():
+            if name.lower() not in ("transfer-encoding", "content-length", "connection", "date", "server"):
+                self.send_header(name, value)
+        self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = forward
+ThreadingHTTPServer(("127.0.0.1", 8097), Proxy).serve_forever()
+PY
+PROXY_PID=$!
 
 echo "Bento…"
 psql "$DATABASE_URL" -qc "DROP DATABASE IF EXISTS bento_discord_e2e" -c "CREATE DATABASE bento_discord_e2e" 2>/dev/null \
@@ -78,7 +103,7 @@ openssl genpkey -algorithm ed25519 -out "$WORK/app.pem" 2>/dev/null
 PUBLIC_KEY=$(openssl pkey -in "$WORK/app.pem" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
 cat >"$WORK/bento-discord.toml" <<TOML
 listen = "127.0.0.1:8093"
-public_url = "$BOT"
+public_url = "$BENTO"
 [bento]
 url = "$BENTO"
 api_key = "env:E2E_BENTO_KEY"
@@ -146,6 +171,26 @@ FILED=$(discord 5 "$FORM" | jq -r .data.embeds[0].title | cut -d' ' -f1)
 [ "$(bento GET "/workspaces/$WS/issues/$FILED" | jq -r .creator)" = "$AGENT_ID" ] || fail "$FILED was not filed by the agent"
 echo "  $FILED, by the agent"
 
+echo "The three services, added as extensions…"
+# `beside <service> <port> <its own settings>`
+beside() {
+    printf 'listen = "127.0.0.1:%s"\npublic_url = "%s"\n[bento]\nurl = "%s"\napi_key = "env:E2E_BENTO_KEY"\nwebhook_secret = "x"\n%s\n' \
+        "$2" "$BENTO" "$BENTO" "$3" >"$WORK/bento-$1.toml"
+    E2E_BENTO_KEY=$(echo "$AGENT" | jq -r .token) BENTO_SLACK_CONFIG=$WORK/bento-slack.toml \
+        BENTO_GIT_CONFIG=$WORK/bento-git.toml "./target/debug/bento-$1" >"$WORK/$1.log" 2>&1 &
+}
+beside slack 8095 "$(printf '[slack]\nwebhook_url = "%s/hook"\nsigning_secret = "x"' "$DISCORD")"; SLACK_PID=$!
+beside git 8098 ""; GIT_PID=$!
+for service in slack git discord; do
+    until_ok "curl -sf $BENTO/$service/.well-known/bento-extension.json" "bento-$service serves no manifest"
+    bento POST "/workspaces/$WS/extensions" -d "{\"url\":\"$BENTO/$service\",\"scopes\":[\"read\",\"write\"]}" >"$WORK/extensions" \
+        || fail "Bento did not take the manifest of bento-$service"
+done
+[ "$(jq -c 'map(.manifest | [.name, .scopes])' "$WORK/extensions")" = \
+    '[["Bento in Discord",["read","write"]],["Bento in Slack",[]],["Forges (bento-git)",[]]]' ] \
+    || fail "not the extensions expected: $(cat "$WORK/extensions")"
+echo "  listed, with what each asks for"
+
 echo "/bento link, allowed in Bento…"
 LINK=$(discord 2 "$(command link)" | jq -r '.data.components[0].components[0].url')
 CONSENT=$(curl -s -b "$WORK/jar" -o /dev/null -w '%{redirect_url}' "$LINK")
@@ -153,6 +198,8 @@ REQUEST=${CONSENT##*request=}
 [ -n "$REQUEST" ] && [ "$REQUEST" != "$CONSENT" ] || fail "the authorize URL did not lead to the consent page: $CONSENT"
 BACK=$(bento POST "/oauth/requests/$REQUEST/allow" -d "{\"workspace\":\"$WS\",\"scope\":\"write\"}" | jq -r .redirect_to)
 curl -sf "$BACK" | grep -q "now acts as" || fail "the callback did not link the account"
+bento GET "/workspaces/$WS/oauth-grants" | jq -e 'map(.client_name) == ["Bento in Discord"]' >/dev/null \
+    || fail "the grant is not listed under the bot's name: $(bento GET "/workspaces/$WS/oauth-grants")"
 echo "  linked"
 
 echo "bento-discord restarted: what it keeps is in Bento's database, schema discord…"

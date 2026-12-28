@@ -43,6 +43,9 @@ Bento runs the same without it. It acts through the public API, as one agent.
 5. **A Bento webhook.** In **Settings → Webhooks**, send to `http://<bento-slack>:8091/slack/bento`, with the secret of step
    3, and the events `issue.created`, `issue.updated` and `comment.created` (it ignores the others). For Bento to send
    to a private address, whoever runs the server lists its range in `server.webhook_private_networks`.
+6. **In Bento's extensions**, if you like. Set `public_url` to the address it is reached at, `https://` or Bento's own; an
+   admin then adds `<public_url>/slack` in **Settings → Extensions**, where it shows with its version. It asks for no right:
+   it goes on acting with its agent's key.
 
 ## What it checks
 
