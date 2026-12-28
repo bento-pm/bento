@@ -1,6 +1,36 @@
-## v0.1.0-beta.1 - 2026-12-21
+## v0.1.0-beta.1 - 2026-12-28
 #### Features
+- (**agents**) let rules merge what needs no eyes - (a60f3ec) - Max Batleforc, *Claude Opus 5.6*
+- (**agents**) stop agents at a budget - (ddd2391) - Max Batleforc, *Claude Opus 5.6*
+- (**agents**) keep what was decided, and go from a commit to its reasons - (91ca563) - Max Batleforc, *Claude Opus 5.6*
+- (**agents**) launch a run with instructions, on from an earlier one - (7659e10) - Max Batleforc, *Claude Opus 5.6*
+- (**agents**) let a run say what shows that each criterion holds - (9a7b15e) - Max Batleforc, *Claude Opus 5.6*
+- (**agents**) let an admin register the runners, each with its own key - (3e6132a) - Max Batleforc, *Claude Opus 5.6*
+- (**agents**) who may answer a waiting session is told in their inbox - (7e3fd45) - Max Batleforc, *Claude Opus 5.5*
+- (**agents**) an agent whose owner leaves passes to the workspace or stops - (e541ac5) - Max Batleforc, *Claude Opus 5.5*
+- (**agents**) members make and manage their own agents - (4bcec9e) - Max Batleforc, *Claude Opus 5.5*
+- <span style="background-color: #d73a49; color: white; padding: 2px 6px; border-radius: 3px; font-weight: bold; font-size: 0.85em;">BREAKING</span>(**agents**) an agent has an owner and grants - (1f4ab33) - Max Batleforc, *Claude Opus 5.5*
+- (**agents**) a session's pull request moves its issue to review - (f77d29e) - Max Batleforc, *Claude Opus 5.5*
+- <span style="background-color: #d73a49; color: white; padding: 2px 6px; border-radius: 3px; font-weight: bold; font-size: 0.85em;">BREAKING</span>(**agents**) only a session's owner and the admins cancel it - (b63d9c3) - Max Batleforc, *Claude Opus 5.5*
+- <span style="background-color: #d73a49; color: white; padding: 2px 6px; border-radius: 3px; font-weight: bold; font-size: 0.85em;">BREAKING</span>(**agents**) a session's owner, the admins and who they invite answer it - (8526d8b) - Max Batleforc, *Claude Opus 5.5*
+- (**api**) close an occurrence whose run had nothing to do - (4140b66) - Max Batleforc, *Claude Opus 5.5*
+- (**api**) list the issues of any recurring task - (c499af1) - Max Batleforc, *Claude Opus 5.5*
+- (**api**) run a recurring task now, read its history and preview a schedule - (5495ab3) - Max Batleforc, *Claude Opus 5.5*
+- (**api**) read, save, change and delete saved views - (38a2d50) - Max Batleforc, *Claude Opus 5.5*
+- (**api**) list an agent's own sessions, for runners where a person picks one - (4b38263) - Max Batleforc, *Claude Opus 5.5*
 - (**api**) accounts, workspaces and storage over JSON - (487ebde) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) lead an empty workspace to its first agent in four steps - (99a12ad) - Max Batleforc, *Claude Opus 5.6*
+- (**app**) give teams and people their own colors, and polish every screen - (40bb826) - Sn0wAlice
+- (**app**) insights and workspace exports in French too - (8e0dea5) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) the app and its emails in French, and in English - (42d32b2) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) the pages linked to an issue, with their capture - (bb89d46) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) read what was seen, offline - (6664ae7) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) the client on Android and iOS phones - (a847ca6) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) agent ownership in the app - (71b14be) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) the recurring task of an issue links to its team's tasks - (bfc2cba) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) recurring tasks in the settings of a team - (795bb57) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) occurrences on the issue and a recurring task filter - (baa65ce) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) save the filter of a team's issues as a view - (53bfc73) - Max Batleforc, *Claude Opus 5.5*
 - (**app**) make every page pass an accessibility audit - (9e28f6e) - Max Batleforc, *Claude Opus 5.5*
 - (**app**) show issue changes at once and undo them when refused - (6c2865d) - Max Batleforc, *Claude Opus 5.5*
 - (**app**) complete mentions and issue references while typing - (7edb568) - Max Batleforc, *Claude Opus 5.5*
@@ -17,12 +47,84 @@
 - (**app**) use the branding icons - (4b704b9) - Sn0wAlice
 - (**app**) sign in and settings as screens of the Rune client - (626cdf6) - Max Batleforc, *Claude Opus 5.5*
 - (**app**) rune client for the desktop and the browser - (101d98c) - Max Batleforc, *Claude Opus 5.5*
+- (**auth**) add the `review` scope, and review from an assistant - (eea628c) - Max Batleforc, *Claude Opus 5.6*
+- (**auth**) give a grant its scopes, and add `sessions` - (c1f29e0) - Max Batleforc, *Claude Opus 5.6*
 - (**auth**) reset a forgotten password by email, and limit sign-in attempts - (40e6d76) - Sn0wAlice
 - (**auth**) sign in with OpenID Connect providers - (186d2df) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-discord**) image, chart, compose, guide and end to end - (b37b086) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-discord**) act on an issue from its message - (0990148) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-discord**) link a Discord account to a Bento member - (0e66026) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-discord**) create, show and search issues from Discord - (aafb5bd) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-discord**) a team's events in a channel - (9a47aaa) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-discord**) the service, signed interactions and its commands - (e1696f7) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-git**) diffs of merge requests, and GitHub and GitLab - (ad9c46a) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-git**) two-way issue sync with a project - (9664b55) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-git**) the forge service, with Forgejo - (b1a14db) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-import**) bring a backlog from Linear, Jira, GitHub or a CSV file - (9e2ff90) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-slack**) Bento events in a Slack channel, and /bento to file an issue - (f604c7c) - Max Batleforc, *Claude Opus 5.5*
+- (**chart**) a Helm chart, published and signed with each version - (88e08d0) - Max Batleforc, *Claude Opus 5.5*
+- (**cli**) play the whole loop with bt and an assistant, and write it down - (320716a) - Max Batleforc, *Claude Opus 5.6*
+- (**cli**) ask why a line is there, from the terminal or an agent - (cf57560) - Max Batleforc, *Claude Opus 5.6*
+- (**cli**) set Claude up as a remote control, with `bt setup claude` - (5f2ddf3) - Max Batleforc, *Claude Opus 5.6*
+- (**cli**) take work over from an agent, and hand it back - (0e01e72) - Max Batleforc, *Claude Opus 5.6*
+- (**cli**) run, follow, answer and review agents with `bt` - (fdea692) - Max Batleforc, *Claude Opus 5.6*
+- (**cli**) add `bt`, Bento in the terminal - (e172803) - Max Batleforc, *Claude Opus 5.6*
 - (**cycles**) team cycles that never overlap, with their pages, and unfinished issues moved to the next one - (ffd6fe8) - Sn0wAlice
+- (**discord**) keep the bot's state in a schema of its own of Bento's database - (328a307) - Max Batleforc, *Claude Opus 5.5*
+- (**git**) say which commit a merge request is at, and which ones it brought - (2f9c979) - Max Batleforc, *Claude Opus 5.6*
+- (**git**) keep where each pass left off in a schema of its own - (255ab93) - Max Batleforc, *Claude Opus 5.5*
+- (**image**) install from the published image, on amd64 and arm64 - (d436d1a) - Max Batleforc, *Claude Opus 5.6*
+- (**inbox**) show what needs you, and answer from there - (59d12ad) - Max Batleforc, *Claude Opus 5.6*
 - (**inbox**) notifications, issue subscriptions and an inbox page - (7f6abd2) - Sn0wAlice
+- (**insights**) show what became of the work of each agent - (285c25d) - Max Batleforc, *Claude Opus 5.6*
+- (**insights**) burn-up of a cycle, and a team's velocity, cycle time and flow - (a246ce6) - Max Batleforc, *Claude Opus 5.5*
+- (**issues**) say what must be true for an issue to be done - (d935616) - Max Batleforc, *Claude Opus 5.6*
+- (**links**) external links, external refs and forges of a workspace - (c2f29f2) - Max Batleforc, *Claude Opus 5.5*
+- (**mcp**) steer your agents from an assistant - (141c0e0) - Max Batleforc, *Claude Opus 5.6*
+- (**mcp**) link_issue, for what an agent publishes elsewhere - (423945f) - Max Batleforc, *Claude Opus 5.5*
+- (**mcp**) initiatives and docs as MCP tools - (c607497) - Max Batleforc, *Claude Opus 5.5*
+- (**mcp**) read the comments of an issue - (46ae3f4) - Max Batleforc, *Claude Opus 5.5*
 - (**members**) roles, invitations and a members page - (a015aa2) - Sn0wAlice
+- (**organisation**) initiatives above projects and workspace docs - (15f4757) - Max Batleforc, *Claude Opus 5.5*
 - (**projects**) projects and milestones, with their pages, issues and live updates - (714a46a) - Sn0wAlice
+- (**recurring**) each follower opts in to follow every occurrence - (11a0d5a) - Max Batleforc, *Claude Opus 5.5*
+- (**recurring**) a member who leaves a team leaves its tasks - (b0a3eb2) - Max Batleforc, *Claude Opus 5.5*
+- <span style="background-color: #d73a49; color: white; padding: 2px 6px; border-radius: 3px; font-weight: bold; font-size: 0.85em;">BREAKING</span>(**recurring**) a scheduled tick acts as no one, and its team answers - (ef0d02f) - Max Batleforc, *Claude Opus 5.5*
+- (**reviews**) put the code first, colored, with a scroll bar - (3153956) - Max Batleforc, *Claude Opus 5.6*
+- (**reviews**) merge an approved merge request from Bento - (a7a569d) - Max Batleforc, *Claude Opus 5.6*
+- (**reviews**) decide on a merge request without leaving Bento - (d3e0958) - Max Batleforc, *Claude Opus 5.6*
+- (**reviews**) approve a commit, or send the work back - (4372137) - Max Batleforc, *Claude Opus 5.6*
+- (**server**) open sign-up, to anyone or to some email domains - (bdd6c88) - Max Batleforc, *Claude Opus 5.5*
+- (**server**) notifications by email, each one or a digest - (c6d86d6) - Max Batleforc, *Claude Opus 5.5*
+- (**server**) export a whole workspace, as an archive made in the background - (d67ee5b) - Max Batleforc, *Claude Opus 5.5*
+- (**server**) /metrics for Prometheus, off by default and behind a token - (d3f5668) - Max Batleforc, *Claude Opus 5.5*
+- (**server**) /health and /ready, for probes and the image's health check - (7223beb) - Max Batleforc, *Claude Opus 5.5*
+- (**server**) purge what has expired, and poll less - (b686b9c) - Max Batleforc, *Claude Opus 5.5*
+- (**server**) fire the due recurring tasks on a timer - (12934e2) - Max Batleforc, *Claude Opus 5.5*
+- (**services**) serve each service under a path of its own - (b83c0a2) - Max Batleforc, *Claude Opus 5.5*
+- (**views**) store saved views - (ed4be6e) - Max Batleforc, *Claude Opus 5.5*
+- (**workflow**) triage, deadlines by priority and AI suggestions - (42f7c54) - Max Batleforc, *Claude Opus 5.5*
+- webhooks to allowed private ranges, and code links in the app - (803cfef) - Max Batleforc, *Claude Opus 5.5*
+- a recurring task filter in saved views, and the Maintenance view - (c472cb4) - Max Batleforc, *Claude Opus 5.5*
+- recurring tasks in the domain, Postgres and the REST API - (c433ae9) - Max Batleforc, *Claude Opus 5.5*
+- consent screen and connected apps in the app - (b4c67c8) - Max Batleforc, *Claude Opus 5.5*
+- a provider sign-in comes back to the page it started from - (d783e1c) - Max Batleforc, *Claude Opus 5.5*
+- read and edit descriptions as Markdown over MCP - (f2cbd9b) - Max Batleforc, *Claude Opus 5.5*
+- Bento is the OAuth 2.1 authorization server of its /mcp - (24a6c54) - Max Batleforc, *Claude Opus 5.5*
+- keep OAuth clients, requests, grants and tokens in Postgres - (a4cfdb3) - Max Batleforc, *Claude Opus 5.5*
+- work tools over MCP - (4c6e21a) - Max Batleforc, *Claude Opus 5.5*
+- session tools over MCP - (f037429) - Max Batleforc, *Claude Opus 5.5*
+- answer MCP at /mcp with an API key - (b08804f) - Max Batleforc, *Claude Opus 5.5*
+- answer a waiting agent from its issue - (a17a528) - Max Batleforc, *Claude Opus 5.5*
+- agent runs on the issue page, live, with Launch and Cancel - (aa364c1) - Max Batleforc, *Claude Opus 5.5*
+- runner protocol, runners pull agent sessions with a lease - (2ee4f21) - Max Batleforc, *Claude Opus 5.5*
+- agent sessions, one run of an agent on an issue - (9b02931) - Max Batleforc, *Claude Opus 5.5*
+- agents, members of a workspace that are programs - (8a43de1) - Max Batleforc, *Claude Opus 5.5*
+- a TypeScript SDK, and descriptions written with Yjs over the live socket - (bad426c) - Max Batleforc, *Claude Opus 5.5*
+- a Rust SDK written from openapi.json - (b88f3d2) - Max Batleforc, *Claude Opus 5.5*
+- webhooks that send the events of a workspace, signed and tried again - (1f53f77) - Max Batleforc, *Claude Opus 5.5*
+- API keys that act as a member, scoped, expiring and revocable - (154cabf) - Max Batleforc, *Claude Opus 5.5*
+- signed desktop packages with in-app updates - (695c4a7) - Sn0wAlice
 - sign in with an OpenID Connect provider in the desktop app - (45f6158) - Max Batleforc, *Claude Opus 5.5*
 - attachments downloaded straight from the bucket, by a signed link - (4be09e5) - Sn0wAlice
 - a reference page of the API, and openapi.json served - (75af55a) - Sn0wAlice
@@ -50,33 +152,84 @@
 - <span style="background-color: #d73a49; color: white; padding: 2px 6px; border-radius: 3px; font-weight: bold; font-size: 0.85em;">BREAKING</span>serve the Rune client on / and drop the HTML pages - (ecd339d) - Max Batleforc, *Claude Opus 5.5*
 - hexagonal workspace and core schema - (bc0fefc) - Max Batleforc, *Claude Opus 5.5*
 #### Bug Fixes
+- (**agents**) a refused claim no longer locks the session - (0a6cd21) - Max Batleforc, *Claude Opus 5.5*
+- (**agents**) an invitation to answer is not a step of the run - (969fa1d) - Max Batleforc, *Claude Opus 5.5*
+- (**api**) keep the license of main in openapi.json - (2572622) - Sn0wAlice
+- (**app**) errors on their field, visible labels, shortcuts that turn off, contrast - (ec2a0af) - Max Batleforc, *Claude Opus 5.5*
+- (**app**) screen per thread, so tests at two sizes do not mix - (5b76ac8) - Max Batleforc, *Claude Opus 5.5*
 - (**app**) a member's page from their name in the activity, and its tab title - (ddffe9d) - Sn0wAlice
 - (**app**) keep the place of the activity while it loads - (d3f9fa5) - Max Batleforc, *Claude Opus 5.5*
 - (**app**) keep the list title in a narrow window - (face09f) - Max Batleforc, *Claude Opus 5.5*
 - (**app**) keep the session when the server is down - (821638e) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-git**) a pass tries an issue that failed again - (bd1d703) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-git**) a copy on the forge says to edit the original in Bento - (a4e0c5e) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-git**) compare the comments of a repository one sync at a time - (fa8e7a6) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-git**) carry comment edits and deletions across - (6b611bf) - Max Batleforc, *Claude Opus 5.5*
+- (**bento-git**) what a run against GitHub showed - (28823c2) - Max Batleforc, *Claude Opus 5.5*
 - (**cycles**) past cycle rows that fit their dates, and a size budget of 5.25 MB - (4733f0b) - Sn0wAlice
+- (**desktop**) put the packages where the workflow looks for them - (55a444f) - Max Batleforc, *Claude Opus 5.6*
+- (**desktop**) give the AppImage an AppRun that everyone can run - (3714356) - Max Batleforc, *Claude Opus 5.6*
+- (**git**) never keep the diff of another commit - (b2d1c58) - Max Batleforc, *Claude Opus 5.6*
+- (**git**) keep both changes when each side of an issue changes a field - (6d27bc6) - Sn0wAlice
 - (**members**) skip the labels reload in the invite test, as #92 reads labels after the teams - (f8ba78b) - Sn0wAlice
+- (**recurring**) pause the tasks of a member who leaves - (b155739) - Max Batleforc, *Claude Opus 5.5*
+- (**reviews**) make the description of the issue look like it opens - (aeb12b7) - Max Batleforc, *Claude Opus 5.6*
+- (**sdk**) time out the Rust client, check what the live socket sends - (ce3ff7f) - Max Batleforc, *Claude Opus 5.5*
+- (**server**) /ready reads the storage instead of writing to it - (53422c5) - Max Batleforc, *Claude Opus 5.5*
+- (**workspaces**) refuse a URL that one of Bento's own paths uses - (bbd9c12) - Max Batleforc, *Claude Opus 5.5*
+- finish lists usage in its MCP schema - (2295fd1) - Max Batleforc, *Claude Opus 5.5*
+- only the claim that holds a session reports on it - (941fabf) - Max Batleforc, *Claude Opus 5.5*
+- regenerate openapi.json with the workspace license - (1651e76) - Sn0wAlice
 - only the members of a team change its issues - (ece5b7f) - Max Batleforc, *Claude Opus 5.5*
 #### Performance Improvements
+- (**app**) download the admin settings when they are opened - (9ade31e) - Max Batleforc, *Claude Opus 5.6*
 - (**app**) download the code of Markdown after the first page - (ca5c309) - Max Batleforc, *Claude Opus 5.5*
 - (**app**) gather the filter choices only when the menu is open - (9a25f63) - Max Batleforc, *Claude Opus 5.5*
+- (**server**) small previews and photos, cached assets, lighter fonts - (3a5e87b) - Max Batleforc, *Claude Opus 5.5*
+- wake waiting claims from Postgres, not every second - (bde28aa) - Max Batleforc, *Claude Opus 5.5*
 - let the browser fetch the only sans font of the web client - (5fec203) - Max Batleforc, *Claude Opus 5.5*
 - leave out of the web client what it does not use - (cdc9470) - Max Batleforc, *Claude Opus 5.5*
 #### Documentation
+- (**adr**) what a recurring task does when its creator leaves - (a8d42ec) - Max Batleforc, *Claude Opus 5.5*
+- (**adr**) recurring tasks only create issues, once per tick - (5606a76) - Max Batleforc, *Claude Opus 5.5*
 - (**adr**) files go through a port too - (a2c3b10) - Max Batleforc
 - (**adr**) record the six decisions behind the groundwork - (9543bc1) - Max Batleforc
+- (**wiki**) say how an agent moves to registered runners - (21ff60c) - Max Batleforc, *Claude Opus 5.6*
+- say how to let agents merge, a little at a time - (40fec98) - Max Batleforc, *Claude Opus 5.6*
+- take the README screenshots again with the new design - (1036ad3) - Sn0wAlice
+- move the documentation to a synced wiki, and a shorter README - (40369bd) - Sn0wAlice
+- back up and restore an instance, tested end to end - (8ddf650) - Max Batleforc, *Claude Opus 5.5*
+- how to set up maintenance with caffeine - (4d25306) - Max Batleforc, *Claude Opus 5.5*
+- connect Claude Code, Cursor and Claude Desktop over MCP - (01daa6d) - Max Batleforc, *Claude Opus 5.5*
+- how to set up an agent with caffeine - (77e5258) - Max Batleforc, *Claude Opus 5.5*
 #### Tests
+- (**app**) do not time how fast a busy machine types - (6ce6a5f) - Max Batleforc, *Claude Opus 5.6*
+- (**app**) a window tall enough for the delete button of a workspace - (c7337f8) - Max Batleforc, *Claude Opus 5.5*
 - (**app**) press the platform's primary modifier in shortcuts - (2fdbe8b) - Sn0wAlice
+- (**vitrine**) a real Vitrine end to end, and the guide to set it up - (b6a30cd) - Max Batleforc, *Claude Opus 5.5*
+- the state filter of the issue list, in Postgres - (3ceab2b) - Max Batleforc, *Claude Opus 5.5*
+- the fake server of the download test says it closes - (af54282) - Max Batleforc, *Claude Opus 5.5*
 - use a key that does not look like a secret - (e661269) - Max Batleforc, *Claude Opus 5.5*
 #### Build system
+- (**deps**) bump tokio to 1.55.1 - (b4caebd) - Max Batleforc, *Claude Opus 5.6*
+- (**deps**) Bump base64 from 0.22.1 to 0.23.1 - (8a3e1b9) - dependabot[bot]
+- (**deps-dev**) Bump @types/node in /sdk/typescript - (fe8d064) - dependabot[bot]
+- (**server**) actix-web without http2 and cookie 0.16 - (f3fbab0) - Max Batleforc, *Claude Opus 5.5*
 - container image with the web client - (f33e978) - Max Batleforc, *Claude Opus 5.5*
 #### Continuous Integration
+- (**mobile**) iOS on tags and by hand, without macOS runners on pull requests - (467919d) - Max Batleforc, *Claude Opus 5.5*
+- task audit, cargo deny, Dependabot and an 80% coverage gate - (9b539c3) - Max Batleforc, *Claude Opus 5.5*
 - publish the server image on ghcr.io, scanned and signed - (a0ae31c) - Sn0wAlice
 - tasks, pinned tools, git hooks and GitHub Actions - (279eace) - Max Batleforc, *Claude Opus 5.5*
 #### Refactoring
 - (**app**) make the Rune theme the only source of design tokens - (032a3e5) - Max Batleforc, *Claude Opus 5.5*
+- (**postgres**) change an issue and write a comment in the caller's transaction - (9e73166) - Max Batleforc, *Claude Opus 5.5*
 - accounts, workspaces and file storage behind ports - (833533b) - Max Batleforc, *Claude Opus 5.5*
 #### Miscellaneous Chores
+- (**release**) changelog and releasing for 0.1.0-beta.1 - (c5a2388) - Sn0wAlice
+- merge main into feat/api-keys - (602d29a) - Max Batleforc, *Claude Opus 5.5*
+- merge main into claude/desktop-packages-0607c8 - (47b2ca3) - Sn0wAlice
+- merge main into claude/desktop-packages-0607c8 - (1b6775e) - Sn0wAlice
 - license the server and client under AGPL-3.0-only, bento-api under MIT - (0cc71b0) - Sn0wAlice
 - merge main into feat/desktop-openid - (982f603) - Max Batleforc, *Claude Opus 5.5*
 - merge main into feat/signed-downloads - (aa50254) - Sn0wAlice
@@ -86,5 +239,7 @@
 - merge main into feat/openid-connect - (22ae8c3) - Max Batleforc
 - merge main into perf/filter-menu - (72c6c0d) - Sn0wAlice
 - ignore the wska skill links and the graphify cache - (81f7d05) - Max Batleforc, *Claude Opus 5.5*
+#### Style
+- (**workspaces**) format the reserved URLs as rustfmt does - (16b6b89) - Max Batleforc, *Claude Opus 5.5*
 
 
