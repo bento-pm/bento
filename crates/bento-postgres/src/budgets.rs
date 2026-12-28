@@ -236,7 +236,7 @@ mod tests {
         let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
         let agent = pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap();
         pg.join(ws, admin, team, agent).await.unwrap();
-        let runner = RunnerSign { name: "r".into(), labels: vec![] };
+        let runner = RunnerSign { name: "r".into(), labels: vec![], person: false };
         let new = |assignee| NewIssue { title: "T".into(), assignee, ..NewIssue::default() };
         let launch = async || {
             let issue = IssueStore::create(&pg, ws, admin, team, &new(None)).await.unwrap();
@@ -354,7 +354,7 @@ mod tests {
         .execute(&mut *first)
         .await
         .unwrap();
-        let other = RunnerSign { name: "b".into(), labels: vec![] };
+        let other = RunnerSign { name: "b".into(), labels: vec![], person: false };
         let (second, ()) = tokio::join!(pg.claim(ws, agent, &other, None, 60), async {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             first.commit().await.unwrap();

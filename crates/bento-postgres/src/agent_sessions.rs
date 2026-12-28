@@ -224,12 +224,13 @@ pub(crate) struct Taker<'a> {
     /// Its labels, and its name.
     matches: Vec<&'a str>,
     registered: Option<Uuid>,
+    person: bool,
 }
 
 impl<'a> Taker<'a> {
     fn new(workspace: WorkspaceId, agents: Vec<Uuid>, name: &'a str, labels: &'a [String]) -> Self {
         let matches = labels.iter().map(String::as_str).chain([name]).collect();
-        Self { workspace: workspace.0, agents, name, matches, registered: None }
+        Self { workspace: workspace.0, agents, name, matches, registered: None, person: false }
     }
 
     pub(crate) fn registered(runner: &'a RegisteredRunner) -> Self {
@@ -276,7 +277,7 @@ pub(crate) async fn take(
         " ORDER BY c.created_at, c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
          UPDATE agent_sessions s
          SET status = 'running', runner = $5, lease_until = now() + make_interval(secs => $6),
-             claims = s.claims + 1, waiting_for = NULL, updated_at = now(), claim_id = $7, runner_id = $8
+             claims = s.claims + CASE WHEN $9 THEN 0 ELSE 1 END, waiting_for = NULL, updated_at = now(), claim_id = $7, runner_id = $8
          FROM next WHERE s.id = next.id RETURNING s.*"
     ))
     .bind(by.workspace)
@@ -287,6 +288,7 @@ pub(crate) async fn take(
     .bind(seconds(lease))
     .bind(token)
     .bind(by.registered)
+    .bind(by.person)
     .fetch_optional(&mut *tx)
     .await
     .map_err(error)?;
@@ -948,7 +950,7 @@ impl AgentSessionStore for Postgres {
     ) -> Result<Option<(AgentSession, Uuid)>> {
         let mut tx = self.0.begin().await.map_err(error)?;
         seen(&mut tx, workspace, agent, runner).await?;
-        let by = Taker::new(workspace, vec![agent.0], &runner.name, &runner.labels);
+        let by = Taker { person: runner.person, ..Taker::new(workspace, vec![agent.0], &runner.name, &runner.labels) };
         let taken = take(&mut tx, &by, only, lease).await?;
         tx.commit().await.map_err(error)?;
         Ok(taken)
@@ -1425,7 +1427,7 @@ mod tests {
         let agent = pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap();
         let states = pg.states(ws, team).await.unwrap();
         let named = |name: &str| states.iter().find(|s| s.name == name).unwrap().id;
-        let runner = RunnerSign { name: "r".into(), labels: vec![] };
+        let runner = RunnerSign { name: "r".into(), labels: vec![], person: false };
         let state = |issue| {
             let pg = &pg;
             async move { IssueStore::read(pg, ws, &IssueRef::Id(issue)).await.unwrap().0.state }
@@ -1533,8 +1535,8 @@ mod tests {
         told.listen("bento_pending_sessions").await.unwrap();
         let gpu = pg.launch(ws, admin, issue, reviewer, &["gpu".to_owned()]).await.unwrap();
         assert_eq!(told.recv().await.unwrap().payload(), reviewer.to_string(), "its runners wake");
-        let laptop = RunnerSign { name: "laptop".into(), labels: vec!["linux".into()] };
-        let big = RunnerSign { name: "big".into(), labels: vec!["linux".into(), "gpu".into()] };
+        let laptop = RunnerSign { name: "laptop".into(), labels: vec!["linux".into()], person: false };
+        let big = RunnerSign { name: "big".into(), labels: vec!["linux".into(), "gpu".into()], person: false };
 
         let pending = pg.agent_sessions(ws, reviewer, Some(SessionStatus::Pending)).await.unwrap();
         assert_eq!(pending.iter().map(|s| s.id).collect::<Vec<_>>(), [gpu], "what a person may pick");
@@ -1605,7 +1607,7 @@ mod tests {
             .unwrap();
         let runners = pg.runners(ws).await.unwrap();
         assert!(runners.iter().all(|r| r.online == (r.name != "laptop")), "laptop went quiet");
-        pg.seen(ws, reviewer, &RunnerSign { name: "laptop".into(), labels: vec![] }).await.unwrap();
+        pg.seen(ws, reviewer, &RunnerSign { name: "laptop".into(), labels: vec![], person: false }).await.unwrap();
         assert!(pg.runners(ws).await.unwrap().iter().all(|r| r.online), "there again, without a session");
 
         // A run's steps, the last ones first, then back from there.
@@ -1684,6 +1686,21 @@ mod tests {
             let expected = if round < 3 { SessionStatus::Pending } else { SessionStatus::Failed };
             assert_eq!(after.status, expected, "round {round}");
         }
+
+        // A person's tab closed four times is no failure, and leaves the runner its three tries.
+        let tab = RunnerSign { person: true, ..laptop.clone() };
+        let kept = pg.launch(ws, admin, issue, reviewer, &[]).await.unwrap();
+        for (by, status) in [(&tab, SessionStatus::Pending); 4].into_iter().chain([
+            (&laptop, SessionStatus::Pending),
+            (&laptop, SessionStatus::Pending),
+            (&tab, SessionStatus::Pending),
+            (&laptop, SessionStatus::Failed),
+        ]) {
+            assert!(pg.claim(ws, reviewer, by, Some(kept), 0).await.unwrap().is_some());
+            assert_eq!(pg.release_expired(3).await.unwrap(), 1);
+            let after = pg.sessions(ws, issue).await.unwrap().into_iter().find(|s| s.id == kept).unwrap();
+            assert_eq!(after.status, status);
+        }
         assert_eq!(pg.release_expired(3).await.unwrap(), 0);
 
         let steps: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE name = 'agent_session.step'")
@@ -1717,7 +1734,7 @@ mod tests {
         let new = NewIssue { title: "T".into(), ..NewIssue::default() };
         let issue = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
         let run = pg.launch(ws, admin, issue, agent, &[]).await.unwrap();
-        let sign = RunnerSign { name: "box".into(), labels: vec![] };
+        let sign = RunnerSign { name: "box".into(), labels: vec![], person: false };
         let (_, claim) = pg.claim(ws, agent, &sign, Some(run), 60).await.unwrap().unwrap();
         let waiting = SessionReport {
             status: Some(SessionStatus::Waiting),
@@ -1788,7 +1805,7 @@ mod tests {
             .unwrap();
         let session = pg.launch(ws, bob, issue, agent, &[]).await.unwrap();
         AgentSessionStore::invite(&pg, ws, bob, session, cy, true).await.unwrap();
-        let runner = RunnerSign { name: "laptop".into(), labels: vec![] };
+        let runner = RunnerSign { name: "laptop".into(), labels: vec![], person: false };
         let (_, claim) = pg.claim(ws, agent, &runner, None, 60).await.unwrap().unwrap();
         let told = async |member| {
             let list = pg.notifications(ws, member, 10).await.unwrap();
@@ -1833,7 +1850,7 @@ mod tests {
         let elses = pg.criteria(ws, other).await.unwrap()[0].id;
 
         let run = pg.launch(ws, admin, issue, agent, &[]).await.unwrap();
-        let sign = RunnerSign { name: "box".into(), labels: vec![] };
+        let sign = RunnerSign { name: "box".into(), labels: vec![], person: false };
         let (_, claim) = pg.claim(ws, agent, &sign, Some(run), 60).await.unwrap().unwrap();
         let proof = |criterion, head: Option<&str>| Proof {
             criterion,
@@ -1918,7 +1935,7 @@ mod tests {
         let new = NewIssue { title: "T".into(), ..NewIssue::default() };
         let issue = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
         let elsewhere = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
-        let sign = RunnerSign { name: "box".into(), labels: vec![] };
+        let sign = RunnerSign { name: "box".into(), labels: vec![], person: false };
         let first = pg.launch(ws, admin, issue, fixer, &[]).await.unwrap();
         let after = |follows, branch: Option<&str>| SessionOrder {
             instructions: Some("Handle the empty case".into()),

@@ -391,6 +391,7 @@ async fn a_sessions_token_runs_the_interactive_sessions_its_person_started_and_n
     assert_eq!((status, &read["issue"]["title"]), (200, &json!("T")), "{read}");
     let (status, taken) = claim(Some(mine)).await;
     assert_eq!(status, 200, "{taken}");
+    assert_eq!(memory.data().by_person, [true], "not counted as a runner's");
     let at = |what: &str| format!("/agent-sessions/{mine}{what}?claim={}", taken["claim"].as_str().unwrap());
     assert_eq!(call(Method::POST, &at("/heartbeat"), Value::Null).await.0, 200);
     let steps = json!({ "steps": [{ "kind": "message", "text": "Hi" }] });
