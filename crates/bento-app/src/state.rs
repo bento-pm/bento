@@ -91,6 +91,8 @@ pub struct State {
     pub flow: crate::workflow::FlowForm,
     pub initiatives: crate::initiatives::Initiatives,
     pub ai: crate::workflow::AiForm,
+    /// What agents may spend, in the settings on screen.
+    pub budget: crate::budgets::BudgetForm,
     pub agents: crate::agents::Agents,
     pub runners: crate::runners::Runners,
     pub recurring: crate::recurring::Recurring,
@@ -149,6 +151,7 @@ impl Default for State {
             flow: crate::workflow::FlowForm::default(),
             initiatives: crate::initiatives::Initiatives::default(),
             ai: crate::workflow::AiForm::default(),
+            budget: crate::budgets::BudgetForm::default(),
             agents: crate::agents::Agents::default(),
             runners: crate::runners::Runners::default(),
             recurring: crate::recurring::Recurring::default(),

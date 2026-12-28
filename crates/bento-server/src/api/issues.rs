@@ -40,6 +40,9 @@ const SEARCH_MAX: usize = 200;
 const SEARCH_INVALID: &str = "Type between 1 and 200 characters to search.";
 
 fn refusal(e: &StoreError) -> Refusal {
+    if let Some(refusal) = super::agent_sessions::over_budget(e) {
+        return refusal;
+    }
     match e {
         StoreError::NotFound => not_found(),
         StoreError::Invalid(what) if what == "state" => Refusal::invalid(STATE_INVALID),

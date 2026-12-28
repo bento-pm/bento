@@ -37,6 +37,9 @@ const PROJECTS_INVALID: &str = "A project is not one of this team's.";
 const SUBSCRIBERS_INVALID: &str = "A subscriber is not a member of this workspace.";
 
 fn refusal(e: &StoreError) -> Refusal {
+    if let Some(refusal) = super::agent_sessions::over_budget(e) {
+        return refusal;
+    }
     match e {
         StoreError::NotFound => not_found(),
         StoreError::Invalid(what) if what == "projects" => Refusal::invalid(PROJECTS_INVALID),

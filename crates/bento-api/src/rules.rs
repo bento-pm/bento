@@ -194,6 +194,12 @@ pub fn valid_commit(sha: &str) -> bool {
     !sha.is_empty() && sha.len() <= 100 && sha.chars().all(|c| c.is_ascii_graphic())
 }
 
+/// A million US dollars.
+pub const BUDGET_MICROS_MAX: i64 = 1_000_000_000_000;
+pub const BUDGET_INVALID: &str = "A limit is more than nothing, and a million dollars at most.";
+pub const BUDGET_RUNNING_MAX: i32 = 1000;
+pub const BUDGET_RUNNING_INVALID: &str = "Let 1 to 1000 sessions run at once.";
+
 pub const MODEL_MAX: usize = 100;
 pub const MODEL_INVALID: &str = "A model is named in 100 characters at most.";
 pub const RESULTS_DAYS_MAX: u16 = 366;

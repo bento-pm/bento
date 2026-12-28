@@ -1312,6 +1312,17 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read what the agents may spend in a team
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/budget`
+    pub async fn read_team_budget(&self, id: &str, team: &str) -> Result<bento_api::BudgetUse> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/budget", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+
     /// Read the cycles of a team
     ///
     /// - `id`: Id of the workspace

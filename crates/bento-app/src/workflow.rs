@@ -162,6 +162,7 @@ impl State {
 
     pub fn open_ai(&mut self) {
         self.ai = AiForm::default();
+        self.load_budget();
         let Some(path) = self.ai_path() else { return };
         self.get(&path, |s, ai: Result<WorkspaceAi, Failure>, _| match ai {
             Ok(ai) if s.route == Route::Ai => s.show_ai(&ai),
@@ -356,6 +357,7 @@ impl Page<'_> {
             .child(section(t, t!("workflow.ai-assistance"), true))
             .child(card(t, rows))
             .child(crate::settings::actions().child(self.submit(t!("common.save"), State::save_ai)))
+            .children(self.budget(true))
     }
 }
 

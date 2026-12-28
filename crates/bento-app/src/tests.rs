@@ -60,7 +60,8 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 11] = [
+const SIDE: [&str; 12] = [
+    "/budget",
     "/criteria",
     "/links",
     "/attachments",
@@ -148,6 +149,8 @@ impl App {
                 Ok(json(&bento_api::IssueLinks::default()).into_bytes())
             } else if path.ends_with("/flow") {
                 Ok(json(&bento_api::TeamFlow::default()).into_bytes())
+            } else if path.ends_with("/budget") {
+                Ok(json(&bento_api::BudgetUse::default()).into_bytes())
             } else if path.ends_with("/ai") {
                 Ok(json(&bento_api::WorkspaceAi::default()).into_bytes())
             } else if path.ends_with("/suggestion") {
@@ -4737,4 +4740,33 @@ fn an_approved_merge_request_is_merged_from_bento_and_the_forge_s_words_show() {
             app.answer_sent(&format!("POST {ISSUE}/external_links/merge"));
         }
     }
+}
+
+#[test]
+fn an_admin_sets_what_the_agents_of_a_team_may_spend() {
+    let mut app = App::signed_in(Route::Team("ops".into()), account(false));
+    app.frame();
+    app.0.state.client.sent.clear();
+    app.0.update(|s, _| s.load_budget());
+    const BUDGET: &str = "/api/v1/workspaces/a/teams/ops/budget";
+    let read = |month: Option<i64>| {
+        serde_json::json!({
+            "budget": { "session_micros": null, "month_micros": month, "running": 2, "priced_only": false },
+            "spent_micros": 41_300_000, "running": 1
+        })
+        .to_string()
+    };
+    app.answer(&format!("GET {BUDGET}"), Ok(&read(Some(50_000_000))));
+    assert!(app.0.find("budget-now").is_some() && app.0.find("budget-save").is_some());
+    let plain = || Account { current_workspace: Some("b".into()), ..account(false) };
+    let mut member = App::signed_in(Route::Team("ops".into()), plain());
+    member.frame();
+    assert!(member.0.find("budget-now").is_some() && member.0.find("budget-save").is_none(), "they only read it");
+    // Under the fold of the test's window.
+    app.0.update(|s, tx| {
+        s.budget.typed("2,50");
+        s.save_budget(tx);
+    });
+    let sent = app.answer(&format!("PUT {BUDGET}"), Ok(&read(Some(50_000_000))));
+    assert_eq!(sent, r#"{"session_micros":2500000,"month_micros":50000000,"running":2,"priced_only":false}"#);
 }

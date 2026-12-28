@@ -12,15 +12,15 @@ use futures_core::Stream;
 
 use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
-    AttentionItem, AuthRequest, Changes, Comment, CommentId, Credentials, Criterion, CriterionId, Cycle, CycleId,
-    CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery, DueSuggestion,
-    EmailNotifications, Event, EventId, Export, ExportId, ExternalIdentity, ExternalLink, ExternalRef, Fired, Forge,
-    Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange,
-    InitiativeDetails, InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter,
-    IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkCommits, Mailing, Member,
-    MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewReview,
-    NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome,
-    Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask,
+    AttentionItem, AuthRequest, Budget, BudgetUse, Changes, Comment, CommentId, Credentials, Criterion, CriterionId,
+    Cycle, CycleId, CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery,
+    DueSuggestion, EmailNotifications, Event, EventId, Export, ExportId, ExternalIdentity, ExternalLink, ExternalRef,
+    Fired, Forge, Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative,
+    InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
+    IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkCommits,
+    Mailing, Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue,
+    NewReview, NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId,
+    Outcome, Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask,
     RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, Review, Role, Runner, RunnerDetails, RunnerId,
     RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder,
     SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails,
@@ -290,6 +290,15 @@ pub trait AgentSessionStore: Send + Sync {
         member: MemberId,
         filter: &SessionFilter,
     ) -> Result<Vec<AgentSession>>;
+    /// What agents may spend in a team, or in the whole workspace, and what counts against it.
+    async fn budget(&self, workspace: WorkspaceId, team: Option<TeamId>) -> Result<BudgetUse>;
+    async fn set_budget(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: Option<TeamId>,
+        budget: &Budget,
+    ) -> Result<()>;
     /// The issues of a team, not in the trash, that agents worked on since `since`, with every session but the
     /// suggestions, every merge request and its reviews.
     async fn worked(&self, workspace: WorkspaceId, team: TeamId, since: DateTime<Utc>) -> Result<Vec<Worked>>;
