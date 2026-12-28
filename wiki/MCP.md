@@ -58,6 +58,12 @@ are an admin.
 - Your client asks before each tool. Allow the ones that read, and keep the question for `launch_agent`, which costs
   money.
 
+## Why code is there
+
+`why` (read) takes 1 to 20 commit ids and gives the issue behind each, what was decided on the way and who approved. Its
+description tells the agent to run `git blame` and to ask before it simplifies a line that looks odd. Only ids are sent, never
+the code. A commit Bento does not know is said to be unknown.
+
 ## Review from an assistant
 
 | Tool | What it does | Needs |

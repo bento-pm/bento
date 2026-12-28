@@ -9,6 +9,7 @@ mod out;
 mod review;
 mod setup;
 mod watch;
+mod why;
 
 use std::collections::HashMap;
 use std::io::{self, IsTerminal, Read, Write};
@@ -262,6 +263,12 @@ enum Do {
         #[command(flatten)]
         which: Which,
     },
+    /// Say why a line is there: its issue, what was decided on the way, and who approved
+    Why {
+        /// src/client.rs:118, src/client.rs:118-130, or a whole file for the issues that shaped it
+        #[arg(value_name = "FILE[:LINE]")]
+        place: String,
+    },
     /// Connect an assistant to Bento, and teach it how to work with it
     Setup {
         #[arg(value_enum)]
@@ -381,6 +388,7 @@ async fn run(cli: Cli) -> Result<(), Stop> {
                 Some(Do::Approve { which, head, merge }) => bt.approve(&which, head.as_deref(), merge).await,
                 Some(Do::Changes { which, message, head }) => bt.changes(&which, message, head.as_deref()).await,
                 Some(Do::Merge { which }) => bt.merge(&which).await,
+                Some(Do::Why { place }) => bt.why(&place).await,
                 _ => bt.home().await,
             }
         }

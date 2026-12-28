@@ -30,7 +30,7 @@ fn command(at: Option<&Path>, args: &[&str]) -> Command {
     git
 }
 
-fn git_at(at: Option<&Path>, args: &[&str]) -> Result<String, Stop> {
+pub fn git_at(at: Option<&Path>, args: &[&str]) -> Result<String, Stop> {
     let ran = command(at, args).output().map_err(|e| Stop::Refused(format!("Cannot run git: {e}")))?;
     if ran.status.success() {
         return Ok(String::from_utf8_lossy(&ran.stdout).trim_end().to_owned());

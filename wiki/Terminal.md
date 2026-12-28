@@ -56,6 +56,33 @@ API key never has it.
 **You approve the commit you read.** If the agent pushed since `bt review`, `bt approve` refuses and shows the files that
 changed; run it again to approve them. When you read it elsewhere, say which commit with `--head`.
 
+## Why is this line here
+
+```text
+$ bt why src/client.rs:118
+src/client.rs:118  if status == 503 {
+
+ENG-214 Payments are sometimes charged twice
+  Done when A payment is never charged twice
+  Done by   Fixer, in 2 rounds · approved by Bob · https://git.example.com/acme/shop/pulls/381
+  Answered  Never repeat a call that may have gone through (Alice, 2026-03-12 09:14)
+            Asked: May I repeat every call that fails?
+  Decided   Retry only on 503
+            Because: A 500 of this API is not safe to repeat
+            Instead of: Retry on every 5xx
+```
+
+| | |
+|---|---|
+| `bt why src/client.rs:118` | The issue behind a line, what was decided on the way, and who approved. `:118-130` for several lines |
+| `bt why src/client.rs` | The issues behind the whole file, the last one first |
+
+- git finds the commits on your machine, following a file that was renamed and skipping those listed in
+  `.git-blame-ignore-revs`. Bento gets their ids, never the path nor the code.
+- **It never makes up a reason.** When Bento does not know a commit but its message names an issue, `bt` looks that issue
+  up and says it is a guess. Otherwise it shows the commit and says that it does not know.
+- It knows the merge requests [bento-git](Forges) linked to an issue, and the [decisions](Agents#decisions) of agents.
+
 ## Between you and an agent
 
 | | |

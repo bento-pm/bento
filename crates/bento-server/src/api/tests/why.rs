@@ -94,6 +94,19 @@ async fn a_commit_leads_to_its_issue_and_what_was_decided() {
     assert_eq!((&found[1]["identifier"], &found[1]["sessions"]), (&json!(by_hand), &json!([])));
     assert_eq!(found[1]["approval"], Value::Null);
 
+    // An assistant is told the same, and what is not known.
+    let ask = async |commits: Value| {
+        let call = rpc("tools/call", json!({ "name": "why", "arguments": { "commits": commits } }));
+        with_key(&app, token, call).await.1["result"].clone()
+    };
+    let told = ask(json!(["def2", "nope"])).await;
+    assert_eq!(told["structuredContent"]["why"][0], why(&ann, "def2").await.1[0]);
+    let text = told["content"][0]["text"].as_str().unwrap();
+    for part in ["> Retry only on 503", "> Because: A 500 is not safe", "> It asked: Local", "not know why for nope"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert_eq!(ask(json!([])).await["isError"], true);
+
     for bad in ["", "a,,b", &vec!["a"; 21].join(",")] {
         assert_eq!(why(&ann, bad).await.0, 422, "{bad}");
     }
