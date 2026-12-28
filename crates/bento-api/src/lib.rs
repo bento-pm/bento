@@ -955,7 +955,7 @@ pub struct SessionStep {
 }
 
 /// Tokens and cost to add to a session's.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SessionUsage {
     #[serde(default)]
@@ -965,6 +965,10 @@ pub struct SessionUsage {
     /// Millionths of a US dollar.
     #[serde(default)]
     pub cost_micros: u32,
+    /// The model behind the agent, such as `claude-opus-5-6`, in 100 characters at most: the results tell two of them
+    /// apart. Left out: as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// Steps of a session, with what they used.
@@ -2267,6 +2271,9 @@ pub struct LinkUpsert {
     /// Whoever writes it merges it when `merge` asks for it. None: as before.
     #[serde(default)]
     pub mergeable: Option<bool>,
+    /// Once merged, another merge request reverted it. None: as before.
+    #[serde(default)]
+    pub undone: Option<bool>,
 }
 
 /// A link that brought a commit to its target branch.
@@ -2276,6 +2283,71 @@ pub struct CommitLink {
     pub link: ExternalLink,
     /// It had too many commits: the others do not lead to it.
     pub partial: bool,
+}
+
+/// What became of the work of the agents of a team. No figure is about a person.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentResults {
+    /// How far back: the issues an agent first worked on since then.
+    pub days: u16,
+    /// By name, then model: agents do not get the same issues, so this is no ranking.
+    pub agents: Vec<AgentResult>,
+}
+
+/// The results of an agent with one model. A merge request counts for each agent with a session behind it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentResult {
+    /// Id of the agent's membership.
+    pub agent: String,
+    pub name: String,
+    /// As its runner says. None: it did not.
+    pub model: Option<String>,
+    /// 10 finished issues or more. Under that, a share says nothing: show the counts.
+    pub enough: bool,
+    /// Its sessions, by how they ended. `open`: not yet.
+    pub open: u32,
+    pub succeeded: u32,
+    pub failed: u32,
+    pub canceled: u32,
+    /// Sessions that ended without their runner saying a cost: not free, not known.
+    pub without_cost: u32,
+    /// Issues it worked on.
+    pub issues: u32,
+    /// Those with no open session of its, nor open merge request.
+    pub finished: u32,
+    /// Finished, with a merge request merged.
+    pub merged: u32,
+    /// Finished, without any merge request.
+    pub without_request: u32,
+    /// Its merge requests that were reviewed in Bento.
+    pub reviewed: u32,
+    /// Those the first review approved.
+    pub approved_first: u32,
+    /// How many reviews until the approval, the median.
+    pub rounds: Option<f32>,
+    /// What its finished issues cost, those not merged too, by issue merged. Millionths of a US dollar, as the runners
+    /// say. An issue with a session `without_cost` is not in it. None: no issue of known cost was merged.
+    pub cost_per_merged_micros: Option<i64>,
+    /// From the launch to the first review, the median.
+    pub review_hours: Option<f32>,
+    /// How long the sessions of its finished issues waited for an answer, in all.
+    pub waited_hours: f32,
+    /// Its merged merge requests that were reverted.
+    pub undone: u32,
+    /// Its finished issues by label, the most frequent first.
+    pub labels: Vec<LabelResult>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LabelResult {
+    /// Id of the label.
+    pub label: String,
+    pub name: String,
+    pub finished: u32,
+    pub merged: u32,
 }
 
 /// Why commits are there: the merge request that brought them, and what was asked, decided and approved.

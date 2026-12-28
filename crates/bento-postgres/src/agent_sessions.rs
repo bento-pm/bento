@@ -4,7 +4,7 @@ use bento_domain::{
     AgentSession, AgentSessionId, AttachmentId, ChangeOp, CriterionId, Decision, Evidence, EvidenceKind,
     EvidenceResult, Held, IssueChange, IssueId, Kind, MemberId, NewNotification, NewReview, Proof, RegisteredRunner,
     Runner, RunnerSign, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, Step, TeamId,
-    Usage, WorkflowStateId, WorkspaceId,
+    Usage, Worked, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::inbox::sees;
-use crate::{Postgres, agents, error, inbox, issues, links, log, recurring_tasks};
+use crate::{Postgres, agents, error, inbox, issues, links, log, recurring_tasks, results};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -604,19 +604,20 @@ async fn to_review(
     issues::change(tx, workspace, agent, (issue, &change), owner).await
 }
 
-async fn add_usage(tx: &mut PgConnection, session: AgentSessionId, usage: Usage) -> Result<()> {
-    if usage == Usage::default() {
+async fn add_usage(tx: &mut PgConnection, session: AgentSessionId, usage: &Usage) -> Result<()> {
+    if *usage == Usage::default() {
         return Ok(());
     }
     sqlx::query(
         "UPDATE agent_sessions SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3,
-                cost_micros = cost_micros + $4, updated_at = now()
+                cost_micros = cost_micros + $4, model = coalesce($5, model), updated_at = now()
          WHERE id = $1",
     )
     .bind(session.0)
     .bind(usage.input_tokens)
     .bind(usage.output_tokens)
     .bind(usage.cost_micros)
+    .bind(&usage.model)
     .execute(&mut *tx)
     .await
     .map_err(error)?;
@@ -694,6 +695,10 @@ impl AgentSessionStore for Postgres {
         .await
         .map_err(error)?;
         complete(&self.0, rows).await
+    }
+
+    async fn worked(&self, workspace: WorkspaceId, team: TeamId, since: DateTime<Utc>) -> Result<Vec<Worked>> {
+        results::worked(&self.0, workspace, team, since).await
     }
 
     async fn driven_by(&self, workspace: WorkspaceId, member: MemberId, session: AgentSessionId) -> Result<MemberId> {
@@ -990,7 +995,7 @@ impl AgentSessionStore for Postgres {
                 json!({ "issue": issue, "kind": step.kind, "text": step.text, "tool": step.tool, "at": step.at });
             log::event(&mut tx, workspace, agent, "agent_session.step", ("agent_session", session.0), &payload).await?;
         }
-        add_usage(&mut tx, session, usage).await?;
+        add_usage(&mut tx, session, &usage).await?;
         let payload = json!({ "issue": issue, "agent": agent, "steps": steps.len() });
         changed(&mut tx, workspace, session.0, payload).await?;
         tx.commit().await.map_err(error)
@@ -1074,7 +1079,7 @@ impl AgentSessionStore for Postgres {
             .await
             .map_err(error)?;
         let issue = running(&mut tx, workspace, agent, session, claim).await?;
-        add_usage(&mut tx, session, end.usage).await?;
+        add_usage(&mut tx, session, &end.usage).await?;
         sqlx::query(
             "UPDATE agent_sessions
              SET status = $2, summary = $3, branch = $4, pull_request = $5, ended_at = now(), updated_at = now(),
@@ -1498,7 +1503,7 @@ mod tests {
         };
         pg.report(ws, reviewer, gpu, token, &waiting).await.unwrap();
         let step = Step { kind: "message".into(), text: Some("Reading the code".into()), tool: None, at: None };
-        let usage = Usage { input_tokens: 100, output_tokens: 20, cost_micros: 1500 };
+        let usage = Usage { input_tokens: 100, output_tokens: 20, cost_micros: 1500, ..Usage::default() };
         pg.add_steps(ws, reviewer, gpu, token, &[step.clone(), step], usage).await.unwrap();
         let now = &pg.sessions(ws, issue).await.unwrap()[0];
         assert_eq!((now.status, now.waiting_for.as_deref()), (SessionStatus::Waiting, Some("A plan to approve")));
@@ -1809,6 +1814,7 @@ mod tests {
                 attachment: None,
                 attachment_at: None,
                 mergeable: None,
+                undone: None,
                 merge: None,
                 updated_at: Utc::now(),
             };

@@ -1490,6 +1490,7 @@ impl LinkStore for Memory {
             attachment: link.attachment.or(kept.and_then(|o| o.attachment)),
             attachment_at: attachment_at.or(kept.and_then(|o| o.attachment_at)),
             mergeable: link.mergeable.or(old.as_ref().and_then(|o| o.mergeable)),
+            undone: link.undone.or(old.as_ref().and_then(|o| o.undone)),
             merge: old.as_ref().and_then(|o| o.merge.clone()),
             ..link.clone()
         };
@@ -3674,7 +3675,34 @@ async fn the_charts_of_a_team_are_replayed_from_its_events_for_whoever_sees_it()
     let (status, times) = ann.json(Method::GET, &format!("{insights}/cycle-time"), Value::Null).await;
     assert_eq!((status, &times["weeks"][11]["cycle_days"]), (200, &Value::Null), "none closed");
 
+    let results = format!("{insights}/agents");
+    let (status, none) = ann.json(Method::GET, &results, Value::Null).await;
+    assert_eq!((status, none), (200, json!({ "days": 90, "agents": [] })));
+    assert_eq!(ann.json(Method::GET, &format!("{results}?days=0"), Value::Null).await.0, 422);
+    let (_, issue) = ann.json(Method::POST, &format!("{ws}/teams/{team}/issues"), json!({ "title": "Bump" })).await;
+    let new = json!({ "name": "R", "mode": "headless", "settings": {} });
+    let (_, agent) = ann.json(Method::POST, &format!("{ws}/agents"), new).await;
+    let launch = json!({ "agent": agent["agent"]["id"] });
+    let runs = format!("{ws}/issues/{}/agent-sessions", issue["identifier"].as_str().unwrap());
+    ann.json(Method::POST, &runs, launch).await;
+    let run = {
+        let mut data = memory.data();
+        let run = &mut data.runs.last_mut().unwrap().1;
+        run.status = bento_domain::SessionStatus::Failed;
+        run.runner = Some("r".into());
+        run.cost_micros = 7;
+        run.created_at = Utc::now();
+        run.agent.to_string()
+    };
+    let (_, said) = ann.json(Method::GET, &format!("{results}?days=7"), Value::Null).await;
+    let one = &said["agents"][0];
+    assert_eq!((&said["days"], &one["agent"], &one["enough"]), (&json!(7), &json!(run), &json!(false)));
+    assert_eq!((&one["failed"], &one["finished"], &one["merged"]), (&json!(1), &json!(1), &json!(0)));
+    assert_eq!((&one["cost_per_merged_micros"], &one["without_request"]), (&Value::Null, &json!(1)));
+    assert!(!said.to_string().contains(me["user"]["name"].as_str().unwrap_or("ann@b.c")), "of agents only");
+
     // Bob is not in the workspace.
+    assert_eq!(bob.json(Method::GET, &results, Value::Null).await.0, 404);
     assert_eq!(bob.json(Method::GET, &format!("{insights}/velocity"), Value::Null).await.0, 404);
     assert_eq!(bob.json(Method::GET, &format!("{ws}/cycles/{cycle}/burnup"), Value::Null).await.0, 404);
     let nowhere = format!("{ws}/cycles/{}/burnup", CycleId::new());
@@ -3918,6 +3946,40 @@ impl AgentSessionStore for Memory {
                 && (!filter.open || s.status.is_open())
         });
         Ok(wanted.map(|(_, s)| s.clone()).collect())
+    }
+    async fn worked(
+        &self,
+        workspace: WorkspaceId,
+        team: TeamId,
+        _: DateTime<Utc>,
+    ) -> Result<Vec<bento_domain::Worked>> {
+        let data = self.data();
+        let issues = data.issues.iter().filter(|(_, i, _)| i.team == team);
+        let worked = issues.map(|(_, issue, _)| bento_domain::Worked {
+            issue: issue.id,
+            labels: issue.labels.clone(),
+            runs: data
+                .runs
+                .iter()
+                .rev()
+                .filter(|(w, s)| *w == workspace && s.issue == issue.id)
+                .map(|(_, s)| bento_domain::Run {
+                    id: s.id,
+                    agent: s.agent,
+                    name: "Coder".into(),
+                    model: None,
+                    status: s.status,
+                    taken: s.runner.is_some(),
+                    cost_micros: s.cost_micros,
+                    follows: s.follows,
+                    pull_request: s.pull_request.clone(),
+                    waited_seconds: 0,
+                    created_at: s.created_at,
+                })
+                .collect(),
+            requests: vec![],
+        });
+        Ok(worked.filter(|worked| !worked.runs.is_empty()).collect())
     }
     async fn driven_by(
         &self,

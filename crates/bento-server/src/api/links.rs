@@ -196,6 +196,7 @@ pub(super) async fn upsert(
         attachment: uuid(sent.attachment.as_deref(), ATTACHMENT_INVALID)?.map(AttachmentId),
         attachment_at: None,
         mergeable: sent.mergeable,
+        undone: sent.undone,
         merge: None,
         updated_at: chrono::Utc::now(),
     };

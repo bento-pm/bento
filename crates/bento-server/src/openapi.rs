@@ -256,6 +256,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(insights::read_velocity)
         .service(insights::read_cycle_time)
         .service(insights::read_created_closed)
+        .service(insights::read_agent_results)
         .service(recurring_tasks::read_recurring_tasks)
         .service(recurring_tasks::read_next_runs)
         .service(recurring_tasks::create_recurring_task)

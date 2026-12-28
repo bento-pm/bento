@@ -25,6 +25,7 @@ mod oauth;
 pub mod ports;
 mod projects;
 mod recurring;
+mod results;
 mod reviews;
 mod runners;
 mod teams;
@@ -74,6 +75,7 @@ pub use projects::{Milestone, MilestoneChange, Progress, Project, ProjectChange,
 pub use recurring::{
     Fired, InvalidSchedule, IssueTemplate, RecurringTask, RecurringTaskDetails, Schedule, Skipped, Trigger,
 };
+pub use results::{AgentResult, RESULTS_ENOUGH, Request, Run, Worked, agent_results};
 pub use reviews::{NewReview, Review, ReviewNote, SentBack, Side, Verdict};
 pub use runners::{RegisteredRunner, RunnerDetails};
 pub use teams::{Team, TeamDetails, TeamPerson};

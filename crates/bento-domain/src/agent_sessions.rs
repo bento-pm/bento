@@ -221,11 +221,13 @@ pub struct Step {
 }
 
 /// Tokens and cost to add to a session's.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Usage {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cost_micros: i64,
+    /// What runs behind the agent. None: as before.
+    pub model: Option<String>,
 }
 
 /// What a runner says of a session while it runs. `None`: unchanged.

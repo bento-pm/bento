@@ -2,13 +2,17 @@
 
 use actix_web::HttpRequest;
 use actix_web::get;
-use actix_web::web::{Data, Json, Path};
+use actix_web::web::{Data, Json, Path, Query};
 use bento_api::{
-    Burnup, BurnupDay, CreatedClosed, CycleTime, CycleTimeWeek, CycleVelocity, FlowWeek, Problem, Velocity,
+    AgentResult, AgentResults, Burnup, BurnupDay, CreatedClosed, CycleTime, CycleTimeWeek, CycleVelocity, FlowWeek,
+    LabelResult, Problem, Velocity, rules,
 };
 use bento_domain::ports::StoreError;
-use bento_domain::{CycleId, History, TeamId, Within, Workspace, WorkspaceId, cycle_days, last_weeks};
-use chrono::{DateTime, Utc};
+use bento_domain::{
+    CycleId, History, RESULTS_ENOUGH, TeamId, Within, Workspace, WorkspaceId, agent_results, cycle_days, last_weeks,
+};
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::Deserialize;
 
 use super::teams::{not_found, own_workspace, seen};
 use super::{Answer, Refusal};
@@ -152,4 +156,76 @@ pub async fn read_created_closed(
     let weeks = weeks(&req, &stores, id, team).await?;
     let weeks = weeks.iter().map(|week| FlowWeek { week: monday(week), created: week.created, closed: week.closed });
     Ok(Json(CreatedClosed { weeks: weeks.collect() }))
+}
+
+#[derive(Deserialize)]
+pub struct ResultsQuery {
+    days: Option<u16>,
+}
+
+/// Read the results of a team's agents
+///
+/// What became of the issues each agent worked on: how many were merged, in how many rounds, at what cost. Counted when
+/// asked, from the sessions, merge requests and reviews. It says nothing of who reviewed, and is no ranking: agents do
+/// not get the same issues.
+#[utoipa::path(tag = "teams", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("team" = String, Path, description = "Id of the team"),
+    ("days" = Option<u16>, Query, description = "How far back, 1 to 366. Left out: 90"),
+), responses(
+    (status = 200, description = "By agent and model, by name; those that worked on no issue are left out", body = AgentResults),
+    (status = 404, description = "No such team", body = Problem),
+    (status = 422, description = "Not a number of days it goes back", body = Problem),
+), security(("session" = []), ("api_key" = [])))]
+#[get("/api/v1/workspaces/{id}/teams/{team}/insights/agents")]
+pub async fn read_agent_results(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, TeamId)>,
+    query: Query<ResultsQuery>,
+) -> Answer<AgentResults> {
+    let (id, team) = path.into_inner();
+    let workspace = own_workspace(&req, &stores, id).await?;
+    seen(&stores, &workspace, team).await?;
+    let days = query.days.unwrap_or(90);
+    if !(1..=rules::RESULTS_DAYS_MAX).contains(&days) {
+        return Err(Refusal::invalid(rules::RESULTS_DAYS_INVALID));
+    }
+    let since = Utc::now().checked_sub_signed(TimeDelta::days(i64::from(days))).unwrap_or(DateTime::UNIX_EPOCH);
+    let worked = stores.sessions.worked(id, team, since).await.map_err(|e| Refusal::failed(&e))?;
+    let (_, names) = stores.labels.labels(id, &[team]).await.map_err(|e| Refusal::failed(&e))?;
+    let agents = agent_results(&worked, since).into_iter().map(|((agent, model), r)| {
+        let mut labels: Vec<LabelResult> = names
+            .iter()
+            .filter_map(|label| {
+                let (finished, merged) = *r.labels.get(&label.id.0)?;
+                Some(LabelResult { label: label.id.to_string(), name: label.details.name.clone(), finished, merged })
+            })
+            .collect();
+        labels.sort_by_key(|label| std::cmp::Reverse(label.finished));
+        AgentResult {
+            agent: agent.to_string(),
+            name: r.name,
+            model,
+            enough: r.finished >= RESULTS_ENOUGH,
+            open: r.open,
+            succeeded: r.succeeded,
+            failed: r.failed,
+            canceled: r.canceled,
+            without_cost: r.without_cost,
+            issues: r.issues,
+            finished: r.finished,
+            merged: r.merged,
+            without_request: r.without_request,
+            reviewed: r.reviewed,
+            approved_first: r.approved_first,
+            rounds: r.rounds,
+            cost_per_merged_micros: r.cost_per_merged,
+            review_hours: r.review_hours,
+            waited_hours: r.waited_hours,
+            undone: r.undone,
+            labels,
+        }
+    });
+    Ok(Json(AgentResults { days, agents: agents.collect() }))
 }

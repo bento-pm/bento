@@ -200,7 +200,7 @@ fn days(to: DateTime<Utc>, from: DateTime<Utc>) -> f32 {
     to.signed_duration_since(from).num_minutes() as f32 / 1440.0
 }
 
-fn median(mut values: Vec<f32>) -> Option<f32> {
+pub(crate) fn median(mut values: Vec<f32>) -> Option<f32> {
     values.sort_by(f32::total_cmp);
     let middle = values.len() / 2;
     let high = *values.get(middle)?;

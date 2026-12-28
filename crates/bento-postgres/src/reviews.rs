@@ -303,6 +303,7 @@ mod tests {
             attachment: None,
             attachment_at: None,
             mergeable: None,
+            undone: None,
             merge: None,
             updated_at: Utc::now(),
         };
@@ -360,6 +361,7 @@ mod tests {
                 attachment: Some(id),
                 attachment_at: None,
                 mergeable: None,
+                undone: None,
                 merge: None,
                 updated_at: Utc::now(),
             };

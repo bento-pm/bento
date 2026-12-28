@@ -1555,6 +1555,7 @@ mod tests {
             attachment: Some(shot.id),
             attachment_at: None,
             mergeable: None,
+            undone: None,
             merge: None,
             updated_at: Utc::now(),
         };

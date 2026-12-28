@@ -114,6 +114,7 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
         attachment: None,
         attachment_at: None,
         mergeable: None,
+        undone: None,
         merge: None,
         updated_at: Utc::now(),
     };

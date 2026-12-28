@@ -166,7 +166,9 @@ impl App {
         if matches!(self.0.state.route, Route::Agents | Route::Runners) {
             return;
         }
-        let asked = |sent: &(crate::client::Request, _)| sent.0.method == "GET" && sent.0.path.ends_with("/agents");
+        let asked = |sent: &(crate::client::Request, _)| {
+            sent.0.method == "GET" && sent.0.path.ends_with("/agents") && !sent.0.path.contains("/insights/")
+        };
         while let Some(at) = self.0.state.client.sent.iter().position(asked) {
             let (_, then) = self.0.state.client.sent.remove(at);
             let people = self.0.state.issues.people();
@@ -2201,6 +2203,17 @@ fn a_team_shows_its_charts_and_says_what_they_hold() {
         ],
     };
     app.answer(&format!("{CHARTS}/created-closed"), Ok(&json(&flow)));
+    let result = |name: &str, finished, merged| {
+        serde_json::json!({
+            "agent": name, "name": name, "model": null, "enough": finished >= 10, "open": 0, "succeeded": finished,
+            "failed": 0, "canceled": 0, "without_cost": 2, "issues": finished, "finished": finished, "merged": merged,
+            "without_request": 0, "reviewed": 0, "approved_first": 0, "rounds": null,
+            "cost_per_merged_micros": 420_000, "review_hours": 2.5, "waited_hours": 0.5, "undone": 1,
+            "labels": [{ "label": "l", "name": "deps", "finished": finished, "merged": merged }]
+        })
+    };
+    let results = serde_json::json!({ "days": 90, "agents": [result("Coder", 11, 8), result("Fixer", 4, 3)] });
+    app.answer(&format!("{CHARTS}/agents"), Ok(&results.to_string()));
     let week =
         |week: &str, days| CycleTimeWeek { week: week.into(), closed: 1, cycle_days: days, lead_days: Some(4.0) };
     let times = CycleTime { weeks: vec![week("2026-12-14", None), week("2026-12-21", Some(1.5))] };
@@ -2215,6 +2228,14 @@ fn a_team_shows_its_charts_and_says_what_they_hold() {
     let said = app.0.elements().into_iter().find(|e| e.path.to_string().ends_with("insights-cycle-time-chart"));
     let said = said.and_then(|e| e.label).unwrap_or_default();
     assert!(said.contains("Cycle time: Dec 14 none, Dec 21 1.5"), "{said}");
+
+    let labels: Vec<String> = app.0.elements().into_iter().filter_map(|e| e.label).collect();
+    let says = |words: &str| labels.iter().any(|label| label.contains(words));
+    assert!(says("Merged: Coder 8, Fixer 3"), "{labels:?}");
+    assert!(says("Coder: 8 of 11 (73%)") && says("Fixer: 3 of 4"), "by label, a share only from 10");
+    assert!(says("failures included: $0.42") && says("not counted in it: 2"));
+    assert!(app.0.find("insights-agent-0-few").is_none() && app.0.find("insights-agent-1-few").is_some());
+    assert!(says("Approved at the first review: Not known"), "none was reviewed");
 
     // Refused: said, and tried again.
     let team = Route::TeamIssues { workspace: "team-a".into(), key: "ENG".into() };
