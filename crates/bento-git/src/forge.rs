@@ -14,6 +14,8 @@ pub enum ForgeError {
     /// It will not merge, in its words.
     #[error("the forge refused: {0}")]
     Refused(String),
+    #[error("the forge does not have the diff of {0} yet")]
+    NotYet(String),
     #[error(transparent)]
     Http(#[from] reqwest::Error),
 }
@@ -216,7 +218,7 @@ pub trait Forge: Send + Sync {
 
     async fn ci(&self, sha: &str) -> Result<Ci, ForgeError>;
 
-    /// The unified diff (git format) of the merge request, as the forge gives it.
+    /// The unified diff (git format) of the merge request at `mr.sha`, never at another commit: people approve on it.
     async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError>;
 
     /// Whether the token may merge in the repository, as far as the forge tells.

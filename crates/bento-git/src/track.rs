@@ -200,7 +200,7 @@ pub async fn link(
                 diff = Some(match forge.diff(mr).await {
                     Ok(diff) => Some(snapshot(&diff).into_bytes()),
                     Err(e) => {
-                        tracing::warn!(url = %mr.url, error = %e, "cannot read the diff; the next push tries again");
+                        tracing::warn!(url = %mr.url, error = %e, "cannot read the diff; the next pass tries again");
                         None
                     }
                 });

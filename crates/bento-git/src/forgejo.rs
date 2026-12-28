@@ -174,6 +174,16 @@ struct Pull {
     head: Head,
 }
 
+#[derive(Deserialize)]
+struct GitRef {
+    object: RefObject,
+}
+
+#[derive(Deserialize)]
+struct RefObject {
+    sha: String,
+}
+
 /// What a pull request says once merged.
 #[derive(Deserialize)]
 struct Merged {
@@ -353,7 +363,22 @@ impl Forge for Forgejo {
     }
 
     async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError> {
-        Ok(Self::sent(self.to(reqwest::Method::GET, &format!("/pulls/{}.diff", mr.number))).await?.text().await?)
+        // Just after a push, it says the new commit and still gives the diff of the one before: that follows this ref.
+        let is_at = async || {
+            let refs: Vec<GitRef> = self.get(&format!("/git/refs/pull/{}/head", mr.number), &[]).await?;
+            Ok::<_, ForgeError>(refs.iter().any(|at| at.object.sha == mr.sha))
+        };
+        for wait in [0, 1, 2, 2] {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            if is_at().await? {
+                let request = self.to(reqwest::Method::GET, &format!("/pulls/{}.diff", mr.number));
+                let diff = Self::sent(request).await?.text().await?;
+                if is_at().await? {
+                    return Ok(diff);
+                }
+            }
+        }
+        Err(ForgeError::NotYet(mr.sha.clone()))
     }
 
     async fn may_merge(&self) -> Result<bool, ForgeError> {
