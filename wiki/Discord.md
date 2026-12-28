@@ -54,6 +54,9 @@ only what people do with its commands and buttons.
    `server.webhook_private_networks`.
 8. **A channel.** In it, `/bento subscribe ENG`, by someone who may manage the channel. `/bento unsubscribe` stops it.
 
+9. **In Bento's extensions**, if you like. An admin adds `https://<public_url>/discord` in **Settings → Extensions**: it
+   shows there with its version, and nobody can give it more than you approve. Members can link without it.
+
 With the Helm chart: `discord.enabled`, and the values under `discord` (a Secret with the keys and tokens, the
 application id, the servers, `publicUrl`, Bento's own when empty); its Ingress or HTTPRoute sends `/discord` to the bot. With
 docker-compose: `docker compose --profile discord up`, with the `DISCORD_*` variables of `docker-compose.yml`.
@@ -62,10 +65,14 @@ docker-compose: `docker compose --profile discord up`, with the `DISCORD_*` vari
 
 `/bento link` shows you a button to Bento, which works once and for ten minutes. Sign in, pick the bot's workspace and
 allow it: from then on, what you do from Discord is done as you, with your rights. It is an OAuth grant like any
-connected app: **Settings → Connected apps** lists and revokes it, and it ends when you leave the workspace.
+connected app: **Settings → Connected apps** lists it as *Bento in Discord* and revokes it, and it ends when you leave the workspace.
 `/bento unlink` makes the bot forget you; revoke the grant there too.
 
 For linking, `bento.url` must be Bento's public URL, the one browsers reach: Bento's tokens are for its own address.
+Bento must also reach the bot at `public_url`, where it reads who asks
+(`<public_url>/discord/.well-known/bento-extension.json`): a public `https://` address, or Bento's own. If the consent
+page says that it cannot be read, open that URL from the machine Bento runs on. When `public_url` changes, members link
+again.
 With `require_link = true`, nothing is filed, shown or searched as the agent: who has not linked is asked to.
 
 ## What it checks

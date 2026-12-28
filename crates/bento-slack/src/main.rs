@@ -242,6 +242,28 @@ async fn slack_command(service: Data<Service>, req: HttpRequest, body: Bytes) ->
     HttpResponse::Ok().json(service.command(&command).await)
 }
 
+/// Its own address, if it was given one.
+struct PublicUrl(Option<String>);
+
+/// What Bento reads to list it in Settings → Extensions (#287). It asks for nothing: it acts with its agent's key.
+#[get("/slack/.well-known/bento-extension.json")]
+async fn manifest(public_url: Data<PublicUrl>) -> HttpResponse {
+    let Some(public_url) = &public_url.0 else { return HttpResponse::NotFound().finish() };
+    // A manifest's version is three numbers: no `-beta.1`.
+    let version = concat!(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_MINOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_PATCH")
+    );
+    HttpResponse::Ok().json(json!({
+        "client_id": format!("{}/slack/.well-known/bento-extension.json", public_url.trim_end_matches('/')),
+        "client_name": "Bento in Slack",
+        "bento": { "version": version, "api": "1" },
+    }))
+}
+
 #[get("/health")]
 async fn health() -> HttpResponse {
     HttpResponse::Ok().body("ok")
@@ -283,14 +305,23 @@ async fn main() -> Result<(), StartError> {
         pages,
     });
     tracing::info!("bento-slack listening on {}", config.listen);
-    HttpServer::new(move || App::new().app_data(service.clone()).configure(routes)).bind(&config.listen)?.run().await?;
+    let public_url = Data::new(PublicUrl(config.public_url));
+    HttpServer::new(move || App::new().app_data(service.clone()).app_data(public_url.clone()).configure(routes))
+        .bind(&config.listen)?
+        .run()
+        .await?;
     Ok(())
 }
 
 /// Under `/slack`, so that it can share Bento's address (ADR-0032). `/bento` stays for the webhooks Bento was given
 /// before.
 fn routes(cfg: &mut ServiceConfig) {
-    cfg.service(scope("/slack").service(bento_webhook)).service(bento_webhook).service(slack_command).service(health);
+    // Before the scope, which would take its path.
+    cfg.service(manifest)
+        .service(scope("/slack").service(bento_webhook))
+        .service(bento_webhook)
+        .service(slack_command)
+        .service(health);
 }
 
 #[cfg(test)]
@@ -462,5 +493,20 @@ mod tests {
         let unknown = answer(call_service(&app, send("OPS Restart", None)).await).await;
         assert!(unknown["text"].as_str().unwrap().contains("No team OPS"), "{unknown}");
         assert_eq!(bento.filed.lock().unwrap().len(), 1);
+    }
+
+    #[actix_web::test]
+    async fn its_manifest_is_served_at_its_own_address() {
+        let read = async |public_url: Option<&str>| {
+            let public_url = Data::new(PublicUrl(public_url.map(Into::into)));
+            let app = init_service(App::new().app_data(public_url).configure(routes)).await;
+            let request = TestRequest::get().uri("/slack/.well-known/bento-extension.json").to_request();
+            let response = call_service(&app, request).await;
+            (response.status().as_u16(), String::from_utf8(read_body(response).await.to_vec()).unwrap())
+        };
+        assert_eq!(read(None).await.0, 404);
+        let (status, said) = read(Some("https://bento.example.com/")).await;
+        let client = r#""client_id":"https://bento.example.com/slack/.well-known/bento-extension.json""#;
+        assert!(status == 200 && said.contains(client), "{said}");
     }
 }

@@ -7,7 +7,7 @@
 
 ## Context
 
-`bento-discord` must remember which team goes to which channel, the OAuth client it registered and the linked
+`bento-discord` must remember which team goes to which channel and the linked
 members' tokens (ADR-0031). It kept them in JSON files on a volume: a `ReadWriteOnce` volume to provision and back up
 apart, tokens in clear on it, and one more thing an operator must not lose. `bento-git` kept where each pass left off
 in memory, so the first pass after a start read every issue of both sides again. Every install of Bento already has a

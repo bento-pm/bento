@@ -20,6 +20,9 @@ pub struct Config {
     /// Where Bento sends its webhook, and Slack its slash command.
     #[serde(default = "listen")]
     pub listen: String,
+    /// Its own address, where Bento reads its manifest. None: it has none.
+    #[serde(default)]
+    pub public_url: Option<String>,
     pub bento: Bento,
     pub slack: Slack,
 }

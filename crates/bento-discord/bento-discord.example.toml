@@ -5,8 +5,8 @@
 # Everything is under /discord, so it can share Bento's address (ADR-0032): Discord sends its interactions to
 # https://<this host>/discord/interactions, Bento its webhook to /discord/bento.
 listen = "0.0.0.0:8092"
-# Its own address, which Bento sends a member back to once they allowed it (`<public_url>/discord/oauth/callback`).
-# Without it, `/bento link` is off and everything is done as the agent.
+# Its own address, https:// or Bento's: Bento reads its manifest there (`<public_url>/discord/.well-known/…`) and
+# sends members back to it once they allowed it. Without it, `/bento link` is off and everything is done as the agent.
 public_url = "https://bento.example.com"
 # true: who has not linked their account cannot file, show or search issues.
 require_link = false

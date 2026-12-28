@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use sqlx::Connection;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 
-use crate::link::{Linked, Registered, Tokens};
+use crate::link::{Linked, Tokens};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -39,8 +39,6 @@ pub trait Store: Send + Sync {
     async fn subscribe(&self, team: &str, channel: &str) -> Result<()>;
     /// How many teams no longer go to `channel`.
     async fn unsubscribe(&self, channel: &str) -> Result<u64>;
-    async fn client(&self) -> Result<Option<Registered>>;
-    async fn set_client(&self, client: &Registered) -> Result<()>;
     /// By Discord user id.
     async fn member(&self, user: &str) -> Result<Option<Linked>>;
     async fn link(&self, user: &str, linked: &Linked) -> Result<()>;
@@ -138,24 +136,6 @@ impl Store for Postgres {
         Ok(done.rows_affected())
     }
 
-    async fn client(&self) -> Result<Option<Registered>> {
-        let row: Option<(String, String)> =
-            sqlx::query_as("SELECT client_id, redirect_uri FROM client").fetch_optional(&self.pool).await?;
-        Ok(row.map(|(client_id, redirect_uri)| Registered { client_id, redirect_uri }))
-    }
-
-    async fn set_client(&self, client: &Registered) -> Result<()> {
-        sqlx::query(
-            "INSERT INTO client (one, client_id, redirect_uri) VALUES (true, $1, $2)
-             ON CONFLICT (one) DO UPDATE SET client_id = excluded.client_id, redirect_uri = excluded.redirect_uri",
-        )
-        .bind(&client.client_id)
-        .bind(&client.redirect_uri)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
     async fn member(&self, user: &str) -> Result<Option<Linked>> {
         let row: Option<(String, Vec<u8>)> = sqlx::query_as("SELECT name, tokens FROM members WHERE discord_user = $1")
             .bind(user)
@@ -194,7 +174,6 @@ pub mod memory {
     #[derive(Default)]
     pub struct Memory {
         teams: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
-        client: std::sync::Mutex<Option<Registered>>,
         members: std::sync::Mutex<std::collections::HashMap<String, Linked>>,
     }
 
@@ -215,13 +194,6 @@ pub mod memory {
             let before = teams.len();
             teams.retain(|_, to| to != channel);
             Ok(u64::try_from(before.saturating_sub(teams.len())).unwrap_or_default())
-        }
-        async fn client(&self) -> Result<Option<Registered>> {
-            Ok(self.client.lock().unwrap().clone())
-        }
-        async fn set_client(&self, client: &Registered) -> Result<()> {
-            *self.client.lock().unwrap() = Some(client.clone());
-            Ok(())
         }
         async fn member(&self, user: &str) -> Result<Option<Linked>> {
             Ok(self.members.lock().unwrap().get(user).cloned())
@@ -267,12 +239,6 @@ mod tests {
         assert_eq!(store.channel("eng").await.unwrap().as_deref(), Some("2"), "one channel a team");
         assert_eq!(store.unsubscribe("1").await.unwrap(), 1);
         assert_eq!((store.team("1").await.unwrap(), store.team("2").await.unwrap().as_deref()), (None, Some("eng")));
-
-        assert_eq!(store.client().await.unwrap(), None);
-        let client = Registered { client_id: "c".into(), redirect_uri: "https://b/discord/oauth/callback".into() };
-        store.set_client(&client).await.unwrap();
-        store.set_client(&Registered { client_id: "d".into(), ..client }).await.unwrap();
-        assert_eq!(store.client().await.unwrap().map(|c| c.client_id).as_deref(), Some("d"), "one client");
 
         store.link("42", &linked("bento_rt_1")).await.unwrap();
         store.link("42", &linked("bento_rt_2")).await.unwrap();
