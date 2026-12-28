@@ -7985,6 +7985,69 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/extension-actions": {
+      "get": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "List the extension actions of an issue",
+        "description": "Those that show on it and on its agent sessions for the caller, with their URL filled in. A client opens it in a\ntab, or in its dock if it has one and `open` asks for it.",
+        "operationId": "read_issue_actions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By object, then by extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ObjectAction"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/external_links": {
       "get": {
         "tags": [
@@ -11977,6 +12040,69 @@
           },
           "422": {
             "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/projects/{project}/extension-actions": {
+      "get": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "List the extension actions of a project",
+        "description": "Those that show on it for the caller, with their URL filled in.",
+        "operationId": "read_project_actions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Id of the project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ObjectAction"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
             "content": {
               "application/json": {
                 "schema": {
@@ -21040,6 +21166,48 @@
               "$ref": "#/components/schemas/Workspace"
             },
             "description": "Those it may act in, one of them."
+          }
+        }
+      },
+      "ObjectAction": {
+        "type": "object",
+        "description": "An action that applies to an object for who asks.",
+        "required": [
+          "extension",
+          "on",
+          "object",
+          "label",
+          "url",
+          "open"
+        ],
+        "properties": {
+          "extension": {
+            "type": "string",
+            "description": "The name of the extension."
+          },
+          "label": {
+            "type": "object",
+            "description": "By language, always with `en`.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "object": {
+            "type": "string",
+            "description": "Id of the issue, session or project."
+          },
+          "on": {
+            "$ref": "#/components/schemas/ActionTarget"
+          },
+          "open": {
+            "$ref": "#/components/schemas/ActionOpen"
+          },
+          "url": {
+            "type": "string",
+            "description": "Ready to open."
           }
         }
       },

@@ -10,14 +10,24 @@ Under **Settings → Extensions**, enter its address and press **Look at it**. B
 `<address>/.well-known/bento-extension.json` and shows, before you add anything:
 
 - **what it asks for**: to read, to write, to run the agent sessions a person starts, to approve and merge code;
-- **where it shows**: the links it wants on issues, agent sessions or projects, and the site each one opens. Bento keeps
-  them; the app does not show them yet.
+- **where it shows**: the links it adds to issues, agent sessions or projects, and the site each one opens.
 
 What you add is what you saw. If it asks for more by then, that waits for you.
 
 The address is public and starts with `https://`, or is a path of Bento's own address, such as
 `https://bento.example.com/shell`: the server then reads it even on a private network. It must reach its own public
 address for that.
+
+## Where it shows
+
+An extension adds links, never a screen: nothing of it runs in Bento.
+
+- On an **issue** or a **project**: in the menu **…** at the top of its page, with the name of the extension.
+- On an **agent session**: as a button on its card, on the page of the issue.
+
+A link shows only where it applies, such as on the interactive sessions you started. It opens a new tab, or your browser
+from the desktop app. Its address says which object you come from, by its id; to read more, the extension asks for your
+permission.
 
 ## What an approval does
 

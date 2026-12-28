@@ -718,6 +718,20 @@ impl Client {
         Self::json(request).await
     }
 
+    /// List the extension actions of an issue
+    ///
+    /// Those that show on it and on its agent sessions for the caller, with their URL filled in. A client opens it in a
+    /// tab, or in its dock if it has one and `open` asks for it.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/extension-actions`
+    pub async fn read_issue_actions(&self, id: &str, issue: &str) -> Result<Vec<bento_api::ObjectAction>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/extension-actions", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
     /// Delete a link of an issue, with its attachment
     ///
     /// - `id`: Id of the workspace
@@ -1220,6 +1234,19 @@ impl Client {
     /// `PATCH /api/v1/workspaces/{id}/projects/{project}`
     pub async fn change_project(&self, id: &str, project: &str, body: &bento_api::ProjectChange) -> Result<bento_api::Project> {
         let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/projects/{project}", id = segment(id), project = segment(project))).json(body);
+        Self::json(request).await
+    }
+
+    /// List the extension actions of a project
+    ///
+    /// Those that show on it for the caller, with their URL filled in.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `project`: Id of the project
+    ///
+    /// `GET /api/v1/workspaces/{id}/projects/{project}/extension-actions`
+    pub async fn read_project_actions(&self, id: &str, project: &str) -> Result<Vec<bento_api::ObjectAction>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/projects/{project}/extension-actions", id = segment(id), project = segment(project)));
         Self::json(request).await
     }
 

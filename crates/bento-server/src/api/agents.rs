@@ -38,12 +38,16 @@ pub(super) fn grant_body(grantee: Grantee) -> AgentGrant {
     }
 }
 
-/// As `workspace`'s member sees it: the settings only for who manages it.
-fn body(workspace: &Workspace, agent: bento_domain::Agent) -> Agent {
-    let mode = match agent.mode {
+pub(super) fn mode(mode: bento_domain::LaunchMode) -> LaunchMode {
+    match mode {
         bento_domain::LaunchMode::Headless => LaunchMode::Headless,
         bento_domain::LaunchMode::Interactive => LaunchMode::Interactive,
-    };
+    }
+}
+
+/// As `workspace`'s member sees it: the settings only for who manages it.
+fn body(workspace: &Workspace, agent: bento_domain::Agent) -> Agent {
+    let mode = mode(agent.mode);
     let on_owner_leave = match agent.on_owner_leave {
         bento_domain::OnOwnerLeave::Transfer => OnOwnerLeave::Transfer,
         bento_domain::OnOwnerLeave::Deactivate => OnOwnerLeave::Deactivate,

@@ -71,6 +71,8 @@ pub struct Detail {
     /// People or issues offered for the word typed at the caret.
     pub suggest: Option<crate::refs::Suggest>,
     pub sessions: crate::sessions::Sessions,
+    /// What extensions add to it and to its sessions.
+    pub actions: Vec<bento_api::ObjectAction>,
     /// What its recurring task made before it; `None` until the server answers.
     pub occurrences: Option<Vec<Issue>>,
     pub assist: crate::assist::Assist,
@@ -220,6 +222,7 @@ impl State {
             self.detail.people.clear();
             self.load_team(issue.team);
         }
+        self.load_issue_actions();
     }
 
     /// The states and the members of its team.
@@ -570,6 +573,7 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
                 s.done(t!("issue.link-copied"));
             },
         ));
+    more = crate::actions::in_menu(more, &s.detail.actions, &issue.id);
     if let Some(on) = s.detail.subscribed {
         let (name, key) = if on {
             (t!("issue.unsubscribe"), "issue-unsubscribe")
@@ -583,6 +587,7 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
         let trash = MenuItem::new(t!("issue.move-to-trash")).key("issue-trash").icon(&icons::TRASH).danger(true);
         more = more.separator().item(trash.on_select(|s: &mut State| s.trash_issue()));
     }
+    let more = crate::ui::opens_on(more, "issue-copy-id");
     header.child(more.trigger(button(&icons::MORE, t!("issue.actions"), "issue-more-button")).build(&t.kit, layer))
 }
 

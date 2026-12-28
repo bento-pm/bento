@@ -61,7 +61,8 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 13] = [
+const SIDE: [&str; 14] = [
+    "/extension-actions",
     "/merge-rules",
     "/budget",
     "/criteria",
@@ -2112,6 +2113,12 @@ fn a_project_is_created_and_its_page_says_what_deleting_keeps() {
     assert!(app.0.find("milestone-m1").is_none());
 
     // Deleting the project says its issues stay.
+    app.0.update(|s, _| s.load_project_actions());
+    let actions = json(&vec![extension_action(bento_api::ActionTarget::Project, "p2")]);
+    app.answer("GET /api/v1/workspaces/a/projects/p2/extension-actions", Ok(&actions));
+    app.click("project-more-button");
+    app.click("extension-action-0");
+    assert_eq!(app.0.take_url_requests().len(), 1);
     app.click("project-more-button");
     app.click("project-delete");
     assert!(app.0.find("project-delete-dialog").is_some());
@@ -2119,6 +2126,17 @@ fn a_project_is_created_and_its_page_says_what_deleting_keeps() {
     app.answer("DELETE /api/v1/workspaces/a/projects/p2", Ok(&json(&vec![project("p1", "Launch")])));
     assert_eq!(app.route(), &Route::Projects);
     assert!(matches!(&app.0.state.notice, Some(Notice::Done(words)) if words.contains("stay")));
+}
+
+fn extension_action(on: bento_api::ActionTarget, object: &str) -> bento_api::ObjectAction {
+    bento_api::ObjectAction {
+        extension: "Shell".into(),
+        on,
+        object: object.into(),
+        label: [("en".to_owned(), "Open in browser".to_owned()), ("fr".to_owned(), "Ouvrir".to_owned())].into(),
+        url: format!("https://shell.example/{object}"),
+        open: bento_api::ActionOpen::Panel,
+    }
 }
 
 fn cycle(id: &str, number: u32, state: bento_api::CycleState, moved: u32) -> bento_api::Cycle {
@@ -3198,6 +3216,18 @@ fn the_runs_of_agents_show_on_the_issue_and_members_launch_and_cancel_them() {
     app.answer(&format!("GET {ISSUE}/agent-sessions/s1/log"), Ok(&json(&log)));
     assert!(app.0.find("agent-session-s1").is_some() && app.0.find("agent-step-e2").is_some(), "the last run, open");
     assert!(app.0.find("agent-open-s1").is_some() && app.0.find("agent-cancel-s1").is_some());
+
+    // What extensions add, each on its object: a page of its own, never one drawn here.
+    app.0.update(|s, _| s.load_issue_actions());
+    let on = [(bento_api::ActionTarget::Issue, "1"), (bento_api::ActionTarget::AgentSession, "s1")];
+    let actions = on.map(|(on, object)| extension_action(on, object)).to_vec();
+    app.answer(&format!("GET {ISSUE}/extension-actions"), Ok(&json(&actions)));
+    app.click("agent-action-s1-0");
+    app.click("issue-more-button");
+    assert!(app.0.find("extension-action-0").is_some() && app.0.find("extension-action-1").is_none());
+    app.click("extension-action-0");
+    let opened: Vec<String> = app.0.take_url_requests().iter().map(ToString::to_string).collect();
+    assert_eq!(opened, ["https://shell.example/s1", "https://shell.example/1"]);
 
     // Live: a step arrives, and only what follows the last one known is asked.
     app.changes(9, vec![Change::AgentSessions { issue: "1".into() }]);
@@ -5006,4 +5036,20 @@ fn an_admin_looks_at_an_extension_adds_it_approves_more_and_removes_it() {
     app.click("confirm-remove-extension-e1");
     app.answer(&format!("DELETE {PATH}/e1"), Ok("[]"));
     assert!(app.0.find("extension-e1").is_none());
+}
+
+#[test]
+fn what_an_extension_adds_to_the_menu_of_an_issue_opens_from_the_keyboard() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    app.0.update(|s, _| s.detail.actions = vec![extension_action(bento_api::ActionTarget::Issue, "1")]);
+    app.frame();
+    app.click("issue-more-button");
+    app.frame();
+    assert!(app.focused().ends_with("issue-copy-id"), "{}", app.focused());
+    // Opened with the pointer: the first arrow only shows where one is.
+    for key in [Key::Down, Key::Down, Key::Down, Key::Enter] {
+        app.press(key);
+    }
+    let opened: Vec<String> = app.0.take_url_requests().iter().map(ToString::to_string).collect();
+    assert_eq!(opened, ["https://shell.example/1"], "{}", app.focused());
 }

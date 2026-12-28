@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 use super::issues::date;
 use super::teams::{not_found, own_workspace};
-use super::{Answer, Refusal, oauth, workspace_admin};
+use super::{Answer, Refusal, extension_actions, oauth, workspace_admin};
 use crate::{Stores, webhooks};
 
 /// Where an extension serves its manifest, under its own address.
@@ -101,7 +101,7 @@ fn action_problem(action: &ExtensionAction) -> Option<&'static str> {
     if !action.label.contains_key("en") || !action.label.values().all(label) {
         return Some("Each action has a label in English (en), and labels of at most 64 characters.");
     }
-    None
+    extension_actions::problem(action)
 }
 
 /// What the manifest served at `url` says.
@@ -381,13 +381,22 @@ mod tests {
         assert!(manifest(|doc| doc["bento"]["api"] = json!("1.4")).is_ok());
 
         type Change = fn(&mut Value);
-        let bad: [(&str, Change); 9] = [
+        let bad: [(&str, Change); 13] = [
             ("another client_id", |doc| doc["client_id"] = json!("https://evil.example/c.json")),
             ("nowhere to go back to", |doc| doc["redirect_uris"] = json!([])),
             ("an unknown right", |doc| doc["scope"] = json!("sessions admin")),
             ("another API", |doc| doc["bento"]["api"] = json!("2")),
             ("a version", |doc| doc["bento"]["version"] = json!("latest")),
             ("a filter that is not known", |doc| doc["bento"]["actions"][0]["when"]["color"] = json!("red")),
+            ("a state that a session never has", |doc| doc["bento"]["actions"][0]["when"]["state"] = json!("started")),
+            ("a label, on a session", |doc| doc["bento"]["actions"][0]["when"]["label"] = json!("bug")),
+            ("a mode, on an issue", |doc| {
+                doc["bento"]["actions"][0]["on"] = json!("issue");
+                doc["bento"]["actions"][0]["url"] = json!("https://a.example/");
+            }),
+            ("a value that is not known", |doc| {
+                doc["bento"]["actions"][0]["url"] = json!("https://a.example/{issue.title}");
+            }),
             ("an object that is not known", |doc| doc["bento"]["actions"][0]["on"] = json!("workspace")),
             ("no label in English", |doc| doc["bento"]["actions"][0]["label"] = json!({ "fr": "Ouvrir" })),
             ("no Bento fields", |doc| doc["bento"] = Value::Null),
@@ -400,7 +409,9 @@ mod tests {
     #[test]
     fn what_fills_an_action_never_says_where_it_goes() {
         let to = |url: &str| manifest(|doc| doc["bento"]["actions"][0]["url"] = json!(url));
-        for ok in ["https://a.example/{issue.id}", "https://a.example/?q={issue.title}", "http://localhost:8080/x/"] {
+        for ok in
+            ["https://a.example/{issue.id}", "https://a.example/?q={issue.identifier}", "http://localhost:8080/x/"]
+        {
             assert!(to(ok).is_ok(), "{ok}");
         }
         for bad in [

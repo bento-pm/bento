@@ -424,6 +424,7 @@ fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool, layer: &mu
             }
         }));
     }
+    head = head.children(crate::actions::on_session(s, t, &session.id));
     if s.may_cancel(session) && is_open(session.status) {
         let id = session.id.clone();
         let cancel = small_button(t, t!("common.cancel"), Tone::Secondary).key(format!("agent-cancel-{}", session.id));
