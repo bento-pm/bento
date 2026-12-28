@@ -204,7 +204,7 @@ mod tests {
         let agent = pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap();
         let new = NewIssue { title: "T".into(), ..NewIssue::default() };
         let issue = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
-        let sign = RunnerSign { name: "box".into(), labels: vec![] };
+        let sign = RunnerSign { name: "box".into(), labels: vec![], person: false };
         let run = async |session| -> AgentSession {
             let (taken, claim) = pg.claim(ws, agent, &sign, Some(session), 60).await.unwrap().unwrap();
             let end = SessionEnd {

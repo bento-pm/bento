@@ -194,6 +194,8 @@ pub struct SessionFilter {
 pub struct RunnerSign {
     pub name: String,
     pub labels: Vec<String>,
+    /// A person's application, not the agent's key: closing a tab is not a runner that died (#290).
+    pub person: bool,
 }
 
 /// A runner Bento heard from.

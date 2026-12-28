@@ -637,7 +637,7 @@ mod tests {
 
         async fn run(&self, issue: IssueId, n: usize) -> AgentSessionId {
             let session = self.pg.launch(self.ws, self.admin, issue, self.agent, &[]).await.unwrap();
-            let sign = RunnerSign { name: "box".into(), labels: vec![] };
+            let sign = RunnerSign { name: "box".into(), labels: vec![], person: false };
             let (_, claim) = self.pg.claim(self.ws, self.agent, &sign, Some(session), 60).await.unwrap().unwrap();
             let criterion = self.pg.criteria(self.ws, issue).await.unwrap().remove(0).id;
             let proof = Proof {

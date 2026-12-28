@@ -39,7 +39,7 @@ How a runner works, whichever key it has:
   holds the session: a runner whose lease ran out gets 409 and stops, even once another runner took the session, and
   can no longer hold it for that one. Without the token, two machines would run the same session.
 - A job takes back every 15 seconds the sessions whose lease ran out: back to pending, its token cleared, failed after
-  the third claim.
+  the third claim. A claim with a person's token does not count: a tab that closes is not a runner that died.
 - A runner that waits for a person says so (`PATCH`, `waiting`, with what for and the `choices` they may pick). Who
   started the session, or an admin, answers on the issue; the answer comes back in the next call's state, and the
   runner takes it up by saying where the session is. The answer is a field of the session, not a call to the runner:

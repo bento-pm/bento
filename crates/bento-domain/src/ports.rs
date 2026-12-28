@@ -446,7 +446,8 @@ pub trait AgentSessionStore: Send + Sync {
         claim: uuid::Uuid,
         end: &SessionEnd,
     ) -> Result<()>;
-    /// Sessions whose lease ran out go back to pending, or fail after `tries` claims. Returns how many.
+    /// Sessions whose lease ran out go back to pending, or fail after `tries` claims, those of a person's
+    /// application not counted. Returns how many.
     async fn release_expired(&self, tries: i32) -> Result<u64>;
 }
 

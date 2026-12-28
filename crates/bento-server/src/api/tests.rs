@@ -117,6 +117,8 @@ struct Rows {
     taken: HashMap<bento_domain::AgentSessionId, bento_domain::RunnerId>,
     /// The claim that holds each session.
     claims: HashMap<bento_domain::AgentSessionId, uuid::Uuid>,
+    /// Whether a person's application made each claim.
+    by_person: Vec<bool>,
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
     exports: Vec<bento_domain::Export>,
@@ -4257,6 +4259,7 @@ impl AgentSessionStore for Memory {
             (bento_domain::SessionStatus::Running, Some(runner.name.clone()), Some(DateTime::UNIX_EPOCH));
         let (found, token) = (found.clone(), uuid::Uuid::new_v4());
         data.claims.insert(found.id, token);
+        data.by_person.push(runner.person);
         Ok(Some((found, token)))
     }
     async fn heartbeat(

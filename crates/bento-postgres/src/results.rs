@@ -159,7 +159,7 @@ mod tests {
         let new = NewIssue { title: "T".into(), ..NewIssue::default() };
         let issue = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
         let session = pg.launch(ws, admin, issue, agent, &[]).await.unwrap();
-        let runner = RunnerSign { name: "r".into(), labels: vec![] };
+        let runner = RunnerSign { name: "r".into(), labels: vec![], person: false };
         let (_, claim) = pg.claim(ws, agent, &runner, Some(session), 60).await.unwrap().unwrap();
         let said = |status| SessionReport { status: Some(status), ..SessionReport::default() };
         pg.report(ws, agent, session, claim, &said(SessionStatus::Waiting)).await.unwrap();

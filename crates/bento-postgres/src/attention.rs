@@ -226,7 +226,7 @@ mod tests {
         /// Launches the agent, and takes its session.
         async fn run(&self) -> (AgentSessionId, Uuid) {
             let session = self.pg.launch(self.ws, self.ann, self.issue, self.agent, &[]).await.unwrap();
-            let sign = RunnerSign { name: "box".into(), labels: vec![] };
+            let sign = RunnerSign { name: "box".into(), labels: vec![], person: false };
             let taken = self.pg.claim(self.ws, self.agent, &sign, Some(session), 60).await.unwrap().unwrap();
             (session, taken.1)
         }
