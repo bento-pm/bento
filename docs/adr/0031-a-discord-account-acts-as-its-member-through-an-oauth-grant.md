@@ -15,7 +15,7 @@ Bento's rights, without the bot holding a key per person that someone made and p
 
 `bento-discord` is an OAuth client of Bento's own authorization server (ADR-0013). With `public_url` set, it serves its
 manifest at `<public_url>/discord/.well-known/bento-extension.json`: that URL is its client id, which Bento reads as the
-metadata document of any client, and an admin may add as an extension (#70). Its redirect URI is
+metadata document of any client, and an admin may add as an extension (ADR-0041). Its redirect URI is
 `<public_url>/discord/oauth/callback`.
 
 - `/bento link` answers whoever asked, only them, with a link to `/oauth/authorize`: PKCE S256, and a `state` bound to
