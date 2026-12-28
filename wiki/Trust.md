@@ -10,8 +10,8 @@ What stands between what an agent did and your main branch, and what each part d
 | [Review](Agents#review-what-an-agent-did) | A signed-in person decided, on one commit. No API key can, so no agent approves itself. An application can only if its person [let it](MCP#review-from-an-assistant), and the review names it. | That they read it well, that an assistant they let approve was not misled, or that they are not the one who launched the agent. |
 | [Merge](Forges#merge-from-bento) | Only the commit that was approved goes in. A push after the approval calls the merge off. | Merges made on the forge itself, which Bento sees only afterwards. |
 
-If a commit on the main branch raises a question later, `GET …/external_links?commit=<id>` gives the merge request that
-brought it and its issue, with the runs, the evidence and the reviews.
+If a commit on the main branch raises a question later, `GET …/why?commit=<id>` gives the merge request that brought it,
+its issue, [what was decided and why](Agents#decisions), and who approved. A decision is the agent's word, as evidence is.
 
 ## What to set on your forge
 

@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AgentSessionStore, Result, StoreError};
 use bento_domain::{
-    AgentSession, AgentSessionId, AttachmentId, ChangeOp, CriterionId, Evidence, EvidenceKind, EvidenceResult, Held,
-    IssueChange, IssueId, Kind, MemberId, NewNotification, NewReview, Proof, RegisteredRunner, Runner, RunnerSign,
-    SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, Step, TeamId, Usage,
-    WorkflowStateId, WorkspaceId,
+    AgentSession, AgentSessionId, AttachmentId, ChangeOp, CriterionId, Decision, Evidence, EvidenceKind,
+    EvidenceResult, Held, IssueChange, IssueId, Kind, MemberId, NewNotification, NewReview, Proof, RegisteredRunner,
+    Runner, RunnerSign, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, Step, TeamId,
+    Usage, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -80,6 +80,7 @@ fn session(row: Row) -> Result<AgentSession> {
         updated_at: row.updated_at,
         ended_at: row.ended_at,
         evidence: Vec::new(),
+        decisions: Vec::new(),
     })
 }
 
@@ -99,9 +100,9 @@ struct EvidenceRow {
     outdated: bool,
 }
 
-/// The sessions, each with what it says of the criteria of its issue. A proof is outdated once the merge request its
+/// The sessions, each with what was decided, and what it says of the criteria of its issue. A proof is outdated once the merge request its
 /// session made or worked on is at a commit that is not its own, given in full or by its first characters.
-async fn with_evidence(pool: &sqlx::PgPool, rows: Vec<Row>) -> Result<Vec<AgentSession>> {
+async fn complete(pool: &sqlx::PgPool, rows: Vec<Row>) -> Result<Vec<AgentSession>> {
     let mut sessions = rows.into_iter().map(session).collect::<Result<Vec<_>>>()?;
     let ids: Vec<Uuid> = sessions.iter().map(|s| s.id.0).collect();
     if ids.is_empty() {
@@ -123,6 +124,21 @@ async fn with_evidence(pool: &sqlx::PgPool, rows: Vec<Row>) -> Result<Vec<AgentS
     .fetch_all(pool)
     .await
     .map_err(error)?;
+    type DecisionRow = (Uuid, String, Option<String>, Option<String>, Option<String>, Option<Uuid>, DateTime<Utc>);
+    let decided: Vec<DecisionRow> = sqlx::query_as(
+        "SELECT session_id, what, why, instead_of, question, answered_by, created_at FROM session_decisions
+         WHERE session_id = ANY($1) ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await
+    .map_err(error)?;
+    for (of, what, why, instead_of, question, answered_by, created_at) in decided {
+        if let Some(session) = sessions.iter_mut().find(|s| s.id.0 == of) {
+            let answered_by = answered_by.map(MemberId);
+            session.decisions.push(Decision { what, why, instead_of, question, answered_by, created_at });
+        }
+    }
     for row in rows {
         let unknown = |what: &str| StoreError::backend(format!("unknown evidence {what}"));
         let evidence = Evidence {
@@ -239,7 +255,7 @@ pub(crate) async fn sessions_for(pool: &sqlx::PgPool, by: &Taker<'_>) -> Result<
     .fetch_all(pool)
     .await
     .map_err(error)?;
-    with_evidence(pool, rows).await
+    complete(pool, rows).await
 }
 
 /// Takes the oldest pending session it may, or `only` that one, with the token of this claim.
@@ -622,7 +638,7 @@ impl AgentSessionStore for Postgres {
                 .fetch_all(&self.0)
                 .await
                 .map_err(error)?;
-        with_evidence(&self.0, rows).await
+        complete(&self.0, rows).await
     }
 
     async fn agent_sessions(
@@ -643,7 +659,7 @@ impl AgentSessionStore for Postgres {
         .fetch_all(&self.0)
         .await
         .map_err(error)?;
-        with_evidence(&self.0, rows).await
+        complete(&self.0, rows).await
     }
 
     async fn seen_sessions(
@@ -677,7 +693,7 @@ impl AgentSessionStore for Postgres {
         .fetch_all(&self.0)
         .await
         .map_err(error)?;
-        with_evidence(&self.0, rows).await
+        complete(&self.0, rows).await
     }
 
     async fn driven_by(&self, workspace: WorkspaceId, member: MemberId, session: AgentSessionId) -> Result<MemberId> {
@@ -722,8 +738,9 @@ impl AgentSessionStore for Postgres {
 
     async fn answer(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId, answer: &str) -> Result<()> {
         let mut tx = self.0.begin().await.map_err(error)?;
-        let (status, issue, agent, choices, given): (String, Uuid, Uuid, Vec<String>, Option<String>) = sqlx::query_as(
-            "SELECT status, issue_id, agent_id, choices, answer FROM agent_sessions
+        type Asked = (String, Uuid, Uuid, Vec<String>, Option<String>, Option<String>);
+        let (status, issue, agent, choices, given, question): Asked = sqlx::query_as(
+            "SELECT status, issue_id, agent_id, choices, answer, waiting_for FROM agent_sessions
                  WHERE workspace_id = $1 AND id = $2 FOR UPDATE",
         )
         .bind(workspace.0)
@@ -746,6 +763,19 @@ impl AgentSessionStore for Postgres {
             .execute(&mut *tx)
             .await
             .map_err(error)?;
+        sqlx::query(
+            "INSERT INTO session_decisions (workspace_id, issue_id, session_id, what, question, answered_by)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(workspace.0)
+        .bind(issue)
+        .bind(session.0)
+        .bind(answer)
+        .bind(question)
+        .bind(by.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
         let payload = json!({ "issue": issue, "agent": agent, "status": status, "answer": answer });
         log::event(&mut tx, workspace, by, "agent_session.answered", ("agent_session", session.0), &payload).await?;
         changed(&mut tx, workspace, session.0, payload).await?;
@@ -1059,6 +1089,21 @@ impl AgentSessionStore for Postgres {
         .execute(&mut *tx)
         .await
         .map_err(error)?;
+        for decision in &end.decisions {
+            sqlx::query(
+                "INSERT INTO session_decisions (workspace_id, issue_id, session_id, what, why, instead_of)
+                 VALUES ($1, $2, $3, $4, $5, $6)",
+            )
+            .bind(workspace.0)
+            .bind(issue)
+            .bind(session.0)
+            .bind(&decision.what)
+            .bind(&decision.why)
+            .bind(&decision.instead_of)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        }
         let payload = json!({
             "issue": issue, "agent": agent, "status": end.status.as_str(), "summary": end.summary,
             "branch": end.branch, "pull_request": end.pull_request,
@@ -1326,7 +1371,14 @@ mod tests {
                 let issue = IssueStore::create(pg, ws, admin, team, &new).await.unwrap();
                 let session = pg.launch(ws, admin, issue, agent, &[]).await.unwrap();
                 let (_, token) = pg.claim(ws, agent, runner, Some(session), 60).await.unwrap().unwrap();
-                let end = SessionEnd { status, summary: None, branch: None, pull_request, usage: Usage::default() };
+                let end = SessionEnd {
+                    status,
+                    summary: None,
+                    branch: None,
+                    pull_request,
+                    usage: Usage::default(),
+                    decisions: vec![],
+                };
                 pg.finish(ws, agent, session, token, &end).await.unwrap();
                 issue
             }
@@ -1503,6 +1555,7 @@ mod tests {
             branch: Some("fix/x".into()),
             pull_request: Some("https://github.com/o/r/pull/1".into()),
             usage: Usage { input_tokens: 1, ..Usage::default() },
+            decisions: vec![],
         };
         pg.finish(ws, reviewer, gpu, token, &end).await.unwrap();
         let done = &pg.sessions(ws, issue).await.unwrap()[0];
@@ -1576,6 +1629,68 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!((steps, sent), (2, 0), "steps are kept, not sent to a webhook that names no event");
+    }
+
+    #[sqlx::test]
+    async fn what_was_decided_outlives_the_events(pool: PgPool) {
+        use bento_domain::NewDecision;
+        use bento_domain::ports::{EventStore, ExportStore};
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0).id;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap().remove(0).id;
+        let details = AgentDetails {
+            name: "Fixer".into(),
+            mode: LaunchMode::Headless,
+            settings: Default::default(),
+            on_owner_leave: Default::default(),
+        };
+        let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "h".into(), expires_at: None };
+        let agent = pg.add_agent(ws, admin, &NewAgent { details, key }).await.unwrap();
+        let new = NewIssue { title: "T".into(), ..NewIssue::default() };
+        let issue = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
+        let run = pg.launch(ws, admin, issue, agent, &[]).await.unwrap();
+        let sign = RunnerSign { name: "box".into(), labels: vec![] };
+        let (_, claim) = pg.claim(ws, agent, &sign, Some(run), 60).await.unwrap().unwrap();
+        let waiting = SessionReport {
+            status: Some(SessionStatus::Waiting),
+            waiting_for: Some("Which store?".into()),
+            ..SessionReport::default()
+        };
+        pg.report(ws, agent, run, claim, &waiting).await.unwrap();
+        pg.answer(ws, admin, run, "The local one").await.unwrap();
+        assert!(pg.answer(ws, admin, run, "Another").await.is_err(), "a refused answer decides nothing");
+        let end = SessionEnd {
+            status: SessionStatus::Succeeded,
+            summary: None,
+            branch: None,
+            pull_request: None,
+            usage: Usage::default(),
+            decisions: vec![NewDecision {
+                what: "Retry only on 503".into(),
+                why: "A 500 is not safe to repeat".into(),
+                instead_of: Some("Every 5xx".into()),
+            }],
+        };
+        pg.finish(ws, agent, run, claim, &end).await.unwrap();
+
+        let later = Utc::now().checked_add_signed(chrono::TimeDelta::days(1)).unwrap();
+        assert!(EventStore::purge_before(&pg, later).await.unwrap() > 0);
+        assert!(pg.before(ws, run.0, None, 100).await.unwrap().is_empty(), "its steps and its question are gone");
+        let kept = pg.sessions(ws, issue).await.unwrap().remove(0).decisions;
+        let said: Vec<_> = kept
+            .iter()
+            .map(|d| (d.what.as_str(), d.why.as_deref(), d.instead_of.as_deref(), d.question.as_deref(), d.answered_by))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("The local one", None, None, Some("Which store?"), Some(admin)),
+                ("Retry only on 503", Some("A 500 is not safe to repeat"), Some("Every 5xx"), None, None),
+            ]
+        );
+        let exported = pg.dump(ws, "decisions").await.unwrap();
+        assert_eq!((&exported[0]["session"], &exported[1]["what"]), (&json!(run), &json!("Retry only on 503")));
     }
 
     #[sqlx::test]
@@ -1753,6 +1868,7 @@ mod tests {
             branch: Some("fix/x".into()),
             pull_request: None,
             usage: Usage::default(),
+            decisions: vec![],
         };
         pg.finish(ws, fixer, first, claim, &end).await.unwrap();
         assert!(refused(pg.launch_with(ws, admin, elsewhere, fixer, &after(first, None)).await), "another issue's");

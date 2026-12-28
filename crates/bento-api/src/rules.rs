@@ -194,6 +194,14 @@ pub fn valid_commit(sha: &str) -> bool {
     !sha.is_empty() && sha.len() <= 100 && sha.chars().all(|c| c.is_ascii_graphic())
 }
 
+pub const WHY_COMMITS_MAX: usize = 20;
+pub const WHY_COMMITS_INVALID: &str = "Ask about 1 to 20 commits, by their whole ids, with commas between them.";
+
+pub const DECISIONS_MAX: usize = 10;
+pub const DECISION_MAX: usize = 1024;
+pub const DECISIONS_INVALID: &str =
+    "Send 10 decisions at most, each with what was decided and why, and at most 1 KiB of text in all.";
+
 pub const MERGE_REFUSAL_MAX: usize = 1000;
 pub const MERGE_REFUSAL_INVALID: &str = "Say why, in 1000 characters at most.";
 

@@ -7,8 +7,8 @@ use aws_lc_rs::digest;
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use bento_sdk::types::diff::{Diff, DiffFile, commit, parse};
 use bento_sdk::types::{
-    AgentSession, AskMerge, CiStatus, Criterion, EvidenceResult, ExternalLink, Issue, LinkKind, LinkState, NewReview,
-    ReviewNote, Side, Verdict,
+    AgentSession, AskMerge, CiStatus, Criterion, Decision, EvidenceResult, ExternalLink, Issue, LinkKind, LinkState,
+    NewReview, ReviewNote, Side, Verdict, behind,
 };
 use serde_json::json;
 
@@ -160,6 +160,21 @@ fn proofs(criteria: &[Criterion], run: Option<&AgentSession>, page: impl Fn(&str
     text
 }
 
+/// What was decided while the agent worked, each with its reason.
+fn decided(decisions: &[&Decision]) -> String {
+    let mut text = String::new();
+    for decision in decisions {
+        let who = if decision.answered_by.is_some() { "A person answered: " } else { "" };
+        text.push_str(&format!("- {who}{}\n", one(&decision.what)));
+        for (what, said) in
+            [("Asked", &decision.question), ("Because", &decision.why), ("Instead of", &decision.instead_of)]
+        {
+            text.extend(said.iter().map(|said| format!("  {}\n", dim(&format!("{what}: {}", one(said))))));
+        }
+    }
+    text
+}
+
 /// A merge request, and what was read of it.
 struct Read {
     issue: Issue,
@@ -211,7 +226,8 @@ impl Bt {
         let (issue, link) = (&read.issue, &read.link);
         let criteria = self.api.read_criteria(&self.ws, &issue.id).await?;
         let runs = self.api.read_agent_sessions(&self.ws, &issue.id).await?;
-        let run = runs.into_iter().find(|run| Some(&run.id) == link.session.as_ref());
+        let run = runs.iter().find(|run| Some(&run.id) == link.session.as_ref());
+        let decisions: Vec<_> = behind(&runs, link).into_iter().rev().flat_map(|run| &run.decisions).collect();
         let mut reviews = self.api.read_reviews(&self.ws, &issue.id).await?;
         reviews.retain(|review| review.url == link.url);
         let diff = self.diff(&read).await?;
@@ -223,6 +239,7 @@ impl Bt {
             });
             say(&out::json(&json!({
                 "issue": issue, "criteria": criteria, "session": run, "link": link, "reviews": reviews, "files": files,
+                "decisions": decisions,
             })));
         } else {
             let page = |id: &str| format!("{}/api/v1/workspaces/{}/attachments/{id}/preview", self.server, self.ws);
@@ -232,10 +249,13 @@ impl Bt {
             text.push_str(&format!("at {} · {ci}\n", short(&read.head)));
             if !criteria.is_empty() {
                 text.push_str(&format!("\n{}\n", bold("Says the agent, of what it must do")));
-                text.push_str(&proofs(&criteria, run.as_ref(), page));
+                text.push_str(&proofs(&criteria, run, page));
             }
-            if let Some(said) = run.as_ref().and_then(|run| run.summary.as_deref()) {
+            if let Some(said) = run.and_then(|run| run.summary.as_deref()) {
                 text.push_str(&format!("\n{}\n{}\n", bold("Its summary"), said.trim()));
+            }
+            if !decisions.is_empty() {
+                text.push_str(&format!("\n{}\n{}", bold("Decided on the way"), decided(&decisions)));
             }
             for review in &reviews {
                 let old = if review.outdated || review.replaced { ", no longer counts" } else { "" };

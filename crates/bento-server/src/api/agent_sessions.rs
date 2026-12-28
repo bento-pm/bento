@@ -9,9 +9,9 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
 use actix_web::{delete, get, patch, post, put};
 use bento_api::{
-    AgentSession, Claim, ClaimedSession, EarlierSession, Evidence, EvidenceKind, EvidenceResult, NewAgentSession,
-    Problem, Runner, RunnerPresence, SessionAnswer, SessionEnd, SessionEvidence, SessionInvite, SessionLogEntry,
-    SessionLogPage, SessionReport, SessionState, SessionStatus, SessionSteps, SessionWithIssue, rules,
+    AgentSession, Claim, ClaimedSession, Decision, EarlierSession, Evidence, EvidenceKind, EvidenceResult,
+    NewAgentSession, Problem, Runner, RunnerPresence, SessionAnswer, SessionEnd, SessionEvidence, SessionInvite,
+    SessionLogEntry, SessionLogPage, SessionReport, SessionState, SessionStatus, SessionSteps, SessionWithIssue, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
@@ -123,7 +123,37 @@ pub(super) fn body(s: bento_domain::AgentSession) -> AgentSession {
         updated_at: date(s.updated_at),
         ended_at: s.ended_at.map(date),
         evidence: s.evidence.into_iter().map(evidence).collect(),
+        decisions: s.decisions.into_iter().map(decision).collect(),
     }
+}
+
+fn decision(d: bento_domain::Decision) -> Decision {
+    Decision {
+        what: d.what,
+        why: d.why,
+        instead_of: d.instead_of,
+        question: d.question,
+        answered_by: d.answered_by.map(|member| member.to_string()),
+        created_at: date(d.created_at),
+    }
+}
+
+/// Decisions as sent, checked.
+fn decisions(sent: Vec<bento_api::NewDecision>) -> Result<Vec<bento_domain::NewDecision>, Refusal> {
+    let invalid = || Refusal::invalid(rules::DECISIONS_INVALID);
+    if sent.len() > rules::DECISIONS_MAX {
+        return Err(invalid());
+    }
+    let one = |sent: bento_api::NewDecision| {
+        let (what, why) = (sent.what.trim().to_owned(), sent.why.trim().to_owned());
+        let instead_of = sent.instead_of.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+        let size = [Some(&what), Some(&why), instead_of.as_ref()].into_iter().flatten().map(String::len).sum::<usize>();
+        if what.is_empty() || why.is_empty() || size > rules::DECISION_MAX {
+            return Err(invalid());
+        }
+        Ok(bento_domain::NewDecision { what, why, instead_of })
+    };
+    sent.into_iter().map(one).collect()
 }
 
 fn evidence(e: bento_domain::Evidence) -> Evidence {
@@ -1091,7 +1121,8 @@ pub(super) async fn prove(
 
 /// Finish a session
 ///
-/// With the agent's key: `succeeded` or `failed`, what it did, and the branch and pull request it made.
+/// With the agent's key: `succeeded` or `failed`, what it did, the branch and pull request it made, and what it decided
+/// that would surprise who reads the code later.
 #[utoipa::path(tag = "agent-sessions", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("session" = String, Path, description = "Id of the session"),
@@ -1124,7 +1155,7 @@ pub(super) async fn finish(
     claim: uuid::Uuid,
     sent: SessionEnd,
 ) -> Answer<SessionState> {
-    let SessionEnd { status, summary, branch, pull_request, usage: used } = sent;
+    let SessionEnd { status, summary, branch, pull_request, usage: used, decisions: decided } = sent;
     if !matches!(status, SessionStatus::Succeeded | SessionStatus::Failed) {
         return Err(Refusal::invalid("A session ends succeeded or failed."));
     }
@@ -1134,6 +1165,7 @@ pub(super) async fn finish(
         branch: text(branch.as_ref(), 255)?,
         pull_request: link(pull_request.as_ref())?,
         usage: usage(used),
+        decisions: decisions(decided)?,
     };
     stores.sessions.finish(workspace.id, workspace.member, session, claim, &end).await.map_err(|e| running(&e))?;
     state(stores, workspace, session, claim).await

@@ -910,6 +910,7 @@ mod tests {
             branch: None,
             pull_request: pull_request.map(Into::into),
             usage: Usage::default(),
+            decisions: vec![],
         };
         // Runs the session of an issue to its end; the category of the issue's state after it.
         let run = async |issue: IssueId, end: &SessionEnd| {

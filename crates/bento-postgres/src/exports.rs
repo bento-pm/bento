@@ -167,6 +167,11 @@ fn query(file: &str) -> Option<String> {
              FROM reviews WHERE workspace_id = $1",
             "x.issue, x.created_at, x.id",
         ),
+        "decisions" => list(
+            "SELECT id, issue_id AS issue, session_id AS session, what, why, instead_of, question, answered_by, created_at
+             FROM session_decisions WHERE workspace_id = $1",
+            "x.id",
+        ),
         "attachments" => list(
             "SELECT id, issue_id AS issue, comment_id AS comment, file_name, content_type, size_bytes AS size,
                     uploaded_by, created_at FROM attachments WHERE workspace_id = $1",

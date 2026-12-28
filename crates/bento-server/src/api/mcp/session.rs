@@ -135,11 +135,22 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "finish",
-            description: "End the session, once you called prove: succeeded or failed, what you did, and the branch and pull request you made.",
+            description: "End the session, once you called prove: succeeded or failed, what you did, the branch and pull request you \
+                          made, and your decisions: only what would surprise who reads the code later, not a journal.",
             writes: true,
             input: || {
+                let decision = json!({ "type": "object", "required": ["what", "why"], "properties": {
+                    "what": { "type": "string", "description": "Such as: Retry only on 503" },
+                    "why": { "type": "string", "description": "Such as: A 500 of this API is not safe to repeat" },
+                    "instead_of": { "type": "string", "description": "What a reader would have expected, such as: Retry \
+                                                                      on every 5xx" },
+                }});
+                let decisions = json!({ "type": "array", "items": decision, "maxItems": rules::DECISIONS_MAX,
+                    "description": "1 KiB each. They are kept with the code for good, for whoever wonders why it is so. \
+                                    None when nothing would surprise. Answers you got are kept already" });
                 input(
                     json!({
+                        "decisions": decisions,
                         "status": { "type": "string", "enum": ["succeeded", "failed"] },
                         "summary": { "type": "string" },
                         "branch": { "type": "string" },

@@ -457,6 +457,7 @@ fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool, layer: &mu
         card = card.child(label(summary.clone(), UI, t.text).wrap());
     }
     card = card.children(crate::evidence::view(s, t, session));
+    card = card.children(crate::decisions::view(s, t, &session.id, 3, std::iter::once(session)));
     let made: Vec<String> = [session.branch.as_ref().map(|b| t!("sessions.branch", branch = b)), usage(session)]
         .into_iter()
         .flatten()
@@ -679,6 +680,7 @@ mod tests {
             updated_at: "2026-12-23T10:00:00.000Z".into(),
             ended_at: None,
             evidence: vec![],
+            decisions: vec![],
         }
     }
 

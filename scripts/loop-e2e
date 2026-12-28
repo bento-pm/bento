@@ -66,7 +66,7 @@ finish() {
         {criterion: .criteria[0].id, result: "met", kind: "test", text: "1 passed", head: $head},
         {criterion: .criteria[1].id, result: $second, kind: "test", text: "Said so", head: $head}]}')" >/dev/null
     agent POST "/workspaces/$WS/agent-sessions/$SESSION/finish?claim=$CLAIM" \
-        -d "{\"status\":\"succeeded\",\"summary\":\"Done.\",\"branch\":\"basket\",\"pull_request\":\"$3\"}" >/dev/null
+        -d "{\"status\":\"succeeded\",\"summary\":\"Done.\",\"branch\":\"basket\",\"pull_request\":\"$3\",\"decisions\":[{\"what\":\"Chose $2\",\"why\":\"So it is\"}]}" >/dev/null
 }
 take
 is "session" "$SESSION" "$(echo "$LAUNCHED" | jq -r .session.id)"
@@ -147,7 +147,9 @@ echo "  merged, $KEY is done, and the commit says who asked"
 WHY=$(bento GET "/workspaces/$WS/external_links?commit=$MERGED" | jq -r '.[0].link.issue')
 is "why" "$(bento GET "/workspaces/$WS/issues/$WHY" | jq -r .identifier)" "$KEY"
 is "decision" "$(bento GET "/workspaces/$WS/issues/$WHY/reviews" | jq -r '.[0].verdict + .[0].head')" "approved$THIRD"
-echo "  from the commit on main, one finds the issue and the decision"
+bento GET "/workspaces/$WS/why?commit=$MERGED,$THIRD,unknown" >"$WORK/answer"
+is "reasons" "$(jq -r '.[] | [.identifier, .approval.head, (.sessions[].decisions[].what)] | join("|")' "$WORK/answer")" "$KEY|$THIRD|Yes|Chose not_checked|Chose met"
+echo "  from the commit on main, one finds the issue, both rounds' decisions, the answer given and the approval"
 
 # ready <branch>: an issue, its pull request with its CI, approved. Sets KEY, HEAD and MR.
 ready() {
@@ -177,6 +179,9 @@ merge_method = \"$style\""
     count=$(forge GET "/repos/bento/shop/commits?sha=main&limit=20" | jq --arg before "$BEFORE" 'map(.sha) | index($before)')
     [ "$style" = squash ] && expected=1 || expected=2
     is "commits on main" "$count" "$expected"
+    for sha in $(forge GET "/repos/bento/shop/commits?sha=main&limit=$expected" | jq -r '.[].sha'); do
+        is "why $sha" "$(bento GET "/workspaces/$WS/why?commit=$sha" | jq -r '.[].identifier')" "$KEY"
+    done
     is "times merged" "$(grep merged "$WORK/git.log" | grep -c "$HEAD")" 1
     echo "  once, by the next pass"
 done

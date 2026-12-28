@@ -20,6 +20,7 @@ mod connected_apps;
 mod consent;
 mod criteria;
 mod cycles;
+mod decisions;
 mod documents;
 mod evidence;
 mod exports;

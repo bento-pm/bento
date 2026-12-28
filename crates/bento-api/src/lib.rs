@@ -689,6 +689,54 @@ pub struct AgentSession {
     /// the answer to a claim.
     #[serde(default)]
     pub evidence: Vec<Evidence>,
+    /// What was decided on the way, the oldest first. Kept for good, unlike the steps. Empty in the answer to a claim.
+    #[serde(default)]
+    pub decisions: Vec<Decision>,
+}
+
+/// The runs behind a merge request, the last first: those that made it, and those they go on from. `runs` are those of
+/// its issue, the last first.
+pub fn behind<'a>(runs: &'a [AgentSession], link: &ExternalLink) -> Vec<&'a AgentSession> {
+    let mut wanted: Vec<&str> = link.session.as_deref().into_iter().collect();
+    // A run comes before the one it follows.
+    let mut found = Vec::new();
+    for run in runs {
+        if wanted.contains(&run.id.as_str()) || run.pull_request.as_deref() == Some(link.url.as_str()) {
+            wanted.extend(run.follows.as_deref());
+            found.push(run);
+        }
+    }
+    found
+}
+
+/// What an agent chose, and why: 1 KiB in all.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewDecision {
+    /// Such as "Retry only on 503".
+    pub what: String,
+    /// Such as "A 500 of this API is not safe to repeat".
+    pub why: String,
+    /// What a reader would have expected, such as "Retry on every 5xx".
+    #[serde(default)]
+    pub instead_of: Option<String>,
+}
+
+/// Something decided while an agent worked: by the agent, in its words, or by a person who answered it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Decision {
+    /// What was decided. For a person's answer: the answer.
+    pub what: String,
+    /// None for a person's answer.
+    pub why: Option<String>,
+    pub instead_of: Option<String>,
+    /// For a person's answer: what the agent asked.
+    pub question: Option<String>,
+    /// Id of the membership of who answered. None: the agent decided.
+    pub answered_by: Option<String>,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
 }
 
 /// Whether a criterion holds, as the agent says.
@@ -961,6 +1009,9 @@ pub struct SessionEnd {
     /// Added to what the steps used.
     #[serde(default)]
     pub usage: SessionUsage,
+    /// 10 at most: what would surprise who reads the code later, not a journal.
+    #[serde(default)]
+    pub decisions: Vec<NewDecision>,
 }
 
 /// A runner Bento heard from.
@@ -2225,6 +2276,39 @@ pub struct CommitLink {
     pub link: ExternalLink,
     /// It had too many commits: the others do not lead to it.
     pub partial: bool,
+}
+
+/// Why commits are there: the merge request that brought them, and what was asked, decided and approved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Why {
+    /// Those asked about that it brought.
+    pub commits: Vec<String>,
+    /// It had too many commits: the others do not lead to it.
+    pub partial: bool,
+    pub link: ExternalLink,
+    /// Id of the issue: its discussion is read with it.
+    pub issue: String,
+    /// Such as `ENG-123`.
+    pub identifier: String,
+    pub title: String,
+    pub criteria: Vec<Criterion>,
+    /// The agent's sessions behind it, the first round first. Empty: a person made it.
+    pub sessions: Vec<WhySession>,
+    /// The review that approved its last commit. None: no one did in Bento.
+    pub approval: Option<Review>,
+}
+
+/// A session behind a merge request: what it did, and what was decided.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct WhySession {
+    pub id: String,
+    /// Id of the agent's membership.
+    pub agent: String,
+    pub started_by: Option<String>,
+    pub summary: Option<String>,
+    pub decisions: Vec<Decision>,
 }
 
 /// Where an issue is on a forge: the number of an issue of a repository. Unique in a workspace: sync finds the Bento

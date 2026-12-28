@@ -3987,6 +3987,7 @@ impl AgentSessionStore for Memory {
                 updated_at: DateTime::UNIX_EPOCH,
                 ended_at: None,
                 evidence: vec![],
+                decisions: vec![],
             },
         ));
         Ok(id)
@@ -4004,7 +4005,7 @@ impl AgentSessionStore for Memory {
     async fn answer(
         &self,
         workspace: WorkspaceId,
-        _: MemberId,
+        by: MemberId,
         session: bento_domain::AgentSessionId,
         answer: &str,
     ) -> Result<()> {
@@ -4021,6 +4022,14 @@ impl AgentSessionStore for Memory {
             return Err(StoreError::Invalid("choice".into()));
         }
         found.answer = Some(answer.to_owned());
+        found.decisions.push(bento_domain::Decision {
+            what: answer.to_owned(),
+            why: None,
+            instead_of: None,
+            question: found.waiting_for.clone(),
+            answered_by: Some(by),
+            created_at: DateTime::UNIX_EPOCH,
+        });
         Ok(())
     }
     async fn invite(
@@ -4203,6 +4212,14 @@ impl AgentSessionStore for Memory {
             s.input_tokens = s.input_tokens.saturating_add(end.usage.input_tokens);
             s.output_tokens = s.output_tokens.saturating_add(end.usage.output_tokens);
             s.ended_at = Some(DateTime::UNIX_EPOCH);
+            s.decisions.extend(end.decisions.iter().map(|d| bento_domain::Decision {
+                what: d.what.clone(),
+                why: Some(d.why.clone()),
+                instead_of: d.instead_of.clone(),
+                question: None,
+                answered_by: None,
+                created_at: DateTime::UNIX_EPOCH,
+            }));
         })
     }
     async fn release_expired(&self, _: i32) -> Result<u64> {
@@ -5553,6 +5570,7 @@ mod mcp_work;
 mod oauth;
 mod reviews;
 mod rounds;
+mod why;
 
 /// Checks the schedule only: what it holds, and firing, are tested with the database.
 /// Enough for the routes: who may ask, answer and dismiss. The rules of the store are tested with the database.
@@ -5615,6 +5633,7 @@ impl SuggestionStore for Memory {
                     updated_at: DateTime::UNIX_EPOCH,
                     ended_at: None,
                     evidence: vec![],
+                    decisions: vec![],
                 },
             ));
         }
