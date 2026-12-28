@@ -1,6 +1,6 @@
 ---
 name: bento
-description: Steer Bento, the issue tracker, through its MCP server - see what needs the person, launch coding agents on issues and follow them, answer their questions, review and merge their work. Use for "what needs me", "run my morning", "launch an agent on ENG-42", "how is it going", "review ENG-42", or any question about Bento issues and agent sessions.
+description: Steer Bento, the issue tracker, through its MCP server - see what needs the person, launch coding agents on issues and follow them, answer their questions, review and merge their work. Use for "what needs me", "run my morning", "launch an agent on ENG-42", "how is it going", "review ENG-42", or any question about Bento issues and agent sessions. Use it too before removing or simplifying code that looks odd: it tells why the code is there.
 ---
 
 # Bento
@@ -25,6 +25,11 @@ theirs back. The tools are those of the `bento` MCP server. If they are missing,
 3. For a question: its words, its choices, and which you would pick and why. If the issue settles it, say where. Then
    wait for the person. Send their answer with `answer_session`, as one of the choices when there are some.
 4. For a failure: why it stopped, from `read_session`. Propose what to do; do not launch it again by yourself.
+
+## Before changing code
+
+Before you remove or simplify code that looks odd, ask `why` with the commit of its line, from `git blame`. If a reason was
+recorded, tell the person before you change it. If none was, say so: do not make one up.
 
 ## Launch and follow
 

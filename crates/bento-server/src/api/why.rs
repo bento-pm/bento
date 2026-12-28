@@ -42,13 +42,14 @@ pub async fn read_why(
 ) -> Answer<Vec<Why>> {
     let workspace = own_workspace(&req, &stores, *id).await?;
     let commits: Vec<&str> = query.commit.split(',').map(str::trim).collect();
-    if commits.len() > rules::WHY_COMMITS_MAX || !commits.iter().all(|sha| rules::valid_commit(sha)) {
-        return Err(Refusal::invalid(rules::WHY_COMMITS_INVALID));
-    }
     why(&stores, &workspace, &commits).await
 }
 
-async fn why(stores: &Stores, workspace: &Workspace, commits: &[&str]) -> Answer<Vec<Why>> {
+pub(super) async fn why(stores: &Stores, workspace: &Workspace, commits: &[&str]) -> Answer<Vec<Why>> {
+    let valid = 1..=rules::WHY_COMMITS_MAX;
+    if !valid.contains(&commits.len()) || !commits.iter().all(|sha| rules::valid_commit(sha)) {
+        return Err(Refusal::invalid(rules::WHY_COMMITS_INVALID));
+    }
     let mut found: Vec<Why> = Vec::new();
     // shortcut: a few short reads per commit and merge request, 20 at most; one query when it shows in the times.
     for sha in commits {

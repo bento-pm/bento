@@ -162,6 +162,7 @@ What to add to the prompt of an agent whose runner sends them:
 ```text
 When you finish, list the choices that would surprise someone who reads this code in a year: what you chose, why, and what
 they would have expected instead. Not a journal of what you did. If nothing would surprise them, list nothing.
+Before you remove or simplify code that looks odd, ask why with the commit of its line, from git blame.
 ```
 
 ### Why is this code here
@@ -171,6 +172,9 @@ issue and its criteria, the sessions with their decisions, and the review that a
 with commas between them, give one answer per merge request. A commit that is in none of them is not known, or leads to an
 issue you do not see: Bento does not say which. The commits come from [bento-git](Forges), whether merged, squashed or
 rebased.
+
+From a line of code, [`bt why src/client.rs:118`](Terminal#why-is-this-line-here) does it for you, and the
+[MCP](MCP) tool `why` for an agent, which runs `git blame` itself.
 
 ## Ways to run one
 

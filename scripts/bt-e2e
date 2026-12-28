@@ -2,7 +2,7 @@
 # `bt` against two real Bento servers (#312): signing in with the browser, which a stub answers over HTTP, and with an
 # API key; every command; the issue of the branch; an expired token renewed by several `bt` at once; a grant revoked;
 # the exit codes; an agent launched, followed through a restart of the server, answered, reviewed, sent back, approved
-# and merged; work taken over from an agent and handed back, on a git remote; `bt setup claude` with a stub of its command; `bt watch` in tmux when there is one; and no token in what it prints. Tears everything down.
+# and merged; work taken over from an agent and handed back, on a git remote; why a line is there; `bt setup claude` with a stub of its command; `bt watch` in tmux when there is one; and no token in what it prints. Tears everything down.
 # Needs curl, jq, git, and DATABASE_URL: a Postgres whose user may create databases.
 set -euo pipefail
 [ -n "${TRACE:-}" ] && set -x
@@ -265,6 +265,31 @@ bt take >/dev/null
 agent PUT "/issues/$CIRCLE/external_links" -d '{"kind":"merge_request","url":"https://git.example.com/acme/shop/pulls/7","state":"merged"}' >/dev/null
 has "$(bt take --list)" "merged, can go: git worktree remove \"$WORK/shop-basket\""
 cd "$WORK/shop"; has "$(bt handoff "$CIRCLE" -m "Main" || true)" "is not a branch to hand off"
+cd "$WORK/repo"
+
+echo "Why a line is there…"
+cd "$WORK/shop"; git switch -qc why
+printf 'if status == 503 {\n    retry();\n}\n' >client; git add client; git commit -qm "Retry"; RETRY=$(git rev-parse HEAD)
+REASON=$(bt new "Charged twice" --json | jq -r .identifier)
+bt run "$REASON" >/dev/null; take
+at POST /finish '{"status":"succeeded","summary":"Done.","pull_request":"https://git.example.com/acme/shop/pulls/9","decisions":[{"what":"Retry only on 503","why":"A 500 is not safe to repeat"}]}'
+agent PUT "/issues/$REASON/external_links" -d "{\"kind\":\"merge_request\",\"url\":\"https://git.example.com/acme/shop/pulls/9\",\"state\":\"merged\",\"commits\":[\"$RETRY\"]}" >/dev/null
+mkdir src; git mv client src/client; git commit -qm "Move it"
+sed -i 's/^    /\t/' src/client; git commit -qam "Reformat"; git rev-parse HEAD >.git-blame-ignore-revs
+echo "// UTF-8" >>src/client; git add -A; git commit -qm "Encode in UTF-8"
+echo "// more" >>src/client; git commit -qam "$OTHER: more"
+echo "// draft" >>src/client
+LINE=$(bt why src/client:2)
+for part in "src/client:2  retry();" "$REASON Charged twice" "Fixer" "Retry only on 503" "Because: A 500 is not safe"; do has "$LINE" "$part"; done
+has "$(bt why src/client:4)" "Bento does not know why"
+has "$(bt why src/client:5)" "only the message of the commit names this issue"
+has "$(bt why src/client:6)" "not committed yet"
+bt why src/client --json | sed -n '/^{/,$p' | jq -e --arg r "$REASON" --arg o "$OTHER" --arg c "$RETRY" '[.why[].identifier] == [$r] and .why[0].commits == [$c]
+    and [.guesses[].issue.identifier] == [$o] and (.unknown | length) == 1 and (.lines | length) == 6' >/dev/null || fail "not what the file is made of"
+has "$(bt why src/client)" "$REASON Charged twice 3 lines"
+git clone -q --depth 1 "file://$WORK/shop" "$WORK/shallow"
+has "$(bt why "$WORK/shallow/src/client:2")" "git fetch --unshallow"
+code 1 bt why src/nothing:1
 cd "$WORK/repo"
 
 echo "Claude Code, set up and back…"
