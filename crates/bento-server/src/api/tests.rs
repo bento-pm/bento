@@ -127,6 +127,7 @@ struct Rows {
     coming: Option<ExternalIdentity>,
     flows: HashMap<TeamId, bento_domain::TeamFlow>,
     ai: HashMap<WorkspaceId, bento_domain::WorkspaceAi>,
+    budgets: HashMap<(WorkspaceId, Option<TeamId>), bento_domain::Budget>,
     suggestions: Vec<(WorkspaceId, bento_domain::Suggestion)>,
     initiatives: Vec<(bento_domain::Initiative, String)>,
     docs: Vec<(bento_domain::Doc, String)>,
@@ -3947,6 +3948,20 @@ impl AgentSessionStore for Memory {
         });
         Ok(wanted.map(|(_, s)| s.clone()).collect())
     }
+    async fn budget(&self, workspace: WorkspaceId, team: Option<TeamId>) -> Result<bento_domain::BudgetUse> {
+        let budget = self.data().budgets.get(&(workspace, team)).cloned().unwrap_or_default();
+        Ok(bento_domain::BudgetUse { budget, ..Default::default() })
+    }
+    async fn set_budget(
+        &self,
+        workspace: WorkspaceId,
+        _: MemberId,
+        team: Option<TeamId>,
+        budget: &bento_domain::Budget,
+    ) -> Result<()> {
+        self.data().budgets.insert((workspace, team), budget.clone());
+        Ok(())
+    }
     async fn worked(
         &self,
         workspace: WorkspaceId,
@@ -5619,6 +5634,7 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
 }
 
 mod attention;
+mod budgets;
 mod criteria;
 mod evidence;
 mod exports;

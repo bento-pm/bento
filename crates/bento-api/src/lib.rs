@@ -2140,6 +2140,8 @@ pub enum NotSentBack {
     Busy,
     /// It is deactivated, or no longer sees the issue.
     Gone,
+    /// What agents may spend this month is spent, or this one says no cost where one is wanted.
+    OverBudget,
 }
 
 /// A review was kept. Neither `session` nor `not_sent_back`: it approved, or no agent made the merge request.
@@ -2283,6 +2285,34 @@ pub struct CommitLink {
     pub link: ExternalLink,
     /// It had too many commits: the others do not lead to it.
     pub partial: bool,
+}
+
+/// What agents may spend. Money is in millionths of a US dollar, as the runners say it. A limit left out: none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Budget {
+    /// Past it, a session is canceled.
+    #[serde(default)]
+    pub session_micros: Option<i64>,
+    /// Past it, no session opens nor starts until the next month, in UTC.
+    #[serde(default)]
+    pub month_micros: Option<i64>,
+    /// How many sessions run at once: the others wait.
+    #[serde(default)]
+    pub running: Option<i32>,
+    /// Refuses an agent whose last session that succeeded said no cost.
+    #[serde(default)]
+    pub priced_only: bool,
+}
+
+/// A budget, with what counts against it now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BudgetUse {
+    pub budget: Budget,
+    /// By the sessions opened this month, in UTC.
+    pub spent_micros: i64,
+    pub running: i64,
 }
 
 /// What became of the work of the agents of a team. No figure is about a person.
@@ -2599,6 +2629,8 @@ pub enum NotificationKind {
     SlaNear,
     /// That deadline was missed: `due_at`.
     SlaMissed,
+    /// 80 % of what agents may spend this month is spent. For the admins.
+    BudgetNear,
 }
 
 /// Something someone is told about, in their inbox.

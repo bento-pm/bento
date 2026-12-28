@@ -3972,6 +3972,139 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/budget": {
+      "get": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Read what the agents may spend in a workspace",
+        "description": "For its admins: it counts the teams they may not all see. Its limits hold for every team, beside the team's own.",
+        "operationId": "read_budget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its limits, and what counts against them now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetUse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Set what the agents may spend in a workspace",
+        "operationId": "set_budget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Budget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved. It counts at once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetUse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A limit is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/cycles/{cycle}": {
       "patch": {
         "tags": [
@@ -6142,7 +6275,7 @@
             }
           },
           "409": {
-            "description": "This agent already has a session open on this issue",
+            "description": "This agent already has a session open on this issue, or what agents may spend is spent",
             "content": {
               "application/json": {
                 "schema": {
@@ -11758,6 +11891,150 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/teams/{team}/budget": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Read what the agents may spend in a team",
+        "operationId": "read_team_budget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its limits, and what counts against them now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetUse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Set what the agents may spend in a team",
+        "description": "Past `session_micros`, a session is canceled: its runner learns it at its next call. Past `month_micros`, no session\nopens nor starts until the next month, in UTC. The cost is what the runners say: this stops accidents.",
+        "operationId": "set_team_budget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Budget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved. It counts at once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetUse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A limit is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams/{team}/cycles": {
       "get": {
         "tags": [
@@ -15407,6 +15684,63 @@
           }
         }
       },
+      "Budget": {
+        "type": "object",
+        "description": "What agents may spend. Money is in millionths of a US dollar, as the runners say it. A limit left out: none.",
+        "properties": {
+          "month_micros": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Past it, no session opens nor starts until the next month, in UTC."
+          },
+          "priced_only": {
+            "type": "boolean",
+            "description": "Refuses an agent whose last session that succeeded said no cost."
+          },
+          "running": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many sessions run at once: the others wait."
+          },
+          "session_micros": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Past it, a session is canceled."
+          }
+        }
+      },
+      "BudgetUse": {
+        "type": "object",
+        "description": "A budget, with what counts against it now.",
+        "required": [
+          "budget",
+          "spent_micros",
+          "running"
+        ],
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "spent_micros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "By the sessions opened this month, in UTC."
+          }
+        }
+      },
       "Burnup": {
         "type": "object",
         "description": "The scope of a cycle and what was done, day by day, up to today.",
@@ -18880,7 +19214,8 @@
         "enum": [
           "not_granted",
           "busy",
-          "gone"
+          "gone",
+          "over_budget"
         ]
       },
       "Notification": {
@@ -19020,7 +19355,8 @@
           "review_wanted",
           "merge_refused",
           "sla_near",
-          "sla_missed"
+          "sla_missed",
+          "budget_near"
         ]
       },
       "OAuthConsent": {

@@ -28,10 +28,12 @@ pub enum Kind {
     SlaNear,
     /// That deadline was missed. `payload`: `{ "due_at": date }`.
     SlaMissed,
+    /// Most of what agents may spend this month is spent. The issue is the one whose session went past it.
+    BudgetNear,
 }
 
 impl Kind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Assigned,
         Self::Commented,
         Self::StateChanged,
@@ -41,6 +43,7 @@ impl Kind {
         Self::MergeRefused,
         Self::SlaNear,
         Self::SlaMissed,
+        Self::BudgetNear,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -54,6 +57,7 @@ impl Kind {
             Self::MergeRefused => "merge_refused",
             Self::SlaNear => "sla_near",
             Self::SlaMissed => "sla_missed",
+            Self::BudgetNear => "budget_near",
         }
     }
 

@@ -26,6 +26,7 @@ pub mod agent_sessions;
 pub mod agents;
 pub mod api_keys;
 pub mod attachments;
+pub mod budgets;
 pub mod comments;
 pub mod cycles;
 pub mod exports;

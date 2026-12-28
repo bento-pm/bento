@@ -55,7 +55,21 @@ pub const LEASE_SECONDS: u16 = 60;
 pub const CLAIMS_MAX: i32 = 3;
 const WAIT_MAX: u8 = 30;
 
+/// Why the budgets let no session open, if they are why.
+pub(super) fn over_budget(e: &StoreError) -> Option<Refusal> {
+    let StoreError::Invalid(what) = e else { return None };
+    let why = match what.as_ref() {
+        "budget" => "What agents may spend this month is spent: an admin can raise it.",
+        "unpriced" => "The last session of this agent said no cost, and this team only runs agents that say it.",
+        _ => return None,
+    };
+    Some(Refusal::new(StatusCode::CONFLICT, why))
+}
+
 pub(super) fn refusal(e: &StoreError) -> Refusal {
+    if let Some(refusal) = over_budget(e) {
+        return refusal;
+    }
     match e {
         StoreError::NotFound => not_found(),
         StoreError::Conflict(_) => Refusal::new(StatusCode::CONFLICT, OPEN),
@@ -522,7 +536,7 @@ pub(super) async fn log(
     (status = 200, description = "Opened: the sessions of the issue, the last first", body = Vec<AgentSession>),
     (status = 403, description = "Not a member of the issue's team, or a key that only reads", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
-    (status = 409, description = "This agent already has a session open on this issue", body = Problem),
+    (status = 409, description = "This agent already has a session open on this issue, or what agents may spend is spent", body = Problem),
     (status = 422, description = "No such agent, a field is not valid, or `follows` is not an ended session of this issue", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/issues/{issue}/agent-sessions")]

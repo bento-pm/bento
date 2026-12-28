@@ -95,8 +95,8 @@ that was read.
   forge.
 - **`changes_requested` sends the work back**: the issue goes to its team's first started state, and the agent goes on from
   its branch, told the text and every note with its file and line. If it cannot, the review is kept and
-  `not_sent_back` says why: `not_granted` (you may not start this agent), `busy` (it already runs on this issue) or
-  `gone`.
+  `not_sent_back` says why: `not_granted` (you may not start this agent), `busy` (it already runs on this issue),
+  `gone` or `over_budget`.
 - **A review is never edited or deleted.** The last one of the same commit counts.
 - **Approving does not merge.** Where [`bento-git` may merge](Forges#merge-from-bento), **Approve and merge** does both,
   and an approved merge request has a **Merge** button on its issue.
@@ -175,6 +175,25 @@ rebased.
 
 From a line of code, [`bt why src/client.rs:118`](Terminal#why-is-this-line-here) does it for you, and the
 [MCP](MCP) tool `why` for an agent, which runs `git blame` itself.
+
+## Budgets
+
+An admin limits what agents may spend, for a team in its settings and for the whole workspace on its **AI** page. The
+limits of the workspace hold for every team, beside the team's own.
+
+- **Per session**: past it, Bento cancels the session, and its issue says why. The runner learns it from the answer to its
+  next call.
+- **Per month**, in UTC: past it, no session opens or starts, and the refusal says why. The sessions that run go on. An
+  admin can raise it, and all admins are told once at 80%.
+- **Sessions at once**: the others stay pending.
+- **Only agents that say their cost**: refuses an agent whose last session that succeeded reported none. Once its runner
+  is fixed, turn this off for one run.
+
+The cost is what the runner reports in `usage`, so this stops accidents, not a runner that lies. When the month is spent, a
+recurring task still makes its issue, without a session: launch the agent once there is budget again.
+
+`GET` and `PUT /api/v1/workspaces/{id}/budget` and `…/teams/{team}/budget` do the same. Only an admin who is signed in sets
+them, never an API key.
 
 ## Which agent does what well
 

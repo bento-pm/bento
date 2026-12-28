@@ -6,6 +6,7 @@ mod agents;
 mod api_keys;
 mod attachments;
 mod attention;
+mod budgets;
 mod comments;
 mod cycles;
 mod docs;

@@ -155,6 +155,7 @@ pub(super) async fn submit(
         SentBack::NotGranted => (None, Some(NotSentBack::NotGranted)),
         SentBack::Busy => (None, Some(NotSentBack::Busy)),
         SentBack::Gone => (None, Some(NotSentBack::Gone)),
+        SentBack::OverBudget => (None, Some(NotSentBack::OverBudget)),
     };
     Ok(Json(ReviewSubmitted { reviews: list(stores, workspace.id, issue.id).await?, session, not_sent_back }))
 }

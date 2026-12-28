@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AgentSessionStore, Result, StoreError};
 use bento_domain::{
-    AgentSession, AgentSessionId, AttachmentId, ChangeOp, CriterionId, Decision, Evidence, EvidenceKind,
-    EvidenceResult, Held, IssueChange, IssueId, Kind, MemberId, NewNotification, NewReview, Proof, RegisteredRunner,
-    Runner, RunnerSign, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, Step, TeamId,
-    Usage, Worked, WorkflowStateId, WorkspaceId,
+    AgentSession, AgentSessionId, AttachmentId, Budget, BudgetUse, ChangeOp, CriterionId, Decision, Evidence,
+    EvidenceKind, EvidenceResult, Held, IssueChange, IssueId, Kind, MemberId, NewNotification, NewReview, Proof,
+    RegisteredRunner, Runner, RunnerSign, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport,
+    SessionStatus, Step, TeamId, Usage, Worked, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::inbox::sees;
-use crate::{Postgres, agents, error, inbox, issues, links, log, recurring_tasks, results};
+use crate::{Postgres, agents, budgets, error, inbox, issues, links, log, recurring_tasks, results};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -266,17 +266,19 @@ pub(crate) async fn take(
     lease: u16,
 ) -> Result<Option<(AgentSession, Uuid)>> {
     let token = Uuid::new_v4();
-    let row: Option<Row> = sqlx::query_as(
+    budgets::take_turns(tx, by.workspace).await?;
+    let row: Option<Row> = sqlx::query_as(concat!(
         "WITH next AS (
-             SELECT id FROM agent_sessions
-             WHERE workspace_id = $1 AND agent_id = ANY($2) AND status = 'pending' AND runs_on <@ $3::text[]
-               AND ($4::uuid IS NULL OR id = $4)
-             ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+             SELECT c.id FROM agent_sessions c
+             WHERE c.workspace_id = $1 AND c.agent_id = ANY($2) AND c.status = 'pending' AND c.runs_on <@ $3::text[]
+               AND ($4::uuid IS NULL OR c.id = $4) AND ",
+        budgets::may_run!(),
+        " ORDER BY c.created_at, c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
          UPDATE agent_sessions s
          SET status = 'running', runner = $5, lease_until = now() + make_interval(secs => $6),
              claims = s.claims + 1, waiting_for = NULL, updated_at = now(), claim_id = $7, runner_id = $8
-         FROM next WHERE s.id = next.id RETURNING s.*",
-    )
+         FROM next WHERE s.id = next.id RETURNING s.*"
+    ))
     .bind(by.workspace)
     .bind(&by.agents)
     .bind(&by.matches)
@@ -407,6 +409,7 @@ pub(crate) async fn send_back(
     match open(tx, workspace, Some(by), review.issue, agent, &order).await {
         Ok(next) => Ok(next.map_or(SentBack::Busy, SentBack::To)),
         Err(StoreError::Invalid(what)) if what == "granted" => Ok(SentBack::NotGranted),
+        Err(StoreError::Invalid(what)) if what == "budget" || what == "unpriced" => Ok(SentBack::OverBudget),
         Err(e) => Err(e),
     }
 }
@@ -418,6 +421,7 @@ async fn insert(
     (issue, agent): (IssueId, MemberId),
     (order, purpose): (&SessionOrder, &str),
 ) -> Result<Option<AgentSessionId>> {
+    budgets::check(tx, workspace, issue, agent).await?;
     let id = AgentSessionId::new();
     let mut branch = order.branch.clone();
     if let Some(follows) = order.follows {
@@ -521,7 +525,11 @@ pub(crate) async fn assigned(
         }
     }
     if let Some(new) = new {
-        open(tx, workspace, by, issue, new, &SessionOrder::default()).await?;
+        match open(tx, workspace, by, issue, new, &SessionOrder::default()).await {
+            // A schedule has no one to refuse: its issue waits for a person to launch the agent.
+            Err(StoreError::Invalid(what)) if by.is_none() && (what == "budget" || what == "unpriced") => {}
+            opened => drop(opened?),
+        }
     }
     Ok(())
 }
@@ -624,6 +632,36 @@ async fn add_usage(tx: &mut PgConnection, session: AgentSessionId, usage: &Usage
     Ok(())
 }
 
+/// Cancels a session that cost more than its budget lets one: its runner learns it from the answer to this call.
+async fn stop_past_limit(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    (session, issue, agent): (AgentSessionId, Uuid, MemberId),
+) -> Result<()> {
+    let Some(limit) = budgets::past_limit(tx, session).await? else { return Ok(()) };
+    let summary = format!("Stopped: it went past the {} a session may cost.", dollars(limit));
+    sqlx::query(
+        "UPDATE agent_sessions SET status = 'canceled', summary = $2, waiting_for = NULL, ended_at = now(),
+                                   updated_at = now() WHERE id = $1",
+    )
+    .bind(session.0)
+    .bind(&summary)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    let payload = json!({ "issue": issue, "agent": agent, "status": "canceled", "reason": "budget", "limit": limit });
+    log::event(tx, workspace, None, "agent_session.canceled", ("agent_session", session.0), &payload).await?;
+    changed(tx, workspace, session.0, payload).await
+}
+
+/// `$12.50`, with more digits only when cents do not say it all.
+fn dollars(micros: i64) -> String {
+    let (whole, part) = (micros.div_euclid(1_000_000), micros.rem_euclid(1_000_000));
+    let digits = format!("{part:06}");
+    let (cents, rest) = digits.split_at_checked(2).unwrap_or((&digits, ""));
+    format!("${whole}.{cents}{}", rest.trim_end_matches('0'))
+}
+
 /// Seconds as a Postgres interval.
 fn seconds(lease: u16) -> f64 {
     f64::from(lease)
@@ -695,6 +733,23 @@ impl AgentSessionStore for Postgres {
         .await
         .map_err(error)?;
         complete(&self.0, rows).await
+    }
+
+    async fn budget(&self, workspace: WorkspaceId, team: Option<TeamId>) -> Result<BudgetUse> {
+        let mut on = self.0.acquire().await.map_err(error)?;
+        budgets::read(&mut on, workspace, team).await
+    }
+
+    async fn set_budget(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: Option<TeamId>,
+        budget: &Budget,
+    ) -> Result<()> {
+        let mut tx = self.0.begin().await.map_err(error)?;
+        budgets::write(&mut tx, workspace, by, team, budget).await?;
+        tx.commit().await.map_err(error)
     }
 
     async fn worked(&self, workspace: WorkspaceId, team: TeamId, since: DateTime<Utc>) -> Result<Vec<Worked>> {
@@ -996,6 +1051,10 @@ impl AgentSessionStore for Postgres {
             log::event(&mut tx, workspace, agent, "agent_session.step", ("agent_session", session.0), &payload).await?;
         }
         add_usage(&mut tx, session, &usage).await?;
+        if usage.cost_micros > 0 {
+            stop_past_limit(&mut tx, workspace, (session, issue, agent)).await?;
+            budgets::warn(&mut tx, workspace, IssueId(issue)).await?;
+        }
         let payload = json!({ "issue": issue, "agent": agent, "steps": steps.len() });
         changed(&mut tx, workspace, session.0, payload).await?;
         tx.commit().await.map_err(error)
@@ -1080,6 +1139,9 @@ impl AgentSessionStore for Postgres {
             .map_err(error)?;
         let issue = running(&mut tx, workspace, agent, session, claim).await?;
         add_usage(&mut tx, session, &end.usage).await?;
+        if end.usage.cost_micros > 0 {
+            budgets::warn(&mut tx, workspace, IssueId(issue)).await?;
+        }
         sqlx::query(
             "UPDATE agent_sessions
              SET status = $2, summary = $3, branch = $4, pull_request = $5, ended_at = now(), updated_at = now(),

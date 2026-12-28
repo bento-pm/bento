@@ -93,6 +93,8 @@ pub enum SentBack {
     Busy,
     /// The agent is deactivated, or no longer sees the issue.
     Gone,
+    /// The budget of the month is spent, or the agent says no cost where one is wanted.
+    OverBudget,
 }
 
 #[cfg(test)]

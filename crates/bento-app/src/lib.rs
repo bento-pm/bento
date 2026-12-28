@@ -11,6 +11,7 @@ mod attachments;
 mod attention;
 mod blocks;
 mod board;
+mod budgets;
 mod changes;
 mod client;
 mod code;

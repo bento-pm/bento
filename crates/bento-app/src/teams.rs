@@ -192,6 +192,7 @@ impl State {
         }
         self.load_team_people();
         self.load_flow();
+        self.load_budget();
     }
 
     fn load_team_people(&mut self) {
@@ -432,7 +433,8 @@ impl Page<'_> {
             let people: Vec<El> = form.people.iter().map(|person| self.person_row(person, may_change)).collect();
             page = page.child(section(t, t!("common.members"), false)).child(card(t, people));
         }
-        page.children(self.team_flow(may_change))
+        let admin = self.account.current().is_some_and(|workspace| workspace.is_admin());
+        page.children(self.team_flow(may_change)).children(self.budget(admin))
     }
 
     fn person_row(&self, person: &TeamPerson, may_change: bool) -> El {

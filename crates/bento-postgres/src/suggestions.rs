@@ -105,7 +105,9 @@ async fn ask(tx: &mut PgConnection, workspace: WorkspaceId, by: Option<MemberId>
 /// An issue that came in triage: asks for a suggestion as the server, if the team has AI, in its transaction.
 pub(crate) async fn arrived(tx: &mut PgConnection, workspace: WorkspaceId, issue: &Issue) -> Result<()> {
     match ask(tx, workspace, None, issue.id).await {
-        Err(StoreError::Invalid(off) | StoreError::Conflict(off)) if off == "off" || off == "agent_sessions_open" => {
+        Err(StoreError::Invalid(why) | StoreError::Conflict(why))
+            if ["off", "agent_sessions_open", "budget", "unpriced"].contains(&why.as_str()) =>
+        {
             Ok(())
         }
         done => done,

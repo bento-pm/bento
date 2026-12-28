@@ -106,6 +106,7 @@ fn line(language: Option<&str>, n: &Notification) -> String {
         Kind::ReviewWanted => say("review-wanted"),
         Kind::MergeRefused => say("merge-refused"),
         Kind::SlaNear => say("sla-near"),
+        Kind::BudgetNear => say("budget-near"),
         Kind::SlaMissed => say("sla-missed"),
     }
 }

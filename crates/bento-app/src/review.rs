@@ -523,6 +523,7 @@ impl State {
                         (_, _, Some(NotSentBack::NotGranted)) => t!("review.not-granted"),
                         (_, _, Some(NotSentBack::Busy)) => t!("review.busy"),
                         (_, _, Some(NotSentBack::Gone)) => t!("review.gone"),
+                        (_, _, Some(NotSentBack::OverBudget)) => t!("review.over-budget"),
                         (_, None, None) => t!("review.changes-asked"),
                     });
                 }
