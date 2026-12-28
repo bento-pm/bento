@@ -17,6 +17,8 @@ notes, and its new commit needs its own proofs, its own CI and its own approval.
 If a commit on the main branch raises a question later, [`bt why file:line`](Terminal#why-is-this-line-here) gives the merge request that brought it,
 its issue, [what was decided and why](Agents#decisions), and who approved. A decision is the agent's word, as evidence is.
 
+When you read the same green change for the tenth time: [let go, a little at a time](Let-Go).
+
 ## What to set on your forge
 
 Bento is one more check, not a lock: whoever can push to the main branch does not need it. Protect that branch, ask for the
