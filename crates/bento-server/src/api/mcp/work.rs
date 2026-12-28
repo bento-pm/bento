@@ -391,7 +391,7 @@ async fn create_issue(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
     let team = team(ctx, &key).await?.id;
     resolve(ctx, &mut given, team).await?;
     let new: NewIssue = args(given)?;
-    let issue = issues::create(&ctx.stores, &ctx.workspace, team, new).await?.0;
+    let issue = issues::create(&ctx.stores, &ctx.workspace, team, (new, false)).await?.0;
     let criteria = issue_criteria(ctx, &issue.id).await?;
     Ok(with_criteria(issue_done("Created", issue)?, &criteria))
 }
@@ -411,9 +411,9 @@ async fn update_issue(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
     let criteria = take(&mut given, "criteria").map(args::<Vec<CriterionDraft>>).transpose()?;
     let change: IssueChange = args(given)?;
     if let Some(criteria) = criteria {
-        issues::write_criteria(&ctx.stores, &ctx.workspace, &name, criteria).await?;
+        issues::write_criteria(&ctx.stores, &ctx.workspace, &name, (criteria, false)).await?;
     }
-    let issue = issues::change(&ctx.stores, &ctx.workspace, &name, change).await?.0;
+    let issue = issues::change(&ctx.stores, &ctx.workspace, &name, (change, false)).await?.0;
     let criteria = issue_criteria(ctx, &issue.id).await?;
     Ok(with_criteria(issue_done("Saved", issue)?, &criteria))
 }

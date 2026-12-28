@@ -513,6 +513,9 @@ mod tests {
             async fn diff(&self, mr: &forge::MergeRequest) -> Result<String, forge::ForgeError> {
                 FakeForge.diff(mr).await
             }
+            async fn lands(&self, mr: &forge::MergeRequest) -> Result<Option<String>, forge::ForgeError> {
+                FakeForge.lands(mr).await
+            }
             async fn may_merge(&self) -> Result<bool, forge::ForgeError> {
                 Ok(false)
             }

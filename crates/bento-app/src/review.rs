@@ -79,6 +79,8 @@ struct Read {
 pub struct Reviewing {
     /// Those of the issue, the last first; `None` until the server answers.
     pub reviews: Option<Vec<Review>>,
+    /// What the rules say of its merge requests.
+    pub rules: Vec<bento_api::MergeRuleSaid>,
     /// The merge request, once known.
     url: Option<String>,
     /// The commit they read: the decision is about it.
@@ -268,6 +270,13 @@ impl State {
     pub fn load_reviews(&mut self) {
         let (Some(workspace), Some(issue)) = (self.workspace_path(), self.detail.issue()) else { return };
         let (path, id) = (format!("{workspace}/issues/{}/reviews", issue.id), issue.id.clone());
+        let (rules, of) = (format!("{workspace}/issues/{}/merge-rules", issue.id), issue.id.clone());
+        self.get(&rules, move |s, list: Result<Vec<bento_api::MergeRuleSaid>, Failure>, _| {
+            // Only words beside the review: without them, a person decides as well.
+            if let (Ok(list), true) = (list, s.detail.issue().is_some_and(|issue| issue.id == of)) {
+                s.detail.review.rules = list;
+            }
+        });
         self.get(&path, move |s, list: Result<Vec<Review>, Failure>, _| {
             if s.detail.issue().is_none_or(|issue| issue.id != id) {
                 return;
@@ -314,7 +323,7 @@ impl State {
     fn read_review(&mut self) {
         let Some(link) = self.reviewed_link() else { return };
         let me = self.me().map(|me| me.member.clone());
-        let mine = |review: &&Review| review.url == link.url && Some(&review.author) == me.as_ref();
+        let mine = |review: &&Review| review.url == link.url && review.author.is_some() && review.author == me;
         let last = self.detail.review.reviews.iter().flatten().find(mine);
         let last = last.filter(|review| Some(&review.head) != link.head.as_ref());
         let read = |attachment: Option<String>| attachment.map(|attachment| Read { attachment, diff: None });
@@ -673,8 +682,9 @@ fn look_at(s: &State, t: &Theme, link: &ExternalLink, run: Option<&bento_api::Ag
     facts = facts.children(thread.map(|thread| crate::rounds::total(t, thread)));
     let mut part = col().w_full().gap(8.0).child(heading).child(facts);
     part = part.children(crate::code::merging(s, t, link, "review"));
+    part = part.children(crate::merge_rules::beside(s, t, link));
     let me = s.me().map(|me| &me.member);
-    let mine = |review: &&Review| review.url == link.url && Some(&review.author) == me;
+    let mine = |review: &&Review| review.url == link.url && review.author.is_some() && review.author.as_ref() == me;
     if let Some(last) = page.reviews.iter().flatten().find(mine) {
         let at = last.head.get(..7).unwrap_or(&last.head);
         let said = match last.verdict {

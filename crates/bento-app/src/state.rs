@@ -95,6 +95,7 @@ pub struct State {
     pub budget: crate::budgets::BudgetForm,
     pub agents: crate::agents::Agents,
     pub runners: crate::runners::Runners,
+    pub rules: crate::merge_rules::Rules,
     pub recurring: crate::recurring::Recurring,
     pub images: Images,
     /// A newer desktop app, once GitHub said so.
@@ -154,6 +155,7 @@ impl Default for State {
             budget: crate::budgets::BudgetForm::default(),
             agents: crate::agents::Agents::default(),
             runners: crate::runners::Runners::default(),
+            rules: crate::merge_rules::Rules::default(),
             recurring: crate::recurring::Recurring::default(),
             images: Images::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -280,7 +282,9 @@ impl State {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
-            Route::Webhooks | Route::Ai | Route::Runners if !account.current().is_some_and(Workspace::is_admin) => {
+            Route::Webhooks | Route::Ai | Route::Runners | Route::MergeRules
+                if !account.current().is_some_and(Workspace::is_admin) =>
+            {
                 Route::Workspaces
             }
             Route::Agents if !account.current().is_some_and(Workspace::makes_agents) => Route::Workspaces,
@@ -369,6 +373,7 @@ impl State {
             Route::Ai => self.open_ai(),
             Route::Agents => self.open_agents(),
             Route::Runners => self.open_runners(),
+            Route::MergeRules => self.open_merge_rules(),
             Route::RecurringTasks(_) => self.open_recurring(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),

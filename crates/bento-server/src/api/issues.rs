@@ -18,7 +18,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::teams::{not_found, own_workspace, seen};
-use super::{Answer, Refusal};
+use super::{Answer, Refusal, by_hand};
 use crate::Stores;
 
 const PAGE: u16 = 100;
@@ -478,10 +478,16 @@ pub async fn create_issue(
     body: Json<NewIssue>,
 ) -> Answer<Issue> {
     let (id, team) = path.into_inner();
-    create(&stores, &own_workspace(&req, &stores, id).await?, team, body.into_inner()).await
+    let hand = by_hand(&req, &stores).await?;
+    create(&stores, &own_workspace(&req, &stores, id).await?, team, (body.into_inner(), hand)).await
 }
 
-pub(super) async fn create(stores: &Stores, workspace: &Workspace, team: TeamId, body: NewIssue) -> Answer<Issue> {
+pub(super) async fn create(
+    stores: &Stores,
+    workspace: &Workspace,
+    team: TeamId,
+    (body, by_hand): (NewIssue, bool),
+) -> Answer<Issue> {
     let team_seen = seen(stores, workspace, team).await?;
     // Outside a team with triage, an issue is a request: its members decide the rest when they take it in.
     if !team_seen.joined && team_seen.triage {
@@ -509,6 +515,7 @@ pub(super) async fn create(stores: &Stores, workspace: &Workspace, team: TeamId,
         cycle: body.cycle.as_deref().map(cycle).transpose()?,
         recurring_task: None,
         criteria: criteria(body.criteria)?,
+        by_hand,
     };
     let issue = stores.issues.create(workspace.id, workspace.member, team, &new).await.map_err(|e| refusal(&e))?;
     answer(stores, workspace, issue).await
@@ -552,10 +559,16 @@ pub async fn change_issue(
     body: Json<IssueChange>,
 ) -> Answer<Issue> {
     let (id, name) = path.into_inner();
-    change(&stores, &own_workspace(&req, &stores, id).await?, &name, body.into_inner()).await
+    let hand = by_hand(&req, &stores).await?;
+    change(&stores, &own_workspace(&req, &stores, id).await?, &name, (body.into_inner(), hand)).await
 }
 
-pub(super) async fn change(stores: &Stores, workspace: &Workspace, name: &str, body: IssueChange) -> Answer<Issue> {
+pub(super) async fn change(
+    stores: &Stores,
+    workspace: &Workspace,
+    name: &str,
+    (body, by_hand): (IssueChange, bool),
+) -> Answer<Issue> {
     let issue = own(stores, workspace, name).await?;
     let team = match &body.team {
         Some(team) => {
@@ -592,6 +605,7 @@ pub(super) async fn change(stores: &Stores, workspace: &Workspace, name: &str, b
         milestone: body.milestone.as_ref().map(|new| new.as_deref().map(milestone).transpose()).transpose()?,
         cycle: body.cycle.as_ref().map(|new| new.as_deref().map(cycle).transpose()).transpose()?,
         triage: body.triage,
+        by_hand,
     };
     stores.issues.change(workspace.id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
     answer(stores, workspace, issue.id).await
@@ -650,7 +664,8 @@ pub async fn set_criteria(
     body: Json<Vec<CriterionDraft>>,
 ) -> Answer<Vec<Criterion>> {
     let (id, name) = path.into_inner();
-    write_criteria(&stores, &own_workspace(&req, &stores, id).await?, &name, body.into_inner()).await
+    let hand = by_hand(&req, &stores).await?;
+    write_criteria(&stores, &own_workspace(&req, &stores, id).await?, &name, (body.into_inner(), hand)).await
 }
 
 /// The route and the `criteria` of the `update_issue` tool.
@@ -658,7 +673,7 @@ pub(super) async fn write_criteria(
     stores: &Stores,
     workspace: &Workspace,
     name: &str,
-    sent: Vec<CriterionDraft>,
+    (sent, by_hand): (Vec<CriterionDraft>, bool),
 ) -> Answer<Vec<Criterion>> {
     let issue = own(stores, workspace, name).await?;
     let (ids, texts): (Vec<_>, Vec<_>) = sent.into_iter().map(|draft| (draft.id, draft.text)).unzip();
@@ -667,7 +682,11 @@ pub(super) async fn write_criteria(
     };
     let ids: Vec<Option<CriterionId>> = ids.into_iter().map(id).collect::<Result<_, _>>()?;
     let wanted: Vec<_> = ids.into_iter().zip(criteria(texts)?).collect();
-    stores.issues.set_criteria(workspace.id, workspace.member, issue.id, &wanted).await.map_err(|e| refusal(&e))?;
+    stores
+        .issues
+        .set_criteria(workspace.id, (workspace.member, by_hand), issue.id, &wanted)
+        .await
+        .map_err(|e| refusal(&e))?;
     criteria_of(stores, workspace, issue.id).await
 }
 

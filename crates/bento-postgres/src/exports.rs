@@ -160,7 +160,8 @@ fn query(file: &str) -> Option<String> {
             "x.issue, x.url",
         ),
         "reviews" => list(
-            "SELECT id, issue_id AS issue, url, session_id AS session, head, author_id AS author, verdict, text, via, created_at,
+            "SELECT id, issue_id AS issue, url, session_id AS session, head, author_id AS author, rule, rule_by, verdict, text, via,
+                    created_at,
                     (SELECT COALESCE(jsonb_agg(jsonb_build_object('path', n.path, 'line', n.line, 'side', n.side,
                                                                   'text', n.text) ORDER BY n.position), '[]')
                      FROM review_notes n WHERE n.review_id = reviews.id) AS notes

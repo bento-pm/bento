@@ -10,8 +10,8 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, budgets, comments, cycles, exports, flow, identity,
-    inbox, initiatives, insights, issues, labels, links, live, mail, members, oauth, projects, recurring_tasks,
-    reviews, runners, sign_up, teams, views, webhooks, why,
+    inbox, initiatives, insights, issues, labels, links, live, mail, members, merge_rules, oauth, projects,
+    recurring_tasks, reviews, runners, sign_up, teams, views, webhooks, why,
 };
 
 #[derive(OpenApi)]
@@ -35,6 +35,7 @@ use crate::api::{
         (name = "attachments", description = "Files added to an issue or a comment"),
         (name = "external-links", description = "What is outside Bento, linked to an issue or a session, and where an issue is on a forge"),
         (name = "reviews", description = "What people decided on the merge requests of an issue"),
+        (name = "merge-rules", description = "What may merge without a person"),
         (name = "labels", description = "Labels of issues, and their groups"),
         (name = "views", description = "Named filters over the issues of a team, personal or shared"),
         (name = "projects", description = "Projects across teams, and their milestones"),
@@ -203,6 +204,13 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(links::refuse_merge)
         .service(reviews::read_reviews)
         .service(reviews::submit_review)
+        .service(merge_rules::read_merge_rules)
+        .service(merge_rules::set_merge_ruling)
+        .service(merge_rules::create_merge_rule)
+        .service(merge_rules::change_merge_rule)
+        .service(merge_rules::switch_merge_rule)
+        .service(merge_rules::delete_merge_rule)
+        .service(merge_rules::read_merge_rules_say)
         .service(links::read_external_ref)
         .service(links::set_external_ref)
         .service(links::delete_external_ref)

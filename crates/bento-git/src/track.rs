@@ -130,7 +130,8 @@ pub async fn track(
         Some(_) if !matches!(first.ci, CiStatus::Success | CiStatus::None) => {
             "The CI of this commit has not passed.".to_owned()
         }
-        Some(method) => match forge.merge(mr.number, &ask.head, method, &ask.message).await {
+        Some(_) if ask.rule.is_some() && linked.len() != 1 => "It names several issues: a person decides.".to_owned(),
+        Some(method) => match merge_asked(forge, mr, ask, method).await {
             Ok(()) => {
                 tracing::info!(url = %mr.url, sha = %ask.head, "merged");
                 follow(bento, forge, &forge.merge_request(mr.number).await?, merge).await?;
@@ -156,6 +157,31 @@ pub async fn track(
         bento.refuse(&linked.issue.id, &refusal).await?;
     }
     Ok(linked.len())
+}
+
+/// Merges it as asked. No person looked at what a rule asks for: the forge is read once more, and says the same.
+async fn merge_asked(forge: &dyn Forge, mr: &MergeRequest, ask: &LinkMerge, method: Method) -> Result<(), ForgeError> {
+    if ask.rule.is_some() {
+        let refused = |why: &str| Err(ForgeError::Refused(why.to_owned()));
+        let ci = forge.ci(&ask.head).await?;
+        if ci.status != CiStatus::Success || !ci.sure {
+            return refused("Its CI did not succeed, or skipped everything: a person decides.");
+        }
+        // Another target branch changes the diff, and not the commit.
+        let Some(diff) = forge.lands(mr).await? else {
+            return refused("It does not go to the default branch, or did not always: a person decides.");
+        };
+        let diff = snapshot(&diff);
+        let sha256 = hex::encode(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, diff.as_bytes()));
+        if ask.diff_sha256.as_ref() != Some(&sha256) {
+            return refused("Its diff is not the one the rule read: a person decides.");
+        }
+        let now = forge.merge_request(mr.number).await?;
+        if now.sha != ask.head || now.state != LinkState::Open {
+            return refused("It changed since the rule read it: a person decides.");
+        }
+    }
+    forge.merge(mr.number, &ask.head, method, &ask.message).await
 }
 
 /// What Bento keeps of a refusal, in characters.
@@ -321,7 +347,7 @@ pub mod tests {
     use std::sync::{Arc, Mutex};
 
     use actix_web::http::header::HeaderMap;
-    use bento_sdk::types::{CiStatus, LinkProvider};
+    use bento_sdk::types::{CiStatus, LinkProvider, RuleSignature};
 
     use super::*;
     use crate::forge::{Ci, Told};
@@ -338,6 +364,8 @@ pub mod tests {
         pub files: Arc<Mutex<Vec<File>>>,
         /// The commit someone asked to merge, on ENG-1.
         pub asked: Arc<Mutex<Option<String>>>,
+        /// A rule asked, which read the diff of this SHA-256.
+        pub rule: Option<String>,
         pub refused: Arc<Mutex<Vec<String>>>,
     }
 
@@ -382,7 +410,9 @@ pub mod tests {
             asked.take_if(|head| link.head.as_ref() != Some(head));
             Ok(asked.clone().filter(|_| issue == "ENG-1").map(|head| LinkMerge {
                 head,
-                by: "ann".into(),
+                by: self.rule.is_none().then(|| "ann".into()),
+                rule: self.rule.as_ref().map(|_| RuleSignature { name: "Docs".into(), author: "ann".into() }),
+                diff_sha256: self.rule.clone(),
                 at: String::new(),
                 message: "Asked by Ann".into(),
                 state: MergeState::Asked,
@@ -462,10 +492,13 @@ pub mod tests {
             Ok(Commits { shas: vec!["abc".into(), "merge".into()], partial: false })
         }
         async fn ci(&self, _: &str) -> Result<Ci, ForgeError> {
-            Ok(Ci { status: CiStatus::Failure, url: Some("https://ci/1".into()) })
+            Ok(Ci { status: CiStatus::Failure, sure: false, url: Some("https://ci/1".into()) })
         }
         async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError> {
             Ok(format!("diff --git a/{0} b/{0}\n", mr.sha))
+        }
+        async fn lands(&self, _: &MergeRequest) -> Result<Option<String>, ForgeError> {
+            Ok(None)
         }
         async fn may_merge(&self) -> Result<bool, ForgeError> {
             Ok(false)
@@ -567,6 +600,12 @@ pub mod tests {
         now: Mutex<MergeRequest>,
         answers: Mutex<Vec<Result<(), ForgeError>>>,
         ci: CiStatus,
+        /// Its CI at each reading, instead of `ci`.
+        later: Mutex<Vec<CiStatus>>,
+        skipped: bool,
+        diff: String,
+        /// What it brings to the default branch.
+        lands: Option<String>,
         merges: Mutex<Vec<(String, Method, String)>>,
     }
 
@@ -597,10 +636,15 @@ pub mod tests {
             Ok(Commits { shas: vec!["merge".into()], partial: false })
         }
         async fn ci(&self, _: &str) -> Result<Ci, ForgeError> {
-            Ok(Ci { status: self.ci, url: None })
+            let mut later = self.later.lock().unwrap();
+            let ci = if later.len() > 1 { later.remove(0) } else { self.ci };
+            Ok(Ci { status: ci, sure: ci == CiStatus::Success && !self.skipped, url: None })
         }
         async fn diff(&self, _: &MergeRequest) -> Result<String, ForgeError> {
-            Ok(String::new())
+            Ok(self.diff.clone())
+        }
+        async fn lands(&self, _: &MergeRequest) -> Result<Option<String>, ForgeError> {
+            Ok(self.lands.clone())
         }
         async fn may_merge(&self) -> Result<bool, ForgeError> {
             Ok(true)
@@ -623,6 +667,10 @@ pub mod tests {
             now: Mutex::new(open()),
             answers: Mutex::new(answers),
             ci,
+            later: Mutex::default(),
+            skipped: false,
+            diff: String::new(),
+            lands: None,
             merges: Mutex::default(),
         };
         let count = |forge: &Merging| forge.merges.lock().unwrap().len();
@@ -665,5 +713,43 @@ pub mod tests {
             track(&bento, &git, &open(), merge).await.unwrap();
             assert_eq!((count(&git), bento.refused.lock().unwrap().len()), (0, 1));
         }
+    }
+
+    #[tokio::test]
+    async fn what_a_rule_asks_for_is_read_once_more_before_it_is_merged() {
+        const DIFF: &str = "diff --git a/docs/a.md b/docs/a.md\n";
+        // printf 'diff --git a/docs/a.md b/docs/a.md\n' | sha256sum
+        let read = "9d874f6b63fba9c17074f3f0a7308b4eb0db731f881cc1226405724201f364bf";
+        let forge = || Merging {
+            now: Mutex::new(mr(LinkState::Open, "")),
+            answers: Mutex::new(vec![Ok(())]),
+            ci: CiStatus::Success,
+            later: Mutex::default(),
+            skipped: false,
+            diff: DIFF.into(),
+            lands: Some(DIFF.into()),
+            merges: Mutex::default(),
+        };
+        let merges = async |git: Merging, body: &str| {
+            let asked = Arc::new(Mutex::new(Some("abc".into())));
+            let bento = FakeBento { asked, rule: Some(read.into()), ..FakeBento::default() };
+            track(&bento, &git, &mr(LinkState::Open, body), Some(Method::Squash)).await.unwrap();
+            let count = git.merges.lock().unwrap().len();
+            (count, bento.refused.lock().unwrap().len())
+        };
+        assert_eq!(merges(forge(), "").await, (1, 0));
+        // Green when it was linked, red when it merges.
+        let red = Mutex::new(vec![CiStatus::Success, CiStatus::Failure, CiStatus::Failure]);
+        assert_eq!(merges(Merging { later: red, ..forge() }, "").await, (0, 1));
+        assert_eq!(merges(Merging { ci: CiStatus::None, ..forge() }, "").await, (0, 1), "none is not a yes");
+        assert_eq!(merges(Merging { skipped: true, ..forge() }, "").await, (0, 1), "nor is what was skipped");
+        // The same commit: what the merge request shows is of a branch of its author's, or was.
+        assert_eq!(merges(Merging { lands: Some(DIFF.replace("docs", "src")), ..forge() }, "").await, (0, 1));
+        assert_eq!(merges(Merging { lands: None, ..forge() }, "").await, (0, 1), "not to the default branch");
+        assert_eq!(merges(forge(), "Also ENG-2").await, (0, 1), "nobody judged the other issue");
+        let draft = Mutex::new(mr(LinkState::Draft, ""));
+        assert_eq!(merges(Merging { now: draft, ..forge() }, "").await, (0, 1));
+        let pushed = Mutex::new(MergeRequest { sha: "def".into(), ..mr(LinkState::Open, "") });
+        assert_eq!(merges(Merging { now: pushed, ..forge() }, "").await, (0, 0), "said by what it is now");
     }
 }

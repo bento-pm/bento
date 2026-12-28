@@ -232,13 +232,17 @@ fn ci_of(commit: Commit) -> Ci {
         "running" => CiStatus::Running,
         _ => CiStatus::Pending,
     };
-    Ci { status, url: pipeline.web_url.filter(|url| !url.is_empty()) }
+    Ci { status, sure: pipeline.status == "success", url: pipeline.web_url.filter(|url| !url.is_empty()) }
 }
 
 #[derive(Deserialize)]
 struct FileDiff {
     old_path: String,
     new_path: String,
+    #[serde(default)]
+    a_mode: String,
+    #[serde(default)]
+    b_mode: String,
     #[serde(default)]
     diff: String,
     #[serde(default)]
@@ -247,13 +251,26 @@ struct FileDiff {
     deleted_file: bool,
 }
 
-/// The files of `/diffs` as one diff in git's format.
+/// A name as git writes it: one that would end the line, or a quote, comes between quotes.
+fn quoted(name: String) -> String {
+    if name.contains(|c: char| c.is_control() || matches!(c, '"' | '\\')) { format!("{name:?}") } else { name }
+}
+
+/// The files of `/diffs` as one diff in git's format. Their modes tell a symbolic link from a file.
 fn git_diff(files: &[FileDiff]) -> String {
     let mut text = String::new();
     for file in files {
         let old = if file.new_file { "/dev/null".to_owned() } else { format!("a/{}", file.old_path) };
         let new = if file.deleted_file { "/dev/null".to_owned() } else { format!("b/{}", file.new_path) };
-        text.push_str(&format!("diff --git a/{} b/{}\n--- {old}\n+++ {new}\n", file.old_path, file.new_path));
+        let names = [format!("a/{}", file.old_path), format!("b/{}", file.new_path)].map(quoted);
+        let (old, new) = (quoted(old), quoted(new));
+        let modes = match (file.a_mode.as_str(), file.b_mode.as_str()) {
+            ("", _) | (_, "") => String::new(),
+            (_, mode) if file.new_file => format!("new file mode {mode}\n"),
+            (mode, _) if file.deleted_file => format!("deleted file mode {mode}\n"),
+            (was, is) => format!("old mode {was}\nnew mode {is}\n"),
+        };
+        text.push_str(&format!("diff --git {}\n{modes}--- {old}\n+++ {new}\n", names.join(" ")));
         text.push_str(&file.diff);
         if !file.diff.ends_with('\n') && !file.diff.is_empty() {
             text.push('\n');
@@ -383,6 +400,29 @@ impl Forge for Gitlab {
     async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError> {
         let files: Vec<FileDiff> = self.all(&format!("/merge_requests/{}/diffs", mr.number), &[]).await?;
         Ok(git_diff(&files))
+    }
+
+    async fn lands(&self, mr: &MergeRequest) -> Result<Option<String>, ForgeError> {
+        #[derive(Deserialize)]
+        struct Goes {
+            target_branch: String,
+        }
+        #[derive(Deserialize)]
+        struct Project {
+            default_branch: String,
+        }
+        #[derive(Deserialize)]
+        struct Compared {
+            diffs: Vec<FileDiff>,
+        }
+        let goes: Goes = self.get(&format!("/merge_requests/{}", mr.number), &[]).await?;
+        let project: Project = self.get("", &[]).await?;
+        if goes.target_branch != project.default_branch {
+            return Ok(None);
+        }
+        let between = [("from", project.default_branch.as_str()), ("to", mr.sha.as_str())];
+        let compared: Compared = self.get("/repository/compare", &between).await?;
+        Ok(Some(git_diff(&compared.diffs)))
     }
 
     async fn may_merge(&self) -> Result<bool, ForgeError> {
@@ -533,6 +573,7 @@ mod tests {
         let commit = include_str!("../tests/fixtures/gitlab/commit.json");
         let read = |json: &str| ci_of(serde_json::from_str(json).unwrap());
         let failed = Ci {
+            sure: false,
             status: CiStatus::Failure,
             url: Some("https://gitlab.example.org/acme/billing/-/pipelines/61".into()),
         };
@@ -581,9 +622,25 @@ mod tests {
     fn diffs_are_put_back_in_git_s_format() {
         let files: Vec<FileDiff> = serde_json::from_str(include_str!("../tests/fixtures/gitlab/diffs.json")).unwrap();
         let diff = git_diff(&files);
-        assert!(diff.starts_with("diff --git a/tax.txt b/tax.txt\n--- a/tax.txt\n+++ b/tax.txt\n@@ -1 +1 @@\n"));
-        assert!(diff.contains("diff --git a/rates.csv b/rates.csv\n--- /dev/null\n+++ b/rates.csv\n@@ -0,0 +1,2 @@\n"));
+        assert!(diff.starts_with("diff --git a/tax.txt b/tax.txt\nold mode 100644\nnew mode 100644\n--- a/tax.txt\n+++ b/tax.txt\n@@ -1 +1 @@\n"));
+        assert!(diff.contains("diff --git a/rates.csv b/rates.csv\nnew file mode 100644\n--- /dev/null\n+++ b/rates.csv\n@@ -0,0 +1,2 @@\n"));
         assert!(diff.ends_with("+CH,8.1\n"));
+        let odd = FileDiff {
+            old_path: "a\ndiff --git a/x b/x".into(),
+            new_path: "a".into(),
+            a_mode: "120000".into(),
+            b_mode: "120000".into(),
+            diff: String::new(),
+            new_file: false,
+            deleted_file: false,
+        };
+        let odd = git_diff(&[odd]);
+        assert_eq!(
+            odd.lines().filter(|line| line.starts_with("diff --git")).count(),
+            1,
+            "a name does not end its line"
+        );
+        assert!(odd.contains("\nold mode 120000\n"), "a symbolic link says it is one");
     }
 
     #[test]

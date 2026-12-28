@@ -18,14 +18,15 @@ use crate::{
     Fired, Forge, Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative,
     InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
     IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkCommits,
-    Mailing, Member, MemberId, Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue,
-    NewReview, NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId,
-    Outcome, Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask,
-    RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, Review, Role, Runner, RunnerDetails, RunnerId,
-    RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder,
-    SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails,
-    TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked,
-    WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    Mailing, Member, MemberId, MergeCandidate, MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling,
+    Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewReview, NewTokens,
+    NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence,
+    Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails,
+    RecurringTaskId, RegisteredRunner, Relation, Review, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView,
+    SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport,
+    SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId,
+    TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState,
+    Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -601,7 +602,7 @@ pub trait IssueStore: Send + Sync {
     async fn set_criteria(
         &self,
         workspace: WorkspaceId,
-        by: MemberId,
+        (by, by_hand): (MemberId, bool),
         issue: IssueId,
         criteria: &[(Option<CriterionId>, String)],
     ) -> Result<()>;
@@ -713,6 +714,36 @@ pub trait ReviewStore: Send + Sync {
     /// `Invalid("link")`: no such merge request on the issue; `Invalid("closed")`: it is merged or closed;
     /// `Invalid("head")`: it is not at this commit.
     async fn review(&self, workspace: WorkspaceId, by: MemberId, review: &NewReview) -> Result<SentBack>;
+}
+
+/// What may merge without a person (ADR-0040). Each change is an event with its before and after.
+#[async_trait]
+pub trait MergeRuleStore: Send + Sync {
+    async fn merge_ruling(&self, workspace: WorkspaceId) -> Result<MergeRuling>;
+    /// Takes effect at once: the merges rules asked for are called off, and asked again if they still should be.
+    /// `Invalid("forge")`: not an agent of the workspace, or one that a rule names.
+    async fn set_merge_ruling(&self, workspace: WorkspaceId, by: MemberId, new: &MergeRuling) -> Result<()>;
+    /// The oldest first.
+    async fn merge_rules(&self, workspace: WorkspaceId) -> Result<Vec<MergeRule>>;
+    /// Adds a rule, or rewrites this one, which then starts again: off, and compared to nobody yet. `NotFound`.
+    /// `Invalid`: `agents` (not all agents of the workspace, or the one that writes the links), or `labels`.
+    async fn write_merge_rule(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: Option<MergeRuleId>,
+        details: &MergeRuleDetails,
+    ) -> Result<MergeRuleId>;
+    /// `NotFound`. `Invalid("tried")`: turned on before it was compared to `MERGE_RULE_TRIALS` decisions.
+    async fn turn_merge_rule(&self, workspace: WorkspaceId, by: MemberId, id: MergeRuleId, on: bool) -> Result<()>;
+    /// What it approved stays, signed. `NotFound`.
+    async fn delete_merge_rule(&self, workspace: WorkspaceId, by: MemberId, id: MergeRuleId) -> Result<()>;
+    /// What the rules of now said of the merge requests of an issue.
+    async fn merge_rules_say(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<MergeRuleSaid>>;
+    /// Keeps what each rule says of it. If one that is on approves, and no person decided, signs the approval with the
+    /// rule and asks for the merge. If none does, calls off the merge a rule asked for. Without effect when it was not
+    /// written by the account the rules believe.
+    async fn judge(&self, workspace: WorkspaceId, candidate: &MergeCandidate) -> Result<()>;
 }
 
 /// Read side of the events. Operations write theirs in their own transaction.
@@ -1078,7 +1109,7 @@ pub trait RecurringTaskStore: Send + Sync {
     async fn create_recurring_task(
         &self,
         workspace: WorkspaceId,
-        by: MemberId,
+        (by, by_hand): (MemberId, bool),
         team: TeamId,
         details: &RecurringTaskDetails,
         now: DateTime<Utc>,
@@ -1089,7 +1120,7 @@ pub trait RecurringTaskStore: Send + Sync {
     async fn change_recurring_task(
         &self,
         workspace: WorkspaceId,
-        by: Option<MemberId>,
+        (by, by_hand): (Option<MemberId>, bool),
         id: RecurringTaskId,
         details: &RecurringTaskDetails,
         now: DateTime<Utc>,

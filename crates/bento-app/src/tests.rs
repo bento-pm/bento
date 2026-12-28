@@ -60,7 +60,8 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 12] = [
+const SIDE: [&str; 13] = [
+    "/merge-rules",
     "/budget",
     "/criteria",
     "/links",
@@ -139,8 +140,11 @@ impl App {
     /// Answers the links and the attachments of an issue, wherever they are asked: none, unless the test says
     /// otherwise.
     fn skip_links(&mut self) {
-        let asked = |sent: &(crate::client::Request, _)| {
-            sent.0.method == "GET" && SIDE.iter().any(|side| sent.0.path.ends_with(side))
+        let ruling = self.0.state.route == Route::MergeRules;
+        let asked = move |sent: &(crate::client::Request, _)| {
+            let path = &sent.0.path;
+            let of_the_page = ruling && path.ends_with("/merge-rules");
+            sent.0.method == "GET" && !of_the_page && SIDE.iter().any(|side| path.ends_with(side))
         };
         while let Some(at) = self.0.state.client.sent.iter().position(asked) {
             let (request, then) = self.0.state.client.sent.remove(at);
@@ -166,7 +170,7 @@ impl App {
     /// Answers which agents they may start, asked with the people, wherever it is: all the agents known, but those
     /// the test says. The agents page asks its own list, and its tests answer it.
     fn skip_startable(&mut self) {
-        if matches!(self.0.state.route, Route::Agents | Route::Runners) {
+        if matches!(self.0.state.route, Route::Agents | Route::Runners | Route::MergeRules) {
             return;
         }
         let asked = |sent: &(crate::client::Request, _)| {
@@ -901,6 +905,17 @@ impl App {
         let reply = reply.as_bytes().to_vec();
         self.0.update(move |s, tx| then(s, Ok(reply), tx));
         self.frame();
+    }
+
+    /// As `answer_any`; returns what it carried.
+    fn answer_last(&mut self, expected: &str, reply: &str) -> String {
+        let sent = &self.0.state.client.sent;
+        let carried = sent.iter().rev().find_map(|(r, _)| match &r.body {
+            Body::Json(json) if format!("{} {}", r.method, r.path) == expected => Some(json.clone()),
+            _ => None,
+        });
+        self.answer_any(expected, reply);
+        carried.unwrap()
     }
 
     /// Answers a review with nothing said of the agent; returns what it carried.
@@ -4339,7 +4354,8 @@ fn reviewed(author: &str, sha: &str, diff: &str) -> bento_api::Review {
         session: None,
         head: sha.into(),
         diff: Some(diff.into()),
-        author: author.into(),
+        author: Some(author.into()),
+        rule: None,
         verdict: bento_api::Verdict::ChangesRequested,
         text: "Not yet".into(),
         notes: vec![],
@@ -4687,7 +4703,9 @@ fn an_approved_merge_request_is_merged_from_bento_and_the_forge_s_words_show() {
         mergeable: true,
         merge: state.map(|(state, refusal)| LinkMerge {
             head: "aaaaaaa1".into(),
-            by: "m1".into(),
+            by: Some("m1".into()),
+            rule: None,
+            diff_sha256: None,
             at: "2026-12-27T10:00:00Z".into(),
             message: String::new(),
             state,
@@ -4710,7 +4728,8 @@ fn an_approved_merge_request_is_merged_from_bento_and_the_forge_s_words_show() {
         session: None,
         head: "aaaaaaa1".into(),
         diff: None,
-        author: "m1".into(),
+        author: Some("m1".into()),
+        rule: None,
         verdict: bento_api::Verdict::Approved,
         text: String::new(),
         notes: vec![],
@@ -4769,4 +4788,78 @@ fn an_admin_sets_what_the_agents_of_a_team_may_spend() {
     });
     let sent = app.answer(&format!("PUT {BUDGET}"), Ok(&read(Some(50_000_000))));
     assert_eq!(sent, r#"{"session_micros":2500000,"month_micros":50000000,"running":2,"priced_only":false}"#);
+}
+
+#[test]
+fn an_admin_writes_a_rule_and_turns_it_on_once_it_agreed_with_people() {
+    const PATH: &str = "/api/v1/workspaces/a/merge-rules";
+    let mut plain = account(false);
+    plain.workspaces = vec![workspace("a", Role::Member)];
+    assert_eq!(*App::signed_in(Route::MergeRules, plain).route(), Route::Workspaces, "admins only");
+
+    let mut app = App::signed_in(Route::MergeRules, account(false));
+    let rules = |tried: Option<i64>, on: bool| {
+        let rule = |tried| bento_api::MergeRule {
+            id: "r1".into(),
+            details: bento_api::MergeRuleDetails {
+                name: "Docs".into(),
+                agents: vec!["a1".into()],
+                labels: vec!["l1".into()],
+                paths: vec!["docs/**".into()],
+                max_lines: 50,
+                lock_files: false,
+            },
+            on,
+            author: "m1".into(),
+            tried,
+            agreed: tried,
+        };
+        let ruling =
+            bento_api::MergeRuling { stopped: false, forge: Some("a2".into()), person_paths: vec![".github".into()] };
+        json(&bento_api::MergeRules { ruling, rules: tried.map(rule).into_iter().collect(), trials: 20 })
+    };
+    app.answer_any(&format!("GET {PATH}"), &rules(None, false));
+    let agents = vec![agent("a1", "Fixer", true), agent("a2", "Forge", true)];
+    app.answer_any("GET /api/v1/workspaces/a/agents", &json(&agents));
+    app.answer_any("GET /api/v1/workspaces/a/members", &json(&vec![member("m1", "Alice", Role::Owner)]));
+    app.0.update(|s, tx| s.write_test_rule(tx));
+    let sent = app.answer(&format!("POST {PATH}"), Ok(&rules(Some(3), false)));
+    assert_eq!(
+        sent,
+        r#"{"name":"Docs","agents":["a1"],"labels":["l1"],"paths":["docs/**"],"max_lines":50,"lock_files":false}"#
+    );
+    assert_eq!(app.0.state.rules.name_of("m1"), "Alice");
+    assert!(app.0.find("rule-agent-a1").is_some() && app.0.find("rule-agent-a2").is_none(), "not the one of the forge");
+    app.click("rule-on-r1");
+    assert!(app.0.state.client.sent.iter().all(|(sent, _)| sent.method != "PATCH"), "compared to 3 reviews only");
+    app.0.update(|s, _| s.open_merge_rules());
+    app.answer_any(&format!("GET {PATH}"), &rules(Some(20), false));
+    app.click("rule-on-r1");
+    let on = app.answer_last(&format!("PATCH {PATH}/r1"), &rules(Some(20), true));
+    assert_eq!(on, r#"{"on":true}"#);
+}
+
+#[test]
+fn a_rule_says_what_it_would_do_and_signs_what_it_did() {
+    let mut app = App::reviewing(pushed("aaaaaaa1", Some("f1")), &[diff_file("f1", "aaaaaaa1")], &[]);
+    app.diff("f1", ONE);
+    let said = |head: &str, rule: &str| bento_api::MergeRuleSaid {
+        rule: rule.into(),
+        name: "Docs".into(),
+        url: MR.into(),
+        head: head.into(),
+        doubt: Some(bento_api::MergeDoubt::PersonPath),
+        about: Some(".github/ci.yml".into()),
+    };
+    app.0.update(move |s, _| s.detail.review.rules = vec![said("aaaaaaa1", "r1"), said("old", "r2")]);
+    app.frame();
+    assert!(app.0.find("rule-says-r1").is_some() && app.0.find("rule-says-r2").is_none(), "of this commit");
+
+    let rule = bento_api::RuleSignature { name: "Docs".into(), author: "m1".into() };
+    let mut review = reviewed("m1", "aaaaaaa1", "f1");
+    (review.author, review.rule, review.verdict) = (None, Some(rule), bento_api::Verdict::Approved);
+    app.0.update(move |s, _| s.detail.review.reviews = Some(vec![review]));
+    let (_, who, words, _) = crate::issue::decisions(&app.0.state).remove(0);
+    let who = who.unwrap_err();
+    assert!(who.starts_with("The rule \"Docs\", written by") && words.starts_with("approved the code"), "{who}");
 }

@@ -3,7 +3,7 @@ use std::fmt::Write;
 use chrono::{DateTime, Utc};
 
 use crate::links::named;
-use crate::{AgentSessionId, AttachmentId, IssueId, MemberId, ReviewId};
+use crate::{AgentSessionId, AttachmentId, IssueId, MemberId, ReviewId, RuleSignature};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -67,7 +67,9 @@ impl NewReview {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
     pub id: ReviewId,
-    pub author: MemberId,
+    /// `None`: a rule approved, and `rule` says which.
+    pub author: Option<MemberId>,
+    pub rule: Option<RuleSignature>,
     /// The session behind the merge request at the time.
     pub session: Option<AgentSessionId>,
     pub said: NewReview,

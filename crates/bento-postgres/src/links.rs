@@ -2,7 +2,8 @@ use async_trait::async_trait;
 use bento_domain::ports::{LinkStore, Result, StoreError};
 use bento_domain::{
     AgentSessionId, AttachmentId, ChangeOp, CiStatus, ExternalLink, ExternalRef, Forge, IssueId, Kind, LinkCommits,
-    LinkKind, LinkMerge, LinkProvider, LinkState, MemberId, MergeState, NewNotification, Verdict, WorkspaceId,
+    LinkKind, LinkMerge, LinkProvider, LinkState, MemberId, MergeState, NewNotification, RuleSignature, Verdict,
+    WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -36,6 +37,9 @@ struct Row {
     merge_state: Option<String>,
     merge_refusal: Option<String>,
     merge_via: Option<String>,
+    merge_rule: Option<String>,
+    merge_rule_by: Option<Uuid>,
+    merge_diff: Option<String>,
     updated_at: DateTime<Utc>,
 }
 
@@ -44,7 +48,8 @@ macro_rules! select {
         concat!(
             "SELECT l.issue_id, l.session_id, l.kind, l.provider, l.url, l.title, l.state, l.head, l.ci_status, l.ci_url,
                     l.attachment_id, a.created_at AS attachment_at, l.commits_partial, l.mergeable, l.undone, l.merge_head,
-                    l.merge_by, l.merge_at, l.merge_message, l.merge_state, l.merge_refusal, l.merge_via, l.updated_at
+                    l.merge_by, l.merge_at, l.merge_message, l.merge_state, l.merge_refusal, l.merge_via, l.merge_rule,
+                    l.merge_rule_by, l.merge_diff, l.updated_at
              FROM external_links l LEFT JOIN attachments a ON a.id = l.attachment_id ",
             $rest
         )
@@ -56,10 +61,12 @@ fn unknown(what: &str, value: &str) -> StoreError {
 }
 
 fn link(row: Row) -> Result<ExternalLink> {
-    let merge = match (row.merge_head, row.merge_by, row.merge_at, row.merge_message, row.merge_state) {
-        (Some(head), Some(by), Some(at), Some(message), Some(state)) => Some(LinkMerge {
+    let merge = match (row.merge_head, row.merge_at, row.merge_message, row.merge_state) {
+        (Some(head), Some(at), Some(message), Some(state)) => Some(LinkMerge {
             head,
-            by: MemberId(by),
+            by: row.merge_by.map(MemberId),
+            rule: row.merge_rule.zip(row.merge_rule_by).map(|(name, by)| RuleSignature { name, author: MemberId(by) }),
+            diff: row.merge_diff,
             at,
             message,
             state: MergeState::parse(&state).ok_or_else(|| unknown("merge", &state))?,
@@ -119,7 +126,7 @@ pub(crate) async fn told(
     links_changed(tx, workspace, issue).await
 }
 
-async fn links_changed(tx: &mut PgConnection, workspace: WorkspaceId, issue: IssueId) -> Result<()> {
+pub(crate) async fn links_changed(tx: &mut PgConnection, workspace: WorkspaceId, issue: IssueId) -> Result<()> {
     let team: Uuid = sqlx::query_scalar("SELECT team_id FROM issues WHERE id = $1")
         .bind(issue.0)
         .fetch_one(&mut *tx)
@@ -129,10 +136,10 @@ async fn links_changed(tx: &mut PgConnection, workspace: WorkspaceId, issue: Iss
 }
 
 /// The event of a merge, and the change that tells the clients to read the links again.
-async fn merge_told(
+pub(crate) async fn merge_told(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
-    by: MemberId,
+    by: impl Into<Option<MemberId>>,
     issue: IssueId,
     (name, payload): (&str, &Value),
 ) -> Result<()> {
@@ -403,7 +410,9 @@ impl LinkStore for Postgres {
             return refused("mergeable");
         }
         let verdict: Option<String> = sqlx::query_scalar(
-            "SELECT verdict FROM reviews WHERE issue_id = $1 AND url = $2 AND head = $3 ORDER BY seq DESC LIMIT 1",
+            // A rule's approval is good for that rule only, which `bento-git` checks again: a person who merges approves.
+            "SELECT verdict FROM reviews WHERE issue_id = $1 AND url = $2 AND head = $3 AND author_id IS NOT NULL
+             ORDER BY seq DESC LIMIT 1",
         )
         .bind(issue.0)
         .bind(url)
@@ -432,12 +441,13 @@ impl LinkStore for Postgres {
         if !passed {
             return refused("ci");
         }
-        if link.merge.as_ref().is_some_and(|merge| merge.state == MergeState::Asked) {
+        if link.merge.as_ref().is_some_and(|merge| merge.state == MergeState::Asked && merge.by.is_some()) {
             return Ok(link);
         }
         sqlx::query(
             "UPDATE external_links SET merge_head = $3, merge_by = $4, merge_at = now(), merge_message = $5,
-                                       merge_state = 'asked', merge_refusal = NULL, merge_via = $6
+                                       merge_state = 'asked', merge_refusal = NULL, merge_via = $6,
+                                       merge_rule_id = NULL, merge_rule = NULL, merge_rule_by = NULL, merge_diff = NULL
              WHERE issue_id = $1 AND url = $2",
         )
         .bind(issue.0)
@@ -481,7 +491,9 @@ impl LinkStore for Postgres {
         let payload = json!({ "url": url, "head": head, "reason": why });
         merge_told(&mut tx, workspace, by, issue, ("merge.refused", &payload)).await?;
         let what = NewNotification::about_issue(Kind::MergeRefused, issue);
-        inbox::notify(&mut tx, workspace, Some(by), &[merge.by], &what).await?;
+        // Whoever wrote the rule that asked, for it reads nothing.
+        let asked: Vec<MemberId> = merge.by.or(merge.rule.map(|rule| rule.author)).into_iter().collect();
+        inbox::notify(&mut tx, workspace, Some(by), &asked, &what).await?;
         tx.commit().await.map_err(error)
     }
 
@@ -691,7 +703,7 @@ mod tests {
             assert_eq!(ask("aaa").await, answer);
         }
         let asked = now().await.merge.unwrap();
-        assert_eq!((asked.head.as_str(), asked.by, asked.message.as_str()), ("aaa", admin, "By Ann"));
+        assert_eq!((asked.head.as_str(), asked.by, asked.message.as_str()), ("aaa", Some(admin), "By Ann"));
         assert_eq!(asked.via.as_deref(), Some("Cli"));
         put(link.clone()).await;
         assert_eq!(state().await, MergeState::Asked, "the same commit read again");

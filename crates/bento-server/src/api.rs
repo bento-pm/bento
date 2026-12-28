@@ -42,6 +42,7 @@ pub mod live;
 pub mod mail;
 pub mod mcp;
 pub mod members;
+pub mod merge_rules;
 pub mod oauth;
 pub mod projects;
 pub mod recurring_tasks;
@@ -107,6 +108,11 @@ async fn signed_in(req: &HttpRequest, stores: &Stores) -> Result<User, Refusal> 
         Caller::Sessions(_) => Err(sessions_refused()),
         Caller::Runner(_) => Err(runner_refused()),
     }
+}
+
+/// Whether a person signed in does this, and not a key or an application in their name (ADR-0040).
+async fn by_hand(req: &HttpRequest, stores: &Stores) -> Result<bool, Refusal> {
+    Ok(matches!(caller(req, stores).await?, Caller::Person(_)))
 }
 
 /// A registered runner's key on a route that is not about its sessions.

@@ -21,6 +21,7 @@ mod labels;
 mod links;
 mod log;
 mod members;
+mod merge_rules;
 mod names;
 mod oauth;
 pub mod ports;
@@ -53,7 +54,7 @@ pub use flow::{
 pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, SignInAttempt};
 pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CriterionId, CycleId, DocId, DocumentId, EventId, ExportId,
-    IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MilestoneId,
+    IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MergeRuleId, MilestoneId,
     NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, ReviewId, RunnerId, SavedViewId, TeamId, UserId,
     WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
 };
@@ -71,6 +72,10 @@ pub use links::{
 };
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
 pub use members::{Invitation, InvitationPreview, Member, NewInvitation};
+pub use merge_rules::{
+    Doubt, Doubted, MERGE_RULE_TRIALS, MergeCandidate, MergeFacts, MergeRule, MergeRuleDetails, MergeRuleSaid,
+    MergeRuling, PERSON_PATHS, RuleSignature, Touched, touched, valid_merge_path,
+};
 pub use names::{InvalidTeamKey, TeamKey};
 pub use oauth::{Allowed, AuthRequest, NewTokens, OAuthClient, OAuthGrant, Scopes};
 pub use projects::{Milestone, MilestoneChange, Progress, Project, ProjectChange, ProjectDetails, ProjectStatus};

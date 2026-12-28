@@ -49,6 +49,7 @@ ids!(
     ProjectId,
     RecurringTaskId,
     ReviewId,
+    MergeRuleId,
     RunnerId,
     SavedViewId,
     TeamId,

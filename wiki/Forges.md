@@ -62,6 +62,10 @@ At startup, `bento-git` checks the token. If it may not merge, the log says so a
   issue; a rebase has no commit to say it in.
 - With Bento's webhook (`[bento] webhook_secret`) it is merged at once; without it, at the next pass.
 
+An admin can also let a [rule](Agents#merge-without-a-person) approve and merge. `bento-git` then reads the CI, the diff and
+the state again just before it merges, and leaves it to a person if anything is not what the rule read, or if the CI
+skipped everything.
+
 ## Issues in sync
 
 With `[repository.issues]`, it also keeps the repository's issues and a project's in sync, both ways: title,

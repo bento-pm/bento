@@ -38,6 +38,7 @@ mod list;
 mod live;
 mod login;
 mod members;
+mod merge_rules;
 mod occurrences;
 mod pages;
 mod palette;

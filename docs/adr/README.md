@@ -38,3 +38,4 @@
 | [0037](0037-decisions-outlive-the-events.md) | What was decided in a session is kept for good, and a commit leads to it | 2026-12-28 |
 | [0038](0038-results-by-agent-are-counted-when-asked-and-judge-no-one.md) | Results by agent are counted when asked, and judge no one | 2026-12-28 |
 | [0039](0039-agents-stop-at-a-budget-their-runners-report.md) | Agents stop at a budget their runners report | 2026-12-28 |
+| [0040](0040-a-rule-approves-in-its-own-name-and-only-what-the-forge-says.md) | A rule approves in its own name, and believes only the forge | 2026-12-28 |

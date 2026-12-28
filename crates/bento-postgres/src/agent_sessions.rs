@@ -1890,10 +1890,10 @@ mod tests {
         assert_eq!(marks().await, [(ids[0], false, false), (ids[1], false, false)], "proved again");
 
         let reworded = [(Some(ids[1]), "It says so".to_owned()), (Some(ids[0]), "It saves twice".to_owned())];
-        pg.set_criteria(ws, admin, issue, &reworded).await.unwrap();
+        pg.set_criteria(ws, (admin, true), issue, &reworded).await.unwrap();
         assert_eq!(marks().await, [(ids[1], false, false), (ids[0], true, false)]);
         assert_eq!(pg.sessions(ws, issue).await.unwrap()[0].evidence[1].wording, "It saves");
-        pg.set_criteria(ws, admin, issue, &reworded[1..]).await.unwrap();
+        pg.set_criteria(ws, (admin, true), issue, &reworded[1..]).await.unwrap();
         assert_eq!(marks().await, [(ids[0], true, false), (ids[1], true, false)], "kept once its criterion is gone");
     }
 

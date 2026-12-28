@@ -264,6 +264,56 @@ merge_method = \"$style\""
     echo "  once, by the next pass"
 done
 
+echo "What a rule merges, and what it does not…"
+LABEL=$(bento POST "/workspaces/$WS/labels" -d '{"name":"docs","color":"#30a46c"}' | jq -r '.id // (.labels[] | select(.name=="docs") | .id)')
+bento PUT "/workspaces/$WS/merge-rules" -d "{\"stopped\":false,\"forge\":\"$(echo "$AGENT" | jq -r .agent.id)\",\"person_paths\":[]}" >/dev/null
+RULE=$(bento POST "/workspaces/$WS/merge-rules" -d "{\"name\":\"Docs\",\"agents\":[\"$CODER_ID\"],\"labels\":[\"$LABEL\"],\"paths\":[\"docs-*\"],\"max_lines\":9}" | jq -r '.rules[0].id')
+# In place of the 20 reviews it takes, which the tests of the database cover.
+ON="UPDATE merge_rules SET is_on = TRUE WHERE id = '$RULE'"
+psql "$DB_URL" -qc "$ON" 2>/dev/null || "$ENGINE" exec bento-dev-db psql -U bento -d "$DB_NAME" -qc "$ON"
+# ruled <branch>: an issue the rule is about, and the agent's run that proves it at $HEAD, a commit of that branch.
+ruled() {
+    KEY=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d "{\"title\":\"$1\",\"labels\":[\"$LABEL\"],\"criteria\":[\"It reads well\",\"It is short\"]}" | jq -r .identifier)
+    bento POST "/workspaces/$WS/issues/$KEY/agent-sessions" -d "{\"agent\":\"$CODER_ID\"}" >/dev/null
+    take
+    finish "$HEAD" met "" "$1"
+}
+says() { bento GET "/workspaces/$WS/issues/$KEY/merge-rules" | jq -r ".[] | select(.head==\"$HEAD\") | .doubt"; }
+HEAD=$(push docs docs-one.txt)
+ruled docs
+open "$KEY" docs >/dev/null
+passes "$HEAD"
+until_ok "[ \"\$(link $KEY .state)\" = merged ]" "the rule did not merge it: $(says)"
+is "who approved" "$(bento GET "/workspaces/$WS/issues/$KEY/reviews" | jq -r '.[] | "\(.author) \(.rule.name)"')" "null Docs"
+echo "  approved and merged with no person, in the rule's name"
+
+# A branch of the agent's hides what it brings to main, until it retargets its pull request.
+push hidden evil.txt >/dev/null
+HEAD=$(forge POST /repos/bento/shop/contents/docs-two.txt -d "{\"content\":\"$(echo docs | base64)\",\"message\":\"Docs\",\"branch\":\"hidden\",\"new_branch\":\"trick\"}" | jq -r .commit.sha)
+ruled trick
+BEFORE=$(main_at)
+MR=$(forge POST /repos/bento/shop/pulls -d "{\"head\":\"trick\",\"base\":\"hidden\",\"title\":\"Work on $KEY\"}" | jq -r .html_url)
+passes "$HEAD"
+until_ok "[ \"\$(link $KEY .merge.state)\" = refused ]" "a merge to another branch than main was not refused: $(says)"
+is "the rule" "$(says)" null
+forge PATCH "/repos/bento/shop/pulls/${MR##*/}" -d '{"base":"main"}' >/dev/null
+# As the agent can: without its link, nothing says it was refused.
+curl -sf -G -X DELETE -H "Authorization: Bearer $CODER_KEY" --data-urlencode "url=$MR" "$BENTO/api/v1/workspaces/$WS/issues/$KEY/external_links"
+until_ok "[ \"\$(says)\" = path ]" "once retargeted, the rule does not see what it hides"
+is "a click on Merge" "$(ask "$KEY" "$MR" "$HEAD")" 409
+echo "  not what a retargeted pull request hides"
+
+# Harmless now, but it went elsewhere: Forgejo cannot tell which branch a diff was of.
+HEAD=$(push moved docs-three.txt)
+ruled moved
+MR=$(forge POST /repos/bento/shop/pulls -d "{\"head\":\"moved\",\"base\":\"hidden\",\"title\":\"Work on $KEY\"}" | jq -r .html_url)
+forge PATCH "/repos/bento/shop/pulls/${MR##*/}" -d '{"base":"main"}' >/dev/null
+passes "$HEAD"
+until_ok "[ \"\$(link $KEY .merge.state)\" = refused ]" "a pull request that changed target was not refused: $(says)"
+sleep 6
+is "main" "$(main_at)" "$BEFORE"
+echo "  nor one that changed target: $(link "$KEY" .merge.refusal)"
+
 echo "The forge refuses…"
 ready guarded
 forge POST /repos/bento/shop/branch_protections -d '{"rule_name":"main","required_approvals":1}' >/dev/null

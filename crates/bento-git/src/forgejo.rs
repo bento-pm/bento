@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::config::Method;
 use crate::forge::{
     COMMITS_MAX, Ci, Commits, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest,
-    RepoCommit, Rights, Told, landed, let_in, merged, signed,
+    RepoCommit, Rights, Target, Told, landed, let_in, merged, signed,
 };
 
 pub struct Forgejo {
@@ -252,7 +252,8 @@ fn ci_of(combined: Combined) -> Ci {
     // The run to look at: the first that failed, else the first.
     let failed = statuses.iter().find(|s| matches!(s.status.as_deref(), Some("failure" | "error")));
     let url = failed.or(statuses.first()).and_then(|s| s.target_url.clone()).filter(|url| !url.is_empty());
-    Ci { status, url }
+    let sure = status == CiStatus::Success && statuses.iter().any(|s| s.status.as_deref() == Some("success"));
+    Ci { status, sure, url }
 }
 
 #[derive(Deserialize)]
@@ -381,6 +382,21 @@ impl Forge for Forgejo {
         Err(ForgeError::NotYet(mr.sha.clone()))
     }
 
+    async fn lands(&self, mr: &MergeRequest) -> Result<Option<String>, ForgeError> {
+        #[derive(Deserialize)]
+        struct Happened {
+            #[serde(rename = "type")]
+            what: String,
+        }
+        // It has no diff of two commits to give. This one is of the default branch if it goes there now, and its history,
+        // read last, says it never went elsewhere. `all` stops at 1000: past that, it cannot tell.
+        let diff = self.diff(mr).await?;
+        let target: Target = self.get(&format!("/pulls/{}", mr.number), &[]).await?;
+        let history: Vec<Happened> = self.all(&format!("/issues/{}/timeline", mr.number), &[]).await?;
+        let moved = history.len() >= 1000 || history.iter().any(|event| event.what == "change_target_branch");
+        Ok((target.default().is_some() && !moved).then_some(diff))
+    }
+
     async fn may_merge(&self) -> Result<bool, ForgeError> {
         // The repository tells what the account may do, not what its token may.
         let probe = self.to(reqwest::Method::POST, "/pulls/0/merge").json(&serde_json::json!({ "Do": "merge" }));
@@ -504,7 +520,7 @@ mod tests {
             r#"{"state":"failure","statuses":[{"status":"success","target_url":"https://ci/1"},
             {"status":"failure","target_url":"https://ci/2"}]}"#,
         );
-        assert_eq!(failed, Ci { status: CiStatus::Failure, url: Some("https://ci/2".into()) });
+        assert_eq!(failed, Ci { status: CiStatus::Failure, sure: false, url: Some("https://ci/2".into()) });
         assert_eq!(read(r#"{"state":"pending","statuses":[{"status":"pending"}]}"#).status, CiStatus::Running);
     }
 

@@ -21,6 +21,7 @@ mod labels;
 mod links;
 mod log;
 mod members;
+mod merge_rules;
 mod oauth;
 mod projects;
 mod recurring_tasks;

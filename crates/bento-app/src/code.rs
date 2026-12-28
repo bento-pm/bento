@@ -68,10 +68,11 @@ impl State {
         });
     }
 
-    /// Whether the commit it is at is approved.
+    /// Whether a person approved the commit it is at: a rule's approval is not for others to merge with.
     fn approved(&self, link: &ExternalLink) -> bool {
         let mut counts = self.detail.review.reviews.iter().flatten();
-        let last = counts.find(|review| review.url == link.url && !review.outdated && !review.replaced);
+        let last = counts
+            .find(|review| review.url == link.url && review.author.is_some() && !review.outdated && !review.replaced);
         last.is_some_and(|review| review.verdict == Verdict::Approved)
     }
 
@@ -202,7 +203,13 @@ pub fn merging(s: &State, t: &Theme, link: &ExternalLink, key: &str) -> Option<E
     let approved = s.approved(link);
     let state = link.merge.as_ref().map(|merge| merge.state);
     let words = link.merge.as_ref().and_then(|merge| match merge.state {
-        MergeState::Asked => Some((t!("code.merging", who = s.issues.person_name(Some(&merge.by))), t.text_secondary)),
+        MergeState::Asked => {
+            let who = match &merge.rule {
+                Some(rule) => crate::issue::signed(s, rule),
+                None => s.issues.person_name(merge.by.as_deref()),
+            };
+            Some((t!("code.merging", who = who), t.text_secondary))
+        }
         MergeState::Refused => {
             Some((t!("code.merge-refused", why = merge.refusal.as_deref().unwrap_or_default()), t.danger_text))
         }

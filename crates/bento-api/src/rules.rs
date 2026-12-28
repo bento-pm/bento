@@ -195,6 +195,15 @@ pub fn valid_commit(sha: &str) -> bool {
 }
 
 /// A million US dollars.
+pub const MERGE_RULES_MAX: usize = 50;
+/// Of a rule, and of the paths that need a person.
+pub const MERGE_PATHS_MAX: usize = 100;
+pub const MERGE_LINES_MAX: i32 = 100_000;
+pub const MERGE_RULE_INVALID: &str =
+    "A rule has a name, one agent, one label and one path at least, and a number of lines from 1 to 100000.";
+pub const MERGE_PATH_INVALID: &str =
+    "A path is written from the root of the repository, in plain letters, such as docs/** or **/*.md.";
+
 pub const BUDGET_MICROS_MAX: i64 = 1_000_000_000_000;
 pub const BUDGET_INVALID: &str = "A limit is more than nothing, and a million dollars at most.";
 pub const BUDGET_RUNNING_MAX: i32 = 1000;
