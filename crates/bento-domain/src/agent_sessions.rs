@@ -91,6 +91,31 @@ pub struct AgentSession {
     pub ended_at: Option<DateTime<Utc>>,
     /// What it says of the criteria of the issue, in their order. Empty in the answer to a claim.
     pub evidence: Vec<Evidence>,
+    /// What was decided on the way, the oldest first. Empty in the answer to a claim.
+    pub decisions: Vec<Decision>,
+}
+
+/// What an agent chose, and why, as it says when it finishes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewDecision {
+    pub what: String,
+    pub why: String,
+    pub instead_of: Option<String>,
+}
+
+/// A decision as kept for good: the agent's, or the answer a person gave it (ADR-0037).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decision {
+    /// For an answer: the answer.
+    pub what: String,
+    /// None for an answer.
+    pub why: Option<String>,
+    pub instead_of: Option<String>,
+    /// What the agent asked, for an answer.
+    pub question: Option<String>,
+    /// None: the agent decided.
+    pub answered_by: Option<MemberId>,
+    pub created_at: DateTime<Utc>,
 }
 
 /// Whether a criterion holds, as the agent says.
@@ -232,4 +257,5 @@ pub struct SessionEnd {
     pub branch: Option<String>,
     pub pull_request: Option<String>,
     pub usage: Usage,
+    pub decisions: Vec<NewDecision>,
 }

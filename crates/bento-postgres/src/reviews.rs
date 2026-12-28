@@ -210,6 +210,7 @@ mod tests {
                 branch: Some("fix/x".into()),
                 pull_request: Some(URL.into()),
                 usage: Usage::default(),
+                decisions: vec![],
             };
             pg.finish(ws, agent, session, claim, &end).await.unwrap();
             taken

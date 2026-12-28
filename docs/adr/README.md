@@ -35,3 +35,4 @@
 | [0034](0034-runners-an-admin-registers-pull-agent-sessions.md) | Runners an admin registers pull agent sessions with a lease, each with its own key | 2026-12-27 |
 | [0035](0035-a-person-reviews-one-commit.md) | A person reviews one commit, and a review is never changed | 2026-12-27 |
 | [0036](0036-bt-is-a-client-of-the-public-api-and-keeps-one-token-per-workspace.md) | `bt` is a client of the public API, and keeps one token per workspace | 2026-12-27 |
+| [0037](0037-decisions-outlive-the-events.md) | What was decided in a session is kept for good, and a commit leads to it | 2026-12-28 |

@@ -138,7 +138,8 @@ impl Client {
 
     /// Finish a session
     ///
-    /// With the agent's key: `succeeded` or `failed`, what it did, and the branch and pull request it made.
+    /// With the agent's key: `succeeded` or `failed`, what it did, the branch and pull request it made, and what it decided
+    /// that would surprise who reads the code later.
     ///
     /// - `id`: Id of the workspace
     /// - `session`: Id of the session
@@ -1664,6 +1665,21 @@ impl Client {
     /// `PATCH /api/v1/workspaces/{id}/views/{view}`
     pub async fn change_view(&self, id: &str, view: &str, body: &bento_api::SavedViewChange) -> Result<bento_api::SavedView> {
         let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/views/{view}", id = segment(id), view = segment(view))).json(body);
+        Self::json(request).await
+    }
+
+    /// Ask why commits are there
+    ///
+    /// For each merge request that brought some of them: its issue and criteria, the agent's sessions behind it with what
+    /// was decided and why, and the approval. A commit that is in none of the answers is not known, or leads to an issue
+    /// one does not see.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `commit`: Whole ids, 1 to 20, with commas between them
+    ///
+    /// `GET /api/v1/workspaces/{id}/why`
+    pub async fn read_why(&self, id: &str, commit: &str) -> Result<Vec<bento_api::Why>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/why", id = segment(id))).query(&[Some(("commit", commit.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 }

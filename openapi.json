@@ -2398,7 +2398,7 @@
           "agent-sessions"
         ],
         "summary": "Finish a session",
-        "description": "With the agent's key: `succeeded` or `failed`, what it did, and the branch and pull request it made.",
+        "description": "With the agent's key: `succeeded` or `failed`, what it did, the branch and pull request it made, and what it decided\nthat would surprise who reads the code later.",
         "operationId": "finish_agent_session",
         "parameters": [
           {
@@ -14211,6 +14211,79 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/why": {
+      "get": {
+        "tags": [
+          "external-links"
+        ],
+        "summary": "Ask why commits are there",
+        "description": "For each merge request that brought some of them: its issue and criteria, the agent's sessions behind it with what\nwas decided and why, and the approval. A commit that is in none of the answers is not known, or leads to an issue\none does not see.",
+        "operationId": "read_why",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "description": "Whole ids, 1 to 20, with commas between them",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One per merge request, in the order of the commits; empty when none is known",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Why"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No commit, too many, or one that is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/auth/callback": {
       "get": {
         "tags": [
@@ -14671,6 +14744,13 @@
           "created_at": {
             "type": "string",
             "description": "RFC 3339, in UTC."
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Decision"
+            },
+            "description": "What was decided on the way, the oldest first. Kept for good, unlike the steps. Empty in the answer to a claim."
           },
           "ended_at": {
             "type": [
@@ -15774,6 +15854,51 @@
           },
           "tally": {
             "$ref": "#/components/schemas/Tally"
+          }
+        }
+      },
+      "Decision": {
+        "type": "object",
+        "description": "Something decided while an agent worked: by the agent, in its words, or by a person who answered it.",
+        "required": [
+          "what",
+          "created_at"
+        ],
+        "properties": {
+          "answered_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the membership of who answered. None: the agent decided."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "instead_of": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a person's answer: what the agent asked."
+          },
+          "what": {
+            "type": "string",
+            "description": "What was decided. For a person's answer: the answer."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None for a person's answer."
           }
         }
       },
@@ -17943,6 +18068,31 @@
           }
         }
       },
+      "NewDecision": {
+        "type": "object",
+        "description": "What an agent chose, and why: 1 KiB in all.",
+        "required": [
+          "what",
+          "why"
+        ],
+        "properties": {
+          "instead_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a reader would have expected, such as \"Retry on every 5xx\"."
+          },
+          "what": {
+            "type": "string",
+            "description": "Such as \"Retry only on 503\"."
+          },
+          "why": {
+            "type": "string",
+            "description": "Such as \"A 500 of this API is not safe to repeat\"."
+          }
+        }
+      },
       "NewDoc": {
         "type": "object",
         "required": [
@@ -19960,6 +20110,13 @@
               "null"
             ]
           },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewDecision"
+            },
+            "description": "10 at most: what would surprise who reads the code later, not a journal."
+          },
           "pull_request": {
             "type": [
               "string",
@@ -21195,6 +21352,107 @@
           },
           "status": {
             "$ref": "#/components/schemas/DeliveryStatus"
+          }
+        }
+      },
+      "Why": {
+        "type": "object",
+        "description": "Why commits are there: the merge request that brought them, and what was asked, decided and approved.",
+        "required": [
+          "commits",
+          "partial",
+          "link",
+          "issue",
+          "identifier",
+          "title",
+          "criteria",
+          "sessions"
+        ],
+        "properties": {
+          "approval": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Review",
+                "description": "The review that approved its last commit. None: no one did in Bento."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those asked about that it brought."
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Criterion"
+            }
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Such as `ENG-123`."
+          },
+          "issue": {
+            "type": "string",
+            "description": "Id of the issue: its discussion is read with it."
+          },
+          "link": {
+            "$ref": "#/components/schemas/ExternalLink"
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "It had too many commits: the others do not lead to it."
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhySession"
+            },
+            "description": "The agent's sessions behind it, the first round first. Empty: a person made it."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "WhySession": {
+        "type": "object",
+        "description": "A session behind a merge request: what it did, and what was decided.",
+        "required": [
+          "id",
+          "agent",
+          "decisions"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "Id of the agent's membership."
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Decision"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "started_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

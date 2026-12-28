@@ -8,7 +8,7 @@ use bento_api::{AskMerge, LinkKind, LinkState, NewReview};
 use bento_domain::{KeyBearer, attachment_key};
 use serde_json::{Value, json};
 
-use super::steer::{cut, proofs, proofs_text, quote, word};
+use super::steer::{cut, decided as decided_in, decided_text, proofs, proofs_text, quote, word};
 use super::work::{ISSUE, args, done, lines, required};
 use super::{Ctx, Done, Tool};
 use crate::api::agent_sessions as runs;
@@ -164,8 +164,10 @@ async fn read_review(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
 
     let criteria = criteria_of(&ctx.stores, &ctx.workspace, issue.id).await?.0;
     let sessions = ctx.stores.sessions.sessions(ctx.workspace.id, issue.id).await.map_err(|e| Refusal::failed(&e))?;
-    let run = sessions.into_iter().map(runs::body).find(|run| Some(&run.id) == link.session.as_ref());
-    let said = run.as_ref().map(proofs).unwrap_or_default();
+    let sessions: Vec<_> = sessions.into_iter().map(runs::body).collect();
+    let run = sessions.iter().find(|run| Some(&run.id) == link.session.as_ref());
+    let on_the_way = decided_in(bento_api::behind(&sessions, &link).into_iter().rev());
+    let said = run.map(proofs).unwrap_or_default();
     let decided = reviews::list(&ctx.stores, ctx.workspace.id, issue.id).await?;
     let decided: Vec<_> = decided.into_iter().filter(|review| review.url == link.url).collect();
     let files = diff.as_ref().map(|diff| diff.files.as_slice()).unwrap_or_default();
@@ -174,7 +176,7 @@ async fn read_review(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
         .take(FILES)
         .map(|file| json!({ "path": file.path, "added": file.added, "removed": file.removed, "binary": file.binary }));
     let head = link.head.as_deref().unwrap_or("not known: it cannot be decided on");
-    let (ci, summary) = (word(&link.ci_status), run.as_ref().and_then(|run| run.summary.as_deref()));
+    let (ci, summary) = (word(&link.ci_status), run.and_then(|run| run.summary.as_deref()));
 
     let mut text = format!("{} {}\n{}\nCommit: {head}\nCI: {ci}", issue.identifier(), issue.title, link.url);
     if let Some(warning) = warning {
@@ -187,6 +189,7 @@ async fn read_review(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
             text = format!("{text}\n{what}, by who made it:\n{}", quote(wrote));
         }
     }
+    text = format!("{text}{}", decided_text(&on_the_way));
     text = lines(
         format!("{text}\nDecisions:"),
         decided.iter().map(|review| {
@@ -211,6 +214,7 @@ async fn read_review(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
             "merge": link.merge,
             "criteria": criteria,
             "decisions": decided,
+            "session_decisions": on_the_way,
             "warning": warning,
             "agent_wrote": {
                 "title": link.title.as_deref().map(cut),

@@ -583,11 +583,13 @@ pub fn view(s: &State, t: &Rc<Theme>, window: (f32, f32), narrow: bool) -> El {
     };
     let title = label(issue.title.clone(), SECTION, t.title).wrap().role("heading").level(2);
     let run = link.session.as_ref().and_then(|id| s.detail.sessions.list.iter().find(|run| &run.id == id));
+    let behind = bento_api::behind(&s.detail.sessions.list, link);
     let about = col()
         .w_full()
         .gap(20.0)
         .child(asked(s, t, issue.description.as_deref(), title))
         .children(crate::evidence::beside(s, t, run))
+        .children(crate::decisions::view(s, t, "review", 2, behind.into_iter().rev()))
         .child(look_at(s, t, link, run));
     let code = diff(s, t, link, narrow);
     // On a short window, the decision scrolls with the rest.

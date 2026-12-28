@@ -50,6 +50,7 @@ pub mod sign_up;
 pub mod teams;
 pub mod views;
 pub mod webhooks;
+pub mod why;
 
 const SAVE_FAILED: &str = "Something went wrong, nothing was saved. Try again.";
 

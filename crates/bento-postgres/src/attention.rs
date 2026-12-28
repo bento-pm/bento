@@ -238,6 +238,7 @@ mod tests {
                 branch: None,
                 pull_request: url.map(str::to_owned),
                 usage: Usage { cost_micros: 5, ..Usage::default() },
+                decisions: vec![],
             };
             self.pg.finish(self.ws, self.agent, session, claim, &end).await.unwrap();
         }

@@ -11,7 +11,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, comments, cycles, exports, flow, identity, inbox,
     initiatives, insights, issues, labels, links, live, mail, members, oauth, projects, recurring_tasks, reviews,
-    runners, sign_up, teams, views, webhooks,
+    runners, sign_up, teams, views, webhooks, why,
 };
 
 #[derive(OpenApi)]
@@ -197,6 +197,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(links::read_external_links)
         .service(links::upsert_external_link)
         .service(links::find_commit_links)
+        .service(why::read_why)
         .service(links::delete_external_link)
         .service(links::ask_merge)
         .service(links::refuse_merge)

@@ -143,6 +143,35 @@ each its id, a result (met, not_met or not_checked), the command you ran with it
 never guess. If one is not met, say so. After another commit, check again.
 ```
 
+## Decisions
+
+When it finishes, a session may say what it decided that would surprise who reads the code later: up to 10 `decisions` in
+the body of `POST …/finish` (what `handle` returns in `runAgent`, or `finish` over MCP), 1 KiB each.
+
+```json
+{ "status": "succeeded", "decisions": [{
+  "what": "Retry only on 503", "why": "A 500 of this API is not safe to repeat", "instead_of": "Retry on every 5xx"
+}] }
+```
+
+A question a person answered becomes a decision by itself, with who answered. They show on the session's card and on the
+review page, and they are kept when the steps are purged ([retention](Configuration)).
+
+What to add to the prompt of an agent whose runner sends them:
+
+```text
+When you finish, list the choices that would surprise someone who reads this code in a year: what you chose, why, and what
+they would have expected instead. Not a journal of what you did. If nothing would surprise them, list nothing.
+```
+
+### Why is this code here
+
+`GET /api/v1/workspaces/{id}/why?commit=<id>` goes from a commit to its reasons: the merge request that brought it, the
+issue and its criteria, the sessions with their decisions, and the review that approved it. Up to 20 whole ids at once,
+with commas between them, give one answer per merge request. A commit that is in none of them is not known, or leads to an
+issue you do not see: Bento does not say which. The commits come from [bento-git](Forges), whether merged, squashed or
+rebased.
+
 ## Ways to run one
 
 - [caffeine](Caffeine): each session becomes a run of a pipeline, without anyone in front of it.

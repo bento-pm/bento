@@ -337,6 +337,24 @@ pub(super) fn proofs_text<'a>(proofs: impl Iterator<Item = &'a Value>) -> String
     text
 }
 
+/// What was decided in these runs: by the agent, or by who answered it.
+pub(super) fn decided<'a>(runs: impl Iterator<Item = &'a AgentSession>) -> Vec<Value> {
+    runs.flat_map(|run| &run.decisions).map(|decision| json!(decision)).collect()
+}
+
+/// The same, to read.
+pub(super) fn decided_text(decided: &[Value]) -> String {
+    let mut text = String::new();
+    for decision in decided {
+        let of = |name: &str| decision.get(name).and_then(Value::as_str);
+        let who = if of("answered_by").is_some() { "a person answered the agent" } else { "says the agent" };
+        let parts = [("", "what"), ("Because: ", "why"), ("Instead of: ", "instead_of"), ("It asked: ", "question")];
+        let said = parts.iter().filter_map(|(before, name)| of(name).map(|said| format!("{before}{said}")));
+        text = format!("{text}\n- Decided, {who}:\n{}", quote(&said.collect::<Vec<_>>().join("\n")));
+    }
+    text
+}
+
 /// The answer about one session, after `head`.
 async fn told(ctx: &Ctx, head: &str, session: AgentSessionId) -> Result<Done, Refusal> {
     let (session, cursor) = now(ctx, session).await?;
@@ -345,7 +363,11 @@ async fn told(ctx: &Ctx, head: &str, session: AgentSessionId) -> Result<Done, Re
     let summary = session.summary.as_deref().map(quote);
     let text = lines(head.to_owned(), [text].into_iter().chain(summary));
     let evidence = proofs(&session);
-    done(text, json!({ "session": data, "agent_wrote_evidence": evidence, "cursor": cursor }))
+    let decided = decided(std::iter::once(&session));
+    done(
+        text,
+        json!({ "session": data, "agent_wrote_evidence": evidence, "session_decisions": decided, "cursor": cursor }),
+    )
 }
 
 #[derive(serde::Deserialize)]
@@ -398,6 +420,8 @@ async fn read_session(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
     let mut text = read.text.trim_start().to_owned();
     let proofs = read.data.get("agent_wrote_evidence").and_then(Value::as_array).cloned();
     text = format!("{text}{}", proofs_text(proofs.iter().flatten()));
+    let decided = read.data.get("session_decisions").and_then(Value::as_array).cloned().unwrap_or_default();
+    text = format!("{text}{}", decided_text(&decided));
     if !page.entries.is_empty() {
         text = format!("{text}\nLast steps:");
     }
