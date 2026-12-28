@@ -14,19 +14,20 @@ use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
     AttentionItem, AuthRequest, Budget, BudgetUse, Changes, Comment, CommentId, Credentials, Criterion, CriterionId,
     Cycle, CycleId, CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery,
-    DueSuggestion, EmailNotifications, Event, EventId, Export, ExportId, ExternalIdentity, ExternalLink, ExternalRef,
-    Fired, FirstSteps, Forge, Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative,
-    InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
-    IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkCommits,
-    Mailing, Member, MemberId, MergeCandidate, MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling,
-    Milestone, MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewReview, NewTokens,
-    NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence,
-    Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails,
-    RecurringTaskId, RegisteredRunner, Relation, Review, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView,
-    SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport,
-    SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId,
-    TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState,
-    Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    DueSuggestion, EmailNotifications, Event, EventId, Export, ExportId, Extension, ExtensionId, ExternalIdentity,
+    ExternalLink, ExternalRef, Fired, FirstSteps, Forge, Grantee, Held, IdentityProvider, IdentityProviderDetails,
+    IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId,
+    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
+    LabelGroupId, LabelId, LinkCommits, Mailing, Manifest, Member, MemberId, MergeCandidate, MergeRule,
+    MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange, MilestoneId, NewAgent,
+    NewApiKey, NewInvitation, NewIssue, NewReview, NewTokens, NewWebhook, Notice, Notification, NotificationId,
+    OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof,
+    PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, Review, Role,
+    Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack,
+    SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage,
+    Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId,
+    Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
+    WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -272,6 +273,38 @@ pub trait RunnerStore: Send + Sync {
     ) -> Result<Option<(AgentSession, uuid::Uuid)>>;
     /// The agent and the issue of a session it took. `NotFound`: not its own, or it no longer runs this agent.
     async fn held_by(&self, id: RunnerId, session: AgentSessionId) -> Result<(MemberId, IssueId)>;
+}
+
+/// The extensions of a workspace (#284). What an admin does writes `events` (ADR-0004), and so does a manifest that
+/// changed; the caller checks first that `by` may do it.
+#[async_trait]
+pub trait ExtensionStore: Send + Sync {
+    /// By name.
+    async fn extensions(&self, workspace: WorkspaceId) -> Result<Vec<Extension>>;
+    /// `approved`: of what the manifest asks for, what the admin saw. `Conflict`: it is there already.
+    async fn add_extension(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        manifest: &Manifest,
+        approved: Scopes,
+    ) -> Result<ExtensionId>;
+    /// Takes its manifest as it is now, or keeps the last one with why this one was not taken. New scopes are not
+    /// approved, those it no longer asks for are gone. `by`: `None` for the daily reading.
+    async fn reread_extension(
+        &self,
+        workspace: WorkspaceId,
+        by: Option<MemberId>,
+        id: ExtensionId,
+        read: std::result::Result<&Manifest, &str>,
+    ) -> Result<()>;
+    /// Approves these too, of what it asks for.
+    async fn approve_scopes(&self, workspace: WorkspaceId, by: MemberId, id: ExtensionId, scopes: Scopes)
+    -> Result<()>;
+    /// Revokes every grant made to it in this workspace, and forgets those on their way.
+    async fn remove_extension(&self, workspace: WorkspaceId, by: MemberId, id: ExtensionId) -> Result<()>;
+    /// Those to read again, put off for a day: no other server takes them.
+    async fn extensions_to_read(&self, limit: i64) -> Result<Vec<Extension>>;
 }
 
 /// The runs of agents on issues (#50). Each change writes `events` and `change_log` (ADR-0004). Assigning an issue

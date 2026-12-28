@@ -98,6 +98,7 @@ pub struct State {
     pub runners: crate::runners::Runners,
     pub steps: crate::first_steps::Steps,
     pub rules: crate::merge_rules::Rules,
+    pub extensions: crate::extensions::Extensions,
     pub recurring: crate::recurring::Recurring,
     pub images: Images,
     /// A newer desktop app, once GitHub said so.
@@ -160,6 +161,7 @@ impl Default for State {
             runners: crate::runners::Runners::default(),
             steps: crate::first_steps::Steps::default(),
             rules: crate::merge_rules::Rules::default(),
+            extensions: crate::extensions::Extensions::default(),
             recurring: crate::recurring::Recurring::default(),
             images: Images::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -287,7 +289,7 @@ impl State {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
-            Route::Webhooks | Route::Ai | Route::Runners | Route::MergeRules
+            Route::Webhooks | Route::Ai | Route::Runners | Route::MergeRules | Route::Extensions
                 if !account.current().is_some_and(Workspace::is_admin) =>
             {
                 Route::Workspaces
@@ -380,6 +382,7 @@ impl State {
             Route::Agents => self.open_agents(),
             Route::Runners => self.open_runners(),
             Route::MergeRules => self.open_merge_rules(),
+            Route::Extensions => self.open_extensions(),
             Route::RecurringTasks(_) => self.open_recurring(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),

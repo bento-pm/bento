@@ -32,6 +32,7 @@ Self-hosted issue tracker, Linear-style, for people and coding agents. New here?
 | [Forges](Forges) | GitHub, GitLab, Forgejo and Gitea: merge requests, CI, issues in sync |
 | [Slack](Slack) | Events in a channel, `/bento` to file an issue |
 | [Discord](Discord) | Issues in a channel, with buttons and `/bento` |
+| [Extensions](Extensions) | Services beside Bento, and what each may ask people for |
 | [Import](Import) | From Linear, Jira, GitHub, CSV or another Bento |
 | [Export](Export) | The whole workspace in one archive, and its format |
 | [API and SDKs](API) | REST, Rust, TypeScript, webhooks |

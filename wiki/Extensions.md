@@ -1,0 +1,43 @@
+# Extensions
+
+An extension is a service that works beside Bento, or a page, with a small file that says what it is: its *manifest*. An
+admin adds it to a workspace; then each member allows it for themselves, on the usual consent page, the first time they use
+it.
+
+## Add one
+
+Under **Settings → Extensions**, enter its address and press **Look at it**. Bento reads
+`<address>/.well-known/bento-extension.json` and shows, before you add anything:
+
+- **what it asks for**: to read, to write, to run the agent sessions a person starts, to approve and merge code;
+- **where it shows**: the links it wants on issues, agent sessions or projects, and the site each one opens. Bento keeps
+  them; the app does not show them yet.
+
+What you add is what you saw. If it asks for more by then, that waits for you.
+
+The address is public and starts with `https://`, or is a path of Bento's own address, such as
+`https://bento.example.com/shell`: the server then reads it even on a private network. It must reach its own public
+address for that.
+
+## What an approval does
+
+Members give an extension their own rights, one by one. **Nobody can give it more than what you approved here**, whatever
+they tick. Approving gives nothing by itself.
+
+An application that is not in the list can still ask a member for access, as an assistant does over [MCP](MCP): Bento does
+not limit those.
+
+## Afterwards
+
+Bento reads the manifest again every day, and when you press **Refresh**.
+
+- A new name, new links and a newer version are taken as they come.
+- **New rights wait**: the line says which, and **Approve** gives them. The ones approved before go on working.
+- A right it no longer asks for is gone, and needs your approval if it comes back. What members gave before that stays, until
+  they revoke it or you remove the extension.
+- An older version, or a manifest that Bento cannot read or take, changes nothing: the line says why. **Refresh** takes an
+  older version, if that is what you want.
+
+**Remove** stops it at once for everyone who allowed it in this workspace.
+
+Over the API, `…/api/v1/workspaces/{id}/extensions` does the same, for an admin who is signed in, never with an API key.

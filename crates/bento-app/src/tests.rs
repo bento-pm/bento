@@ -4952,3 +4952,58 @@ fn a_rule_says_what_it_would_do_and_signs_what_it_did() {
     let who = who.unwrap_err();
     assert!(who.starts_with("The rule \"Docs\", written by") && words.starts_with("approved the code"), "{who}");
 }
+
+#[test]
+fn an_admin_looks_at_an_extension_adds_it_approves_more_and_removes_it() {
+    const PATH: &str = "/api/v1/workspaces/a/extensions";
+    let mut member = account(false);
+    member.workspaces = vec![workspace("a", Role::Member)];
+    assert_eq!(*App::signed_in(Route::Extensions, member).route(), Route::Workspaces, "admins only");
+
+    let mut app = App::signed_in(Route::Extensions, account(false));
+    app.answer(&format!("GET {PATH}"), Ok("[]"));
+    app.type_in("extension-address", " https://shell.example ");
+    app.click("save");
+    let manifest = bento_api::ExtensionManifest {
+        url: "https://shell.example/.well-known/bento-extension.json".into(),
+        name: "Shell".into(),
+        site: "https://shell.example".into(),
+        version: "1.2.0".into(),
+        scopes: vec![bento_api::ExtensionScope::Sessions],
+        actions: vec![],
+    };
+    let sent = app.answer(&format!("POST {PATH}/read"), Ok(&json(&manifest)));
+    assert_eq!(sent, r#"{"url":"https://shell.example"}"#);
+    app.click("extension-add");
+    let mut extension = bento_api::Extension {
+        id: "e1".into(),
+        manifest: manifest.clone(),
+        waiting: vec![],
+        read_at: "2026-12-28T10:00:00Z".into(),
+        problem: None,
+    };
+    let sent = app.answer(&format!("POST {PATH}"), Ok(&json(&vec![extension.clone()])));
+    assert_eq!(sent, format!(r#"{{"url":"{}","scopes":["sessions"]}}"#, manifest.url), "what was seen");
+    assert!(app.0.find("extension-seen").is_none() && app.0.find("approve-extension-e1").is_none());
+
+    // It asks for more: that waits.
+    app.click("refresh-extension-e1");
+    extension.manifest.scopes.push(bento_api::ExtensionScope::Review);
+    extension.waiting = vec![bento_api::ExtensionScope::Review];
+    app.answer(&format!("POST {PATH}/e1/refresh"), Ok(&json(&vec![extension.clone()])));
+    app.click("approve-extension-e1");
+    extension.waiting.clear();
+    let sent = app.answer(&format!("POST {PATH}/e1/scopes"), Ok(&json(&vec![extension.clone()])));
+    assert_eq!(sent, r#"{"scopes":["review"]}"#);
+
+    // It cannot be read: its line says so, not that it is up to date.
+    app.click("refresh-extension-e1");
+    extension.problem = Some("It cannot be read.".into());
+    app.answer(&format!("POST {PATH}/e1/refresh"), Ok(&json(&vec![extension])));
+    assert!(app.0.state.notice.is_none());
+
+    app.click("remove-extension-e1");
+    app.click("confirm-remove-extension-e1");
+    app.answer(&format!("DELETE {PATH}/e1"), Ok("[]"));
+    assert!(app.0.find("extension-e1").is_none());
+}

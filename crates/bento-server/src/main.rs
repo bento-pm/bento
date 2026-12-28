@@ -33,10 +33,10 @@ use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
-    DocStore, DocumentStore, EventStore, ExportStore, IdentityStore, InboxStore, InitiativeStore, InstanceStore,
-    IssueStore, LabelStore, LinkStore, MemberStore, MergeRuleStore, OAuthStore, OpenIdClient, ProjectStore,
-    RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore, SuggestionStore, TeamStore, WebhookStore,
-    WorkspaceStore,
+    DocStore, DocumentStore, EventStore, ExportStore, ExtensionStore, IdentityStore, InboxStore, InitiativeStore,
+    InstanceStore, IssueStore, LabelStore, LinkStore, MemberStore, MergeRuleStore, OAuthStore, OpenIdClient,
+    ProjectStore, RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore, SuggestionStore, TeamStore,
+    WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -77,6 +77,7 @@ pub struct Stores {
     pub agents: Arc<dyn AgentStore>,
     pub sessions: Arc<dyn AgentSessionStore>,
     pub runners: Arc<dyn RunnerStore>,
+    pub extensions: Arc<dyn ExtensionStore>,
     pub suggestions: Arc<dyn SuggestionStore>,
     pub openid: Arc<dyn OpenIdClient>,
 }
@@ -170,6 +171,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         agents: postgres.clone(),
         sessions: postgres.clone(),
         runners: postgres.clone(),
+        extensions: postgres.clone(),
         suggestions: postgres.clone(),
         openid: Arc::new(OpenId::new()?),
     });
@@ -198,6 +200,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tokio::spawn(jobs::roll_cycles(stores.clone()));
     tokio::spawn(jobs::alert_slas(stores.clone()));
     tokio::spawn(jobs::release_sessions(stores.clone()));
+    tokio::spawn(jobs::read_extensions(stores.clone()));
     tokio::spawn(jobs::fire_recurring(stores.recurring.clone()));
     let mail = Data::new(mail::Mail::start(stores.instance.as_ref()).await?);
     tokio::spawn(jobs::mail_notifications(stores.clone(), mail.clone()));

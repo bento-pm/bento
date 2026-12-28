@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use super::api_keys::manager;
 use super::issues::date;
 use super::teams::not_found;
-use super::{Answer, Refusal, signed_in, workspace_body};
+use super::{Answer, Refusal, extensions, signed_in, workspace_body};
 use crate::limits::{self, Limiter};
 use crate::{Stores, auth, webhooks, workspace};
 
@@ -33,9 +33,12 @@ const CODE_MINUTES: i64 = 1;
 /// A metadata document is a few hundred bytes.
 const DOCUMENT_MAX: usize = 5 * 1024;
 const REDIRECT_URIS_MAX: usize = 10;
+const SCOPES_WAIT: &str = "An admin of this workspace has not approved this yet, in Settings → Extensions.";
 const SCOPES_INVALID: &str = "Allow something, and no more than the application asks for.";
 
 static OUTSIDE: LazyLock<reqwest::Result<Client>> = LazyLock::new(|| webhooks::outside(true, "Bento-OAuth"));
+/// For the services on Bento's own address.
+static BESIDE: LazyLock<reqwest::Result<Client>> = LazyLock::new(|| webhooks::outside(false, "Bento-OAuth"));
 
 pub fn routes(cfg: &mut ServiceConfig) {
     cfg.route("/.well-known/oauth-protected-resource", web::get().to(resource_metadata))
@@ -139,7 +142,7 @@ struct Document {
 }
 
 /// The client a document describes, read from `url`. `Err` says why not.
-fn described(url: &Url, body: &[u8]) -> Result<OAuthClient, &'static str> {
+pub(super) fn described(url: &Url, body: &[u8], signs_in: bool) -> Result<OAuthClient, &'static str> {
     let doc: Document = serde_json::from_slice(body).map_err(|_| "The client's metadata document is not valid.")?;
     if doc.client_id != url.as_str() {
         return Err("The client's metadata document is for another client_id.");
@@ -147,7 +150,7 @@ fn described(url: &Url, body: &[u8]) -> Result<OAuthClient, &'static str> {
     if doc.token_endpoint_auth_method.as_deref().is_some_and(|m| m != "none") {
         return Err("Only public clients are supported: token_endpoint_auth_method must be none.");
     }
-    if doc.redirect_uris.is_empty() || doc.redirect_uris.len() > REDIRECT_URIS_MAX {
+    if (signs_in && doc.redirect_uris.is_empty()) || doc.redirect_uris.len() > REDIRECT_URIS_MAX {
         return Err("The client's metadata document has no redirect_uris.");
     }
     if let Some(problem) = doc.redirect_uris.iter().find_map(|uri| redirect_problem(uri)) {
@@ -163,14 +166,22 @@ fn described(url: &Url, body: &[u8]) -> Result<OAuthClient, &'static str> {
     })
 }
 
-/// Reads a document, only from a public address (as webhooks do).
-async fn fetch(id: &str) -> Result<OAuthClient, &'static str> {
+#[cfg(test)]
+thread_local! {
+    /// What the documents answer in tests, by URL: nothing is read from the internet.
+    pub(super) static SERVED: std::cell::RefCell<std::collections::HashMap<String, Vec<u8>>> = std::cell::RefCell::default();
+}
+
+/// What is served at `url`. `own`: on Bento's own address, which may be private. Anywhere else, only at a public one
+/// (as webhooks do).
+pub(super) async fn document(url: &Url, own: bool, max: usize) -> Result<Vec<u8>, &'static str> {
     const UNREACHABLE: &str = "The client's metadata document cannot be read.";
-    let url = Url::parse(id).map_err(|_| "The client_id is not a URL.")?;
-    if url.scheme() != "https" || url.path() == "/" || url.fragment().is_some() || webhooks::url_problem(id).is_some() {
-        return Err("The client_id is not the URL of a metadata document.");
+    #[cfg(test)]
+    if let Some(body) = SERVED.with_borrow(|served| served.get(url.as_str()).cloned()) {
+        return Ok(body);
     }
-    let client = OUTSIDE.as_ref().map_err(|_| UNREACHABLE)?;
+    let client = if own { &BESIDE } else { &OUTSIDE };
+    let client = client.as_ref().map_err(|_| UNREACHABLE)?;
     let mut answer = client.get(url.clone()).send().await.map_err(|_| UNREACHABLE)?;
     if !answer.status().is_success() {
         return Err(UNREACHABLE);
@@ -178,16 +189,28 @@ async fn fetch(id: &str) -> Result<OAuthClient, &'static str> {
     let mut body = Vec::new();
     while let Some(chunk) = answer.chunk().await.map_err(|_| UNREACHABLE)? {
         body.extend_from_slice(&chunk);
-        if body.len() > DOCUMENT_MAX {
+        if body.len() > max {
             return Err("The client's metadata document is too long.");
         }
     }
-    described(&url, &body)
+    Ok(body)
+}
+
+/// Reads the document of a client: the manifest of an extension, or its metadata only.
+async fn fetch(id: &str) -> Result<OAuthClient, &'static str> {
+    let url = Url::parse(id).map_err(|_| "The client_id is not a URL.")?;
+    let own = extensions::beside_bento(&url);
+    let outside = url.scheme() == "https" && webhooks::url_problem(id).is_none();
+    if url.path() == "/" || url.fragment().is_some() || !(own || outside) {
+        return Err("The client_id is not the URL of a metadata document.");
+    }
+    let max = if extensions::is_manifest(&url) { extensions::MANIFEST_MAX } else { DOCUMENT_MAX };
+    described(&url, &document(&url, own, max).await?, true)
 }
 
 /// A client by its metadata document, or one that registered itself.
 async fn known_client(stores: &Stores, id: &str) -> Result<OAuthClient, &'static str> {
-    if id.starts_with("https://") {
+    if id.starts_with("https://") || id.starts_with("http://") {
         return fetch(id).await;
     }
     match stores.oauth.client(id).await {
@@ -533,6 +556,13 @@ pub async fn allow_oauth_request(
     {
         return Err(Refusal::invalid(SCOPES_INVALID));
     }
+    // An extension gets no more than what an admin approved here, whatever the person ticked.
+    let extension = stores.extensions.extensions(id).await.map_err(|e| Refusal::failed(&e))?;
+    let extension = extension.into_iter().find(|e| e.manifest.client_id == asked.client_id);
+    let scopes = extension.map_or(scopes, |e| scopes.both(e.approved));
+    if scopes == Scopes::default() {
+        return Err(Refusal::invalid(SCOPES_WAIT));
+    }
     let allowed = Allowed { request: asked.clone(), workspace: id, member: workspace.member, scopes };
     stores
         .oauth
@@ -663,15 +693,15 @@ mod tests {
         let doc = |v: Value| serde_json::to_vec(&v).unwrap();
         let good =
             json!({ "client_id": url.as_str(), "client_name": "App\u{7}", "redirect_uris": ["http://localhost/cb"] });
-        let client = described(&url, &doc(good)).unwrap();
+        let client = described(&url, &doc(good), true).unwrap();
         assert_eq!((client.name.as_str(), client.site.as_deref()), ("App", Some("https://app.example")));
         let other = json!({ "client_id": "https://evil.example/c.json", "redirect_uris": ["http://localhost/cb"] });
-        assert!(described(&url, &doc(other)).is_err());
+        assert!(described(&url, &doc(other), true).is_err());
         let secret = json!({ "client_id": url.as_str(), "redirect_uris": ["http://localhost/cb"], "token_endpoint_auth_method": "client_secret_basic" });
-        assert!(described(&url, &doc(secret)).is_err());
+        assert!(described(&url, &doc(secret), true).is_err());
         let open = json!({ "client_id": url.as_str(), "redirect_uris": ["http://evil.example/cb"] });
-        assert!(described(&url, &doc(open)).is_err());
-        assert!(described(&url, b"<html>").is_err());
+        assert!(described(&url, &doc(open), true).is_err());
+        assert!(described(&url, b"<html>", true).is_err());
     }
 
     #[actix_web::test]

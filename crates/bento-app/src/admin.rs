@@ -26,6 +26,7 @@ impl Screens for All {
             Route::Ai => page.ai_settings(),
             Route::Agents => page.agents(),
             Route::Runners => page.runners(),
+            Route::Extensions => page.extensions(),
             Route::FirstSteps | Route::Issues => page.first_steps(),
             _ => page.merge_rules(),
         }
@@ -72,6 +73,7 @@ pub fn is_admin(route: &Route) -> bool {
             | Route::Agents
             | Route::Runners
             | Route::MergeRules
+            | Route::Extensions
     )
 }
 
