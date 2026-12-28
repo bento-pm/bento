@@ -28,6 +28,7 @@ struct Row {
     attachment_at: Option<DateTime<Utc>>,
     commits_partial: bool,
     mergeable: Option<bool>,
+    undone: bool,
     merge_head: Option<String>,
     merge_by: Option<Uuid>,
     merge_at: Option<DateTime<Utc>>,
@@ -42,7 +43,7 @@ macro_rules! select {
     ($rest:literal) => {
         concat!(
             "SELECT l.issue_id, l.session_id, l.kind, l.provider, l.url, l.title, l.state, l.head, l.ci_status, l.ci_url,
-                    l.attachment_id, a.created_at AS attachment_at, l.commits_partial, l.mergeable, l.merge_head,
+                    l.attachment_id, a.created_at AS attachment_at, l.commits_partial, l.mergeable, l.undone, l.merge_head,
                     l.merge_by, l.merge_at, l.merge_message, l.merge_state, l.merge_refusal, l.merge_via, l.updated_at
              FROM external_links l LEFT JOIN attachments a ON a.id = l.attachment_id ",
             $rest
@@ -81,6 +82,7 @@ fn link(row: Row) -> Result<ExternalLink> {
         attachment: row.attachment_id.map(AttachmentId),
         attachment_at: row.attachment_at,
         mergeable: row.mergeable,
+        undone: Some(row.undone),
         merge,
         updated_at: row.updated_at,
     })
@@ -187,14 +189,15 @@ pub(crate) async fn write(
     let old = one(tx, new.issue, &new.url).await?;
     sqlx::query(
         "INSERT INTO external_links (id, workspace_id, issue_id, session_id, kind, provider, url, title, state,
-                                     ci_status, ci_url, attachment_id, head, mergeable)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                                     ci_status, ci_url, attachment_id, head, mergeable, undone)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, coalesce($15, false))
          ON CONFLICT (issue_id, url) DO UPDATE SET
              session_id = coalesce(EXCLUDED.session_id, external_links.session_id), kind = EXCLUDED.kind,
              provider = EXCLUDED.provider, title = EXCLUDED.title, state = EXCLUDED.state,
              ci_status = EXCLUDED.ci_status, ci_url = EXCLUDED.ci_url, head = EXCLUDED.head,
              attachment_id = coalesce(EXCLUDED.attachment_id, external_links.attachment_id), updated_at = now(),
              mergeable = coalesce(EXCLUDED.mergeable, external_links.mergeable),
+             undone = coalesce($15, external_links.undone),
              merge_state = CASE WHEN external_links.merge_state = 'asked'
                                  AND (EXCLUDED.head IS DISTINCT FROM external_links.merge_head
                                       OR EXCLUDED.state = 'closed')
@@ -214,6 +217,7 @@ pub(crate) async fn write(
     .bind(new.attachment.map(|a| a.0))
     .bind(&new.head)
     .bind(new.mergeable)
+    .bind(new.undone)
     .execute(&mut *tx)
     .await
     .map_err(|e| match error(e) {
@@ -291,6 +295,7 @@ pub(crate) async fn pull_request(
             attachment: None,
             attachment_at: None,
             mergeable: None,
+            undone: None,
             merge: None,
             updated_at: Utc::now(),
         },
@@ -648,6 +653,7 @@ mod tests {
             attachment: None,
             attachment_at: None,
             mergeable: None,
+            undone: None,
             merge: None,
             updated_at: Utc::now(),
         };

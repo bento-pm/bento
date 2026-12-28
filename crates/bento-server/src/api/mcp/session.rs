@@ -28,6 +28,7 @@ fn usage() -> Value {
         "input_tokens": { "type": "integer" },
         "output_tokens": { "type": "integer" },
         "cost_micros": { "type": "integer", "description": "Millionths of a US dollar" },
+        "model": { "type": "string", "description": "The model you run on, if you know its name" },
     }})
 }
 

@@ -160,6 +160,8 @@ pub struct ExternalLink {
     pub attachment_at: Option<DateTime<Utc>>,
     /// Whoever writes it can merge it. None when it did not say.
     pub mergeable: Option<bool>,
+    /// Once merged, another merge request reverted it. None when it did not say.
+    pub undone: Option<bool>,
     /// Read only: `LinkStore::ask_merge` writes it.
     pub merge: Option<LinkMerge>,
     pub updated_at: DateTime<Utc>,

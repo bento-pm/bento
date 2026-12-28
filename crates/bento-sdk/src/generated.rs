@@ -1360,6 +1360,22 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read the results of a team's agents
+    ///
+    /// What became of the issues each agent worked on: how many were merged, in how many rounds, at what cost. Counted when
+    /// asked, from the sessions, merge requests and reviews. It says nothing of who reviewed, and is no ranking: agents do
+    /// not get the same issues.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `days`: How far back, 1 to 366. Left out: 90
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/insights/agents`
+    pub async fn read_agent_results(&self, id: &str, team: &str, days: Option<u32>) -> Result<bento_api::AgentResults> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/insights/agents", id = segment(id), team = segment(team))).query(&[days.map(|v| ("days", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
     /// Read the issues a team created and closed
     ///
     /// - `id`: Id of the workspace

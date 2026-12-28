@@ -194,6 +194,11 @@ pub fn valid_commit(sha: &str) -> bool {
     !sha.is_empty() && sha.len() <= 100 && sha.chars().all(|c| c.is_ascii_graphic())
 }
 
+pub const MODEL_MAX: usize = 100;
+pub const MODEL_INVALID: &str = "A model is named in 100 characters at most.";
+pub const RESULTS_DAYS_MAX: u16 = 366;
+pub const RESULTS_DAYS_INVALID: &str = "Ask for the results of 1 to 366 days.";
+
 pub const WHY_COMMITS_MAX: usize = 20;
 pub const WHY_COMMITS_INVALID: &str = "Ask about 1 to 20 commits, by their whole ids, with commas between them.";
 

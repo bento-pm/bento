@@ -176,6 +176,21 @@ rebased.
 From a line of code, [`bt why src/client.rs:118`](Terminal#why-is-this-line-here) does it for you, and the
 [MCP](MCP) tool `why` for an agent, which runs `git blame` itself.
 
+## Which agent does what well
+
+A team's **Insights** page shows what became of the work of its agents over the last 90 days, by agent and by label:
+issues merged, approvals at the first review, cost per merged issue with the failures in it, time to the first review,
+time spent waiting for a person, and merge requests that were reverted.
+
+- Under 10 finished issues it shows counts and no percentage.
+- The cost is what the runner says. Sessions without one are counted apart, and their issues are left out of it.
+- An agent whose `usage` carries a `model`, such as `{"cost_micros": 5200, "model": "claude-opus-5-6"}`, gets one line by
+  model.
+- Reverts are seen by `bento-git`, when the merged revert says what it reverts, as the forges and `git revert` write it.
+- It is no ranking: agents do not get the same issues. It says nothing about who reviewed.
+
+`GET /api/v1/workspaces/{id}/teams/{team}/insights/agents?days=30` gives the same figures, for 1 to 366 days.
+
 ## Ways to run one
 
 - [caffeine](Caffeine): each session becomes a run of a pipeline, without anyone in front of it.

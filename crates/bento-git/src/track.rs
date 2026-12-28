@@ -29,6 +29,8 @@ pub trait Bento: Send + Sync {
     /// Returns the merge that someone asked for and that is still to do.
     async fn link(&self, issue: &str, link: &LinkUpsert) -> Result<Option<LinkMerge>, bento_sdk::Error>;
     async fn refuse(&self, issue: &str, refusal: &RefuseMerge) -> Result<(), bento_sdk::Error>;
+    /// The URLs of the merge requests that brought a commit.
+    async fn brought(&self, commit: &str) -> Result<Vec<String>, bento_sdk::Error>;
     async fn states(&self, team: &str) -> Result<Vec<WorkflowState>, bento_sdk::Error>;
     async fn move_to(&self, issue: &str, state: &str) -> Result<(), bento_sdk::Error>;
     /// The name of the file the link at this URL holds, if any.
@@ -65,6 +67,11 @@ impl Bento for Sdk {
 
     async fn refuse(&self, issue: &str, refusal: &RefuseMerge) -> Result<(), bento_sdk::Error> {
         self.client.refuse_merge(&self.workspace, issue, refusal).await
+    }
+
+    async fn brought(&self, commit: &str) -> Result<Vec<String>, bento_sdk::Error> {
+        let links = self.client.find_commit_links(&self.workspace, commit).await?;
+        Ok(links.into_iter().map(|found| found.link.url).collect())
     }
 
     async fn states(&self, team: &str) -> Result<Vec<WorkflowState>, bento_sdk::Error> {
@@ -172,12 +179,70 @@ async fn follow(
     Ok(linked)
 }
 
-/// Links the merge request to every issue it names, in its branch, title or description, and returns them.
+/// Links the merge request to every issue it names, in its branch, title or description, and returns them. Once merged,
+/// it marks the ones it reverts as undone.
 pub async fn link(
     bento: &dyn Bento,
     forge: &dyn Forge,
     mr: &MergeRequest,
     mergeable: bool,
+) -> Result<Vec<Linked>, TrackError> {
+    let linked = write(bento, forge, mr, (mergeable, false)).await?;
+    if mr.state == LinkState::Merged
+        && let Err(e) = undo(bento, forge, mr).await
+    {
+        tracing::warn!(url = %mr.url, error = %e, "cannot tell what it reverts; `bento-git backfill` tries again");
+    }
+    Ok(linked)
+}
+
+/// Marks the merge requests of the same repository that `mr` says it reverts, by their number or one of their commits.
+async fn undo(bento: &dyn Bento, forge: &dyn Forge, mr: &MergeRequest) -> Result<(), TrackError> {
+    let Some((repository, _)) = mr.url.rsplit_once('/') else { return Ok(()) };
+    let (mut numbers, commits) = reverted(repository, &mr.body);
+    for commit in commits {
+        let urls = bento.brought(&commit).await?;
+        let of_ours =
+            urls.iter().filter_map(|url| url.strip_prefix(repository)?.strip_prefix('/')?.parse::<i64>().ok());
+        numbers.extend(of_ours);
+    }
+    numbers.sort_unstable();
+    numbers.dedup();
+    for number in numbers.into_iter().filter(|number| *number != mr.number) {
+        let old = forge.merge_request(number).await?;
+        if old.state == LinkState::Merged {
+            write(bento, forge, &old, (false, true)).await?;
+        }
+    }
+    Ok(())
+}
+
+/// What the text the forges and git write says is reverted: `Reverts acme/r#3`, `This reverts merge request !3` and
+/// `This reverts commit <sha>`. A repository named in full must be the one whose merge requests are under `repository`.
+fn reverted(repository: &str, body: &str) -> (Vec<i64>, Vec<String>) {
+    let (mut numbers, mut commits) = (Vec::new(), Vec::new());
+    for line in body.lines() {
+        let line = line.trim();
+        let Some(what) = line.strip_prefix("Reverts ").or_else(|| line.strip_prefix("This reverts ")) else { continue };
+        let what = what.strip_prefix("merge request ").or_else(|| what.strip_prefix("pull request ")).unwrap_or(what);
+        let first = what.split_whitespace().next().unwrap_or_default().trim_end_matches('.');
+        if let Some(sha) = what.strip_prefix("commit ") {
+            let sha: String = sha.chars().take_while(char::is_ascii_hexdigit).collect();
+            commits.extend(Some(sha).filter(|sha| sha.len() >= 40));
+        } else if let Some((name, number)) = first.split_once(['#', '!'])
+            && (name.is_empty() || repository.contains(&format!("/{name}/")))
+        {
+            numbers.extend(number.parse::<i64>().ok());
+        }
+    }
+    (numbers, commits)
+}
+
+async fn write(
+    bento: &dyn Bento,
+    forge: &dyn Forge,
+    mr: &MergeRequest,
+    (mergeable, undone): (bool, bool),
 ) -> Result<Vec<Linked>, TrackError> {
     let keys = issue_keys(&format!("{} {} {}", mr.branch, mr.title, mr.body));
     if keys.is_empty() {
@@ -230,6 +295,7 @@ pub async fn link(
             commits: shas,
             commits_partial: partial,
             mergeable: Some(mergeable),
+            undone: undone.then_some(true),
         };
         let asked = bento.link(&issue.id, &link).await?;
         linked.push(Linked { key, issue, asked, ci: ci.status });
@@ -331,6 +397,12 @@ pub mod tests {
             Ok(())
         }
 
+        async fn brought(&self, commit: &str) -> Result<Vec<String>, bento_sdk::Error> {
+            let links = self.links.lock().unwrap();
+            let brought = links.iter().filter(|(_, link)| link.commits.iter().any(|sha| sha == commit));
+            Ok(brought.map(|(_, link)| link.url.clone()).collect())
+        }
+
         async fn states(&self, _: &str) -> Result<Vec<WorkflowState>, bento_sdk::Error> {
             let state = |id: &str, category: &str| {
                 serde_json::from_value(
@@ -377,8 +449,8 @@ pub mod tests {
         fn read(&self, _: &HeaderMap, _: &[u8]) -> Option<(String, Told)> {
             None
         }
-        async fn merge_request(&self, _: i64) -> Result<MergeRequest, ForgeError> {
-            Err(ForgeError::Status(404))
+        async fn merge_request(&self, number: i64) -> Result<MergeRequest, ForgeError> {
+            if number == 3 { Ok(mr(LinkState::Merged, "Closes ENG-1")) } else { Err(ForgeError::Status(404)) }
         }
         async fn open_merge_requests(&self) -> Result<Vec<MergeRequest>, ForgeError> {
             Ok(Vec::new())
@@ -460,6 +532,34 @@ pub mod tests {
         assert!(bento.moved.lock().unwrap().is_empty(), "closed without merging closes nothing");
         let none = MergeRequest { branch: "main".into(), title: "Typo".into(), ..mr(LinkState::Open, "") };
         assert_eq!(track(&bento, &FakeForge, &none, None).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_merged_revert_marks_what_it_reverts() {
+        let revert = |state, body: &str| MergeRequest {
+            number: 4,
+            url: "https://git.example.org/acme/r/pulls/4".into(),
+            title: "Revert \"Fix the login\"".into(),
+            branch: "revert-3".into(),
+            ..mr(state, body)
+        };
+        for (state, body, undone) in [
+            (LinkState::Merged, "Reverts acme/r#3", 1),
+            (LinkState::Merged, "This reverts merge request !3", 1),
+            (LinkState::Merged, "Reverts other/r#3", 0),
+            (LinkState::Merged, "Reverts #404", 0),
+            (LinkState::Open, "Reverts acme/r#3", 0),
+        ] {
+            let bento = FakeBento::default();
+            assert_eq!(track(&bento, &FakeForge, &revert(state, body), None).await.unwrap(), 0, "it names no issue");
+            let links = bento.links.lock().unwrap();
+            assert_eq!(links.len(), undone, "{body}");
+            assert!(links.iter().all(|(issue, link)| issue == "ENG-1" && link.undone == Some(true)));
+            assert!(bento.moved.lock().unwrap().is_empty(), "the issue stays where it is");
+        }
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let said = format!("Revert \"x\"\n\nThis reverts commit {sha}.\nReverts #12.");
+        assert_eq!(reverted("https://git.example.org/acme/r/pulls", &said), (vec![12], vec![sha.to_owned()]));
     }
 
     /// A forge whose merge request 3 is at `now`, and that answers a merge as told.

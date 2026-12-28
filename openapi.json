@@ -12058,6 +12058,87 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/teams/{team}/insights/agents": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Read the results of a team's agents",
+        "description": "What became of the issues each agent worked on: how many were merged, in how many rounds, at what cost. Counted when\nasked, from the sessions, merge requests and reviews. It says nothing of who reviewed, and is no ranking: agents do\nnot get the same issues.",
+        "operationId": "read_agent_results",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How far back, 1 to 366. Left out: 90",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By agent and model, by name; those that worked on no issue are left out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResults"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a number of days it goes back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams/{team}/insights/created-closed": {
       "get": {
         "tags": [
@@ -14692,6 +14773,177 @@
           "token": {
             "type": "string",
             "description": "To send as `Authorization: Bearer <token>`. It reads and writes."
+          }
+        }
+      },
+      "AgentResult": {
+        "type": "object",
+        "description": "The results of an agent with one model. A merge request counts for each agent with a session behind it.",
+        "required": [
+          "agent",
+          "name",
+          "enough",
+          "open",
+          "succeeded",
+          "failed",
+          "canceled",
+          "without_cost",
+          "issues",
+          "finished",
+          "merged",
+          "without_request",
+          "reviewed",
+          "approved_first",
+          "waited_hours",
+          "undone",
+          "labels"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "Id of the agent's membership."
+          },
+          "approved_first": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those the first review approved.",
+            "minimum": 0
+          },
+          "canceled": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "cost_per_merged_micros": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What its finished issues cost, those not merged too, by issue merged. Millionths of a US dollar, as the runners\nsay. An issue with a session `without_cost` is not in it. None: no issue of known cost was merged."
+          },
+          "enough": {
+            "type": "boolean",
+            "description": "10 finished issues or more. Under that, a share says nothing: show the counts."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "finished": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those with no open session of its, nor open merge request.",
+            "minimum": 0
+          },
+          "issues": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Issues it worked on.",
+            "minimum": 0
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelResult"
+            },
+            "description": "Its finished issues by label, the most frequent first."
+          },
+          "merged": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Finished, with a merge request merged.",
+            "minimum": 0
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "As its runner says. None: it did not."
+          },
+          "name": {
+            "type": "string"
+          },
+          "open": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its sessions, by how they ended. `open`: not yet.",
+            "minimum": 0
+          },
+          "review_hours": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "From the launch to the first review, the median."
+          },
+          "reviewed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its merge requests that were reviewed in Bento.",
+            "minimum": 0
+          },
+          "rounds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "How many reviews until the approval, the median."
+          },
+          "succeeded": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "undone": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its merged merge requests that were reverted.",
+            "minimum": 0
+          },
+          "waited_hours": {
+            "type": "number",
+            "format": "float",
+            "description": "How long the sessions of its finished issues waited for an answer, in all."
+          },
+          "without_cost": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Sessions that ended without their runner saying a cost: not free, not known.",
+            "minimum": 0
+          },
+          "without_request": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Finished, without any merge request.",
+            "minimum": 0
+          }
+        }
+      },
+      "AgentResults": {
+        "type": "object",
+        "description": "What became of the work of the agents of a team. No figure is about a person.",
+        "required": [
+          "days",
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResult"
+            },
+            "description": "By name, then model: agents do not get the same issues, so this is no ranking."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How far back: the issues an agent first worked on since then.",
+            "minimum": 0
           }
         }
       },
@@ -17383,6 +17635,34 @@
         },
         "additionalProperties": false
       },
+      "LabelResult": {
+        "type": "object",
+        "required": [
+          "label",
+          "name",
+          "finished",
+          "merged"
+        ],
+        "properties": {
+          "finished": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string",
+            "description": "Id of the label."
+          },
+          "merged": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Labels": {
         "type": "object",
         "description": "The labels one may see: those shared by the workspace, and those of the teams one sees.",
@@ -17577,6 +17857,13 @@
               "string",
               "null"
             ]
+          },
+          "undone": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Once merged, another merge request reverted it. None: as before."
           },
           "url": {
             "type": "string"
@@ -20374,6 +20661,13 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model behind the agent, such as `claude-opus-5-6`, in 100 characters at most: the results tell two of them\napart. Left out: as before."
           },
           "output_tokens": {
             "type": "integer",

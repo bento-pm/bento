@@ -24,7 +24,7 @@ use crate::{
     RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, Review, Role, Runner, RunnerDetails, RunnerId,
     RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder,
     SessionReport, SessionStatus, SignInAttempt, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails,
-    TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within,
+    TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked,
     WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
@@ -290,6 +290,9 @@ pub trait AgentSessionStore: Send + Sync {
         member: MemberId,
         filter: &SessionFilter,
     ) -> Result<Vec<AgentSession>>;
+    /// The issues of a team, not in the trash, that agents worked on since `since`, with every session but the
+    /// suggestions, every merge request and its reviews.
+    async fn worked(&self, workspace: WorkspaceId, team: TeamId, since: DateTime<Utc>) -> Result<Vec<Worked>>;
     /// The agent of a session `member` may run themselves: interactive, started by them, on an issue they see, of an
     /// agent they may still start (ADR-0016). `NotFound`: another one.
     async fn driven_by(&self, workspace: WorkspaceId, member: MemberId, session: AgentSessionId) -> Result<MemberId>;

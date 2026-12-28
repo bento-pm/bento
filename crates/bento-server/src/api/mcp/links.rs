@@ -129,6 +129,7 @@ async fn link_issue(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
         commits: Vec::new(),
         commits_partial: false,
         mergeable: None,
+        undone: None,
     };
     let link = links::upsert(&ctx.stores, &ctx.files, &ctx.workspace, &issue, sent).await?.0;
     let capture = if link.attachment.is_some() { ", with its capture" } else { ", without a capture" };

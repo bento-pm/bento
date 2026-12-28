@@ -840,12 +840,17 @@ fn link(value: Option<&String>) -> Result<Option<String>, Refusal> {
     }
 }
 
-fn usage(u: bento_api::SessionUsage) -> bento_domain::Usage {
-    bento_domain::Usage {
+fn usage(u: bento_api::SessionUsage) -> Result<bento_domain::Usage, Refusal> {
+    let model = u.model.map(|model| model.trim().to_owned()).filter(|model| !model.is_empty());
+    if model.as_ref().is_some_and(|model| model.chars().count() > rules::MODEL_MAX) {
+        return Err(Refusal::invalid(rules::MODEL_INVALID));
+    }
+    Ok(bento_domain::Usage {
         input_tokens: i64::from(u.input_tokens),
         output_tokens: i64::from(u.output_tokens),
         cost_micros: i64::from(u.cost_micros),
-    }
+        model,
+    })
 }
 
 /// Who claims: an agent's key, for the machine that says it is so, a person's application (#285), or a registered
@@ -1017,7 +1022,7 @@ pub(super) async fn add_steps(
     }
     stores
         .sessions
-        .add_steps(workspace.id, workspace.member, session, claim, &kept, usage(used))
+        .add_steps(workspace.id, workspace.member, session, claim, &kept, usage(used)?)
         .await
         .map_err(|e| running(&e))?;
     state(stores, workspace, session, claim).await
@@ -1164,7 +1169,7 @@ pub(super) async fn finish(
         summary: text(summary.as_ref(), rules::SESSION_TEXT_MAX)?,
         branch: text(branch.as_ref(), 255)?,
         pull_request: link(pull_request.as_ref())?,
-        usage: usage(used),
+        usage: usage(used)?,
         decisions: decisions(decided)?,
     };
     stores.sessions.finish(workspace.id, workspace.member, session, claim, &end).await.map_err(|e| running(&e))?;
