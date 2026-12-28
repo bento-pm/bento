@@ -30,6 +30,7 @@ pub mod budgets;
 pub mod comments;
 pub mod cycles;
 pub mod exports;
+pub mod extension_actions;
 pub mod extensions;
 pub mod first_steps;
 pub mod flow;

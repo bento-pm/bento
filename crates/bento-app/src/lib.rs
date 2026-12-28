@@ -4,6 +4,7 @@
 // First, so that `t!` and `tn!` reach every module.
 #[macro_use]
 mod i18n;
+mod actions;
 mod admin;
 mod agents;
 mod api_keys;

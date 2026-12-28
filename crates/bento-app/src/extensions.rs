@@ -264,10 +264,9 @@ fn action_words(action: &ExtensionAction) -> String {
         ActionTarget::AgentSession => t!("extensions.on-session"),
         ActionTarget::Project => t!("extensions.on-project"),
     };
-    let own = action.label.get(crate::i18n::current()).or_else(|| action.label.get("en"));
     // The server checked that nothing fills the name of the site.
     let site = action.url.split('/').take(3).collect::<Vec<_>>().join("/");
-    t!("extensions.action", label = own.map_or("", String::as_str), what = what, site = site)
+    t!("extensions.action", label = crate::actions::label_of(&action.label), what = what, site = site)
 }
 
 /// `https://shell.example · Version 1.2.0 · Runs the agent sessions a person starts · Read on Dec 28, 2026`.

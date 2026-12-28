@@ -1163,6 +1163,22 @@ pub struct ExtensionAction {
     pub open: ActionOpen,
 }
 
+/// An action that applies to an object for who asks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ObjectAction {
+    /// The name of the extension.
+    pub extension: String,
+    pub on: ActionTarget,
+    /// Id of the issue, session or project.
+    pub object: String,
+    /// By language, always with `en`.
+    pub label: BTreeMap<String, String>,
+    /// Ready to open.
+    pub url: String,
+    pub open: ActionOpen,
+}
+
 /// What an extension says of itself, in the manifest it serves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

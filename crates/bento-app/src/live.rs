@@ -231,6 +231,7 @@ impl State {
         }
         if sessions_changed && !open_gone {
             self.load_sessions();
+            self.load_issue_actions();
         }
         if !teams.is_empty() {
             self.refresh_people(&teams);

@@ -132,6 +132,8 @@ pub struct Projects {
     /// The target date of each milestone, as typed.
     milestone_dates: HashMap<String, TextEdit>,
     pub deleting: Option<Deleting>,
+    /// What extensions add to the open one.
+    pub actions: Vec<bento_api::ObjectAction>,
 }
 
 impl Projects {
@@ -355,6 +357,7 @@ impl State {
             *known = Project { description: None, description_version: None, milestones: None, ..project.clone() };
         }
         tx.set_title(format!("{} · Bento", project.name));
+        self.load_project_actions();
     }
 
     /// Closes the page. What was typed is not lost.
@@ -1161,11 +1164,13 @@ fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, l
                 s.done(t!("projects.link-copied"));
             },
         ));
+    more = crate::actions::in_menu(more, &s.projects.actions, &project.id);
     if s.may_change_projects() {
         let delete =
             MenuItem::new(t!("projects.delete-ellipsis")).key("project-delete").icon(&icons::TRASH).danger(true);
         more = more.separator().item(delete.on_select(|s: &mut State| s.projects.deleting = Some(Deleting::Project)));
     }
+    let more = crate::ui::opens_on(more, "project-more-copy-link");
     let more = more.trigger(button(&icons::MORE, t!("projects.actions"), "project-more-button")).build(&t.kit, layer);
     let compact = crate::ui::compact();
     // On a phone the tabs go below, where they fit.

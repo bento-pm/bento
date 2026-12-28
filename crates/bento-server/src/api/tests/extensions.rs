@@ -149,3 +149,83 @@ async fn an_admin_adds_an_extension_and_nobody_gives_it_more_than_is_approved() 
     assert_eq!(ann.json(Method::DELETE, &its, Value::Null).await, (200, json!([])));
     assert_eq!(ann.json(Method::DELETE, &its, Value::Null).await.0, 404);
 }
+
+#[actix_web::test]
+async fn an_object_has_the_actions_that_apply_to_it_for_who_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let id = ann.json(Method::POST, "/api/v1/workspaces", body).await.1["current_workspace"].clone();
+    let ws = format!("/api/v1/workspaces/{}", id.as_str().unwrap());
+    let team = ann.send(TestRequest::with_uri(&format!("{ws}/teams"))).await.1[0]["id"].clone();
+    let issues = format!("{ws}/teams/{}/issues", team.as_str().unwrap());
+    let issue = ann.json(Method::POST, &issues, json!({ "title": "Save" })).await.1;
+    let name = issue["identifier"].as_str().unwrap();
+    let agent = json!({ "name": "R", "mode": "interactive" });
+    let agent = ann.json(Method::POST, &format!("{ws}/agents"), agent).await.1["agent"]["id"].clone();
+    let order = json!({ "agent": agent, "runs_on": ["browser"] });
+    let runs = ann.json(Method::POST, &format!("{ws}/issues/{name}/agent-sessions"), order).await.1;
+    let session = runs[0]["id"].as_str().unwrap();
+    let project = json!({ "name": "P", "teams": [team], "status": "started" });
+    let project = ann.json(Method::POST, &format!("{ws}/projects"), project).await.1;
+    let project = project["id"].as_str().unwrap();
+
+    let at = format!("{ws}/issues/{name}/extension-actions");
+    assert_eq!(ann.json(Method::GET, &at, Value::Null).await, (200, json!([])), "no extension");
+
+    let action = |label: &str, on: &str, when: Value, url: &str| {
+        let url = format!("https://shell.example/{url}");
+        json!({ "on": on, "when": when, "label": { "en": label }, "url": url })
+    };
+    let browser = json!({ "mode": "interactive", "runs_on": "browser", "started_by": "me", "state": "pending" });
+    let doc = json!({
+        "client_id": SHELL, "client_name": "Shell", "redirect_uris": [], "scope": "",
+        "bento": { "version": "1.0.0", "api": "1", "actions": [
+            action("run", "agent_session", browser, "?s={session.id}&i={issue.identifier}"),
+            action("headless", "agent_session", json!({ "mode": "headless" }), ""),
+            action("elsewhere", "agent_session", json!({ "runs_on": "gpu" }), ""),
+            action("ended", "agent_session", json!({ "state": "failed" }), ""),
+            action("issue", "issue", json!({}), "{issue.id}"),
+            action("labeled", "issue", json!({ "label": "bug" }), ""),
+            action("done", "issue", json!({ "state": "completed" }), ""),
+            action("project", "project", json!({ "state": "started" }), "p/{project.id}"),
+            action("paused", "project", json!({ "state": "paused" }), ""),
+        ] },
+    });
+    SERVED.with_borrow_mut(|served| served.insert(SHELL.into(), serde_json::to_vec(&doc).unwrap()));
+    let add = json!({ "url": "http://localhost:8080/shell/", "scopes": [] });
+    let (status, added) = ann.json(Method::POST, &format!("{ws}/extensions"), add).await;
+    assert_eq!(status, 200, "{added}");
+
+    let list = ann.json(Method::GET, &at, Value::Null).await.1;
+    let shown = |list: &Value| -> Vec<[String; 3]> {
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|a| [text(&a["label"]["en"]), text(&a["object"]), text(&a["url"])])
+            .collect()
+    };
+    let issue = issue["id"].as_str().unwrap();
+    let to = |path: String| format!("https://shell.example/{path}");
+    assert_eq!(
+        shown(&list),
+        [
+            ["issue".to_owned(), issue.to_owned(), to(issue.to_owned())],
+            ["run".to_owned(), session.to_owned(), to(format!("?s={session}&i={name}"))],
+        ]
+    );
+    assert_eq!((&list[1]["extension"], &list[1]["open"]), (&json!("Shell"), &json!("tab")));
+    let list = ann.json(Method::GET, &format!("{ws}/projects/{project}/extension-actions"), Value::Null).await.1;
+    assert_eq!(shown(&list), [["project".to_owned(), project.to_owned(), to(format!("p/{project}"))]]);
+
+    // Another member did not start it.
+    assert_eq!(bob.json(Method::GET, &at, Value::Null).await.0, 404, "not of this workspace");
+    for (_, session) in &mut memory.data().runs {
+        session.started_by = None;
+    }
+    let list = ann.json(Method::GET, &at, Value::Null).await.1;
+    assert_eq!(shown(&list).len(), 1, "only the issue's: {list}");
+}
