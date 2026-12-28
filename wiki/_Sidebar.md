@@ -11,6 +11,7 @@
 **Agents**
 - [Agents and runners](Agents)
 - [Trust an agent's work](Trust)
+- [Let go, a little at a time](Let-Go)
 - [MCP](MCP)
 - [caffeine](Caffeine)
 - [hooked](Hooked)
