@@ -96,6 +96,7 @@ pub struct State {
     pub budget: crate::budgets::BudgetForm,
     pub agents: crate::agents::Agents,
     pub runners: crate::runners::Runners,
+    pub steps: crate::first_steps::Steps,
     pub rules: crate::merge_rules::Rules,
     pub recurring: crate::recurring::Recurring,
     pub images: Images,
@@ -157,6 +158,7 @@ impl Default for State {
             budget: crate::budgets::BudgetForm::default(),
             agents: crate::agents::Agents::default(),
             runners: crate::runners::Runners::default(),
+            steps: crate::first_steps::Steps::default(),
             rules: crate::merge_rules::Rules::default(),
             recurring: crate::recurring::Recurring::default(),
             images: Images::default(),
@@ -291,6 +293,7 @@ impl State {
                 Route::Workspaces
             }
             Route::Agents if !account.current().is_some_and(Workspace::makes_agents) => Route::Workspaces,
+            Route::FirstSteps if !account.current().is_some_and(|w| w.first_steps) => Route::Issues,
             Route::Storage | Route::Email | Route::SignIn if !account.is_admin => Route::NotFound,
             _ => route,
         }
@@ -436,7 +439,7 @@ impl State {
                 }
                 tx.focus_when_shown(crate::inbox::LIST, false);
             }
-            Route::Preferences | Route::Workspaces | Route::Teams | Route::NotFound => {}
+            Route::Preferences | Route::Workspaces | Route::Teams | Route::FirstSteps | Route::NotFound => {}
         }
         if matches!(self.route, Route::Workspaces | Route::NewWorkspace | Route::Workspace(_))
             && self.instance.is_none()
@@ -669,7 +672,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.tell_place(now, tx);
     s.check_exports(now, tx);
     changed |= s.prose.poll(tx);
-    changed |= s.admin.poll(&s.route, tx);
+    s.check_first_steps(now, tx);
+    let wanted = crate::admin::is_admin(&s.route) || s.shows_first_steps();
+    changed |= s.admin.poll(wanted, tx);
     speak(s, tx);
     changed
 }

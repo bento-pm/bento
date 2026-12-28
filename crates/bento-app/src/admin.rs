@@ -1,4 +1,4 @@
-//! The settings only admins open. In the browser their code is a file of its own, as `prose`: nobody else downloads it.
+//! The settings only admins open, or nearly: the agents, and the way to a first one. In the browser their code is a file of its own, as `prose`: nobody else downloads it.
 
 use rune::split::SplitSlot;
 use rune::{El, Tx, Waker, col};
@@ -24,7 +24,9 @@ impl Screens for All {
             Route::SignIn => page.providers(),
             Route::Webhooks => page.webhooks(),
             Route::Ai => page.ai_settings(),
+            Route::Agents => page.agents(),
             Route::Runners => page.runners(),
+            Route::FirstSteps | Route::Issues => page.first_steps(),
             _ => page.merge_rules(),
         }
     }
@@ -52,13 +54,13 @@ impl Admin {
     }
 
     /// Asks for the code once one of its screens is open. Whether it came, or cannot.
-    pub fn poll(&mut self, route: &Route, tx: &mut Tx) -> bool {
+    pub fn poll(&mut self, wanted: bool, tx: &mut Tx) -> bool {
         let Some(slot) = &mut self.0 else { return false };
-        if !slot.is_idle() { slot.poll(tx) } else { is_admin(route) && slot.load(tx) }
+        if !slot.is_idle() { slot.poll(tx) } else { wanted && slot.load(tx) }
     }
 }
 
-/// The screens that are here.
+/// The settings that are here; the first steps are too.
 pub fn is_admin(route: &Route) -> bool {
     matches!(
         route,
@@ -67,6 +69,7 @@ pub fn is_admin(route: &Route) -> bool {
             | Route::SignIn
             | Route::Webhooks
             | Route::Ai
+            | Route::Agents
             | Route::Runners
             | Route::MergeRules
     )

@@ -15,7 +15,7 @@ use crate::{
     AttentionItem, AuthRequest, Budget, BudgetUse, Changes, Comment, CommentId, Credentials, Criterion, CriterionId,
     Cycle, CycleId, CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery,
     DueSuggestion, EmailNotifications, Event, EventId, Export, ExportId, ExternalIdentity, ExternalLink, ExternalRef,
-    Fired, Forge, Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative,
+    Fired, FirstSteps, Forge, Grantee, Held, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative,
     InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
     IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkCommits,
     Mailing, Member, MemberId, MergeCandidate, MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling,
@@ -115,6 +115,10 @@ pub trait WorkspaceStore: Send + Sync {
     async fn set_icon(&self, id: WorkspaceId, image: Option<&StoredImage>) -> Result<Option<String>>;
     /// `None` too when `viewer` is not a member.
     async fn icon(&self, id: WorkspaceId, viewer: UserId) -> Result<Option<StoredImage>>;
+    /// Once all are done, the workspace no longer shows them.
+    async fn first_steps(&self, id: WorkspaceId) -> Result<FirstSteps>;
+    /// The workspace no longer shows them.
+    async fn end_first_steps(&self, id: WorkspaceId) -> Result<()>;
 }
 
 /// Who is in a workspace, and who is asked to join. Each change writes `events` and `change_log` (ADR-0004).

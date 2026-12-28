@@ -9,9 +9,9 @@ use utoipa_actix_web::AppExt;
 use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
-    self, Refusal, agent_sessions, agents, api_keys, attachments, budgets, comments, cycles, exports, flow, identity,
-    inbox, initiatives, insights, issues, labels, links, live, mail, members, merge_rules, oauth, projects,
-    recurring_tasks, reviews, runners, sign_up, teams, views, webhooks, why,
+    self, Refusal, agent_sessions, agents, api_keys, attachments, budgets, comments, cycles, exports, first_steps,
+    flow, identity, inbox, initiatives, insights, issues, labels, links, live, mail, members, merge_rules, oauth,
+    projects, recurring_tasks, reviews, runners, sign_up, teams, views, webhooks, why,
 };
 
 #[derive(OpenApi)]
@@ -252,6 +252,8 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(initiatives::read_doc)
         .service(initiatives::change_doc)
         .service(initiatives::delete_doc)
+        .service(first_steps::read_first_steps)
+        .service(first_steps::dismiss_first_steps)
         .service(flow::read_flow)
         .service(flow::set_flow)
         .service(flow::read_ai)

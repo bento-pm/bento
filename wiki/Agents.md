@@ -4,6 +4,20 @@ An admin makes **agents** in **Settings → Agents**: members that are programs,
 runners. Each one has a key that reads and writes as it, shown once, and settings handed to its runners as they are
 (`runs_on` picks the machines). Add an agent to a team to assign it that team's issues.
 
+## Your first agent
+
+A workspace with nothing in it shows its admins four steps, in place of an empty **My issues** and in the sidebar:
+
+1. **Make an agent**: a name and its team. It is `interactive`; change the rest in **Settings → Agents**.
+2. **Connect a machine**: what to paste in [hooked](Hooked), in [caffeine](Caffeine), or in the shell of your own runner.
+   The key shows once. The step is ticked when the machine calls Bento for the first time.
+3. **Give it a first issue**, with its criteria: how to run the tests, in the README of your own repository.
+4. **Look at the result and approve it**, on the issue. Without a [forge](Forges) connected, set the issue to a completed
+   state once the agent is done: that counts too.
+
+Each is ticked by what happened, wherever it was done. The steps go for good once all four are, or with **Hide for
+good**, for every admin.
+
 ## Runners
 
 An admin registers the machines in **Settings → Runners**: a unique name, labels such as `gpu`, and the agents each one

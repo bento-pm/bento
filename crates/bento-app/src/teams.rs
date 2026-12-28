@@ -99,6 +99,7 @@ impl State {
         self.attention = crate::attention::Attention::default();
         self.projects = crate::projects::Projects::default();
         self.views = crate::views::Views::default();
+        self.steps = crate::first_steps::Steps::default();
         self.follow(last);
         self.load_teams();
         self.load_inbox();

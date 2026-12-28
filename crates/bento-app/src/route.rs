@@ -107,6 +107,8 @@ pub enum Route {
     /// The members of the current workspace that are programs.
     Agents,
     Runners,
+    /// The way to a first agent, in a workspace that has none yet.
+    FirstSteps,
     /// What may merge without a person, for its admins.
     MergeRules,
     Storage,
@@ -161,6 +163,7 @@ impl Route {
             ["sign-up", token] => Self::ConfirmSignUp((*token).to_owned()),
             ["inbox"] => Self::Inbox,
             ["needs-you"] => Self::Attention,
+            ["first-steps"] => Self::FirstSteps,
             ["projects"] => Self::Projects,
             ["initiatives"] => Self::Initiatives,
             ["docs"] => Self::Docs,
@@ -239,6 +242,7 @@ impl Route {
             self,
             Self::Inbox
                 | Self::Attention
+                | Self::FirstSteps
                 | Self::Issues
                 | Self::CreatedIssues
                 | Self::TeamIssues { .. }
@@ -298,6 +302,7 @@ impl Route {
             Self::ConfirmSignUp(token) => return format!("/sign-up/{token}"),
             Self::Inbox => "/inbox",
             Self::Attention => "/needs-you",
+            Self::FirstSteps => "/first-steps",
             Self::Projects => "/projects",
             Self::Initiatives => "/initiatives",
             Self::Docs => "/docs",
@@ -363,6 +368,7 @@ impl Route {
             Self::ConfirmSignUp(_) => t!("route.confirm-your-account"),
             Self::Inbox => t!("route.inbox"),
             Self::Attention => t!("route.attention"),
+            Self::FirstSteps => t!("route.first-steps"),
             Self::Projects => t!("route.projects"),
             Self::Initiatives | Self::Initiative { .. } => t!("route.initiatives"),
             Self::Docs | Self::Doc { .. } => t!("route.docs"),
@@ -419,6 +425,7 @@ impl Route {
             | Self::ConfirmSignUp(_)
             | Self::Inbox
             | Self::Attention
+            | Self::FirstSteps
             | Self::Projects
             | Self::Project { .. }
             | Self::Initiatives
@@ -517,6 +524,7 @@ mod tests {
             Route::Ai,
             Route::Agents,
             Route::Runners,
+            Route::FirstSteps,
             Route::MergeRules,
             Route::Storage,
             Route::Email,

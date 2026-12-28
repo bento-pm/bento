@@ -5041,6 +5041,100 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/first-steps": {
+      "get": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Read how far a workspace is from its first agent",
+        "description": "Once the four steps are done, the workspace stops showing them.",
+        "operationId": "read_first_steps",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What happened so far",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstSteps"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Put the first steps of a workspace away",
+        "description": "For all its admins, and for good.",
+        "operationId": "dismiss_first_steps",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Put away",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/forges": {
       "get": {
         "tags": [
@@ -17474,6 +17568,91 @@
           }
         }
       },
+      "FirstAgent": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Id of its membership."
+          },
+          "name": {
+            "type": "string"
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a team it is in. None: no issue can be given to it yet."
+          }
+        }
+      },
+      "FirstRunner": {
+        "type": "object",
+        "description": "A machine that runs agents.",
+        "required": [
+          "name",
+          "seen"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "boolean",
+            "description": "It called at least once."
+          }
+        }
+      },
+      "FirstSteps": {
+        "type": "object",
+        "description": "What happened, on the way to a workspace's first agent at work.",
+        "required": [
+          "url",
+          "approved"
+        ],
+        "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FirstAgent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approved": {
+            "type": "boolean",
+            "description": "A person approved what an agent made, or closed its issue once the agent was done."
+          },
+          "issue": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The identifier of the first issue given to an agent, such as `ENG-1`."
+          },
+          "runner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FirstRunner"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "type": "string",
+            "description": "Where a machine reaches this server."
+          }
+        }
+      },
       "FlowWeek": {
         "type": "object",
         "description": "The issues a team created and closed in a week, from Monday.",
@@ -22896,6 +23075,10 @@
           "create_agents": {
             "type": "boolean",
             "description": "They may make agents of their own, as admins always may."
+          },
+          "first_steps": {
+            "type": "boolean",
+            "description": "It still shows them, an admin, the steps to a first agent."
           },
           "icon": {
             "type": [
