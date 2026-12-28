@@ -9,6 +9,14 @@ tasks:
       COMPOSE:
         sh: command -v docker >/dev/null && echo docker compose || echo podman compose
 
+  up:
+    desc: Build the image from this source and run it with its Postgres, on port 8080 (takes a while the first time)
+    cmds:
+      - "{{.COMPOSE}} -f docker-compose.yml -f docker-compose.build.yml up -d --build"
+    vars:
+      COMPOSE:
+        sh: command -v docker >/dev/null && echo docker compose || echo podman compose
+
   dev:
     desc: Run the server (needs `task db`; build the client first with `task app:web`)
     cmds:

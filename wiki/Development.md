@@ -8,6 +8,7 @@ task db            # Postgres
 task app:web       # the client for the browser, served by the server
 task dev           # the server, http://localhost:8080
 task app           # the native client
+task up            # or all of it in containers, built from this source
 task test lint audit # what CI runs; `task --list` has the rest
 ```
 

@@ -1,9 +1,9 @@
 name: Image
 
-# The images on ghcr.io, built from main and from each version tag, scanned, then signed: the server's, and bento-git's
-# (the forge service, #188) as `<repository>-git`, bento-slack's (#65) as `<repository>-slack`, and bento-discord's
-# (#263) as `<repository>-discord`. Each version tag
-# also publishes the Helm chart (#248), signed too.
+# The images on ghcr.io, built from main and from each version tag for amd64 and arm64, scanned, then signed: the
+# server's, and bento-git's (the forge service, #188) as `<repository>-git`, bento-slack's (#65) as
+# `<repository>-slack`, and bento-discord's (#263) as `<repository>-discord`. Each version tag also publishes the Helm
+# chart (#248), signed too.
 on:
   push:
     branches: [main]
@@ -17,23 +17,26 @@ concurrency:
   group: image-${{ github.ref }}
 
 jobs:
-  image:
+  # Each architecture on a machine of its own: under emulation, the build takes hours.
+  build:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { target: "", suffix: "" }
-          - { target: bento-git, suffix: "-git" }
-          - { target: bento-slack, suffix: "-slack" }
-          - { target: bento-discord, suffix: "-discord" }
+        image:
+          - { name: server, target: "", suffix: "" }
+          - { name: git, target: bento-git, suffix: "-git" }
+          - { name: slack, target: bento-slack, suffix: "-slack" }
+          - { name: discord, target: bento-discord, suffix: "-discord" }
+        arch:
+          - { name: amd64, runner: ubuntu-24.04 }
+          - { name: arm64, runner: ubuntu-24.04-arm }
     env:
-      IMAGE: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
-    runs-on: ubuntu-24.04
+      IMAGE: ghcr.io/${{ github.repository }}${{ matrix.image.suffix }}
+    runs-on: ${{ matrix.arch.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
       packages: write # push to ghcr.io
-      id-token: write # sign without a key, with the workflow's identity
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -45,21 +48,16 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
-          tags: |
-            type=edge,branch=main
-            type=sha
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
 
       # Built once and loaded, so that nothing is pushed before the scan passes.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          target: ${{ matrix.target }}
+          target: ${{ matrix.image.target }}
           load: true
           tags: bento:scan
-          cache-from: type=gha,scope=${{ matrix.target || 'server' }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target || 'server' }}
+          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.arch.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.arch.name }}
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: bento:scan
@@ -72,18 +70,76 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # The same build, from the cache.
+      # The same build, from the cache. Without a tag: no one gets it until both architectures are there.
       - id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          target: ${{ matrix.target }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          target: ${{ matrix.image.target }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.target || 'server' }}
+          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.arch.name }}
           provenance: mode=max
           sbom: true
+      - run: mkdir -p .task/digests && touch ".task/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.image.name }}-${{ matrix.arch.name }}
+          path: .task/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # One name for both architectures, tagged then signed.
+  image:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: server, suffix: "" }
+          - { name: git, suffix: "-git" }
+          - { name: slack, suffix: "-slack" }
+          - { name: discord, suffix: "-discord" }
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      id-token: write # sign without a key, with the workflow's identity
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-${{ matrix.name }}-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=edge,branch=main
+            type=sha
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        run: |
+          images=()
+          for file in digests/*; do images+=("$IMAGE@sha256:$(basename "$file")"); done
+          [ "${#images[@]}" = 2 ] || { echo "::error::${#images[@]} architectures, not 2"; exit 1; }
+          tags=()
+          while read -r tag; do tags+=(-t "$tag"); done < <(jq -r '.tags[]' <<<"$DOCKER_METADATA_OUTPUT_JSON")
+          docker buildx imagetools create "${tags[@]}" "${images[@]}"
+          digest=$(docker buildx imagetools inspect "${tags[1]}" --format '{{json .Manifest}}' | jq -re .digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - run: cosign sign --yes "$IMAGE@$DIGEST"
         env:
