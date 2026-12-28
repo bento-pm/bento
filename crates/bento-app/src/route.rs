@@ -107,6 +107,8 @@ pub enum Route {
     /// The members of the current workspace that are programs.
     Agents,
     Runners,
+    /// What may merge without a person, for its admins.
+    MergeRules,
     Storage,
     /// How the server sends email.
     Email,
@@ -184,6 +186,7 @@ impl Route {
             ["settings", "ai"] => Self::Ai,
             ["settings", "agents"] => Self::Agents,
             ["settings", "runners"] => Self::Runners,
+            ["settings", "merge-rules"] => Self::MergeRules,
             ["settings", "storage"] => Self::Storage,
             ["settings", "email"] => Self::Email,
             ["settings", "sign-in"] => Self::SignIn,
@@ -341,6 +344,7 @@ impl Route {
             Self::Ai => "/settings/ai",
             Self::Agents => "/settings/agents",
             Self::Runners => "/settings/runners",
+            Self::MergeRules => "/settings/merge-rules",
             Self::Storage => "/settings/storage",
             Self::Email => "/settings/email",
             Self::SignIn => "/settings/sign-in",
@@ -390,6 +394,7 @@ impl Route {
             Self::Ai => t!("route.ai"),
             Self::Agents => t!("route.agents"),
             Self::Runners => t!("route.runners"),
+            Self::MergeRules => t!("route.merge-rules"),
             Self::Storage => t!("route.storage"),
             Self::Email => t!("common.email"),
             Self::SignIn => t!("route.sign-in"),
@@ -512,6 +517,7 @@ mod tests {
             Route::Ai,
             Route::Agents,
             Route::Runners,
+            Route::MergeRules,
             Route::Storage,
             Route::Email,
             Route::Invite("abc_DEF-123".into()),

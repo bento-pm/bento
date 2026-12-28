@@ -827,6 +827,19 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read what the rules say of the merge requests of an issue
+    ///
+    /// Those whose agents and labels are the ones of the issue, at each commit they looked at.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `GET /api/v1/workspaces/{id}/issues/{issue}/merge-rules`
+    pub async fn read_merge_rules_say(&self, id: &str, issue: &str) -> Result<Vec<bento_api::MergeRuleSaid>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issues/{issue}/merge-rules", id = segment(id), issue = segment(issue)));
+        Self::json(request).await
+    }
+
     /// Relate an issue to another
     ///
     /// The other issue may be in any team they see. Nothing changes when the relation is there already.

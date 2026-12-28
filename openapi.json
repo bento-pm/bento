@@ -8151,6 +8151,69 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/merge-rules": {
+      "get": {
+        "tags": [
+          "merge-rules"
+        ],
+        "summary": "Read what the rules say of the merge requests of an issue",
+        "description": "Those whose agents and labels are the ones of the issue, at each commit they looked at.",
+        "operationId": "read_merge_rules_say",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Empty when no rule is about it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MergeRuleSaid"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/relations": {
       "post": {
         "tags": [
@@ -10024,6 +10087,446 @@
           },
           "422": {
             "description": "The last owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/merge-rules": {
+      "get": {
+        "tags": [
+          "merge-rules"
+        ],
+        "summary": "Read what may merge without a person",
+        "description": "For the admins of the workspace.",
+        "operationId": "read_merge_rules",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rules, and how often each agreed with people",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeRules"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "merge-rules"
+        ],
+        "summary": "Set what holds for all the rules",
+        "description": "Stops them all, says which agent `bento-git` writes as, and which paths always need a person. It counts at once: the\nmerges that rules asked for and that are not done yet are called off, then judged again.",
+        "operationId": "set_merge_ruling",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeRuling"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeRules"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A path is not valid, or not an agent, or one that a rule names",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "merge-rules"
+        ],
+        "summary": "Write a rule",
+        "description": "It starts in dry run: on each merge request it only says what it would have done.",
+        "operationId": "create_merge_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeRuleDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved, in dry run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeRules"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A part is missing or not valid, or there are 50 already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/merge-rules/{rule}": {
+      "put": {
+        "tags": [
+          "merge-rules"
+        ],
+        "summary": "Rewrite a rule",
+        "description": "It is another rule then: back in dry run, compared to nobody yet.",
+        "operationId": "change_merge_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rule",
+            "in": "path",
+            "description": "Id of the rule",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeRuleDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved, in dry run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeRules"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A part is missing or not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "merge-rules"
+        ],
+        "summary": "Delete a rule",
+        "description": "What it approved stays, signed with its name.",
+        "operationId": "delete_merge_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rule",
+            "in": "path",
+            "description": "Id of the rule",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "merge-rules"
+        ],
+        "summary": "Turn a rule on or off",
+        "description": "On, it approves and merges by itself. Only once people decided on 20 commits it would have approved. Off counts at\nonce: it goes back to dry run, and a merge it asked for that is not done yet is called off.",
+        "operationId": "switch_merge_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rule",
+            "in": "path",
+            "description": "Id of the rule",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchMergeRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeRules"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It was not compared to enough reviews yet",
             "content": {
               "application/json": {
                 "schema": {
@@ -18044,7 +18547,6 @@
         "description": "A merge someone asked for, of the commit that was approved.",
         "required": [
           "head",
-          "by",
           "at",
           "message",
           "state"
@@ -18055,8 +18557,18 @@
             "description": "RFC 3339 in UTC."
           },
           "by": {
-            "type": "string",
-            "description": "The member who asked."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The member who asked. None: a rule did, `rule`."
+          },
+          "diff_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Of a rule only: the SHA-256, in hex, of the diff it read. Merge nothing if the diff is not this one any more, nor\nwithout a CI that succeeded."
           },
           "head": {
             "type": "string",
@@ -18072,6 +18584,16 @@
               "null"
             ],
             "description": "Why not, in the words of the forge."
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RuleSignature"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "state": {
             "$ref": "#/components/schemas/MergeState"
@@ -18535,6 +19057,205 @@
           "create_agents": {
             "type": "boolean",
             "description": "They may make agents of their own."
+          }
+        }
+      },
+      "MergeDoubt": {
+        "type": "string",
+        "description": "Why a rule leaves a merge request to a person.",
+        "enum": [
+          "not_ready",
+          "ci",
+          "other_issues",
+          "label",
+          "criteria",
+          "unproved",
+          "no_diff",
+          "cut",
+          "unreadable",
+          "person_path",
+          "lock_file",
+          "path",
+          "lines"
+        ]
+      },
+      "MergeRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "details",
+          "on",
+          "author",
+          "tried",
+          "agreed"
+        ],
+        "properties": {
+          "agreed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, how many the person approved."
+          },
+          "author": {
+            "type": "string",
+            "description": "Id of the member who wrote it last."
+          },
+          "details": {
+            "$ref": "#/components/schemas/MergeRuleDetails"
+          },
+          "id": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Otherwise it is in dry run: it only says what it would have done."
+          },
+          "tried": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times it would have approved a commit that a person decided on, since it was last written."
+          }
+        }
+      },
+      "MergeRuleDetails": {
+        "type": "object",
+        "description": "What may merge without a person: all of it must hold, with a CI that succeeded, a proof for each criterion of the\nissue, and no path that needs a person.",
+        "required": [
+          "name",
+          "agents",
+          "labels",
+          "paths",
+          "max_lines"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of agents: one of them made the merge request."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of labels: the issue has them all, and a person put them there."
+          },
+          "lock_files": {
+            "type": "boolean",
+            "description": "It may change the files that pin dependencies, such as `Cargo.lock`."
+          },
+          "max_lines": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most lines, added and removed."
+          },
+          "name": {
+            "type": "string"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every file is one of these: `docs/**`, `**/*.md`, `Cargo.toml`. `*` stays in a folder, `**` goes through them."
+          }
+        }
+      },
+      "MergeRuleSaid": {
+        "type": "object",
+        "description": "What a rule says of a merge request at a commit.",
+        "required": [
+          "rule",
+          "name",
+          "url",
+          "head"
+        ],
+        "properties": {
+          "about": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is about: a path, a criterion, a number of lines."
+          },
+          "doubt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MergeDoubt",
+                "description": "None: it would approve it, or did."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "head": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string",
+            "description": "Id of the rule."
+          },
+          "url": {
+            "type": "string",
+            "description": "Of the link."
+          }
+        }
+      },
+      "MergeRules": {
+        "type": "object",
+        "required": [
+          "ruling",
+          "rules",
+          "trials"
+        ],
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MergeRule"
+            },
+            "description": "The oldest first."
+          },
+          "ruling": {
+            "$ref": "#/components/schemas/MergeRuling"
+          },
+          "trials": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times a rule is compared to a person before it may be turned on."
+          }
+        }
+      },
+      "MergeRuling": {
+        "type": "object",
+        "description": "What holds for all the rules of a workspace.",
+        "required": [
+          "stopped",
+          "person_paths"
+        ],
+        "properties": {
+          "forge": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the agent whose key `bento-git` uses, the only one the rules believe. None: they look at nothing."
+          },
+          "person_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "These need a person whatever the rules say, with all there is under them. A name without `/` holds at any depth."
+          },
+          "stopped": {
+            "type": "boolean",
+            "description": "No rule approves anything, whether it is on or not."
           }
         }
       },
@@ -19884,7 +20605,7 @@
               "string",
               "null"
             ],
-            "description": "The commit it was taken on, in full or its first 7 characters at least."
+            "description": "The commit it was taken on, in full or its first 7 characters at least. A merge rule only takes it in full."
           },
           "kind": {
             "$ref": "#/components/schemas/EvidenceKind"
@@ -20252,7 +20973,6 @@
           "id",
           "url",
           "head",
-          "author",
           "verdict",
           "text",
           "notes",
@@ -20262,8 +20982,11 @@
         ],
         "properties": {
           "author": {
-            "type": "string",
-            "description": "Id of the member."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the member. None: a rule approved it, and nobody looked: `rule`."
           },
           "created_at": {
             "type": "string",
@@ -20296,6 +21019,16 @@
           "replaced": {
             "type": "boolean",
             "description": "A later review is of the same commit."
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RuleSignature"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "session": {
             "type": [
@@ -20399,6 +21132,24 @@
         "properties": {
           "role": {
             "$ref": "#/components/schemas/Role"
+          }
+        }
+      },
+      "RuleSignature": {
+        "type": "object",
+        "description": "The rule that decided in place of a person (ADR-0040).",
+        "required": [
+          "name",
+          "author"
+        ],
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Id of the member who had written it."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name then."
           }
         }
       },
@@ -21497,6 +22248,18 @@
           "failed"
         ]
       },
+      "SwitchMergeRule": {
+        "type": "object",
+        "description": "Turns a rule on or off.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
       "Tally": {
         "type": "object",
         "description": "What some issues held at a moment, by count and by estimate. Canceled ones are not counted.",
@@ -22416,6 +23179,10 @@
     {
       "name": "reviews",
       "description": "What people decided on the merge requests of an issue"
+    },
+    {
+      "name": "merge-rules",
+      "description": "What may merge without a person"
     },
     {
       "name": "labels",

@@ -37,6 +37,7 @@ pub enum Notice {
 pub struct State {
     pub client: Client,
     pub prose: crate::prose::Prose,
+    pub admin: crate::admin::Admin,
     pub session: Session,
     pub instance: Option<Instance>,
     pub route: Route,
@@ -95,6 +96,7 @@ pub struct State {
     pub budget: crate::budgets::BudgetForm,
     pub agents: crate::agents::Agents,
     pub runners: crate::runners::Runners,
+    pub rules: crate::merge_rules::Rules,
     pub recurring: crate::recurring::Recurring,
     pub images: Images,
     /// A newer desktop app, once GitHub said so.
@@ -107,6 +109,7 @@ impl Default for State {
         Self {
             client: Client::default(),
             prose: crate::prose::Prose::default(),
+            admin: crate::admin::Admin::default(),
             session: Session::Unknown,
             instance: None,
             route: preference::current_route(),
@@ -154,6 +157,7 @@ impl Default for State {
             budget: crate::budgets::BudgetForm::default(),
             agents: crate::agents::Agents::default(),
             runners: crate::runners::Runners::default(),
+            rules: crate::merge_rules::Rules::default(),
             recurring: crate::recurring::Recurring::default(),
             images: Images::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -185,6 +189,7 @@ impl State {
         self.images.symbol_dark = Some(cache.load(&include_bytes!("../../../assets/img/bento-symbol-256.png")[..]));
         self.images.cache = Some(cache);
         self.prose.setup(wake.clone());
+        self.admin.setup(wake.clone());
         self.client.set_waker(wake);
     }
 
@@ -280,7 +285,9 @@ impl State {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
-            Route::Webhooks | Route::Ai | Route::Runners if !account.current().is_some_and(Workspace::is_admin) => {
+            Route::Webhooks | Route::Ai | Route::Runners | Route::MergeRules
+                if !account.current().is_some_and(Workspace::is_admin) =>
+            {
                 Route::Workspaces
             }
             Route::Agents if !account.current().is_some_and(Workspace::makes_agents) => Route::Workspaces,
@@ -369,6 +376,7 @@ impl State {
             Route::Ai => self.open_ai(),
             Route::Agents => self.open_agents(),
             Route::Runners => self.open_runners(),
+            Route::MergeRules => self.open_merge_rules(),
             Route::RecurringTasks(_) => self.open_recurring(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),
@@ -661,6 +669,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.tell_place(now, tx);
     s.check_exports(now, tx);
     changed |= s.prose.poll(tx);
+    changed |= s.admin.poll(&s.route, tx);
     speak(s, tx);
     changed
 }

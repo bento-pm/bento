@@ -119,14 +119,15 @@ claim (`criteria`), and it sends `PUT …/agent-sessions/{session}/evidence?clai
 ```json
 { "evidence": [{
   "criterion": "0198c5a2-…", "result": "met", "kind": "test",
-  "text": "cargo test saves\ntest result: ok. 3 passed; 0 failed", "head": "2f9c979"
+  "text": "cargo test saves\ntest result: ok. 3 passed; 0 failed", "head": "2f9c979d6b0e4c1a8f3752be90d1c64a7e85f013"
 }] }
 ```
 
 - `result` is `met`, `not_met` or `not_checked`; `kind` is `test`, `capture`, `page`, `output` or `note`.
 - `text` says what was done and seen, 4 KiB at most. `attachment` (a file uploaded to the issue first) and `url` (a
   page, a CI run) are optional. A capture is read by whoever sees the issue.
-- `head` is the commit it was checked on. Without it, Bento cannot tell when a push leaves the proof behind.
+- `head` is the commit it was checked on, best in full: [rules](#merge-without-a-person) take nothing shorter. Without it,
+  Bento cannot tell when a push leaves the proof behind.
 - Sent again for a criterion, it replaces what the session said of it; the others stay.
 
 It shows on the session's card under **Says the agent**: it is the agent's word, and Bento checks nothing. A proof is
@@ -194,6 +195,41 @@ recurring task still makes its issue, without a session: launch the agent once t
 
 `GET` and `PUT /api/v1/workspaces/{id}/budget` and `…/teams/{team}/budget` do the same. Only an admin who is signed in sets
 them, never an API key.
+
+## Merge without a person
+
+Under **Settings → Merge rules**, admins say what needs no eyes. A rule approves and merges a merge request when **all** of
+it holds:
+
+- it goes to the default branch, one of its agents did the work, and the issue has all its labels;
+- every file is under its paths (`docs/**`, `**/*.md`), and the lines changed are not too many;
+- the CI succeeded: none is not a yes;
+- the issue has criteria, and the run [proved](#evidence) each of them at this commit, its id in full;
+- a person signed in put the labels there and wrote the criteria: not an agent, nor an assistant or a key in their name;
+- no file is under a path that **always needs a person**. That list wins over every rule. At first it has the CI
+  workflows, the migrations and the authentication: add yours. Lock files are in it too, unless the rule is about them.
+
+At the least doubt, a person decides: a cut diff, a binary file, a symbolic link, a merge request that names two issues,
+or someone who asked for changes before.
+
+**To start**: choose the agent whose key [`bento-git`](Forges) uses. It must be one of its own, that no rule names: the rules
+believe what it says of the CI and of the diffs, and nobody else. Give it a new key when you choose it: whoever made it may
+have kept the first one. `bento-git` needs `merge = true` on the repository.
+
+**Dry run first.** Beside each review, a new rule only says what it would have done. Once people decided on 20 commits it
+would have approved, the settings show how often they agreed, and an admin may turn it on. Changed, it starts again.
+Turned off, it stops at once, and **Stop all the rules** stops them all. A merge that `bento-git` is sending to the forge at
+that very moment still goes through.
+
+What it approves is signed *The rule "Docs", written by Alice*, never by a person who did not look. If the forge refuses the
+merge, whoever wrote the rule is told.
+
+Before you turn one on, protect your main branch on the forge and **name the checks that must pass**. A CI that starts its
+checks one after the other can look green too early, and whoever may push can often make a check succeed. Rules hold for
+every repository `bento-git` may merge in. A recurring task made before this version, or changed by anything but a person
+signed in, brings labels and criteria that do not count: make it again.
+
+`…/api/v1/workspaces/{id}/merge-rules` does the same, for an admin who is signed in, never with an API key.
 
 ## Which agent does what well
 

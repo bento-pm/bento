@@ -1100,8 +1100,8 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
             entries.push((&activity.at, line(format!("{}-{at}", activity.id), actor.clone(), words, &activity.at)));
         }
     }
-    for (key, member, words, at) in decisions(s) {
-        entries.push((at, line(key, Ok(member), words, at)));
+    for (key, who, words, at) in decisions(s) {
+        entries.push((at, line(key, who, words, at)));
     }
     let thread = &s.detail.thread;
     for top in thread.list.iter().filter(|comment| comment.parent.is_none()) {
@@ -1134,8 +1134,22 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
     section.child(comments::composer(s, t, member))
 }
 
-/// What people decided on its merge requests, and the application they did it through: `(key, member, words, at)`.
-pub(crate) fn decisions(s: &State) -> Vec<(String, &str, String, &str)> {
+/// The member who decided, or the rule that did in their place and who wrote it.
+fn decider<'a>(s: &State, by: Option<&'a str>, rule: Option<&bento_api::RuleSignature>) -> Result<&'a str, String> {
+    match (by, rule) {
+        (None, Some(rule)) => Err(signed(s, rule)),
+        (by, _) => by.ok_or_else(|| t!("issues.someone-who-left").to_owned()),
+    }
+}
+
+/// `The rule "Docs", written by Alice`: never as if a person had looked.
+pub(crate) fn signed(s: &State, rule: &bento_api::RuleSignature) -> String {
+    t!("rules.signed", name = rule.name, who = s.issues.person_name(Some(&rule.author)))
+}
+
+/// What people decided on its merge requests, and the application they did it through, or a rule in their place, with
+/// who wrote it: `(key, who, words, at)`.
+pub(crate) fn decisions(s: &State) -> Vec<(String, Result<&str, String>, String, &str)> {
     let through = |words: String, via: &Option<String>| match via {
         Some(via) => t!("issue.through", words = words, via = via),
         None => words,
@@ -1146,12 +1160,14 @@ pub(crate) fn decisions(s: &State) -> Vec<(String, &str, String, &str)> {
             Verdict::Approved => t!("issue.did-approve", sha = short(&review.head)),
             Verdict::ChangesRequested => t!("issue.did-ask-for-changes", sha = short(&review.head)),
         };
-        (review.id.clone(), review.author.as_str(), through(words, &review.via), review.created_at.as_str())
+        let who = decider(s, review.author.as_deref(), review.rule.as_ref());
+        (review.id.clone(), who, through(words, &review.via), review.created_at.as_str())
     });
     let merges = s.detail.code.list.iter().filter_map(|link| {
         let merge = link.merge.as_ref()?;
         let words = through(t!("issue.did-ask-to-merge", sha = short(&merge.head)), &merge.via);
-        Some((format!("merge-{}", link.url), merge.by.as_str(), words, merge.at.as_str()))
+        let who = decider(s, merge.by.as_deref(), merge.rule.as_ref());
+        Some((format!("merge-{}", link.url), who, words, merge.at.as_str()))
     });
     reviews.chain(merges).collect()
 }

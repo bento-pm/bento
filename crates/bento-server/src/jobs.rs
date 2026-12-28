@@ -188,7 +188,7 @@ async fn fire_one(tasks: &dyn RecurringTaskStore, task: &RecurringTask) {
 /// Its schedule has no run left (or no longer reads): paused, by no one, so that it is not taken again.
 async fn pause(tasks: &dyn RecurringTaskStore, task: &RecurringTask) {
     let paused = RecurringTaskDetails { paused: true, ..task.details.clone() };
-    match tasks.change_recurring_task(task.workspace, None, task.id, &paused, Utc::now()).await {
+    match tasks.change_recurring_task(task.workspace, (None, false), task.id, &paused, Utc::now()).await {
         Ok(()) => tracing::warn!(task = %task.id.0, "a recurring task has no run left, it was paused"),
         Err(e) => tracing::error!(task = %task.id.0, error = ?e, "cannot pause a recurring task with no run left"),
     }
@@ -229,7 +229,7 @@ mod tests {
         async fn create_recurring_task(
             &self,
             _: WorkspaceId,
-            _: MemberId,
+            _: (MemberId, bool),
             _: TeamId,
             _: &RecurringTaskDetails,
             _: DateTime<Utc>,
@@ -239,7 +239,7 @@ mod tests {
         async fn change_recurring_task(
             &self,
             _: WorkspaceId,
-            _: Option<MemberId>,
+            _: (Option<MemberId>, bool),
             id: RecurringTaskId,
             details: &RecurringTaskDetails,
             _: DateTime<Utc>,

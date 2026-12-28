@@ -38,6 +38,8 @@ pub struct MergeRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ci {
     pub status: CiStatus,
+    /// Something did succeed, and all of it was read: a run that was skipped is no failure, nor a proof.
+    pub sure: bool,
     pub url: Option<String>,
 }
 
@@ -90,6 +92,31 @@ pub fn landed(branch: &[RepoCommit], history: &[RepoCommit]) -> Commits {
     let mut shas: Vec<String> = landed.into_iter().map(|c| c.sha.clone()).collect();
     shas.extend(merged.map(|m| m.sha.clone()).filter(|sha| !shas.contains(sha)));
     Commits { shas, partial: false }
+}
+
+/// Where a pull request goes, as GitHub and Forgejo write it.
+#[derive(Debug, serde::Deserialize)]
+pub struct Target {
+    base: Base,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Base {
+    #[serde(rename = "ref")]
+    branch: String,
+    repo: BaseRepository,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct BaseRepository {
+    default_branch: String,
+}
+
+impl Target {
+    /// The default branch, when it goes there.
+    pub fn default(self) -> Option<String> {
+        Some(self.base.branch).filter(|branch| *branch == self.base.repo.default_branch)
+    }
 }
 
 /// What a webhook tells.
@@ -220,6 +247,10 @@ pub trait Forge: Send + Sync {
 
     /// The unified diff (git format) of the merge request at `mr.sha`, never at another commit: people approve on it.
     async fn diff(&self, mr: &MergeRequest) -> Result<String, ForgeError>;
+
+    /// The diff `mr.sha` brings to the default branch, whatever happens to the merge request meanwhile. None when it goes
+    /// to another branch. Who made it can retarget it at any time: `diff` may be of a branch of theirs (ADR-0040).
+    async fn lands(&self, mr: &MergeRequest) -> Result<Option<String>, ForgeError>;
 
     /// Whether the token may merge in the repository, as far as the forge tells.
     async fn may_merge(&self) -> Result<bool, ForgeError>;

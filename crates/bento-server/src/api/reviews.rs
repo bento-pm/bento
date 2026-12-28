@@ -10,7 +10,7 @@ use bento_domain::ports::StoreError;
 use bento_domain::{SentBack, Workspace, WorkspaceId};
 
 use super::issues::{date, find, own};
-use super::links::{to_api, to_domain};
+use super::links::{rule_signature, to_api, to_domain};
 use super::teams::{deciding, own_workspace};
 use super::{Answer, Refusal};
 use crate::Stores;
@@ -41,7 +41,8 @@ fn body(review: bento_domain::Review) -> Result<Review, Refusal> {
         session: review.session.map(|s| s.to_string()),
         head: said.head,
         diff: review.diff.map(|a| a.to_string()),
-        author: review.author.to_string(),
+        author: review.author.map(|author| author.to_string()),
+        rule: review.rule.map(rule_signature),
         verdict: to_api(said.verdict.as_str())?,
         text: said.text,
         via: said.via,

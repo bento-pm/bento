@@ -124,7 +124,9 @@ async fn manager(req: &HttpRequest, stores: &Stores, id: WorkspaceId, agent: Mem
     let workspace = person(req, stores, id).await?;
     let agents = stores.agents.agents(id, workspace.member).await.map_err(|e| refusal(&e))?;
     let found = agents.into_iter().find(|a| a.id == agent).ok_or_else(not_found)?;
-    if workspace.is_admin() || found.owner == Some(workspace.member) {
+    // The rules that merge without a person believe that one: its key is an admin's business (ADR-0040).
+    let forge = stores.merge_rules.merge_ruling(id).await.map_err(|e| refusal(&e))?.forge;
+    if workspace.is_admin() || found.owner == Some(workspace.member) && forge != Some(agent) {
         Ok(workspace)
     } else {
         Err(Refusal::new(StatusCode::FORBIDDEN, NOT_YOURS))

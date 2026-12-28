@@ -80,7 +80,8 @@ pub(crate) async fn worked(
         "SELECT issue_id, url, verdict, first_at
          FROM (SELECT DISTINCT ON (issue_id, url, head) issue_id, url, verdict, seq,
                       min(created_at) OVER (PARTITION BY issue_id, url, head) AS first_at
-               FROM reviews WHERE workspace_id = $1 AND issue_id = ANY($2)
+               FROM reviews
+               WHERE workspace_id = $1 AND issue_id = ANY($2) AND author_id IS NOT NULL
                ORDER BY issue_id, url, head, seq DESC) r
          ORDER BY seq",
     )

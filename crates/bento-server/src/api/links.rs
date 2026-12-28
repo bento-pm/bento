@@ -4,7 +4,8 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put};
 use bento_api::{
-    AskMerge, CommitLink, ExternalLink, ExternalRef, Forge, Issue, LinkMerge, LinkUpsert, Problem, RefuseMerge, rules,
+    AskMerge, CommitLink, ExternalLink, ExternalRef, Forge, Issue, LinkMerge, LinkUpsert, Problem, RefuseMerge,
+    RuleSignature, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{AgentSessionId, AttachmentId, LinkCommits, LinkProvider, Workspace, WorkspaceId, attachment_key};
@@ -66,10 +67,16 @@ pub(super) fn to_api<A: DeserializeOwned>(name: &str) -> Result<A, Refusal> {
         .map_err(|_| Refusal::failed(&StoreError::backend(format!("the API has no link value {name}"))))
 }
 
+pub(super) fn rule_signature(rule: bento_domain::RuleSignature) -> RuleSignature {
+    RuleSignature { name: rule.name, author: rule.author.to_string() }
+}
+
 fn merge(merge: bento_domain::LinkMerge) -> Result<LinkMerge, Refusal> {
     Ok(LinkMerge {
         head: merge.head,
-        by: merge.by.to_string(),
+        by: merge.by.map(|by| by.to_string()),
+        rule: merge.rule.map(rule_signature),
+        diff_sha256: merge.diff,
         at: date(merge.at),
         message: merge.message,
         state: to_api(merge.state.as_str())?,
@@ -179,9 +186,10 @@ pub(super) async fn upsert(
     let commits = LinkCommits { shas: sent.commits, partial: sent.commits_partial };
     let commits = Some(&commits).filter(|commits| !commits.shas.is_empty());
     let ci_url = sent.ci_url.as_deref().map(self::url).transpose()?;
+    let session = uuid(sent.session.as_deref(), SESSION_INVALID)?.map(AgentSessionId);
     let link = bento_domain::ExternalLink {
         issue: issue.id,
-        session: uuid(sent.session.as_deref(), SESSION_INVALID)?.map(AgentSessionId),
+        session,
         kind,
         provider: match sent.provider {
             Some(provider) => to_domain(provider, LinkProvider::parse)?,
@@ -204,6 +212,7 @@ pub(super) async fn upsert(
     for attachment in gone {
         files.delete(&attachment_key(id, attachment)).await;
     }
+    let saved = super::merge_rules::judged((stores, files), workspace, &issue.identifier(), saved, session).await?;
     Ok(Json(body(saved)?))
 }
 

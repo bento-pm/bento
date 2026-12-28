@@ -136,7 +136,7 @@ async fn edit_document(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
     match of(&document)? {
         Of::Issue(name) => {
             let change = IssueChange { description, description_version, ..IssueChange::default() };
-            let issue = issues::change(stores, workspace, &name, change).await?.0;
+            let issue = issues::change(stores, workspace, &name, (change, false)).await?.0;
             document_done(issue.identifier, issue.description, issue.description_version)
         }
         Of::Project(id) => {

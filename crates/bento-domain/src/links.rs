@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 
-use crate::{AgentSessionId, AttachmentId, IssueId, MemberId};
+use crate::{AgentSessionId, AttachmentId, IssueId, MemberId, RuleSignature};
 
 /// The text a value is kept and sent as, and back.
 macro_rules! named {
@@ -127,7 +127,11 @@ named!(MergeState { Asked => "asked", Outdated => "outdated", Refused => "refuse
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkMerge {
     pub head: String,
-    pub by: MemberId,
+    /// `None`: a rule did, and `rule` says which.
+    pub by: Option<MemberId>,
+    pub rule: Option<RuleSignature>,
+    /// The SHA-256 of the diff the rule read, in hex: it must still be the one when it merges.
+    pub diff: Option<String>,
     pub at: DateTime<Utc>,
     /// What the merge commit says.
     pub message: String,

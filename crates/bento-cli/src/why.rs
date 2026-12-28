@@ -146,10 +146,13 @@ fn told(why: &Why, names: &Names) -> String {
         let rounds = if rounds == 1 { String::new() } else { format!(", in {rounds} rounds") };
         format!("{}{rounds}", name(names, &last.agent))
     });
-    let approved = why
-        .approval
-        .as_ref()
-        .map(|review| format!("approved by {}", names.get(&review.author).map_or("a person", String::as_str)));
+    let approved = why.approval.as_ref().map(|review| match (&review.rule, &review.author) {
+        (Some(rule), _) => format!("approved by the rule \"{}\", nobody looked", one(&rule.name)),
+        (None, author) => {
+            let author = author.as_ref().and_then(|author| names.get(author));
+            format!("approved by {}", author.map_or("a person", String::as_str))
+        }
+    });
     let facts: Vec<_> = by.into_iter().chain(approved).chain([why.link.url.clone()]).collect();
     text.push_str(&row("Done by", &facts.join(" · ")));
     let mut decisions = why.sessions.iter().flat_map(|run| &run.decisions).peekable();

@@ -806,7 +806,7 @@ pub struct Proof {
     /// A page or a CI run, http or https.
     #[serde(default)]
     pub url: Option<String>,
-    /// The commit it was taken on, in full or its first 7 characters at least.
+    /// The commit it was taken on, in full or its first 7 characters at least. A merge rule only takes it in full.
     #[serde(default)]
     pub head: Option<String>,
 }
@@ -2096,8 +2096,10 @@ pub struct Review {
     pub head: String,
     /// Id of the attachment they read, the diff at that commit. None once the merge request is merged or closed.
     pub diff: Option<String>,
-    /// Id of the member.
-    pub author: String,
+    /// Id of the member. None: a rule approved it, and nobody looked: `rule`.
+    pub author: Option<String>,
+    #[serde(default)]
+    pub rule: Option<RuleSignature>,
     pub verdict: Verdict,
     /// Markdown, maybe empty.
     pub text: String,
@@ -2206,8 +2208,14 @@ pub enum MergeState {
 pub struct LinkMerge {
     /// The only commit to merge.
     pub head: String,
-    /// The member who asked.
-    pub by: String,
+    /// The member who asked. None: a rule did, `rule`.
+    pub by: Option<String>,
+    #[serde(default)]
+    pub rule: Option<RuleSignature>,
+    /// Of a rule only: the SHA-256, in hex, of the diff it read. Merge nothing if the diff is not this one any more, nor
+    /// without a CI that succeeded.
+    #[serde(default)]
+    pub diff_sha256: Option<String>,
     /// RFC 3339 in UTC.
     pub at: String,
     /// What the merge commit is to say: who asked, and the issue.
@@ -2218,6 +2226,125 @@ pub struct LinkMerge {
     /// The application it was asked through, by its name. None: Bento itself.
     #[serde(default)]
     pub via: Option<String>,
+}
+
+/// The rule that decided in place of a person (ADR-0040).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RuleSignature {
+    /// Its name then.
+    pub name: String,
+    /// Id of the member who had written it.
+    pub author: String,
+}
+
+/// What may merge without a person: all of it must hold, with a CI that succeeded, a proof for each criterion of the
+/// issue, and no path that needs a person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MergeRuleDetails {
+    pub name: String,
+    /// Ids of agents: one of them made the merge request.
+    pub agents: Vec<String>,
+    /// Ids of labels: the issue has them all, and a person put them there.
+    pub labels: Vec<String>,
+    /// Every file is one of these: `docs/**`, `**/*.md`, `Cargo.toml`. `*` stays in a folder, `**` goes through them.
+    pub paths: Vec<String>,
+    /// The most lines, added and removed.
+    pub max_lines: i32,
+    /// It may change the files that pin dependencies, such as `Cargo.lock`.
+    #[serde(default)]
+    pub lock_files: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MergeRule {
+    pub id: String,
+    pub details: MergeRuleDetails,
+    /// Otherwise it is in dry run: it only says what it would have done.
+    pub on: bool,
+    /// Id of the member who wrote it last.
+    pub author: String,
+    /// How many times it would have approved a commit that a person decided on, since it was last written.
+    pub tried: i64,
+    /// Of those, how many the person approved.
+    pub agreed: i64,
+}
+
+/// What holds for all the rules of a workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MergeRuling {
+    /// No rule approves anything, whether it is on or not.
+    pub stopped: bool,
+    /// Id of the agent whose key `bento-git` uses, the only one the rules believe. None: they look at nothing.
+    pub forge: Option<String>,
+    /// These need a person whatever the rules say, with all there is under them. A name without `/` holds at any depth.
+    pub person_paths: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MergeRules {
+    pub ruling: MergeRuling,
+    /// The oldest first.
+    pub rules: Vec<MergeRule>,
+    /// How many times a rule is compared to a person before it may be turned on.
+    pub trials: i64,
+}
+
+/// Turns a rule on or off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SwitchMergeRule {
+    pub on: bool,
+}
+
+/// Why a rule leaves a merge request to a person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MergeDoubt {
+    /// A draft, or `bento-git` may not merge there.
+    NotReady,
+    /// Its CI did not succeed, or there is none.
+    Ci,
+    /// Linked to other issues too.
+    OtherIssues,
+    /// No person put a label there.
+    Label,
+    /// No criterion, or one that no person wrote.
+    Criteria,
+    /// A criterion without a proof at this commit.
+    Unproved,
+    /// No diff of this commit from `bento-git`.
+    NoDiff,
+    /// The diff is too large.
+    Cut,
+    /// A binary file, a symbolic link, a strange name.
+    Unreadable,
+    PersonPath,
+    LockFile,
+    /// A path the rule does not allow.
+    Path,
+    Lines,
+}
+
+/// What a rule says of a merge request at a commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MergeRuleSaid {
+    /// Id of the rule.
+    pub rule: String,
+    pub name: String,
+    /// Of the link.
+    pub url: String,
+    pub head: String,
+    /// None: it would approve it, or did.
+    pub doubt: Option<MergeDoubt>,
+    /// What it is about: a path, a criterion, a number of lines.
+    pub about: Option<String>,
 }
 
 /// Asks for a merge.

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::config::Method;
 use crate::forge::{
     COMMITS_MAX, Ci, Commits, Field, Forge, ForgeComment, ForgeError, ForgeIssue, IssueEdit, Issues, MergeRequest,
-    RepoCommit, Rights, Told, landed, let_in, merged, signed,
+    RepoCommit, Rights, Target, Told, landed, let_in, merged, signed,
 };
 
 pub struct Github {
@@ -205,6 +205,8 @@ impl From<Pull> for MergeRequest {
 #[derive(Default, Deserialize)]
 struct Combined {
     #[serde(default)]
+    total_count: usize,
+    #[serde(default)]
     statuses: Vec<Status>,
 }
 
@@ -217,6 +219,8 @@ struct Status {
 
 #[derive(Default, Deserialize)]
 struct Checks {
+    #[serde(default)]
+    total_count: usize,
     #[serde(default)]
     check_runs: Vec<CheckRun>,
 }
@@ -243,6 +247,10 @@ fn rank(status: CiStatus) -> u8 {
 }
 
 fn ci_of(combined: Combined, checks: Checks) -> Ci {
+    let read = combined.statuses.len() >= combined.total_count && checks.check_runs.len() >= checks.total_count;
+    let sure = read
+        && (combined.statuses.iter().any(|status| status.state == "success")
+            || checks.check_runs.iter().any(|run| run.conclusion.as_deref() == Some("success")));
     let statuses = combined.statuses.into_iter().map(|s| {
         let status = match s.state.as_str() {
             "success" => CiStatus::Success,
@@ -265,7 +273,7 @@ fn ci_of(combined: Combined, checks: Checks) -> Ci {
     // The run to look at: the first that failed, else the first.
     let failed = all.iter().find(|(status, _)| *status == CiStatus::Failure);
     let url = failed.or(all.first()).and_then(|(_, url)| url.clone()).filter(|url| !url.is_empty());
-    Ci { status, url }
+    Ci { status, sure: sure && status == CiStatus::Success, url }
 }
 
 #[derive(Deserialize)]
@@ -392,7 +400,7 @@ impl Forge for Github {
     }
 
     async fn ci(&self, sha: &str) -> Result<Ci, ForgeError> {
-        let combined = self.get(&format!("/commits/{sha}/status"), &[]).await?;
+        let combined = self.get(&format!("/commits/{sha}/status"), &[("per_page", "100")]).await?;
         let checks = self.get(&format!("/commits/{sha}/check-runs"), &[("per_page", "100")]).await?;
         Ok(ci_of(combined, checks))
     }
@@ -402,6 +410,15 @@ impl Forge for Github {
             .to(reqwest::Method::GET, &format!("/pulls/{}", mr.number))
             .header("Accept", "application/vnd.github.diff");
         Ok(Self::sent(request).await?.text().await?)
+    }
+
+    async fn lands(&self, mr: &MergeRequest) -> Result<Option<String>, ForgeError> {
+        let target: Target = self.get(&format!("/pulls/{}", mr.number), &[]).await?;
+        let Some(branch) = target.default() else { return Ok(None) };
+        let request = self
+            .to(reqwest::Method::GET, &format!("/compare/{branch}...{}", mr.sha))
+            .header("Accept", "application/vnd.github.diff");
+        Ok(Some(Self::sent(request).await?.text().await?))
     }
 
     async fn may_merge(&self) -> Result<bool, ForgeError> {

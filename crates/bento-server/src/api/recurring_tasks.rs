@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::issues::{criteria, date, description, labels, member, priority, priority_body, title};
 use super::teams::{may_change, not_found, own_workspace, seen};
-use super::{Answer, Refusal};
+use super::{Answer, Refusal, by_hand};
 use crate::Stores;
 
 /// How many runs to come an answer gives.
@@ -209,7 +209,7 @@ pub async fn create_recurring_task(
     };
     let made = stores
         .recurring
-        .create_recurring_task(id, workspace.member, team, &details, Utc::now())
+        .create_recurring_task(id, (workspace.member, by_hand(&req, &stores).await?), team, &details, Utc::now())
         .await
         .map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, team, made).await
@@ -281,7 +281,7 @@ pub async fn change_recurring_task(
     }
     stores
         .recurring
-        .change_recurring_task(id, Some(workspace.member), task, &details, Utc::now())
+        .change_recurring_task(id, (Some(workspace.member), by_hand(&req, &stores).await?), task, &details, Utc::now())
         .await
         .map_err(|e| refusal(&e))?;
     answer(&stores, &workspace, team, task).await

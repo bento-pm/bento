@@ -337,7 +337,7 @@ impl RecurringTaskStore for Postgres {
     async fn create_recurring_task(
         &self,
         workspace: WorkspaceId,
-        by: MemberId,
+        (by, by_hand): (MemberId, bool),
         team: TeamId,
         details: &RecurringTaskDetails,
         now: DateTime<Utc>,
@@ -349,8 +349,9 @@ impl RecurringTaskStore for Postgres {
         let template = &details.template;
         sqlx::query(
             "INSERT INTO recurring_tasks (id, workspace_id, team_id, name, title, description, priority, assignee_id,
-                                          cron, time_zone, paused, next_run_at, created_by, criteria)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+                                          cron, time_zone, paused, next_run_at, created_by, criteria, by_person)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                     $15 AND EXISTS (SELECT 1 FROM workspace_members WHERE id = $13 AND kind = 'user'))",
         )
         .bind(id.0)
         .bind(workspace.0)
@@ -366,6 +367,7 @@ impl RecurringTaskStore for Postgres {
         .bind(next_run_at)
         .bind(by.0)
         .bind(&template.criteria)
+        .bind(by_hand)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -379,7 +381,7 @@ impl RecurringTaskStore for Postgres {
     async fn change_recurring_task(
         &self,
         workspace: WorkspaceId,
-        by: Option<MemberId>,
+        (by, by_hand): (Option<MemberId>, bool),
         id: RecurringTaskId,
         details: &RecurringTaskDetails,
         now: DateTime<Utc>,
@@ -392,7 +394,8 @@ impl RecurringTaskStore for Postgres {
         let template = &details.template;
         sqlx::query(
             "UPDATE recurring_tasks SET name = $2, title = $3, description = $4, priority = $5, assignee_id = $6,
-                    cron = $7, time_zone = $8, paused = $9, next_run_at = $10, criteria = $11
+                    cron = $7, time_zone = $8, paused = $9, next_run_at = $10, criteria = $11,
+                    by_person = by_person AND ($12::uuid IS NULL OR $13)
              WHERE id = $1",
         )
         .bind(id.0)
@@ -406,6 +409,8 @@ impl RecurringTaskStore for Postgres {
         .bind(details.paused)
         .bind(next_run_at)
         .bind(&template.criteria)
+        .bind(by.map(|member| member.0))
+        .bind(by_hand)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -630,7 +635,7 @@ mod tests {
         }
 
         async fn create(&self, details: &RecurringTaskDetails) -> Result<RecurringTaskId> {
-            self.pg.create_recurring_task(self.ws, self.root, self.team, details, Utc::now()).await
+            self.pg.create_recurring_task(self.ws, (self.root, true), self.team, details, Utc::now()).await
         }
 
         async fn get(&self, id: RecurringTaskId) -> RecurringTask {
@@ -689,16 +694,16 @@ mod tests {
 
         // Paused: no next run. Resumed: the first after now.
         let paused = RecurringTaskDetails { paused: true, name: "Deps".into(), ..sent.clone() };
-        f.pg.change_recurring_task(f.ws, Some(f.root), id, &paused, Utc::now()).await.unwrap();
+        f.pg.change_recurring_task(f.ws, (Some(f.root), true), id, &paused, Utc::now()).await.unwrap();
         assert_eq!((f.get(id).await.next_run_at, f.get(id).await.details.name.as_str()), (None, "Deps"));
-        f.pg.change_recurring_task(f.ws, Some(f.root), id, &sent, Utc::now()).await.unwrap();
+        f.pg.change_recurring_task(f.ws, (Some(f.root), true), id, &sent, Utc::now()).await.unwrap();
         assert_eq!(f.get(id).await.next_run_at, Some(next));
         // A new schedule moves it.
         let daily = RecurringTaskDetails {
             schedule: Schedule { cron: "0 3 * * *".into(), time_zone: "UTC".into() },
             ..sent.clone()
         };
-        f.pg.change_recurring_task(f.ws, Some(f.root), id, &daily, Utc::now()).await.unwrap();
+        f.pg.change_recurring_task(f.ws, (Some(f.root), true), id, &daily, Utc::now()).await.unwrap();
         assert!(f.get(id).await.next_run_at.unwrap() <= Utc::now().checked_add_signed(TimeDelta::days(1)).unwrap());
 
         f.pg.delete_recurring_task(f.ws, f.root, id).await.unwrap();
@@ -796,7 +801,7 @@ mod tests {
         assert_eq!(events.last().map(|e| e.payload["reason"].clone()), Some(json!("agent_not_granted")));
         f.pg.grant_agent(f.ws, f.root, agent, Grantee::Team(f.team), true).await.unwrap();
         let resumed = RecurringTaskDetails { paused: false, ..task.details };
-        f.pg.change_recurring_task(f.ws, Some(f.root), id, &resumed, Utc::now()).await.unwrap();
+        f.pg.change_recurring_task(f.ws, (Some(f.root), true), id, &resumed, Utc::now()).await.unwrap();
         f.due(id).await;
         let fired = f.pg.fire(f.ws, None, id, Trigger::Schedule(next)).await.unwrap();
         assert_eq!((fired.created.len(), fired.skipped.len()), (2, 0), "all the projects of the team");
@@ -983,7 +988,7 @@ mod tests {
         let mut sent = details(&[]);
         sent.subscribers = vec![bob, carol];
         sent.template.assignee = Some(bob);
-        let id = f.pg.create_recurring_task(f.ws, bob, f.team, &sent, Utc::now()).await.unwrap();
+        let id = f.pg.create_recurring_task(f.ws, (bob, true), f.team, &sent, Utc::now()).await.unwrap();
         f.due(id).await;
 
         MemberStore::remove(&f.pg, f.ws, f.root, bob).await.unwrap();
@@ -994,7 +999,7 @@ mod tests {
             (&task.details.subscribers, task.details.template.assignee, task.created_by),
             (&vec![carol], None, bob)
         );
-        f.pg.change_recurring_task(f.ws, Some(carol), id, &task.details, Utc::now()).await.unwrap();
+        f.pg.change_recurring_task(f.ws, (Some(carol), true), id, &task.details, Utc::now()).await.unwrap();
         let next = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
         let fired = f.pg.fire(f.ws, None, id, Trigger::Schedule(next)).await.unwrap();
         assert_eq!(fired.created.len(), 1);
@@ -1015,7 +1020,7 @@ mod tests {
         sent.subscribers = vec![bob];
         sent.template.assignee = Some(bob);
         let public = f.create(&sent).await.unwrap();
-        let hidden = f.pg.create_recurring_task(f.ws, f.root, ops, &sent, Utc::now()).await.unwrap();
+        let hidden = f.pg.create_recurring_task(f.ws, (f.root, true), ops, &sent, Utc::now()).await.unwrap();
 
         for team in [f.team, ops] {
             f.pg.leave(f.ws, f.root, team, bob).await.unwrap();
@@ -1048,7 +1053,7 @@ mod tests {
         f.pg.join(f.ws, f.root, f.team, bob).await.unwrap();
         let mut sent = details(&[]);
         sent.template.assignee = Some(agent(&f).await);
-        let id = f.pg.create_recurring_task(f.ws, bob, f.team, &sent, Utc::now()).await.unwrap();
+        let id = f.pg.create_recurring_task(f.ws, (bob, true), f.team, &sent, Utc::now()).await.unwrap();
         f.due(id).await;
         let next = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
         let issue = f.pg.fire(f.ws, None, id, Trigger::Schedule(next)).await.unwrap().created[0];
@@ -1078,7 +1083,7 @@ mod tests {
         f.pg.subscribe_task(f.ws, bob, id, Some(true)).await.unwrap();
         // Saving the task again keeps what each kept follower chose.
         let task = f.get(id).await;
-        f.pg.change_recurring_task(f.ws, Some(f.root), id, &task.details, Utc::now()).await.unwrap();
+        f.pg.change_recurring_task(f.ws, (Some(f.root), true), id, &task.details, Utc::now()).await.unwrap();
         assert_eq!(f.pg.task_subscription(f.ws, bob, id).await.unwrap(), Some(true));
 
         let issue = f.pg.fire(f.ws, Some(f.root), id, Trigger::RunNow).await.unwrap().created[0];
@@ -1092,7 +1097,7 @@ mod tests {
         want.sort_by_key(|member| member.0);
         assert_eq!(left, want);
         let without_root = RecurringTaskDetails { subscribers: vec![carol], ..f.get(id).await.details };
-        f.pg.change_recurring_task(f.ws, Some(f.root), id, &without_root, Utc::now()).await.unwrap();
+        f.pg.change_recurring_task(f.ws, (Some(f.root), true), id, &without_root, Utc::now()).await.unwrap();
         assert_eq!(f.pg.task_subscription(f.ws, f.root, id).await.unwrap(), None);
         let made = f.issue(issue).await;
         assert_eq!(made.creator, Some(f.root));

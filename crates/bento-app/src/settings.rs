@@ -50,16 +50,11 @@ impl Page<'_> {
             Route::NewTeam | Route::Team(_) => self.team_form(),
             Route::Labels => self.labels_page(),
             Route::Members => self.members(),
-            Route::Storage => self.storage(),
-            Route::Email => self.email(),
-            Route::SignIn => self.providers(),
             Route::ApiKeys => self.api_keys(),
             Route::ConnectedApps => self.connected_apps(),
-            Route::Webhooks => self.webhooks(),
-            Route::Ai => self.ai_settings(),
             Route::Agents => self.agents(),
-            Route::Runners => self.runners(),
             Route::RecurringTasks(_) => self.recurring_tasks(),
+            route if crate::admin::is_admin(route) => self.admin(),
             Route::NotFound => col().child(label(t!("settings.nothing-here"), UI, self.t.text_secondary)),
             _ => self.preferences(),
         };
@@ -192,6 +187,8 @@ impl Page<'_> {
         if self.account.current().is_some_and(Workspace::is_admin) {
             let active = *route == Route::Runners;
             sidebar = sidebar.child(item(&icons::AGENT, t!("settings.runners"), Route::Runners, active));
+            let active = *route == Route::MergeRules;
+            sidebar = sidebar.child(item(&icons::AGENT, t!("settings.merge-rules"), Route::MergeRules, active));
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;
@@ -510,7 +507,7 @@ impl Page<'_> {
             .child(t.raise_high(panel))
     }
 
-    fn storage(&mut self) -> El {
+    pub fn storage(&mut self) -> El {
         let (t, form, narrow) = (self.t, &self.s.storage, self.narrow());
         let Some(storage) = &form.loaded else {
             return col().child(label(t!("settings.testing-storage"), UI, t.text_secondary).role("status"));
@@ -633,7 +630,7 @@ impl Page<'_> {
 
 impl Page<'_> {
     /// How the server sends email: the links to reset a password.
-    fn email(&mut self) -> El {
+    pub fn email(&mut self) -> El {
         let (t, form, narrow) = (self.t, &self.s.email, self.narrow());
         let Some(email) = &form.loaded else {
             return col().child(label(t!("settings.testing-email"), UI, t.text_secondary).role("status"));

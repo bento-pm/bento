@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocumentStore, EventStore, IdentityStore, InboxStore, InstanceStore, IssueStore, LabelStore, LinkStore, Mailer,
-    MemberStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, ReviewStore, RunnerStore,
-    SavedViewStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
+    MemberStore, MergeRuleStore, OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, Result, ReviewStore,
+    RunnerStore, SavedViewStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
@@ -70,6 +70,9 @@ struct Rows {
     attachments: Vec<(WorkspaceId, Attachment)>,
     external_links: Vec<(WorkspaceId, bento_domain::ExternalLink)>,
     reviews: Vec<bento_domain::Review>,
+    merge_ruling: bento_domain::MergeRuling,
+    merge_rules: Vec<bento_domain::MergeRule>,
+    judged: Vec<bento_domain::MergeCandidate>,
     link_commits: HashMap<(IssueId, String), bento_domain::LinkCommits>,
     external_refs: Vec<(WorkspaceId, IssueId, bento_domain::ExternalRef)>,
     forges: Vec<(WorkspaceId, bento_domain::Forge)>,
@@ -1123,7 +1126,7 @@ impl IssueStore for Memory {
     async fn set_criteria(
         &self,
         _: WorkspaceId,
-        by: MemberId,
+        (by, _): (MemberId, bool),
         issue: IssueId,
         wanted: &[(Option<bento_domain::CriterionId>, String)],
     ) -> Result<()> {
@@ -1524,7 +1527,9 @@ impl LinkStore for Memory {
         }
         link.merge = Some(bento_domain::LinkMerge {
             head: head.into(),
-            by,
+            by: Some(by),
+            rule: None,
+            diff: None,
             at: DateTime::UNIX_EPOCH,
             message: message.into(),
             state: bento_domain::MergeState::Asked,
@@ -1644,7 +1649,8 @@ impl ReviewStore for Memory {
         }
         self.data().reviews.push(bento_domain::Review {
             id: bento_domain::ReviewId::new(),
-            author: by,
+            author: Some(by),
+            rule: None,
             session: link.session,
             said: new.clone(),
             diff: link.attachment,
@@ -1670,6 +1676,61 @@ impl ReviewStore for Memory {
     }
 }
 
+/// One workspace; `judge` only keeps what it was given.
+#[async_trait]
+impl MergeRuleStore for Memory {
+    async fn merge_ruling(&self, _: WorkspaceId) -> Result<bento_domain::MergeRuling> {
+        Ok(self.data().merge_ruling.clone())
+    }
+    async fn set_merge_ruling(&self, _: WorkspaceId, _: MemberId, new: &bento_domain::MergeRuling) -> Result<()> {
+        self.data().merge_ruling = new.clone();
+        Ok(())
+    }
+    async fn merge_rules(&self, _: WorkspaceId) -> Result<Vec<bento_domain::MergeRule>> {
+        Ok(self.data().merge_rules.clone())
+    }
+    async fn write_merge_rule(
+        &self,
+        _: WorkspaceId,
+        by: MemberId,
+        id: Option<bento_domain::MergeRuleId>,
+        details: &bento_domain::MergeRuleDetails,
+    ) -> Result<bento_domain::MergeRuleId> {
+        let mut data = self.data();
+        let id = id.unwrap_or_else(bento_domain::MergeRuleId::new);
+        data.merge_rules.retain(|rule| rule.id != id);
+        let details = details.clone();
+        data.merge_rules.push(bento_domain::MergeRule { id, details, on: false, author: by, tried: 0, agreed: 0 });
+        Ok(id)
+    }
+    async fn turn_merge_rule(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        id: bento_domain::MergeRuleId,
+        on: bool,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let rule = data.merge_rules.iter_mut().find(|rule| rule.id == id).ok_or(StoreError::NotFound)?;
+        if on && rule.tried < bento_domain::MERGE_RULE_TRIALS {
+            return Err(StoreError::Invalid("tried".into()));
+        }
+        rule.on = on;
+        Ok(())
+    }
+    async fn delete_merge_rule(&self, _: WorkspaceId, _: MemberId, id: bento_domain::MergeRuleId) -> Result<()> {
+        self.data().merge_rules.retain(|rule| rule.id != id);
+        Ok(())
+    }
+    async fn merge_rules_say(&self, _: WorkspaceId, _: IssueId) -> Result<Vec<bento_domain::MergeRuleSaid>> {
+        Ok(Vec::new())
+    }
+    async fn judge(&self, _: WorkspaceId, candidate: &bento_domain::MergeCandidate) -> Result<()> {
+        self.data().judged.push(candidate.clone());
+        Ok(())
+    }
+}
+
 /// An instance admin `ann@b.c` and a member `bob@b.c`, whose files live in `dir`.
 async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Storage>) {
     let memory = Arc::new(Memory::default());
@@ -1687,6 +1748,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         attachments: memory.clone(),
         links: memory.clone(),
         reviews: memory.clone(),
+        merge_rules: memory.clone(),
         labels: memory.clone(),
         views: memory.clone(),
         projects: memory.clone(),
@@ -5259,6 +5321,10 @@ async fn members_let_make_agents_manage_their_own() {
     assert_eq!((status, &agent["grants"]), (200, &json!([{}])), "the whole workspace");
     assert_eq!(cy.json(Method::POST, &format!("{one_agent}/key"), Value::Null).await.0, 403);
     assert_eq!(bob.json(Method::POST, &format!("{one_agent}/key"), Value::Null).await.0, 200);
+    // Once the rules that merge believe it, its key is no longer his to take (ADR-0040).
+    memory.data().merge_ruling.forge = one_agent.rsplit('/').next().and_then(|id| id.parse().ok()).map(MemberId);
+    assert_eq!(bob.json(Method::POST, &format!("{one_agent}/key"), Value::Null).await.0, 403);
+    memory.data().merge_ruling.forge = None;
 
     // Taken back, the permission leaves bob's agent his; he makes no other.
     ann.json(Method::PUT, &permissions, json!({ "create_agents": false })).await;
@@ -5645,6 +5711,7 @@ mod mcp_links;
 mod mcp_session;
 mod mcp_steer;
 mod mcp_work;
+mod merge_rules;
 mod oauth;
 mod reviews;
 mod rounds;
@@ -5805,7 +5872,7 @@ impl RecurringTaskStore for Memory {
     async fn create_recurring_task(
         &self,
         workspace: WorkspaceId,
-        by: MemberId,
+        (by, _): (MemberId, bool),
         team: TeamId,
         details: &bento_domain::RecurringTaskDetails,
         now: DateTime<Utc>,
@@ -5827,7 +5894,7 @@ impl RecurringTaskStore for Memory {
     async fn change_recurring_task(
         &self,
         workspace: WorkspaceId,
-        _: Option<MemberId>,
+        _: (Option<MemberId>, bool),
         id: bento_domain::RecurringTaskId,
         details: &bento_domain::RecurringTaskDetails,
         now: DateTime<Utc>,

@@ -4,6 +4,7 @@
 // First, so that `t!` and `tn!` reach every module.
 #[macro_use]
 mod i18n;
+mod admin;
 mod agents;
 mod api_keys;
 mod assist;
@@ -38,6 +39,7 @@ mod list;
 mod live;
 mod login;
 mod members;
+mod merge_rules;
 mod occurrences;
 mod pages;
 mod palette;

@@ -88,6 +88,8 @@ pub struct NewIssue {
     pub recurring_task: Option<RecurringTaskId>,
     /// What must be true for it to be done, in order.
     pub criteria: Vec<String>,
+    /// A person signed in wrote it, not a key nor an application in their name (ADR-0040).
+    pub by_hand: bool,
 }
 
 /// One thing that must be true for an issue to be done: a line of Markdown. Its id stays when it is reworded.
@@ -130,6 +132,8 @@ pub struct IssueChange {
     pub description: Option<Description>,
     /// `Some(false)` takes it in from triage: its deadline starts then.
     pub triage: Option<bool>,
+    /// As for `NewIssue`.
+    pub by_hand: bool,
 }
 
 /// Which issues to list.

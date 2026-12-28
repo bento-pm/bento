@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use bento_domain::ports::{Result, ReviewStore, StoreError};
 use bento_domain::{
     AgentSessionId, AttachmentId, ChangeOp, IssueChange, IssueId, LinkKind, LinkState, MemberId, NewReview, Review,
-    ReviewId, ReviewNote, SentBack, Side, Verdict, WorkflowStateId, WorkspaceId,
+    ReviewId, ReviewNote, RuleSignature, SentBack, Side, Verdict, WorkflowStateId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -19,7 +19,9 @@ struct Row {
     session_id: Option<Uuid>,
     attachment_id: Option<Uuid>,
     head: String,
-    author_id: Uuid,
+    author_id: Option<Uuid>,
+    rule: Option<String>,
+    rule_by: Option<Uuid>,
     verdict: String,
     text: String,
     via: Option<String>,
@@ -78,7 +80,8 @@ impl ReviewStore for Postgres {
                 });
                 Ok(Review {
                     id: ReviewId(row.id),
-                    author: MemberId(row.author_id),
+                    author: row.author_id.map(MemberId),
+                    rule: row.rule.zip(row.rule_by).map(|(name, by)| RuleSignature { name, author: MemberId(by) }),
                     session: row.session_id.map(AgentSessionId),
                     diff: row.attachment_id.map(AttachmentId),
                     said: NewReview {

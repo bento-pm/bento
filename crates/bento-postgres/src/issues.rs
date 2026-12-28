@@ -341,13 +341,34 @@ pub(crate) async fn check_labels(
     if fit { Ok(()) } else { Err(StoreError::Invalid("labels".into())) }
 }
 
+/// Whether what `by` writes on an issue is a person's word: not an agent's, nor what came through their key or an
+/// application, nor what a recurring task that one of these wrote in brings. The rules that merge without a person believe nothing else (ADR-0040).
+async fn by_person(
+    tx: &mut PgConnection,
+    (by, by_hand): (Option<MemberId>, bool),
+    task: Option<RecurringTaskId>,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT CASE WHEN $1::uuid IS NULL THEN $2::uuid IS NOT NULL
+                     ELSE ($3 OR $2 IS NOT NULL)
+                          AND EXISTS (SELECT 1 FROM workspace_members WHERE id = $1 AND kind = 'user') END
+            AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM recurring_tasks WHERE id = $2 AND by_person))",
+    )
+    .bind(by.map(|member| member.0))
+    .bind(task.map(|task| task.0))
+    .bind(by_hand)
+    .fetch_one(tx)
+    .await
+    .map_err(error)
+}
+
 /// Gives the issue these labels. `Invalid` as for `check_labels`.
 async fn set_labels(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
     team: TeamId,
     id: IssueId,
-    labels: &[LabelId],
+    (labels, by_person): (&[LabelId], bool),
 ) -> Result<()> {
     check_labels(tx, workspace, team, labels).await?;
     let ids: Vec<Uuid> = labels.iter().map(|label| label.0).collect();
@@ -358,12 +379,13 @@ async fn set_labels(
         .await
         .map_err(error)?;
     sqlx::query(
-        "INSERT INTO issue_labels (workspace_id, issue_id, label_id) SELECT $1, $2, unnest($3::uuid[])
+        "INSERT INTO issue_labels (workspace_id, issue_id, label_id, by_person) SELECT $1, $2, unnest($3::uuid[]), $4
          ON CONFLICT DO NOTHING",
     )
     .bind(workspace.0)
     .bind(id.0)
     .bind(&ids)
+    .bind(by_person)
     .execute(&mut *tx)
     .await
     .map_err(error)?;
@@ -511,7 +533,7 @@ async fn criteria(tx: &mut PgConnection, workspace: WorkspaceId, issue: IssueId)
 async fn write_criteria(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
-    by: Option<MemberId>,
+    (by, by_person): (Option<MemberId>, bool),
     issue: IssueId,
     (ids, texts): (&[Uuid], &[String]),
 ) -> Result<()> {
@@ -522,18 +544,21 @@ async fn write_criteria(
         .await
         .map_err(error)?;
     sqlx::query(
-        "INSERT INTO issue_criteria (id, workspace_id, issue_id, position, text, author_id)
-         SELECT c.id, $1, $2, c.position, c.text, $5
+        "INSERT INTO issue_criteria (id, workspace_id, issue_id, position, text, author_id, by_person)
+         SELECT c.id, $1, $2, c.position, c.text, $5, $6
          FROM unnest($3::uuid[], $4::text[]) WITH ORDINALITY AS c(id, text, position)
          ON CONFLICT (id) DO UPDATE SET position = excluded.position, text = excluded.text,
              author_id = CASE WHEN issue_criteria.text = excluded.text THEN issue_criteria.author_id
-                              ELSE excluded.author_id END",
+                              ELSE excluded.author_id END,
+             by_person = CASE WHEN issue_criteria.text = excluded.text THEN issue_criteria.by_person
+                              ELSE excluded.by_person END",
     )
     .bind(workspace.0)
     .bind(issue.0)
     .bind(ids)
     .bind(texts)
     .bind(by.map(|member| member.0))
+    .bind(by_person)
     .execute(&mut *tx)
     .await
     .map_err(error)?;
@@ -599,13 +624,14 @@ pub(crate) async fn insert(
     if added.rows_affected() == 0 {
         return Err(StoreError::Invalid("state".into()));
     }
+    let person = by_person(tx, (by, new.by_hand), new.recurring_task).await?;
     if !new.labels.is_empty() {
-        set_labels(tx, workspace, team, id, &sorted(&new.labels)).await?;
+        set_labels(tx, workspace, team, id, (&sorted(&new.labels), person)).await?;
     }
     let mut said = Map::new();
     if !new.criteria.is_empty() {
         let ids: Vec<Uuid> = new.criteria.iter().map(|_| CriterionId::new().0).collect();
-        write_criteria(tx, workspace, by, id, (&ids, &new.criteria)).await?;
+        write_criteria(tx, workspace, (by, person), id, (&ids, &new.criteria)).await?;
         said.insert("criteria".into(), json!(new.criteria));
     }
     reckon_sla(tx, id).await?;
@@ -737,7 +763,8 @@ pub(crate) async fn change(
     }
     // Moved without new labels: those of the old team were taken off above.
     if change.labels.is_some() && (new.labels != old.labels || new.team != old.team) {
-        set_labels(tx, workspace, new.team, id, &new.labels).await?;
+        let person = by_person(tx, (Some(by), change.by_hand), None).await?;
+        set_labels(tx, workspace, new.team, id, (&new.labels, person)).await?;
     }
     // On the right, `i` is the issue as it was. Not now(), the start of the transaction: of two changes at
     // once, the last one must have the last date.
@@ -847,7 +874,7 @@ impl IssueStore for Postgres {
     async fn set_criteria(
         &self,
         workspace: WorkspaceId,
-        by: MemberId,
+        (by, by_hand): (MemberId, bool),
         issue: IssueId,
         wanted: &[(Option<CriterionId>, String)],
     ) -> Result<()> {
@@ -878,7 +905,7 @@ impl IssueStore for Postgres {
         if old.iter().map(|criterion| (criterion.id.0, &criterion.text)).eq(ids.iter().copied().zip(&texts)) {
             return Ok(());
         }
-        write_criteria(&mut tx, workspace, Some(by), issue, (&ids, &texts)).await?;
+        write_criteria(&mut tx, workspace, (Some(by), by_hand), issue, (&ids, &texts)).await?;
         let before: Vec<&String> = old.iter().map(|criterion| &criterion.text).collect();
         let event = json!({ "before": { "criteria": before }, "after": { "criteria": texts } });
         log::event(&mut tx, workspace, by, "issue.updated", ("issue", issue.0), &event).await?;
@@ -1349,6 +1376,7 @@ mod tests {
             cycle: None,
             recurring_task: None,
             criteria: Vec::new(),
+            by_hand: true,
         };
         let id = IssueStore::create(&f.pg, f.ws, f.root, f.team, &new).await.unwrap();
         let (issue, description) = f.pg.read(f.ws, &IssueRef::parse("BEN-1").unwrap()).await.unwrap();
@@ -1477,7 +1505,7 @@ mod tests {
         let bob = new_member(&f.pg, f.ws, "bob@b.c").await;
         let set = async |by, wanted: &[(Option<CriterionId>, &str)]| {
             let wanted: Vec<_> = wanted.iter().map(|(id, text)| (*id, (*text).to_owned())).collect();
-            f.pg.set_criteria(f.ws, by, issue, &wanted).await
+            f.pg.set_criteria(f.ws, (by, true), issue, &wanted).await
         };
         let list = async || f.pg.criteria(f.ws, issue).await.unwrap();
         let first = list().await;
