@@ -20,6 +20,7 @@
 
 **Connect it**
 - [Extensions](Extensions)
+- [Write an extension](Write-an-Extension)
 - [Terminal](Terminal)
 - [From anywhere](From-Anywhere)
 - [Forges](Forges)

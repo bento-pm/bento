@@ -57,3 +57,10 @@ Bento reads the manifest again every day, and when you press **Refresh**.
 **Remove** stops it at once for everyone who allowed it in this workspace.
 
 Over the API, `…/api/v1/workspaces/{id}/extensions` does the same, for an admin who is signed in, never with an API key.
+
+## Write one
+
+[Write an extension](Write-an-Extension) has a small one that works, and
+[ADR-0041](https://github.com/bento-pm/bento/blob/main/docs/adr/0041-an-extension-runs-beside-bento-known-by-a-manifest.md)
+says why they run beside Bento. One caution from it: **an extension on Bento's own address is trusted as Bento is**, since
+its page can act with the session of whoever opens it. Put there only what you would run as Bento itself.
