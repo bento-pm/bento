@@ -832,7 +832,7 @@ pub(crate) fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit, wir
 }
 
 fn menu(key: &str, name: &str, current: String) -> Menu {
-    opens_on(Menu::new(key.to_owned()), current).label(name).gutter(4.0).min_width(220.0)
+    opens_on(key, current).label(name).gutter(4.0).min_width(220.0)
 }
 
 /// The menus of the properties, for the dialog and for the page: what is chosen, and what a choice does.
@@ -1153,7 +1153,7 @@ fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, l
             tx.copy(copy.clone());
             s.done(t!("projects.link-copied"));
         });
-    let mut more = Menu::new("project-more")
+    let mut more = crate::ui::menu("project-more")
         .label(t!("projects.actions"))
         .gutter(4.0)
         .min_width(200.0)
@@ -1170,7 +1170,6 @@ fn header(s: &State, t: &Theme, project: &Project, issues: bool, narrow: bool, l
             MenuItem::new(t!("projects.delete-ellipsis")).key("project-delete").icon(&icons::TRASH).danger(true);
         more = more.separator().item(delete.on_select(|s: &mut State| s.projects.deleting = Some(Deleting::Project)));
     }
-    let more = crate::ui::opens_on(more, "project-more-copy-link");
     let more = more.trigger(button(&icons::MORE, t!("projects.actions"), "project-more-button")).build(&t.kit, layer);
     let compact = crate::ui::compact();
     // On a phone the tabs go below, where they fit.
@@ -1628,7 +1627,7 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
     let item = |name: &str, key: &str| MenuItem::new(name).key(format!("milestone-{key}-{id}"));
     let (rename_id, up_id, down_id, delete_id) = (id.clone(), id.clone(), id.clone(), id.clone());
     let name_now = m.name.clone();
-    let mut menu = Menu::new(format!("milestone-menu-{id}"))
+    let mut menu = crate::ui::menu(format!("milestone-menu-{id}"))
         .label(t!("projects.milestone-actions-of", name = m.name))
         .gutter(4.0)
         .min_width(200.0)

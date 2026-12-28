@@ -6,7 +6,7 @@ use bento_api::{
     rules,
 };
 use rune::{Autofill, Color, El, ScrollSpec, TextEdit, Tx, col, icon, row, spacer, text_input};
-use rune_kit::{Menu, MenuItem, MenuState};
+use rune_kit::{MenuItem, MenuState};
 
 use crate::blocks;
 use crate::client::{Body, Failure};
@@ -756,7 +756,7 @@ fn properties(s: &State, t: &Theme, initiative: &Initiative, editable: bool, lay
         );
         return group.child(status_chip).child(owner_chip).child(date);
     }
-    let mut status = Menu::new("initiative-status-menu")
+    let mut status = crate::ui::menu("initiative-status-menu")
         .label(t!("common.status"))
         .gutter(4.0)
         .min_width(180.0)
@@ -769,7 +769,7 @@ fn properties(s: &State, t: &Theme, initiative: &Initiative, editable: bool, lay
         }));
     }
     let status = status.trigger(status_chip.key("initiative-status-button")).build(&t.kit, layer);
-    let mut owners = Menu::new("initiative-owner-menu")
+    let mut owners = crate::ui::menu("initiative-owner-menu")
         .label(t!("common.owner"))
         .gutter(4.0)
         .min_width(200.0)
@@ -901,7 +901,7 @@ fn parent_chip(s: &State, t: &Theme, doc: &Doc, editable: bool, layer: &mut Vec<
     if !editable {
         return row().key("doc-parent").child(chip);
     }
-    let mut menu = Menu::new("doc-parent-menu")
+    let mut menu = crate::ui::menu("doc-parent-menu")
         .label(t!("initiatives.belongs-to"))
         .gutter(4.0)
         .min_width(220.0)
@@ -934,7 +934,7 @@ pub fn project_chip(s: &State, t: &Theme, project: &Project, editable: bool, lay
     if !editable {
         return chip.key("project-initiative");
     }
-    let mut menu = Menu::new("project-initiative-menu")
+    let mut menu = crate::ui::menu("project-initiative-menu")
         .label(t!("initiatives.initiative"))
         .gutter(4.0)
         .min_width(220.0)

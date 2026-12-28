@@ -172,7 +172,7 @@ impl App {
     /// Answers which agents they may start, asked with the people, wherever it is: all the agents known, but those
     /// the test says. The agents page asks its own list, and its tests answer it.
     fn skip_startable(&mut self) {
-        if matches!(self.0.state.route, Route::Agents | Route::Runners | Route::MergeRules) {
+        if matches!(self.0.state.route, Route::Agents | Route::Runners | Route::MergeRules | Route::Ai) {
             return;
         }
         let asked = |sent: &(crate::client::Request, _)| {
@@ -229,6 +229,14 @@ impl App {
         assert!(self.0.find(key).is_some(), "no {key} on screen");
         self.0.click(key);
         self.frame();
+        self.no_menu_keeps_the_focus();
+    }
+
+    /// The arrows do nothing on a menu itself: it opens on one of its items, whatever a test does.
+    fn no_menu_keeps_the_focus(&mut self) {
+        let tree = self.0.accessibility_tree();
+        let on = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, node)| format!("{:?}", node.role()));
+        assert_ne!(on.as_deref(), Some("Menu"), "{}", self.focused());
     }
 
     /// Answers the oldest request, after checking it is the expected one; returns what it carried.
@@ -588,6 +596,7 @@ impl App {
         self.0.key(KeyEvent { key, mods: Mods::default() });
         self.frame();
         self.frame();
+        self.no_menu_keeps_the_focus();
     }
 
     /// Whether the field keyed so is marked invalid for a screen reader, and what describes it.
@@ -1662,6 +1671,10 @@ fn checked_issues_change_together() {
     assert!(app.0.find("bulk-bar").is_none());
     app.click("check-1");
     app.click("check-2");
+    for menu in ["bulk-state-trigger", "bulk-assignee-trigger"] {
+        app.click(menu);
+        app.press(Key::Escape);
+    }
     app.click("bulk-priority-trigger");
     app.click("bulk-priority-high");
     for id in ["1", "2"] {
@@ -2101,6 +2114,9 @@ fn a_project_is_created_and_its_page_says_what_deleting_keeps() {
     app.click("project-tab-overview");
     app.answer("GET /api/v1/workspaces/a/projects/p2", Ok(&json(&full)));
     assert_eq!(app.0.state.issues.milestone, None, "the overview shows them all");
+
+    app.click("project-initiative-button");
+    app.press(Key::Escape);
 
     // A milestone that goes hands its issues to another.
     app.click("milestone-more-m1");
@@ -4296,6 +4312,8 @@ fn an_initiative_shows_its_projects_and_docs_and_a_new_doc_opens_at_once() {
     }
     assert!(app.0.find("doc-d2").is_none(), "a doc of no initiative is not listed here");
 
+    app.click("initiative-owner-button");
+    app.press(Key::Escape);
     app.click("initiative-status-button");
     app.click("initiative-status-completed");
     let done = bento_api::Initiative { status: bento_api::InitiativeStatus::Completed, ..full.clone() };
@@ -4313,6 +4331,8 @@ fn an_initiative_shows_its_projects_and_docs_and_a_new_doc_opens_at_once() {
     app.frame();
     assert!(app.0.find("doc-title").is_some() && app.0.find("doc-parent").is_some());
 
+    app.click("doc-parent-button");
+    app.press(Key::Escape);
     app.click("doc-delete");
     app.click("doc-delete-sure");
     app.answer(&format!("DELETE {WS}/docs/d3"), Ok(""));
@@ -5052,4 +5072,36 @@ fn what_an_extension_adds_to_the_menu_of_an_issue_opens_from_the_keyboard() {
     }
     let opened: Vec<String> = app.0.take_url_requests().iter().map(ToString::to_string).collect();
     assert_eq!(opened, ["https://shell.example/1"], "{}", app.focused());
+}
+
+#[test]
+fn the_menus_of_the_ai_settings_work_from_the_keyboard() {
+    let mut app = App::signed_in(Route::Ai, account(false));
+    app.answer_any("GET /api/v1/workspaces/a/agents", &json(&vec![agent("a1", "Fixer", true)]));
+    app.skip_links();
+    // Opened with the pointer: the first arrow only shows where one is.
+    let pick = |app: &mut App, menu: &str, downs: usize| {
+        app.click(menu);
+        for _ in 0..downs {
+            app.press(Key::Down);
+        }
+        app.press(Key::Enter);
+    };
+    pick(&mut app, "ai-mode", 2);
+    pick(&mut app, "ai-agent", 1);
+    app.click("save");
+    let sent = app.answer_last("PUT /api/v1/workspaces/a/ai", &json(&bento_api::WorkspaceAi::default()));
+    assert!(sent.starts_with(r#"{"mode":"agent","agent":"a1""#), "{sent}");
+
+    let mut app = App::signed_in(Route::Team("eng".into()), account(false));
+    app.answer_any("GET /api/v1/workspaces/a/teams/eng/members", "[]");
+    app.skip_links();
+    app.0.update(|_, tx| tx.focus("team-ai", true));
+    app.frame();
+    for key in [Key::Enter, Key::Down, Key::Enter] {
+        app.press(key);
+    }
+    app.0.update(|s, tx| s.save_flow(tx));
+    let sent = app.answer_last("PUT /api/v1/workspaces/a/teams/eng/flow", &json(&bento_api::TeamFlow::default()));
+    assert!(sent.contains(r#""ai":"off""#), "{sent}");
 }

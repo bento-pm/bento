@@ -3,7 +3,7 @@
 
 use bento_api::{Agent, AgentDetails, AgentGrant, AgentKey, LaunchMode, Member, OnOwnerLeave, rules};
 use rune::{Autofill, El, TextEdit, Tx, col, row};
-use rune_kit::{Menu, MenuItem, MenuState, SelectOption};
+use rune_kit::{MenuItem, MenuState, SelectOption};
 use serde_json::{Map, Value};
 
 use crate::client::{Body, Failure};
@@ -283,7 +283,7 @@ impl Page<'_> {
             let none = t!("agents.no-grant-help");
             rows.push(label(none, UI, t.text_secondary).wrap().py(12.0).px(16.0));
         }
-        let mut menu = Menu::new("agent-grant-menu")
+        let mut menu = crate::ui::menu("agent-grant-menu")
             .label(t!("agents.grant-to"))
             .gutter(4.0)
             .min_width(220.0)

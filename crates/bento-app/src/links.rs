@@ -2,7 +2,7 @@
 
 use bento_api::{Issue, IssueChange, IssueLinks, NewRelation, RelationKind};
 use rune::{Autofill, El, Key, KeyEvent, TextEdit, Tx, col, row, text_input};
-use rune_kit::{Menu, MenuItem, MenuState};
+use rune_kit::{MenuItem, MenuState};
 
 use crate::client::{Body, Failure};
 use crate::icons;
@@ -214,7 +214,7 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut Vec
             .child(rune::el().grow(1.0))
             .child(add.on_press(move |s: &mut State, tx: &mut Tx| s.compose_sub_issue(parent.clone(), tx)));
         let menu = Linking::ALL.into_iter().fold(
-            Menu::new("link-menu")
+            crate::ui::menu("link-menu")
                 .label(t!("links.add-link"))
                 .gutter(4.0)
                 .min_width(200.0)

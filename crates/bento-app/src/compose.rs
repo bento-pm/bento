@@ -450,7 +450,7 @@ fn typed_chip(
 }
 
 fn menu(key: &str, name: &str, current: String, state: &MenuState, access: fn(&mut State) -> &mut MenuState) -> Menu {
-    opens_on(Menu::new(key.to_owned()), current).label(name).gutter(4.0).min_width(200.0).open_state(state, access)
+    opens_on(key, current).label(name).gutter(4.0).min_width(200.0).open_state(state, access)
 }
 
 fn team_chip(s: &State, t: &Theme) -> El {

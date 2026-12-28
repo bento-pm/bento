@@ -3,7 +3,7 @@
 
 use bento_api::{Agent, AiMode, Slas, TeamFlow, WorkspaceAi, WorkspaceAiChange};
 use rune::{Autofill, El, SecretInput, TextEdit, Tx, col};
-use rune_kit::{Menu, MenuItem, MenuState, Switch};
+use rune_kit::{MenuItem, MenuState, Switch};
 
 use crate::client::{Body, Failure};
 use crate::route::Route;
@@ -136,7 +136,7 @@ impl State {
         });
     }
 
-    fn save_flow(&mut self, _: &mut Tx) {
+    pub fn save_flow(&mut self, _: &mut Tx) {
         let Some(path) = self.flow_path() else { return };
         let flow = match self.flow.flow() {
             Ok(flow) => flow,
@@ -246,7 +246,7 @@ impl Page<'_> {
             rows.push(setting(t, name, help, input, narrow));
         }
         let ai_help = t!("workflow.team-ai-help");
-        let mut menu = Menu::new("team-ai-menu")
+        let mut menu = crate::ui::menu("team-ai-menu")
             .label(t!("workflow.ai"))
             .gutter(4.0)
             .min_width(200.0)
@@ -279,7 +279,7 @@ impl Page<'_> {
             return col().child(label(t!("common.loading"), UI, t.text_secondary).role("status"));
         }
         let intro = t!("workflow.ai-intro");
-        let mut mode_menu = Menu::new("ai-mode-menu")
+        let mut mode_menu = crate::ui::menu("ai-mode-menu")
             .label(t!("workflow.how-it-runs"))
             .gutter(4.0)
             .min_width(200.0)
@@ -306,7 +306,7 @@ impl Page<'_> {
                     form.agents.iter().find(|a| a.id == *id).map_or(t!("workflow.mode-agent"), |a| a.name.as_str())
                 })
                 .unwrap_or(t!("common.none"));
-            let mut agent_menu = Menu::new("ai-agent-menu")
+            let mut agent_menu = crate::ui::menu("ai-agent-menu")
                 .label(t!("workflow.agent"))
                 .gutter(4.0)
                 .min_width(200.0)

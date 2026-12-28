@@ -556,7 +556,7 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
         },
     ));
     let identifier = issue.identifier.clone();
-    let mut more = Menu::new("issue-more")
+    let mut more = crate::ui::menu("issue-more")
         .label(t!("issue.actions"))
         .gutter(4.0)
         .min_width(200.0)
@@ -587,7 +587,6 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
         let trash = MenuItem::new(t!("issue.move-to-trash")).key("issue-trash").icon(&icons::TRASH).danger(true);
         more = more.separator().item(trash.on_select(|s: &mut State| s.trash_issue()));
     }
-    let more = crate::ui::opens_on(more, "issue-copy-id");
     header.child(more.trigger(button(&icons::MORE, t!("issue.actions"), "issue-more-button")).build(&t.kit, layer))
 }
 
@@ -667,7 +666,7 @@ fn glyph(t: &Theme, glyph: &'static rune::Icon) -> El {
 }
 
 fn menu(key: &str, name: &str, current: String, state: &MenuState, access: fn(&mut State) -> &mut MenuState) -> Menu {
-    opens_on(Menu::new(key.to_owned()), current).label(name).gutter(4.0).min_width(220.0).open_state(state, access)
+    opens_on(key, current).label(name).gutter(4.0).min_width(220.0).open_state(state, access)
 }
 
 fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut Vec<El>) -> Vec<El> {
