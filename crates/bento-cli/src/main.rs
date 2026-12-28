@@ -136,6 +136,9 @@ enum Do {
         /// Write its description in $EDITOR
         #[arg(long, conflicts_with = "message")]
         edit: bool,
+        /// What must be true for it to be done, on one line. Once for each
+        #[arg(long, value_name = "TEXT")]
+        done_when: Vec<String>,
     },
     /// Move an issue to another state: bt move [ENG-42] "In Review"
     #[command(override_usage = "bt move [OPTIONS] [ISSUE] <STATE>")]
@@ -364,7 +367,9 @@ async fn run(cli: Cli) -> Result<(), Stop> {
                     bt.list(team.as_deref(), mine, state.as_deref(), limit).await
                 }
                 Some(Do::Show { issue }) => bt.show(issue.as_deref()).await,
-                Some(Do::New { title, team, message, edit }) => bt.create(title, team.as_deref(), message, edit).await,
+                Some(Do::New { title, team, message, edit, done_when }) => {
+                    bt.create(title, team.as_deref(), message, edit, done_when).await
+                }
                 Some(Do::Move { to }) => bt.shift(&to).await,
                 Some(Do::Comment { issue, message }) => bt.comment(issue.as_deref(), message).await,
                 Some(Do::Open { issue }) => bt.browse(issue.as_deref()).await,
@@ -708,14 +713,21 @@ impl Bt {
         Ok(())
     }
 
-    async fn create(&self, title: String, team: Option<&str>, message: Option<String>, edit: bool) -> Result<(), Stop> {
+    async fn create(
+        &self,
+        title: String,
+        team: Option<&str>,
+        message: Option<String>,
+        edit: bool,
+        criteria: Vec<String>,
+    ) -> Result<(), Stop> {
         let team = self.team(&self.api.read_teams(&self.ws).await?, team).await?;
         let description = match message {
             Some(text) => given(text)?,
             None if edit => editor("")?,
             None => String::new(),
         };
-        let issue = NewIssue { title, description, ..NewIssue::default() };
+        let issue = NewIssue { title, description, criteria, ..NewIssue::default() };
         let made = self.api.create_issue(&self.ws, &team.id, &issue).await?;
         let link = self.link(&made).await?;
         self.answer(&made, || format!("{} {}\n{link}", bold(&made.identifier), one(&made.title)));

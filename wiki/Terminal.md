@@ -16,6 +16,31 @@ and macOS (Apple silicon and Intel): unpack it somewhere in your `PATH`. [Check 
 cargo install --git https://github.com/bento-pm/bento bento-cli
 ```
 
+## From an issue to its merge
+
+With an agent you may start, a [runner](Agents#runners) online, and [bento-git](Forges) on the repository, allowed to
+[merge](Forges#merge-from-bento):
+
+```bash
+bt login https://bento.example.com --review   # tick "Approve and merge code in your name"
+bt new "Keep the basket" --done-when "It is there after signing in" --done-when "A test covers it"
+bt run ENG-42                                 # name the agent with --agent when you have several
+bt log ENG-42 -f                              # follow it, or leave: bt says when it needs you
+bt                                            # "ENG-42  answer" or "ENG-42  review"
+bt answer ENG-42                              # its question and its choices, when it has one
+bt review ENG-42                              # what was asked, its proofs, the CI, the diff
+bt review ENG-42 --edit                       # write under a line what is wrong with it
+bt changes ENG-42 -m "Almost."                # your notes go with it, and the agent starts again
+bt approve ENG-42                             # shows what changed since you read, and stops
+bt approve ENG-42 --merge                     # you read that too: approve and merge
+bt why src/basket.ts:12                       # in six months, in the repository
+```
+
+If someone pushes after you approve, the merge is called off and you read again. `scripts/loop-e2e` plays most of this
+against a real forge on each change of Bento.
+
+[What each step guarantees, and what it does not](Trust).
+
 ## Commands
 
 | | |
@@ -23,7 +48,7 @@ cargo install --git https://github.com/bento-pm/bento bento-cli
 | `bt` | What needs you, as in **Needs you**, and your open issues |
 | `bt list [--team ENG] [--mine] [--state "In Progress"]` | The open issues of your teams, or those in one state; 50 at most, `-n` for more |
 | `bt show [ENG-42]` | An issue, its criteria, its agent sessions |
-| `bt new "Title" [--team ENG] [-m "…"] [--edit]` | A new issue |
+| `bt new "Title" [--team ENG] [-m "…"] [--edit] [--done-when "…"]` | A new issue; `--done-when` once for each of its [criteria](Agents#criteria) |
 | `bt move [ENG-42] "In Review"` | Another state; the beginning of its name is enough when only one starts so |
 | `bt comment [ENG-42] [-m "…"]` | From `-m`, standard input, or your `$EDITOR` |
 | `bt open [ENG-42]` | In the app |
