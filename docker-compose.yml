@@ -14,7 +14,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U bento"]
       interval: 2s
   app:
-    # `edge` follows main. Set BENTO_VERSION to a version to stay on it.
+    # BENTO_VERSION chooses another version. `edge` follows main.
     image: ghcr.io/bento-pm/bento:${BENTO_VERSION:-edge}
     depends_on:
       db: { condition: service_healthy }

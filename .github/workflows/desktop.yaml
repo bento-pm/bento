@@ -1,11 +1,11 @@
 name: Desktop
 
-# The desktop app's packages (#54), and `bt` for the terminal (#312): built on each version tag and attached to its GitHub release, with their
-# checksums signed by cosign. By hand, they stay as the run's artifacts. A platform whose signing secrets are
+# The desktop app's packages (#54), and `bt` for the terminal (#312): built on each version tag for release.yaml, which
+# attaches them to the GitHub release. By hand, they stay as the run's artifacts. A platform whose signing secrets are
 # missing still gets its package, unsigned: wiki/Releasing.md lists them.
 on:
-  push:
-    tags: ["v*"]
+  # Each version tag, from release.yaml.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -132,31 +132,3 @@ jobs:
             dist/*.AppImage.sig
             dist/bt-*
           if-no-files-found: error
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write # create the release
-      id-token: write # sign without a key, with the workflow's identity
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: dist, pattern: desktop-*, merge-multiple: true }
-      - run: cd dist && sha256sum -- * > SHA256SUMS
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
-      # A tag with a `-` (v0.2.0-beta.1) is a pre-release: the app offers it only to those already on one.
-      - run: |
-          flags=()
-          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            gh release create "$TAG" --verify-tag --generate-notes "${flags[@]}" dist/*
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}

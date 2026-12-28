@@ -1,0 +1,75 @@
+name: Release
+
+# A version tag, from the check of its versions to its GitHub release: the images and the chart (image.yaml), the
+# desktop app and `bt` (desktop.yaml), then the release with the packages, a docker-compose.yml that runs this version,
+# and their checksums signed by cosign. The release comes last: the apps offer it as an update once it is there, so it
+# must not be there without its server.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  # Before anything is built or pushed.
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "::error::Cargo.toml is not at ${GITHUB_REF_NAME}"; exit 1; }
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with: { install_args: "task helm" }
+      # The chart is at the version of Cargo.toml.
+      - run: task chart:lint
+
+  image:
+    needs: check
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      id-token: write # sign without a key, with the workflow's identity
+    uses: ./.github/workflows/image.yaml
+
+  desktop:
+    needs: check
+    uses: ./.github/workflows/desktop.yaml
+    secrets: inherit # the signing certificates: wiki/Releasing.md
+
+  release:
+    needs: [image, desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release
+      id-token: write # sign without a key, with the workflow's identity
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, pattern: desktop-*, merge-multiple: true }
+      # The compose file of the repository follows main: the release's runs the release.
+      - run: |
+          sed "s/:-edge}/:-${GITHUB_REF_NAME#v}}/" docker-compose.yml > dist/docker-compose.yml
+          docker compose -f dist/docker-compose.yml config --images | grep -Fx "ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}"
+      - run: cd dist && sha256sum -- * > SHA256SUMS
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      # A tag with a `-` (v0.2.0-beta.1) is a pre-release: the app offers it only to those already on one.
+      - run: |
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" --verify-tag --generate-notes "${flags[@]}" dist/*
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
