@@ -777,16 +777,17 @@ pub async fn runner_presence(
     }
     let workspace = own_workspace(&req, &stores, id).await?;
     let agent = agent(&stores, &workspace).await?;
-    let runner = sign(&sent.name, &sent.labels)?;
+    let runner = sign(&sent.name, &sent.labels, false)?;
     stores.sessions.seen(workspace.id, agent.id, &runner).await.map_err(|e| refusal(&e))?;
     Ok(actix_web::HttpResponse::NoContent().finish())
 }
 
-/// A runner's name and labels, trimmed, or 422.
-fn sign(name: &str, labels: &[String]) -> Result<bento_domain::RunnerSign, Refusal> {
+/// A runner's name and labels, trimmed, or 422. `person`: with a person's token.
+fn sign(name: &str, labels: &[String], person: bool) -> Result<bento_domain::RunnerSign, Refusal> {
     let runner = bento_domain::RunnerSign {
         name: name.trim().to_owned(),
         labels: labels.iter().map(|l| l.trim().to_owned()).collect(),
+        person,
     };
     if !rules::valid_runner_label(&runner.name)
         || runner.labels.len() > rules::RUNS_ON_MAX
@@ -908,13 +909,13 @@ pub async fn claim_agent_session(
     let (by, agents) = if let Some(member) = driver(&req, &stores, id).await? {
         let session = only.ok_or_else(|| Refusal::invalid(SESSION_NEEDED))?;
         let agent = driving(&stores, id, member, session).await?.member;
-        (Claimer::Person(member, session, sign(&name, &labels)?), vec![agent])
+        (Claimer::Person(member, session, sign(&name, &labels, true)?), vec![agent])
     } else if let Some(runner) = calling(&req, &stores, id).await? {
         (Claimer::Registered(runner.id), runner.details.agents)
     } else {
         let workspace = own_workspace(&req, &stores, id).await?;
         let agent = agent(&stores, &workspace).await?.id;
-        (Claimer::Agent(agent, sign(&name, &labels)?), vec![agent])
+        (Claimer::Agent(agent, sign(&name, &labels, false)?), vec![agent])
     };
     // Listening before looking: a session opened in between still wakes it. A waiting claim holds no connection to
     // the database, and looks again only when a session of its agent is pending, whichever server opened it.

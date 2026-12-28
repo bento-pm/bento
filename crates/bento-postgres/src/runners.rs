@@ -243,7 +243,7 @@ mod tests {
             labels: labels.iter().map(|&l| l.to_owned()).collect(),
             agents: agents.to_vec(),
         };
-        let sign = RunnerSign { name: "liar".into(), labels: vec!["gpu".into()] };
+        let sign = RunnerSign { name: "liar".into(), labels: vec!["gpu".into()], person: false };
         assert!(pg.claim(ws, mine, &sign, None, 60).await.unwrap().is_none(), "no registered runner: as before");
 
         let id = pg.register(ws, admin, &details("box", &["gpu"], &[mine]), "k1").await.unwrap();

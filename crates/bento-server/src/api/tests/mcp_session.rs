@@ -12,7 +12,7 @@ fn tool(name: &str, arguments: Value) -> TestRequest {
 #[actix_web::test]
 async fn an_agent_runs_its_session_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
-    let (_, stores, files) = fixture(dir.path()).await;
+    let (memory, stores, files) = fixture(dir.path()).await;
     let app = app!(stores, files);
     let ann = sign_in_as(&app, "ann@b.c").await;
     let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
@@ -33,6 +33,7 @@ async fn an_agent_runs_its_session_over_mcp() {
     // The runner claims through REST, and hands the session and the claim to the agent.
     let claim = TestRequest::post().uri(&format!("{ws}/agent-sessions/claim")).set_json(json!({ "name": "box" }));
     let taken = with_key(&app, &token, claim).await.1;
+    assert_eq!(memory.data().by_person, [false]);
     let (session, claim) = (taken["session"]["id"].as_str().unwrap(), taken["claim"].as_str().unwrap());
     let run = async |name: &str, mut args: Value| {
         args["session"] = json!(session);

@@ -908,7 +908,7 @@ mod tests {
             sealed_secret: vec![1],
         };
         f.pg.add_webhook(f.ws, f.root, &hook).await.unwrap();
-        let runner = RunnerSign { name: "box".into(), labels: Vec::new() };
+        let runner = RunnerSign { name: "box".into(), labels: Vec::new(), person: false };
         let end = |summary: Option<&str>, pull_request: Option<&str>, status| SessionEnd {
             status,
             summary: summary.map(Into::into),
