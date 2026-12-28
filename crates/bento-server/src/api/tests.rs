@@ -354,6 +354,7 @@ impl WorkspaceStore for Memory {
             members: 1,
             last_change: 0,
             join_domains: d.join_domains.clone(),
+            first_steps: true,
         };
         data.workspaces.push((workspace, vec![(admin, Role::Owner)], None));
         data.teams.push((id, TeamId::new(), team.clone(), vec![MemberId(admin.0)]));
@@ -392,6 +393,19 @@ impl WorkspaceStore for Memory {
     }
     async fn icon(&self, id: WorkspaceId, _: UserId) -> Result<Option<StoredImage>> {
         Ok(self.data().workspaces.iter().find(|(w, _, _)| w.id == id).and_then(|(_, _, i)| i.clone()))
+    }
+    /// The agent only: the rest is tested with the database.
+    async fn first_steps(&self, id: WorkspaceId) -> Result<bento_domain::FirstSteps> {
+        let agent = self.data().agents.iter().find(|(w, _)| *w == id).map(|(_, agent)| bento_domain::FirstAgent {
+            id: agent.id,
+            name: agent.name.clone(),
+            team: None,
+        });
+        Ok(bento_domain::FirstSteps { agent, ..Default::default() })
+    }
+    async fn end_first_steps(&self, id: WorkspaceId) -> Result<()> {
+        self.data().workspaces.iter_mut().filter(|(w, _, _)| w.id == id).for_each(|(w, _, _)| w.first_steps = false);
+        Ok(())
     }
 }
 
@@ -5704,6 +5718,7 @@ mod budgets;
 mod criteria;
 mod evidence;
 mod exports;
+mod first_steps;
 mod links;
 mod mcp;
 mod mcp_documents;

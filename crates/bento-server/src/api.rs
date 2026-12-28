@@ -30,6 +30,7 @@ pub mod budgets;
 pub mod comments;
 pub mod cycles;
 pub mod exports;
+pub mod first_steps;
 pub mod flow;
 pub mod identity;
 pub mod inbox;
@@ -179,6 +180,7 @@ fn workspace_body(w: bento_domain::Workspace) -> Workspace {
         id: w.id.to_string(),
         icon: w.has_icon.then(|| workspace::icon_path(&w)),
         role: members::role(w.role),
+        first_steps: w.first_steps && w.is_admin(),
         name: w.name,
         url_key: w.url_key,
         color: w.color,

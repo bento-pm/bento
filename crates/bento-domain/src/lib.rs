@@ -35,7 +35,9 @@ mod views;
 mod webhooks;
 mod workflow;
 
-pub use accounts::{Credentials, EmailNotifications, Role, StoredImage, User, Workspace, WorkspaceDetails};
+pub use accounts::{
+    Credentials, EmailNotifications, FirstAgent, FirstSteps, Role, StoredImage, User, Workspace, WorkspaceDetails,
+};
 pub use agent_sessions::{
     AGENT_SESSIONS_MAX, AgentSession, Decision, Evidence, EvidenceKind, EvidenceResult, Held, NewDecision, Proof,
     Runner, RunnerSign, SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, Step, Usage,

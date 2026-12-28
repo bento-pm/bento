@@ -241,6 +241,42 @@ pub struct Workspace {
     /// Who signs up with an email at one of these domains joins it as a member.
     #[serde(default)]
     pub join_domains: Vec<String>,
+    /// It still shows them, an admin, the steps to a first agent.
+    #[serde(default)]
+    pub first_steps: bool,
+}
+
+/// What happened, on the way to a workspace's first agent at work.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FirstSteps {
+    /// Where a machine reaches this server.
+    pub url: String,
+    pub agent: Option<FirstAgent>,
+    pub runner: Option<FirstRunner>,
+    /// The identifier of the first issue given to an agent, such as `ENG-1`.
+    pub issue: Option<String>,
+    /// A person approved what an agent made, or closed its issue once the agent was done.
+    pub approved: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FirstAgent {
+    /// Id of its membership.
+    pub id: String,
+    pub name: String,
+    /// Id of a team it is in. None: no issue can be given to it yet.
+    pub team: Option<String>,
+}
+
+/// A machine that runs agents.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FirstRunner {
+    pub name: String,
+    /// It called at least once.
+    pub seen: bool,
 }
 
 impl Workspace {

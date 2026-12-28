@@ -29,6 +29,7 @@ fn workspace(id: &str, role: Role) -> Workspace {
         members: 2,
         last_change: 7,
         join_domains: Vec::new(),
+        first_steps: false,
     }
 }
 
@@ -3322,6 +3323,94 @@ fn a_member_let_make_agents_manages_theirs_and_who_may_start_them() {
     app.click("agent-ungrant-0");
     app.answer("DELETE /api/v1/workspaces/a/agents/a1/grants?member=m2", Ok(&json(&mine)));
     assert!(app.0.find("agent-grant-0").is_none());
+}
+
+/// Their workspace, empty: it shows the way to a first agent.
+fn starting() -> Account {
+    let mut me = account(false);
+    me.workspaces = vec![Workspace { first_steps: true, ..workspace("a", Role::Admin) }];
+    me
+}
+
+#[test]
+fn the_first_steps_go_from_nothing_to_an_agent_at_work() {
+    const WS: &str = "/api/v1/workspaces/a";
+    let look = |app: &mut App, got: &bento_api::FirstSteps, now: f64| {
+        app.0.update(move |s, tx| s.check_first_steps(now, tx));
+        app.answer_any(&format!("GET {WS}/first-steps"), &json(got));
+    };
+    let mut app = App::signed_in(Route::FirstSteps, starting());
+    let mut got = bento_api::FirstSteps { url: "https://b.example".into(), ..Default::default() };
+    look(&mut app, &got, 1.0);
+    app.0.update(|s, tx| s.check_first_steps(2.0, tx));
+    assert!(!app.0.state.client.sent.iter().any(|(r, _)| r.path.ends_with("/first-steps")), "not before its time");
+
+    // The agent is made, but not put in its team: only that is tried again.
+    app.type_in("steps-agent", "Fixer");
+    app.click("steps-make-agent");
+    let key = bento_api::AgentKey { agent: agent("a1", "Fixer", true), token: "bento_agent".into() };
+    let sent = app.answer_last(&format!("POST {WS}/agents"), &json(&key));
+    assert!(sent.contains(r#""name":"Fixer","mode":"interactive""#), "{sent}");
+    app.answer(&format!("PUT {WS}/teams/eng/members/a1"), Err(500));
+    app.click("steps-make-agent");
+    app.answer_any(&format!("PUT {WS}/teams/eng/members/a1"), "[]");
+
+    app.type_in("steps-machine", "my laptop");
+    app.click("steps-register");
+    assert!(matches!(app.0.state.notice, Some(Notice::Error(_))), "no space in its name");
+    app.type_in("steps-machine", "laptop");
+    app.click("steps-register");
+    let runner = bento_api::RegisteredRunner {
+        id: "r1".into(),
+        name: "laptop".into(),
+        labels: vec![],
+        agents: vec!["a1".into()],
+        created_at: "2026-12-28T10:00:00Z".into(),
+        last_seen_at: None,
+        online: false,
+    };
+    let made = bento_api::RunnerCreated { runner, token: "bento_run_abc".into() };
+    let sent = app.answer_last(&format!("POST {WS}/registered-runners"), &json(&made));
+    assert_eq!(sent, r#"{"name":"laptop","labels":[],"agents":["a1"]}"#);
+    assert!(app.0.find("steps-copy-url").is_some() && app.0.find("steps-copy").is_some());
+
+    // Registered, then seen: only a call of the machine ticks the step.
+    got.agent = Some(bento_api::FirstAgent { id: "a1".into(), name: "Fixer".into(), team: Some("eng".into()) });
+    got.runner = Some(bento_api::FirstRunner { name: "laptop".into(), seen: false });
+    look(&mut app, &got, 7.0);
+    assert!(app.0.find("steps-copy").is_some() && app.0.find("steps-send").is_none(), "its key stays");
+    got.runner = Some(bento_api::FirstRunner { name: "laptop".into(), seen: true });
+    look(&mut app, &got, 13.0);
+    app.click("steps-send");
+    let sent = app.answer_last(&format!("POST {WS}/teams/eng/issues"), &json(&issue("1", "eng-todo", Priority::None)));
+    let sent: bento_api::NewIssue = serde_json::from_str(&sent).unwrap();
+    assert_eq!((sent.assignee.as_deref(), sent.criteria.len()), (Some("a1"), 3));
+    assert!(app.0.find("steps-open-issue").is_some());
+
+    // All done: it is not asked again, and goes for good.
+    (got.issue, got.approved) = (Some("ENG-1".into()), true);
+    look(&mut app, &got, 19.0);
+    app.0.update(|s, tx| s.check_first_steps(100.0, tx));
+    assert!(!app.0.state.client.sent.iter().any(|(r, _)| r.path.ends_with("/first-steps")));
+    app.click("steps-end");
+    let mut me = starting();
+    me.workspaces[0].first_steps = false;
+    app.answer_any(&format!("DELETE {WS}/first-steps"), &json(&me));
+    assert_eq!(*app.route(), Route::Issues);
+    assert!(app.0.find("nav-first-steps").is_none());
+}
+
+#[test]
+fn the_first_steps_take_the_place_of_an_empty_list_for_admins_only() {
+    let mut app = App::signed_in(Route::Issues, starting());
+    assert!(!app.0.state.shows_first_steps(), "not before the list came");
+    app.answer_any(MINE, &page(vec![], None));
+    assert!(app.0.state.shows_first_steps() && app.0.find("nav-first-steps").is_some());
+
+    // The server says it to admins only.
+    let app = App::signed_in(Route::FirstSteps, account(false));
+    assert_eq!(*app.route(), Route::Issues, "nothing to show");
+    assert!(app.0.find("nav-first-steps").is_none());
 }
 
 #[test]

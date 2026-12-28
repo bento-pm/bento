@@ -28,7 +28,9 @@ pub fn view(
 ) -> El {
     let narrow = window.0 <= NARROW;
     let sidebar = sidebar(s, t, account, workspace, layer);
-    let main = if s.route == Route::Inbox {
+    let main = if s.shows_first_steps() {
+        crate::settings::Page { s, t, account, window, layer }.admin()
+    } else if s.route == Route::Inbox {
         crate::inbox::view(s, t, narrow, layer)
     } else if s.route == Route::Attention {
         crate::attention::view(s, t)
@@ -192,6 +194,10 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
         .child(attention_item(s, t))
         .child(inbox_item(s, t))
         .child(link(nav_item(t, nav_icon(&icons::ISSUES), t!("shell.my-issues"), mine), Route::Issues))
+        .children(workspace.first_steps.then(|| {
+            let item = nav_item(t, nav_icon(&icons::AGENT), t!("route.first-steps"), s.route == Route::FirstSteps);
+            link(item.key("nav-first-steps"), Route::FirstSteps)
+        }))
         .child(nav_section(t, t!("shell.workspace")))
         .child(link(
             nav_item(

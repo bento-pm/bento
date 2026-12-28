@@ -1,11 +1,14 @@
 use async_trait::async_trait;
 use bento_domain::ports::{Result, StoreError, WorkspaceStore};
-use bento_domain::{MemberId, Role, StoredImage, TeamDetails, UserId, Workspace, WorkspaceDetails, WorkspaceId};
+use bento_domain::{
+    FirstAgent, FirstSteps, MemberId, Role, StoredImage, TeamDetails, TeamId, UserId, Workspace, WorkspaceDetails,
+    WorkspaceId,
+};
 use uuid::Uuid;
 
 use crate::{Postgres, error, teams};
 
-type WorkspaceRow = (Uuid, String, String, String, bool, i64, Uuid, String, bool, i64, i64, Vec<String>);
+type WorkspaceRow = (Uuid, String, String, String, bool, i64, Uuid, String, bool, i64, i64, Vec<String>, bool);
 
 /// A workspace as one of its members sees it: join `workspace_members m` after it.
 macro_rules! workspaces {
@@ -14,13 +17,27 @@ macro_rules! workspaces {
         extract(epoch FROM w.updated_at)::bigint, m.id, m.role, m.create_agents,
         (SELECT count(*) FROM workspace_members x
          WHERE x.workspace_id = w.id AND x.kind = 'user' AND x.deactivated_at IS NULL),
-        w.change_seq, w.join_domains
+        w.change_seq, w.join_domains, w.first_steps
     FROM workspaces w"
     };
 }
 
 fn workspace(
-    (id, name, url_key, color, has_icon, version, member, role, create_agents, members, last_change, join_domains): WorkspaceRow,
+    (
+        id,
+        name,
+        url_key,
+        color,
+        has_icon,
+        version,
+        member,
+        role,
+        create_agents,
+        members,
+        last_change,
+        join_domains,
+        first_steps,
+    ): WorkspaceRow,
 ) -> Result<Workspace> {
     let role = Role::parse(&role).ok_or_else(|| StoreError::backend(format!("unknown role {role}")))?;
     let (id, member) = (WorkspaceId(id), MemberId(member));
@@ -37,6 +54,7 @@ fn workspace(
         members,
         last_change,
         join_domains,
+        first_steps,
     })
 }
 
@@ -172,11 +190,84 @@ impl WorkspaceStore for Postgres {
         .map_err(error)?;
         Ok(row.map(|(key, content_type)| StoredImage { key, content_type }))
     }
+
+    async fn first_steps(&self, id: WorkspaceId) -> Result<FirstSteps> {
+        let agent: Option<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+            "SELECT m.id, m.name, t.team_id FROM agents a
+             JOIN workspace_members m ON m.id = a.member_id AND m.deactivated_at IS NULL
+             LEFT JOIN team_members t ON t.member_id = m.id
+             WHERE a.workspace_id = $1 ORDER BY t.team_id IS NULL, a.created_at, t.team_id LIMIT 1",
+        )
+        .bind(id.0)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)?;
+        // Those registered, and those that call with the key of an agent.
+        let runner: Option<(String, bool)> = sqlx::query_as(
+            "SELECT name, seen FROM (
+                 SELECT name, last_seen_at IS NOT NULL AS seen, created_at AS at FROM runners WHERE workspace_id = $1
+                 UNION ALL SELECT name, TRUE, last_seen_at FROM agent_runners WHERE workspace_id = $1
+             ) r ORDER BY seen DESC, at DESC LIMIT 1",
+        )
+        .bind(id.0)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)?;
+        let issue: Option<String> = sqlx::query_scalar(
+            "SELECT t.key || '-' || i.number FROM agent_sessions s
+             JOIN issues i ON i.id = s.issue_id JOIN teams t ON t.id = i.team_id
+             WHERE s.workspace_id = $1 ORDER BY s.created_at, s.id LIMIT 1",
+        )
+        .bind(id.0)
+        .fetch_optional(&self.0)
+        .await
+        .map_err(error)?;
+        // Without a forge connected there is no commit to approve: closing the issue is how a person accepts the work.
+        let approved = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM reviews r JOIN workspace_members m ON m.id = r.author_id AND m.kind = 'user'
+                 WHERE r.workspace_id = $1 AND r.verdict = 'approved'
+                   AND EXISTS (SELECT 1 FROM agent_sessions s WHERE s.issue_id = r.issue_id)
+             ) OR EXISTS (
+                 SELECT 1 FROM agent_sessions s
+                 JOIN events e ON e.workspace_id = s.workspace_id AND e.subject_id = s.issue_id
+                              AND e.name = 'issue.updated' AND e.occurred_at >= s.ended_at
+                 JOIN workflow_states w ON w.id::text = e.payload->'after'->>'state' AND w.category = 'completed'
+                 JOIN workspace_members m ON m.id = e.actor_id AND m.kind = 'user'
+                 WHERE s.workspace_id = $1 AND s.status = 'succeeded'
+             )",
+        )
+        .bind(id.0)
+        .fetch_one(&self.0)
+        .await
+        .map_err(error)?;
+        let agent = agent.map(|(id, name, team)| FirstAgent { id: MemberId(id), name, team: team.map(TeamId) });
+        let steps = FirstSteps { agent, runner, issue, approved };
+        if steps.done() {
+            self.end_first_steps(id).await?;
+        }
+        Ok(steps)
+    }
+
+    async fn end_first_steps(&self, id: WorkspaceId) -> Result<()> {
+        sqlx::query("UPDATE workspaces SET first_steps = FALSE WHERE id = $1 AND first_steps")
+            .bind(id.0)
+            .execute(&self.0)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use bento_domain::ports::{AccountStore, InstanceStore, TeamStore};
+    use bento_domain::ports::{
+        AccountStore, AgentSessionStore, AgentStore, InstanceStore, IssueStore, RunnerStore, TeamStore,
+    };
+    use bento_domain::{
+        AgentDetails, IssueChange, LaunchMode, NewAgent, NewApiKey, NewIssue, RunnerDetails, SessionEnd, SessionStatus,
+        StateCategory,
+    };
     use sqlx::PgPool;
 
     use super::*;
@@ -220,5 +311,60 @@ mod tests {
         assert_eq!(pg.delete(a).await.unwrap(), ["k"]);
         assert!(matches!(pg.delete(a).await, Err(StoreError::NotFound)));
         assert!(pg.of(ann).await.unwrap().is_empty());
+    }
+
+    #[sqlx::test]
+    async fn the_first_steps_are_done_by_what_happens_and_then_gone(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ann = new_user(&pg, "ann@b.c").await;
+        let ws = WorkspaceStore::create(&pg, &details("aa"), &first_team(), ann).await.unwrap();
+        let admin = pg.of(ann).await.unwrap()[0].member;
+        let team = TeamStore::list(&pg, ws, admin).await.unwrap()[0].id;
+        assert_eq!(pg.first_steps(ws).await.unwrap(), FirstSteps::default());
+
+        let agent = AgentDetails {
+            name: "Fixer".into(),
+            mode: LaunchMode::Interactive,
+            settings: Default::default(),
+            on_owner_leave: Default::default(),
+        };
+        let key = NewApiKey { name: "Agent".into(), writes: true, token_hash: "a".into(), expires_at: None };
+        let agent = pg.add_agent(ws, admin, &NewAgent { details: agent, key }).await.unwrap();
+        assert_eq!(pg.first_steps(ws).await.unwrap().agent.unwrap().team, None, "in no team yet");
+        pg.join(ws, admin, team, agent).await.unwrap();
+        assert_eq!(pg.first_steps(ws).await.unwrap().agent.unwrap().team, Some(team));
+
+        let machine = RunnerDetails { name: "laptop".into(), labels: vec![], agents: vec![agent] };
+        let machine = pg.register(ws, admin, &machine, "r").await.unwrap();
+        assert_eq!(pg.first_steps(ws).await.unwrap().runner, Some(("laptop".into(), false)), "it never called");
+        pg.runner_bearer("r").await.unwrap().unwrap();
+        assert_eq!(pg.first_steps(ws).await.unwrap().runner, Some(("laptop".into(), true)));
+
+        let new = NewIssue { title: "T".into(), assignee: Some(agent), ..NewIssue::default() };
+        let issue = IssueStore::create(&pg, ws, admin, team, &new).await.unwrap();
+        assert_eq!(pg.first_steps(ws).await.unwrap().issue.as_deref(), Some("ENG-1"));
+
+        let states = pg.states(ws, team).await.unwrap();
+        let completed = states.iter().find(|s| s.category == StateCategory::Completed).unwrap().id;
+        let close = IssueChange { state: Some(completed), ..IssueChange::default() };
+        let (session, claim) = pg.claim_as(machine, None, 60).await.unwrap().unwrap();
+        let end = SessionEnd {
+            status: SessionStatus::Succeeded,
+            summary: None,
+            branch: None,
+            pull_request: None,
+            usage: Default::default(),
+            decisions: vec![],
+        };
+        pg.finish(ws, agent, session.id, claim, &end).await.unwrap();
+        IssueStore::change(&pg, ws, agent, issue, &close).await.unwrap();
+        assert!(!pg.first_steps(ws).await.unwrap().approved, "the agent does not approve itself");
+        assert!(pg.of(ann).await.unwrap()[0].first_steps);
+
+        let open = IssueChange { state: Some(states[0].id), ..IssueChange::default() };
+        IssueStore::change(&pg, ws, admin, issue, &open).await.unwrap();
+        IssueStore::change(&pg, ws, admin, issue, &close).await.unwrap();
+        assert!(pg.first_steps(ws).await.unwrap().done());
+        assert!(!pg.of(ann).await.unwrap()[0].first_steps, "gone for good");
     }
 }

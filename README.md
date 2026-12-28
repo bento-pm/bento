@@ -70,7 +70,8 @@ docker compose logs app | grep 'admin created'
 ```
 
 Then open <http://localhost:8080> and sign in as
-`admin@bento.local`, with the password the last command shows.
+`admin@bento.local`, with the password the last command shows. The first page takes you to
+[your first agent](https://github.com/bento-pm/bento/wiki/Agents#your-first-agent) in four steps.
 
 For a real install, read [Install](https://github.com/bento-pm/bento/wiki/Install) (signed images, HTTPS, Kubernetes)
 and [Backup](https://github.com/bento-pm/bento/wiki/Backup).

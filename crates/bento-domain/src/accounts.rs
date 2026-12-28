@@ -1,4 +1,4 @@
-use crate::{MemberId, UserId, WorkspaceId};
+use crate::{MemberId, TeamId, UserId, WorkspaceId};
 
 /// A person, on the whole instance.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +99,37 @@ pub struct Workspace {
     pub last_change: i64,
     /// Who signs up with an email at one of these domains joins it.
     pub join_domains: Vec<String>,
+    /// It still shows its admins the steps to a first agent (#320).
+    pub first_steps: bool,
+}
+
+/// What happened, on the way to the first agent at work (#320).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FirstSteps {
+    pub agent: Option<FirstAgent>,
+    /// The name of a machine, and whether it ever called.
+    pub runner: Option<(String, bool)>,
+    /// The identifier of the first issue given to an agent.
+    pub issue: Option<String>,
+    /// A person approved what an agent made, or closed its issue once the agent was done.
+    pub approved: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirstAgent {
+    pub id: MemberId,
+    pub name: String,
+    /// `None`: it is in no team yet, and no issue can be given to it.
+    pub team: Option<TeamId>,
+}
+
+impl FirstSteps {
+    pub fn done(&self) -> bool {
+        self.agent.as_ref().is_some_and(|agent| agent.team.is_some())
+            && self.runner.as_ref().is_some_and(|(_, seen)| *seen)
+            && self.issue.is_some()
+            && self.approved
+    }
 }
 
 impl Workspace {
