@@ -17,7 +17,12 @@ Versions follow [SemVer](https://semver.org), from the conventional commits; the
    git push origin v0.1.0-beta.1
    ```
 
-The [Image](https://github.com/bento-pm/bento/blob/main/.github/workflows/image.yaml) workflow then checks that the tag is the version in `Cargo.toml`, and
+The [Release](https://github.com/bento-pm/bento/blob/main/.github/workflows/release.yaml) workflow first checks that the tag is the version in `Cargo.toml` and in the
+chart. It then builds the images and the desktop packages, and creates the GitHub release last, once all of them are
+there. If a job fails, *Re-run failed jobs* goes on from it. The release holds the desktop packages, `bt`, a
+`docker-compose.yml` that runs this version, and their signed checksums.
+
+[image.yaml](https://github.com/bento-pm/bento/blob/main/.github/workflows/image.yaml)
 publishes `ghcr.io/bento-pm/bento:0.1.0-beta.1`, scanned and signed: check it with the [`cosign verify`](Install#the-published-image) of the install page. A
 pre-release gets only its full version; `X.Y.Z` also moves `X.Y`. It also pushes the chart to
 `oci://ghcr.io/bento-pm/charts/bento`, at the same version, signed.

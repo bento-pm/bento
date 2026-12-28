@@ -14,7 +14,7 @@ To check a download by hand, against the checksums signed by the release workflo
 
 ```bash
 cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity-regexp '^https://github.com/bento-pm/bento/\.github/workflows/desktop\.yaml@' \
+  --certificate-identity-regexp '^https://github.com/bento-pm/bento/\.github/workflows/release\.yaml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum --check --ignore-missing SHA256SUMS
 ```

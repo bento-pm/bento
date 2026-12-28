@@ -33,7 +33,8 @@ renamed one, Bento starts empty.
 ## The published image
 
 CI publishes `ghcr.io/bento-pm/bento` for amd64 and arm64: `edge` follows `main`, which is what `docker-compose.yml` runs,
-and `X.Y.Z` and `X.Y` follow the version tags. To stay on a version, set `BENTO_VERSION` in `.env`. Each image is scanned
+and `X.Y.Z` and `X.Y` follow the version tags. To stay on a version, set `BENTO_VERSION` in `.env`, or
+take the `docker-compose.yml` attached to its [release](https://github.com/bento-pm/bento/releases), which runs that one. Each image is scanned
 for known flaws and signed. To check one:
 
 ```bash
