@@ -46,6 +46,17 @@ open. It runs on your server, with Postgres and nothing else.
   <img src=".github/assets/issue-light.webp" alt="An issue taken by an agent, with its session and its pull request">
 </picture>
 
+Then decide whether its work can be merged: what was asked, what the agent says proves it, the CI and the diff, on one
+page. You approve one commit, and a push after that calls the merge off. Do it in the app, in a
+[terminal](https://github.com/bento-pm/bento/wiki/Terminal) or
+[through Claude](https://github.com/bento-pm/bento/wiki/From-Anywhere), and read what that
+[does and does not guarantee](https://github.com/bento-pm/bento/wiki/Trust).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/review-dark.webp">
+  <img src=".github/assets/review-light.webp" alt="The review of an agent's pull request: each criterion with its proof, what was decided on the way, and the diff">
+</picture>
+
 ## Quick start
 
 With Docker:

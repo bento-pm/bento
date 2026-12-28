@@ -32,7 +32,8 @@ class Client:
         self.token = token
 
     def __call__(self, method, path, body=None):
-        request = urllib.request.Request(f"{BENTO}/api/v1{path}", method=method, data=json.dumps(body).encode())
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        request = urllib.request.Request(f"{BENTO}/api/v1{path}", method=method, data=data)
         request.add_header("content-type", "application/json")
         if self.token:
             request.add_header("authorization", f"Bearer {self.token}")
@@ -41,6 +42,33 @@ class Client:
                 return json.loads(answer.read() or "null")
         except urllib.error.HTTPError as error:
             raise SystemExit(f"{method} {path}: {error.code} {error.read().decode()}") from error
+
+
+DIFF = b"""diff --git a/checkout/apple_pay.ts b/checkout/apple_pay.ts
+--- a/checkout/apple_pay.ts
++++ b/checkout/apple_pay.ts
+@@ -41,7 +41,8 @@ export function watchBasket(sheet: Sheet, basket: Basket) {
+   basket.onChange(async (next) => {
+-    sheet.close();
+-    sheet = await openSheet(next);
++    const total = await priceOf(next);
++    // The session stays: only what it shows changes.
++    sheet.update({ total, address: next.address });
+   });
+ }
+diff --git a/checkout/apple_pay.test.ts b/checkout/apple_pay.test.ts
+--- a/checkout/apple_pay.test.ts
++++ b/checkout/apple_pay.test.ts
+@@ -12,3 +12,9 @@ describe("the sheet", () => {
+   });
++
++  it("stays open when the address changes", async () => {
++    basket.setAddress(home);
++    expect(sheet.isOpen).toBe(true);
++    expect(sheet.total).toBe("23.40");
++  });
+ });
+"""
 
 
 def day(days):
@@ -113,6 +141,7 @@ def seed(me):
                 "## To reproduce\n\n1. Open a basket and press **Apple Pay**\n2. Pick another address in the sheet\n\n"
                 "The sheet should stay open and show the new total.\n\n"
                 "- [x] Update the total without a new session\n- [ ] Keep the sheet when the address is out of range\n")
+            issue["criteria"] = ["The sheet stays open when the address changes", "It shows the new total"]
         made[title] = me("POST", f"{at}/teams/{team}/issues", issue)["identifier"]
         if assignee in keys:
             me("PATCH", f"{at}/issues/{made[title]}", {"assignee": who[assignee]})
@@ -134,12 +163,19 @@ def seed(me):
             {"kind": "message", "text": "The 42 checkout tests pass. Opening the pull request."},
         ],
         "usage": {"input_tokens": 48210, "output_tokens": 3904, "cost_micros": 310000}})
+    head = "2f9c9790aa31"
+    fixer("PUT", f"{session}/evidence{claim}", {"evidence": [
+        {"criterion": criterion["id"], "result": "met", "kind": "test", "text": text, "head": head}
+        for criterion, text in zip(held["criteria"], ["pnpm test checkout\n42 passed", "pnpm test totals\n9 passed"])]})
+    diff = fixer("POST", f"{at}/issues/{bug}/attachments?name=diff-{head}.diff", DIFF)["id"]
     fixer("PUT", f"{at}/issues/{bug}/external_links", {
-        "kind": "merge_request", "provider": "github", "url": "https://github.com/example/umami/pull/128",
+        "head": head, "attachment": diff, "session": held["session"]["id"], "kind": "merge_request", "provider": "github", "url": "https://github.com/example/umami/pull/128",
         "title": "Keep the Apple Pay sheet open when the address changes", "state": "open", "ci_status": "success"})
     fixer("POST", f"{session}/finish{claim}", {
         "status": "succeeded", "branch": "fixer/apple-pay-sheet", "pull_request": "https://github.com/example/umami/pull/128",
         "summary": "The sheet stays open and shows the new total.",
+        "decisions": [{"what": "Update the sheet in place", "why": "Apple ends the payment when a new session starts",
+                       "instead_of": "Opening the sheet again"}],
         "usage": {"input_tokens": 48210, "output_tokens": 3904, "cost_micros": 310000}})
     me("POST", f"{at}/views", {"team": team, "name": "Board", "shared": True, "filter": {"board": True}})
     return ws
@@ -161,7 +197,8 @@ def main():
     team = next(t["id"] for t in me("GET", f"/workspaces/{ws}/teams") if t["key"] == "APP")
     board = next(v["id"] for v in me("GET", f"/workspaces/{ws}/views") if v["name"] == "Board")
     bug = next(i for i in me("GET", f"/workspaces/{ws}/teams/{team}/issues")["issues"] if i["title"].startswith("Apple Pay"))
-    pages = [("board", f"/{KEY}/view/{board}", 640), ("issue", f"/{KEY}/issue/{bug['identifier']}", 980)]
+    pages = [("board", f"/{KEY}/view/{board}", 640), ("issue", f"/{KEY}/issue/{bug['identifier']}", 980),
+             ("review", f"/{KEY}/issue/{bug['identifier']}/review", 900)]
 
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:

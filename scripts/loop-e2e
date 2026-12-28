@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # The whole promise of #301, against a real Forgejo: an issue goes in, a change one can trust comes out (#321). A
-# scripted agent works, a person reviews and merges from Bento, and what must be refused is. See lib-forge for what it
-# needs.
+# scripted agent works, a person reviews and merges from Bento, and what must be refused is. Played over REST, then with
+# `bt` and an assistant's tools, as wiki/Terminal.md tells it. See lib-forge for what it needs, and git.
 E2E=loop-e2e
 # shellcheck source=scripts/lib-forge
 . "$(dirname "$0")/lib-forge"
+cargo build -q --locked -p bento-cli
 
 forge POST /user/repos -d '{"name":"shop","auto_init":true,"default_branch":"main"}' >/dev/null
 connect shop
@@ -60,13 +61,13 @@ take() {
     [ -n "$RUN" ] || fail "the agent was given nothing"
     SESSION=$(echo "$RUN" | jq -r .session.id); CLAIM=$(echo "$RUN" | jq -r .claim)
 }
-# finish <commit> <result of the second criterion> <url>
+# finish <commit> <result of the second criterion> <url> [<branch>]
 finish() {
     agent PUT "/workspaces/$WS/agent-sessions/$SESSION/evidence?claim=$CLAIM" -d "$(echo "$RUN" | jq --arg head "$1" --arg second "$2" '{evidence: [
         {criterion: .criteria[0].id, result: "met", kind: "test", text: "1 passed", head: $head},
         {criterion: .criteria[1].id, result: $second, kind: "test", text: "Said so", head: $head}]}')" >/dev/null
     agent POST "/workspaces/$WS/agent-sessions/$SESSION/finish?claim=$CLAIM" \
-        -d "{\"status\":\"succeeded\",\"summary\":\"Done.\",\"branch\":\"basket\",\"pull_request\":\"$3\",\"decisions\":[{\"what\":\"Chose $2\",\"why\":\"So it is\"}]}" >/dev/null
+        -d "{\"status\":\"succeeded\",\"summary\":\"Done.\",\"branch\":\"${4:-basket}\",\"pull_request\":\"$3\",\"decisions\":[{\"what\":\"Chose $2\",\"why\":\"So it is\"}]}" >/dev/null
 }
 take
 is "session" "$SESSION" "$(echo "$LAUNCHED" | jq -r .session.id)"
@@ -150,6 +151,83 @@ is "decision" "$(bento GET "/workspaces/$WS/issues/$WHY/reviews" | jq -r '.[0].v
 bento GET "/workspaces/$WS/why?commit=$MERGED,$THIRD,unknown" >"$WORK/answer"
 is "reasons" "$(jq -r '.[] | [.identifier, .approval.head, (.sessions[].decisions[].what)] | join("|")' "$WORK/answer")" "$KEY|$THIRD|Yes|Chose not_checked|Chose met"
 echo "  from the commit on main, one finds the issue, both rounds' decisions, the answer given and the approval"
+
+echo "The same again, from a terminal and an assistant…"
+mkdir "$WORK/bin"
+# The browser, where the person lets bt approve and merge.
+cat >"$WORK/bin/xdg-open" <<STUB
+#!/usr/bin/env bash
+set -euo pipefail
+to=\$(curl -s -b "$WORK/jar" -o /dev/null -w '%{redirect_url}' "\$1")
+curl -sf "\$(curl -sf -b "$WORK/jar" -H 'content-type: application/json' -d '{"workspace":"$WS","scope":"write","review":true}' \
+    "$BENTO/api/v1/oauth/requests/\${to##*request=}/allow" | jq -r .redirect_to)" >/dev/null
+STUB
+printf '#!/bin/sh\nsed -i "s/^> +cart.txt$/&\\nWhere is the test?/" "$1"\n' >"$WORK/bin/noting"
+chmod +x "$WORK/bin/"*
+bt() {
+    PATH="$WORK/bin:$PATH" XDG_CONFIG_HOME="$WORK/config" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent EDITOR=noting \
+        ./target/debug/bt "$@" 2>&1
+}
+has() { grep -qF -- "$2" <<<"$1" || fail "expected « $2 » in: $1"; }
+# Waits until the diff Bento has holds this file, as the assistant reads it.
+seen_by_mcp() {
+    until_ok "mcp read_review '{\"issue\":\"$KEY\",\"file\":\"$1\"}' | jq -e '.agent_wrote.diff | contains(\"+$1\")'" "the assistant does not see $1"
+}
+bt login "$BENTO" --review >/dev/null
+# The assistant: an application this person let approve too.
+PERSON_KEY=$(jq -r '.[].token' "$WORK/config/bt/tokens.json")
+KEY=$(bt new "Keep the cart" --done-when "It is there after signing in" --done-when "A test covers it" --json | jq -r .identifier)
+has "$(bt run "$KEY" --agent coder)" "Coder runs $KEY"
+take
+FIRST=$(push cart cart.txt)
+MR=$(open "$KEY" cart)
+passes "$FIRST"
+known "$KEY" "$FIRST"
+finish "$FIRST" not_checked "$MR" cart
+until_ok "bt | grep -E '$KEY +review.*1/2 proved'" "bt does not say that $KEY waits for a review: $(bt)"
+until_ok "bt review $KEY | grep -F +cart.txt" "bt does not show the diff"
+has "$(bt review "$KEY" --edit)" "1 notes kept"
+has "$(bt changes "$KEY" -m "Almost.")" "The agent is back to work"
+take
+has "$(echo "$RUN" | jq -r .session.instructions)" "Where is the test?"
+SECOND=$(push cart cart.test.txt)
+passes "$SECOND"
+known "$KEY" "$SECOND"
+finish "$SECOND" met "$MR" cart
+seen_by_mcp cart.test.txt
+LATE=$(bt approve "$KEY" || true)
+has "$LATE" "was at ${FIRST:0:7}"; has "$LATE" "+cart.test.txt"
+has "$(bt approve "$KEY")" "$KEY is approved at ${SECOND:0:7}"
+echo "  sent back, read again and approved with bt"
+
+BEFORE=$(main_at)
+git_down
+has "$(bt merge "$KEY")" "Asked to merge $KEY at ${SECOND:0:7}"
+THIRD=$(push cart cart-late.txt)
+passes "$THIRD"
+git_up shop "merge = true"
+until_ok "[ \"\$(link $KEY .merge.state)\" = outdated ]" "the merge was not called off"
+known "$KEY" "$THIRD"
+if bt merge "$KEY" >"$WORK/answer"; then fail "bt merges what no one approved"; fi
+for commit in "$SECOND" "$THIRD"; do
+    if mcp merge "{\"issue\":\"$KEY\",\"url\":\"$MR\",\"head\":\"$commit\"}" >"$WORK/answer" 2>&1; then fail "an assistant merges what no one approved"; fi
+done
+sleep 6
+is "main" "$(main_at)" "$BEFORE"
+echo "  pushed to after that: neither bt nor the assistant can merge it"
+
+seen_by_mcp cart-late.txt
+is "head" "$(mcp read_review "{\"issue\":\"$KEY\"}" | jq -r .head)" "$THIRD"
+DECIDES="\"issue\":\"$KEY\",\"url\":\"$MR\",\"head\":\"$THIRD\""
+mcp submit_review "{$DECIDES,\"verdict\":\"approved\",\"text\":\"Read.\",\"notes\":[]}" >/dev/null
+mcp merge "{$DECIDES}" >/dev/null
+until_ok "[ \"\$(link $KEY .state)\" = merged ]" "it was not merged"
+until_ok "done_state $KEY" "$KEY is not done"
+git clone -q "$FORGE/bento/shop.git" "$WORK/shop"
+WHY=$(bt why "$WORK/shop/cart.txt:1")
+for part in "$KEY Keep the cart" "Coder, in 2 rounds" "approved by" "Chose met"; do has "$WHY" "$part"; done
+is "why" "$(mcp why "{\"commits\":[\"$THIRD\"]}" | jq -r '.why[0].identifier')" "$KEY"
+echo "  read again and merged by the assistant, and bt why says how it came there"
 
 # ready <branch>: an issue, its pull request with its CI, approved. Sets KEY, HEAD and MR.
 ready() {

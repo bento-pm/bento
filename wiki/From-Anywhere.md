@@ -32,6 +32,22 @@ Run twice, it changes nothing. `bt setup claude --remove` undoes it; a skill you
 | *What needs me?* | The questions of your agents, with a recommendation, then the reviews and the failures |
 | *Launch the fixer on ENG-42* | It reads the issue, proposes criteria if there are none, says what it starts and that it costs money, then follows it |
 | *Review ENG-42* | Criterion by criterion: what the agent claims, what shows it, which proofs are weak |
+| *Approve it and merge* | It does, at the commit it read, if you gave it that right. Otherwise it says where to decide |
+| *Why is this line here?* | In a repository: the issue, what was decided and who approved |
+
+## Whether to let it approve
+
+*Approve and merge code in your name* is a right apart, never ticked for you. Without it, Claude still reads the review
+with you, and you decide in Bento or with `bt`. **Leave it unticked when:**
+
+- **You would approve without reading.** On a phone it is Claude's summary you approve, not the code.
+- **Strangers can write what it reads**: pull requests from outside, issues brought in from a public forge. A sentence in
+  there may try to have it approve.
+- **Your client does not ask before each tool**, or you allowed `submit_review` and `merge` for good.
+- **A merge goes straight to production** and nothing else stands in between.
+
+Given or not, it can only merge the commit that was approved, and the issue's history says through which application. To
+take the right back, revoke the client in **Settings → Connected apps** and connect it again without the box.
 
 ## What it does not do by itself
 
