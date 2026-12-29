@@ -100,3 +100,11 @@ test("no one waits any more once the guest gave up", async () => {
   await assert.rejects(asked, /No longer/);
   assert.match(calls.at(-1)!, /"status":"running"/);
 });
+
+test("the disk is written before Bento says that the session is over", async () => {
+  const { run, calls } = bento({ "POST /claim": [[200, claimed("a")]], "POST /s/finish": [[200, { status: "succeeded" }]] });
+  await run.take("d");
+  run.beforeEnd = async () => void calls.push("written");
+  await run.finish({ status: "succeeded", summary: "Done" });
+  assert.deepEqual(calls.slice(1).map((call) => call.split("?")[0]), ["written", "POST /s/finish"]);
+});

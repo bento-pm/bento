@@ -40,8 +40,11 @@ export function boot({ image, disk, network, command, onDiskError }: Guest): Pro
   });
 }
 
+/** Linux writes to its disk up to 30 seconds late: a page closed before that loses it. */
+export const save = (vm: KernelHandle): Promise<unknown> => vm.sync({ timeout: 30_000 }).catch(() => false);
+
 export async function stop(vm: KernelHandle): Promise<void> {
-  await vm.sync().catch(() => false);
+  await save(vm);
   await vm.stop();
 }
 

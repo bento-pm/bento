@@ -68,7 +68,8 @@ Launch the agent on an issue, then **Open in browser** on the session's card. Th
 - **New terminal**, or `Ctrl+Shift+Enter`, opens another shell. `Ctrl+Shift+↑` leaves the terminal for the page's buttons.
 - **Waiting for someone** says in Bento what you or the agent wait for. **Finish** ends the session, with a summary and the
   pull request.
-- **Leave the tab open**: closing or reloading it stops the programs, and a closed one gives the session back after a minute.
+- **Leave the tab open**: closing or reloading it stops the programs, so the browser asks first. The session goes back to
+  pending a minute later.
   **Open in browser** starts it again, with its files.
 - **One session at a time** in a browser, for each workspace. A second tab waits for the first to be closed.
 
@@ -103,6 +104,8 @@ A browser opens no connection of its own, so those of this Linux go through `ben
 - They are in the browser, one disk for each person and workspace. Bento has no copy: **push what counts**. Clearing the
   site's data deletes them, and the browser may do it when the computer runs out of room. **Clear this disk** does it on
   purpose.
+- They are written every 20 seconds, when a session finishes and when you close the tab. If the browser itself stops at once,
+  such as in a power cut, the last seconds are lost.
 - **All your sessions of a workspace share that disk**, and the sign-ins on it. An agent's `command` is written by whoever
   owns the agent, and runs beside them: open the agents you trust, as on your own computer.
 - The page never gives its own access to Bento to the Linux it runs.

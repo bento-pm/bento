@@ -19,6 +19,8 @@ works. A tab is closed, reloaded, opened twice, or left behind another one for h
   it; without that, a page opened again would wait a minute for its own lease.
 - **Heartbeats are timed by a worker**: browsers slow the timers of a hidden page to one a minute, the length of a lease.
   When the computer slept past it, the page claims again, and Linux never stopped.
+- **The disk is written before a session is said to be over**, and every 20 seconds: Linux alone waits up to 30, and a tab
+  closed before that loses files. The browser asks before it closes a session that runs, which leaves the time to write.
 - **The refresh token is in the browser's storage, the access token in memory.** Tabs take turns to renew, since a refresh
   token used twice revokes the grant. Calls go without Bento's cookie: the page has only what the scope `sessions` gives.
 - **The guest speaks to Bento through one command, `bento`**, that the page runs: `issue`, `step`, `wait`, `finish`. It gets
