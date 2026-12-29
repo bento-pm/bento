@@ -1,6 +1,7 @@
 //! What travels between the server and its clients. Compiles to wasm.
 
 pub mod diff;
+pub mod net;
 pub mod rules;
 
 use std::collections::BTreeMap;

@@ -8,6 +8,8 @@ target/
 data/
 /bento.toml
 .task/
+fuzz/corpus/
+fuzz/artifacts/
 
 # >>> wska links in .claude/ (rewritten by wska install)
 /.claude/agents/nr-check

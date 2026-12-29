@@ -119,6 +119,9 @@ shell:
     repository: ghcr.io/bento-pm/bento-shell
     # Empty: the chart's appVersion.
     tag: ""
+  # The terminals reach public addresses only, and never Bento's. Ranges open to them besides, such as an internal forge:
+  # ["10.0.0.7/32"]. Whoever may run a session in the browser reaches them.
+  privateNetworks: []
   resources:
     requests: { cpu: 10m, memory: 32Mi }
-    limits: { memory: 128Mi }
+    limits: { memory: 256Mi }

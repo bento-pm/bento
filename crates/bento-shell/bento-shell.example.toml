@@ -9,3 +9,8 @@ public_url = "https://bento.example.com"
 web_dir = "crates/bento-shell/web"
 # The guest images, each version under a name of its own: browsers keep them for a year.
 images_dir = "images"
+# The network of the guests goes through here, to public addresses only and never to Bento's. Ranges to open besides, such
+# as an internal forge: "10.0.0.7/32, 10.1.0.0/24". Whoever may run a session in the browser reaches them.
+private_networks = ""
+# What Prometheus sends to read /metrics, as `Authorization: Bearer …`. Not set: there is no /metrics.
+# metrics_token = "…"

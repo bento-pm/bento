@@ -1,0 +1,21 @@
+# Its own workspace: it takes nightly to run.
+[workspace]
+
+[package]
+name = "bento-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+bytes = "1"
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "wisp_frame"
+path = "fuzz_targets/wisp_frame.rs"
+test = false
+doc = false

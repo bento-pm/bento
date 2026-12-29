@@ -1,19 +1,23 @@
 //! `bento-shell`: agent sessions in the browser (#283), beside the server like `bento-discord`. It serves the page that
-//! boots Linux in a tab, the disk images it boots, and the manifest that makes it an extension (ADR-0041).
+//! boots Linux in a tab, the disk images it boots, its network, and the manifest that makes it an extension (ADR-0041).
 
 mod config;
+mod wisp;
 
 use std::path::{Path, PathBuf};
 
 use actix_files::Files;
 use actix_web::body::MessageBody;
 use actix_web::dev::{HttpServiceFactory, ServiceRequest, ServiceResponse};
-use actix_web::http::header::{CACHE_CONTROL, HeaderValue};
+use actix_web::http::header::{AUTHORIZATION, CACHE_CONTROL, HeaderValue};
 use actix_web::middleware::{DefaultHeaders, Next, from_fn};
 use actix_web::web::{Data, redirect, scope};
-use actix_web::{App, HttpResponse, HttpServer, get};
+use actix_web::{App, HttpRequest, HttpResponse, HttpServer, get};
+use aws_lc_rs::constant_time::verify_slices_are_equal;
+use url::Url;
 
 use crate::config::Config;
+use crate::wisp::Relay;
 
 /// The page shares Bento's origin, so nothing but its own files runs in it. unkernel compiles WebAssembly and starts its
 /// worker from a blob; xterm.js writes its styles in the page. Bento's dock frames it (#297).
@@ -28,8 +32,8 @@ const EACH_TIME: HeaderValue = HeaderValue::from_static("no-cache");
 struct Manifest(serde_json::Value);
 
 impl Manifest {
-    fn at(public_url: &str) -> Self {
-        let at = format!("{}/shell", public_url.trim_end_matches('/'));
+    fn at(public_url: &Url) -> Self {
+        let at = format!("{}/shell", public_url.as_str().trim_end_matches('/'));
         // A manifest's version is three numbers: no `-beta.1`.
         let version = concat!(
             env!("CARGO_PKG_VERSION_MAJOR"),
@@ -67,6 +71,21 @@ async fn health() -> HttpResponse {
     HttpResponse::Ok().body("ok")
 }
 
+struct MetricsToken(Option<String>);
+
+/// At the root, like `/health`: the proxy sends neither here.
+#[get("/metrics")]
+async fn metrics(req: HttpRequest, token: Data<MetricsToken>, relay: Data<Relay>) -> HttpResponse {
+    let Some(expected) = token.0.as_deref().filter(|token| !token.is_empty()) else {
+        return HttpResponse::NotFound().finish();
+    };
+    let sent = req.headers().get(AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
+    if !sent.is_some_and(|sent| verify_slices_are_equal(sent.as_bytes(), expected.as_bytes()).is_ok()) {
+        return HttpResponse::Unauthorized().finish();
+    }
+    HttpResponse::Ok().content_type("text/plain; version=0.0.4; charset=utf-8").body(relay.metrics())
+}
+
 /// Browsers keep the images and what Vite names by its content, and ask for the page each time.
 async fn cached(
     req: ServiceRequest,
@@ -92,6 +111,8 @@ fn shell(web: &Path, images: &Path) -> impl HttpServiceFactory + use<> {
         .wrap(from_fn(cached))
         .wrap(headers)
         .service(manifest)
+        .service(wisp::give_token)
+        .service(wisp::enter)
         // No ETag: it holds the inode, which differs from one replica to the next, and unkernel stops reading an image
         // whose validator changes. The date is that of the build.
         .service(Files::new("/images", images).use_etag(false))
@@ -106,6 +127,8 @@ enum StartError {
     #[error("{0} has no index.html")]
     NoPage(PathBuf),
     #[error(transparent)]
+    Http(#[from] reqwest::Error),
+    #[error(transparent)]
     Io(#[from] std::io::Error),
 }
 
@@ -118,10 +141,13 @@ async fn main() -> Result<(), StartError> {
         return Err(StartError::NoPage(config.web_dir));
     }
     let manifest_of = Data::new(Manifest::at(&config.public_url));
+    let relay = Data::new(Relay::new(config.public_url, config.private_networks)?);
+    let token = Data::new(MetricsToken(config.metrics_token));
     tracing::info!("bento-shell listening on {}", config.listen);
     HttpServer::new(move || {
         let shell = shell(&config.web_dir, &config.images_dir);
-        App::new().app_data(manifest_of.clone()).service(health).service(shell)
+        let app = App::new().app_data(manifest_of.clone()).app_data(relay.clone()).app_data(token.clone());
+        app.service(health).service(metrics).service(shell)
     })
     .bind(&config.listen)?
     .run()
@@ -147,7 +173,7 @@ mod tests {
         std::fs::write(web.join("assets/a.js"), "script").unwrap();
         std::fs::write(images.join("debian-1/disk"), "0123456789").unwrap();
         std::fs::write(dir.path().join("secret"), "secret").unwrap();
-        let app = App::new().app_data(Data::new(Manifest::at("https://b.example/")));
+        let app = App::new().app_data(Data::new(Manifest::at(&"https://b.example/".parse().unwrap())));
         let app = init_service(app.service(health).service(shell(&web, &images))).await;
         let get = async |path: &str| call_service(&app, TestRequest::get().uri(path).to_request()).await;
         let cache = |answer: &ServiceResponse<_>| answer.headers().get(CACHE_CONTROL).unwrap().clone();

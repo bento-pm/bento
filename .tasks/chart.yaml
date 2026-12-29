@@ -14,7 +14,7 @@ tasks:
         --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=gateway'
         --set discord.enabled=true --set discord.existingSecret=discord --set discord.applicationId=1
         --set 'discord.guilds[0]=2' --set discord.publicUrl=https://discord-bot.example.com
-        --set shell.enabled=true
+        --set shell.enabled=true --set 'shell.privateNetworks[0]=10.0.0.7/32'
       - helm lint charts/bento --strict --set database.existingSecret=db --set storage.backend=s3 --set storage.s3.bucket=b
 
   test:chart:

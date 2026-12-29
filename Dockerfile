@@ -51,8 +51,9 @@ ENV BENTO_DISCORD_CONFIG=/etc/bento-discord/bento-discord.toml
 EXPOSE 8092
 CMD ["bento-discord"]
 
-# bento-shell, agent sessions in the browser (#283): `--target bento-shell`. It reaches nothing: no certificates.
+# bento-shell, agent sessions in the browser (#283): `--target bento-shell`.
 FROM debian:trixie-slim AS bento-shell
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/bento-shell /usr/local/bin/bento-shell
 COPY crates/bento-shell/web /usr/share/bento-shell/web
 USER 10001
