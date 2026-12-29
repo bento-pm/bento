@@ -7,6 +7,13 @@ for (const name of Object.keys(assets)) {
     assets[name] = new URL(assets[name], import.meta.url).href;
 }
 
+// Opens an extension's page in the dock, for the client (src/actions.rs). False: not here, as on a narrow screen.
+globalThis.bentoDock = (url, lang) => {
+    const here = new URL(url).origin === location.origin && matchMedia('(min-width: 800px) and (min-height: 500px)').matches;
+    if (here) import('./dock.js').then(({ open }) => open(url, lang)).catch(() => window.open(url, '_blank', 'noopener'));
+    return here;
+};
+
 const status = document.querySelector('#status');
 try {
     if (createSplitLoader) {

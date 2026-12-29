@@ -1,8 +1,14 @@
+import { docked } from "./dock.ts";
+
 const en = {
   noSession: "Open this page from an agent session in Bento.",
   unsupported: "This browser cannot run Linux in a tab. An up-to-date Chrome or Edge on a computer can.",
   noStorage: "This browser does not let the page keep files, as in a private window. The session needs them.",
   signingIn: "Signing in to Bento…",
+  sign: "Allow, in a tab",
+  first: "Bento asks you first whether this page may run your sessions.",
+  signedIn: "Signed in. You may close this tab: the terminals start in Bento.",
+  reload: "Reload",
   refused: "Bento did not let this page run your sessions. Reload to try again.",
   lacking: "This page needs the right to run your agent sessions. An admin approves it in Settings → Extensions, then you allow it.",
   signedOut: "Bento no longer takes this page's sign-in. Finish what you are doing: reload to sign in again. That stops the programs, not the files.",
@@ -51,6 +57,10 @@ const fr: typeof en = {
   unsupported: "Ce navigateur ne sait pas faire tourner Linux dans un onglet. Un Chrome ou un Edge à jour, sur un ordinateur, le peut.",
   noStorage: "Ce navigateur ne laisse pas la page garder de fichiers, comme en navigation privée. La session en a besoin.",
   signingIn: "Connexion à Bento…",
+  sign: "Autoriser, dans un onglet",
+  first: "Bento vous demande d'abord si cette page peut lancer vos sessions.",
+  signedIn: "Connecté. Vous pouvez fermer cet onglet : les terminaux démarrent dans Bento.",
+  reload: "Recharger",
   refused: "Bento n'a pas laissé cette page lancer vos sessions. Rechargez-la pour réessayer.",
   lacking: "Cette page a besoin du droit de lancer vos sessions d'agent. Un admin l'approuve dans Réglages → Extensions, puis vous l'autorisez.",
   signedOut: "Bento n'accepte plus la connexion de cette page. Finissez ce que vous faites : rechargez pour vous reconnecter. Cela arrête les programmes, pas les fichiers.",
@@ -94,7 +104,9 @@ const fr: typeof en = {
   clearText: "Tout ce que Linux a gardé dans ce navigateur pour cet espace est perdu : clones, ce qui n'a pas été poussé, connexions, outils installés. Les programmes s'arrêtent.",
 };
 
-export const language = navigator.language.startsWith("fr") ? "fr" : "en";
+/** In Bento's dock, the language of Bento. */
+const asked = docked ? window.parent.document.getElementById("dock")?.lang : undefined;
+export const language = (asked ?? navigator.language).startsWith("fr") ? "fr" : "en";
 const words = language === "fr" ? fr : en;
 
 export function t(key: keyof typeof en, values: Record<string, string> = {}): string {

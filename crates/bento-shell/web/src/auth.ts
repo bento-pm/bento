@@ -1,5 +1,5 @@
 // The page is a public OAuth client of Bento (ADR-0013), with the scope `sessions` (ADR-0041).
-const REFRESH = "bento-shell:refresh";
+export const REFRESH = "bento-shell:refresh";
 const page = `${location.origin}/shell/`;
 const client_id = `${page}.well-known/bento-extension.json`;
 const resource = `${location.origin}/mcp`;
@@ -45,6 +45,11 @@ export class Auth {
     }
     this.#access = tokens.access_token;
     this.#until = Date.now() + tokens.expires_in * 1000;
+  }
+
+  /** Someone else signed in. */
+  forget(): void {
+    this.#access = "";
   }
 
   /** Leaves for Bento's consent page, which comes back to this page with `kept` in hand. */

@@ -1,7 +1,7 @@
 # An agent in the browser
 
-A session that needs no machine: whoever started it presses **Open in browser** on its card, Linux starts in a tab, and
-they drive the agent there, in terminals. The files stay in their browser from one session to the next. It is a small
+A session that needs no machine: whoever started it presses **Open in browser** on its card, Linux starts in
+their browser, and they drive the agent there, in terminals. The files stay in their browser from one session to the next. It is a small
 service beside Bento, `bento-shell`; Bento runs the same without it.
 
 **Good for** reading and writing code, git, scripts and small tests.
@@ -65,10 +65,14 @@ Launch the agent on an issue, then **Open in browser** on the session's card. Th
 
 - **Sign in to your model and your forge** in the terminal, as on a new computer: the agent's own sign-in, `gh auth login`.
   Bento gives none. Done once, it lasts from one session to the next.
+- **In a dock at the bottom of Bento**, on the web: go from one issue to the next, and the programs go on. Drag its edge, or
+  move it with the arrow keys; **Fold** hides it, and stops nothing. `Ctrl+Shift+↓` goes to its terminal; `Ctrl+Shift+↑` to
+  its buttons, then once more to Bento. **Open in a tab** starts the session again in a tab of its own, which has up to four
+  processors instead of one: better to install or build. From the desktop app, or on a narrow window, it is always a tab.
 - **New terminal**, or `Ctrl+Shift+Enter`, opens another shell. `Ctrl+Shift+↑` leaves the terminal for the page's buttons.
 - **Waiting for someone** says in Bento what you or the agent wait for. **Finish** ends the session, with a summary and the
   pull request.
-- **Leave the tab open**: closing or reloading it stops the programs, so the browser asks first. The session goes back to
+- **Leave the tab open**, Bento's too for the dock: closing or reloading it stops the programs, so the browser asks first. The session goes back to
   pending a minute later.
   **Open in browser** starts it again, with its files.
 - **One session at a time** in a browser, for each workspace. A second tab waits for the first to be closed.

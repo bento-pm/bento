@@ -55,6 +55,7 @@ impl Manifest {
                     "when": { "mode": "interactive", "runs_on": "browser", "started_by": "me" },
                     "label": { "en": "Open in browser", "fr": "Ouvrir dans le navigateur" },
                     "url": format!("{at}/?workspace={{workspace.id}}&session={{session.id}}"),
+                    "open": "panel",
                 }],
             },
         }))
