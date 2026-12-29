@@ -3,14 +3,14 @@
 # Chrome. The page is the one the session's button opens. It is allowed over OAuth, clones a repository through the Wisp server,
 # reports a step, asks a question and finishes. A second session finds the files of the first. Tears everything down.
 # Needs podman or docker, git, curl, jq, node, pnpm, python3, and DATABASE_URL: a Postgres whose user may create
-# databases. GUEST_IMAGE: the `guest` stage of the Dockerfile, already built.
+# databases. GUEST_IMAGE: the `guest` stage of the Dockerfile, already built, and ENGINE: which of the two has it.
 set -euo pipefail
 [ -n "${TRACE:-}" ] && set -x
 cd "$(dirname "$0")/.."
 
 # The public address: a proxy in front of Bento (8102) and bento-shell (8103).
 export BENTO=http://127.0.0.1:8101
-ENGINE=$(command -v podman || command -v docker)
+ENGINE=${ENGINE:-$(command -v podman || command -v docker)}
 WORK=$(mktemp -d)
 export WORK
 DB_URL="${DATABASE_URL%/*}/bento_shell_e2e"

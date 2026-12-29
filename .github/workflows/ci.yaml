@@ -58,7 +58,7 @@ jobs:
           tags: bento-guest:e2e
           cache-from: type=gha,scope=shell-amd64
       - run: task test:shell
-        env: { GUEST_IMAGE: "bento-guest:e2e" }
+        env: { GUEST_IMAGE: "bento-guest:e2e", ENGINE: docker }
 
   coverage:
     runs-on: ubuntu-24.04
