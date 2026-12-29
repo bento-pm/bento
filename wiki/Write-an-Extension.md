@@ -58,7 +58,9 @@ Up to 20 `actions`, each shown on one kind of object:
 
 - `label` has `en`, and any other language of Bento; 64 characters at most.
 - `url` is `https://`. The values come after the address of the site, never in it.
-- `"open": "panel"` asks for a dock beside Bento. There is none yet: it opens a tab, as without it.
+- `"open": "panel"` opens the page in a dock at the bottom of Bento, when it is on Bento's own address and Bento is in a
+  browser wide enough. Elsewhere it opens a tab, as without it. The page must let Bento frame it
+  (`frame-ancestors 'self'`), and Bento's consent page refuses to be framed: send people there in a tab.
 
 A link carries no right: anyone can write the same address by hand. Check who you talk to with OAuth.
 

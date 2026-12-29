@@ -2,6 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import type { KernelHandle, Pty } from "unkernel";
+import { docked, tell } from "./dock.ts";
 import { t } from "./text.ts";
 
 interface One {
@@ -12,7 +13,7 @@ interface One {
 }
 
 /** The shortcuts of the page. Ctrl+Shift+T is the browser's: no page gets it. */
-const isOurs = (e: KeyboardEvent) => e.ctrlKey && e.shiftKey && (e.key === "Enter" || e.key === "ArrowUp");
+const isOurs = (e: KeyboardEvent) => e.ctrlKey && e.shiftKey && ["Enter", "ArrowUp", "ArrowDown"].includes(e.key);
 
 /** One pty for each tab. */
 export class Terminals {
@@ -35,6 +36,9 @@ export class Terminals {
       if (!isOurs(e) || document.querySelector("dialog[open]")) return;
       e.preventDefault();
       if (e.key === "Enter") add.click();
+      else if (e.key === "ArrowDown") this.enter();
+      // From the terminal to the page, then from the page to Bento.
+      else if (docked && !this.#panels.contains(document.activeElement)) tell({ bento: "leave" });
       else this.#shown?.tab.focus();
     });
     // The tabs of the ARIA guide: arrows move between them.
@@ -46,6 +50,10 @@ export class Terminals {
       if (next) this.#show(next, false);
       next?.tab.focus();
     });
+  }
+
+  enter(): void {
+    this.#shown?.term.focus();
   }
 
   set reader(on: boolean) {
@@ -62,7 +70,8 @@ export class Terminals {
       each.panel.hidden = !on;
     }
     one.fit.fit();
-    if (enter) one.term.focus();
+    // In the dock, never from under the hands of someone who writes in Bento.
+    if (enter && (!docked || document.hasFocus())) one.term.focus();
   }
 
   #close(one: One): void {

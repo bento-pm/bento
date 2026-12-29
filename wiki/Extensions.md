@@ -26,7 +26,7 @@ An extension adds links, never a screen: nothing of it runs in Bento.
 - On an **agent session**: as a button on its card, on the page of the issue.
 
 A link shows only where it applies, such as on the interactive sessions you started. It opens a new tab, or your browser
-from the desktop app. Its address says which object you come from, by its id; to read more, the extension asks for your
+from the desktop app; on the web, an extension on Bento's own address may open in a dock at the bottom instead. Its address says which object you come from, by its id; to read more, the extension asks for your
 permission.
 
 ## Those that come with Bento

@@ -21,13 +21,13 @@ case " $* " in *" --split "*)
     export RUNE_CLI="$PWD/target/rune-cli/release/rune"
 esac
 "$rune/scripts/web-build.sh" bento-app --out "$build" --no-html "$@"
-cp crates/bento-app/web/boot.js "$build/"
+cp crates/bento-app/web/boot.js crates/bento-app/web/dock.js "$build/"
 # A build in one piece has no chunks to load.
 case " $* " in *" --split "*) ;; *) echo 'export const createSplitLoader = null;' > "$build/chunk-loader.js" ;; esac
 
 # assets.json has the hash of every other file. The folder is named after them, so a browser can
 # keep what is in it for good: a new build has new URLs.
-version=$(cat "$build/assets.json" "$build/boot.js" | sha256sum | cut -c1-16)
+version=$(cat "$build/assets.json" "$build/boot.js" "$build/dock.js" | sha256sum | cut -c1-16)
 rm -rf target/web
 mkdir -p target/web/app
 cp -r "$build" "target/web/app/$version"

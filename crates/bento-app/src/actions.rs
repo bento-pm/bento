@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use bento_api::{ActionTarget, ObjectAction};
+use bento_api::{ActionOpen, ActionTarget, ObjectAction};
 use rune::{El, Tx};
 use rune_kit::{Menu, MenuItem};
 
@@ -48,10 +48,26 @@ impl State {
     }
 }
 
-fn open(url: String) -> impl Fn(&mut State, &mut Tx) + Clone + 'static {
-    // shortcut: always a tab, also for `"open": "panel"`, until the web client has a dock (#297).
+/// The dock of `web/boot.js`, outside Rune. False: this page has none, or the address is not Bento's own.
+#[cfg(target_arch = "wasm32")]
+fn in_dock(url: &str) -> bool {
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(catch, js_name = bentoDock)]
+        fn dock(url: &str, lang: &str) -> Result<bool, wasm_bindgen::JsValue>;
+    }
+    dock(url, crate::i18n::current()).unwrap_or(false)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn in_dock(_: &str) -> bool {
+    false
+}
+
+fn open(action: &ObjectAction) -> impl Fn(&mut State, &mut Tx) + Clone + 'static {
+    let (url, panel) = (action.url.clone(), action.open == ActionOpen::Panel);
     move |s: &mut State, tx: &mut Tx| {
-        if tx.open_url(&url).is_err() {
+        if !(panel && in_dock(&url)) && tx.open_url(&url).is_err() {
             s.fail(t!("prose.link-unopenable", url = url));
         }
     }
@@ -67,7 +83,7 @@ pub fn in_menu(mut menu: Menu, list: &[ObjectAction], object: &str) -> Menu {
             .key(format!("extension-action-{at}"))
             .icon(&icons::LINK)
             .description(action.extension.clone());
-        menu = menu.item(item.on_select_tx(open(action.url.clone())));
+        menu = menu.item(item.on_select_tx(open(action)));
     }
     menu
 }
@@ -79,7 +95,7 @@ pub fn on_session(s: &State, t: &Theme, session: &str) -> Vec<El> {
             .key(format!("agent-action-{session}-{at}"))
             .role("link")
             .help(action.extension.clone())
-            .on_press(open(action.url.clone()))
+            .on_press(open(action))
     };
     s.detail.actions.iter().filter(its).enumerate().map(button).collect()
 }

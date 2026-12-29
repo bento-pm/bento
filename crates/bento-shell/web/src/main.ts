@@ -1,8 +1,9 @@
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
 import { checkSupport, type KernelHandle, opfsAvailable } from "unkernel";
-import { Auth, Lacking, SignedOut } from "./auth.ts";
+import { Auth, Lacking, REFRESH, SignedOut } from "./auth.ts";
 import { bento } from "./command.ts";
+import { docked, onDock, tell } from "./dock.ts";
 import { boot, clear, imageOf, lockDisk, save, stop } from "./guest.ts";
 import { type News, Over, Refused, Run } from "./run.ts";
 import { clonePath, SETUP } from "./setup.ts";
@@ -21,6 +22,8 @@ function alert(about: string, text?: string): void {
   const said = [...wrong.values()].join("\n");
   if (el("alert").textContent !== said) el("alert").textContent = said;
   el("alert").hidden = !said;
+  // A frame has no button of the browser for it.
+  el("reload").hidden = !said || !docked;
 }
 
 interface Field {
@@ -86,6 +89,17 @@ function network(at: string): () => Promise<void> {
   };
 }
 
+/** Bento's consent page refuses a frame: they sign in in a tab, which leaves its token in the storage. */
+async function signInBeside(): Promise<void> {
+  status(t("first"));
+  el("sign").hidden = false;
+  await new Promise<void>((done) => {
+    addEventListener("storage", ({ key, newValue }) => key === REFRESH && newValue && done());
+  });
+  el("sign").hidden = true;
+  auth.forget();
+}
+
 async function start(): Promise<void> {
   const query = new URLSearchParams(location.search);
   const support = await checkSupport();
@@ -93,6 +107,13 @@ async function start(): Promise<void> {
   if (!(await opfsAvailable())) return alert("start", t("noStorage"));
 
   const back = auth.kept(query);
+  if (query.has("signin")) return auth.signIn({ only: "yes" });
+  if (back?.only) {
+    history.replaceState(null, "", "/shell/?signin");
+    await auth.signedIn(query, back);
+    status(t("signedIn"));
+    return window.close();
+  }
   const workspace = back?.workspace ?? query.get("workspace");
   const session = back?.session ?? query.get("session");
   if (!workspace || !session) return alert("start", t("noSession"));
@@ -102,15 +123,21 @@ async function start(): Promise<void> {
   if (back) await auth.signedIn(query, back);
 
   const run = new Run(workspace, session, auth, show, localStorage);
-  const read = await run.read().catch((e: unknown) => {
+  const read = await run.read().catch(async (e: unknown) => {
     // Never signed in, or as someone else, or not for this workspace: ask, once.
     const again = e instanceof SignedOut || (e instanceof Refused && [401, 403, 404].includes(e.status));
+    if (again && docked) {
+      await signInBeside();
+      return run.read();
+    }
     if (again && !back) return auth.signIn({ workspace, session });
     throw e;
   });
   const { issue } = read;
   document.title = `${issue.identifier} · Bento`;
-  el("title").textContent = `${issue.identifier} ${issue.title}`;
+  const title = `${issue.identifier} ${issue.title}`;
+  el("title").textContent = title;
+  tell({ bento: "state", title, running: false });
 
   // Before the claim: a session that waits for the disk is not one that runs. One disk for each person and workspace.
   const disk = `bento-${read.session.started_by}`;
@@ -155,6 +182,7 @@ async function start(): Promise<void> {
     alert("image", there ? undefined : t("imageGone"));
   }
   booted = true;
+  tell({ bento: "state", title, running: true });
   run.beforeEnd = () => save(vm);
   // The browser asks before it closes the page, which stops the programs. The disk is written meanwhile.
   addEventListener("beforeunload", (e) => {
@@ -168,6 +196,13 @@ async function start(): Promise<void> {
   const terminals = new Terminals(vm, el("tabs"), el("panels"), add);
   reader(terminals);
   el("bar").hidden = el("actions").hidden = false;
+  onDock("enter", () => terminals.enter());
+  onDock("close", async () => {
+    ended = true;
+    timer?.terminate();
+    await stop(vm);
+    tell({ bento: "closed" });
+  });
   const shell = ["-lc", 'cd "$1" 2>/dev/null; exec bash -l', "shell", path || "/home/user"];
   add.addEventListener("click", () => void terminals.open({ args: shell }));
   const branch = run.claimed.session.from_branch ?? "";
@@ -177,11 +212,13 @@ async function start(): Promise<void> {
   void vm.exited.then(({ reason }) => {
     if (!ended) alert("linux", t("crashed", { why: reason }));
     ended = true;
+    tell({ bento: "state", title, running: false });
     timer?.terminate();
     add.disabled = true;
   });
   void run.over.then(async (how) => {
     ended = true;
+    tell({ bento: "state", title, running: false });
     el<HTMLButtonElement>("waiting").disabled = el<HTMLButtonElement>("finish").disabled = true;
     wrong.clear();
     alert("bento");
@@ -251,6 +288,11 @@ function buttons(run: Run, vm: KernelHandle, disk: string): void {
 
 document.documentElement.lang = language;
 for (const id of ["waiting", "finish", "clear"] as const) el(id).textContent = t(id);
+document.documentElement.classList.toggle("docked", docked);
+el("sign").textContent = t("sign");
+el("sign").addEventListener("click", () => void window.open("/shell/?signin", "_blank"));
+el("reload").textContent = t("reload");
+el("reload").addEventListener("click", () => location.reload());
 el("new").textContent = t("newTab");
 el("keys").textContent = t("keys");
 el("tabs").ariaLabel = t("terminals");
