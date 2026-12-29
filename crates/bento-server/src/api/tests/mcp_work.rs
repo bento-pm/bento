@@ -163,6 +163,7 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
     let new = json!({
         "name": "Launch", "teams": ["eng"], "summary": "Ship it", "description": "Goals.", "status": "planned",
         "lead": "me", "initiative": goal, "start_date": "2027-01-01", "target_date": "2027-02-01", "color": "#26b5ce",
+        "repositories": ["https://github.com/o/app", " git@codeberg.org:o/api.git "],
     });
     let made = plan("create_project", new).await;
     let project = id_of(&made);
@@ -177,6 +178,20 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
         (&saved["status"], &saved["lead"], &saved["target_date"]),
         (&json!("started"), &Value::Null, &json!("2027-02-01"))
     );
+    let repositories = json!([
+        { "address": "https://github.com/o/app", "provider": "github" },
+        { "address": "git@codeberg.org:o/api.git", "provider": "forgejo" },
+    ]);
+    assert_eq!((&made["repositories"], &saved["repositories"]), (&repositories, &repositories), "kept when left out");
+    assert_eq!(
+        call(&read, "list_projects", json!({})).await["structuredContent"]["projects"][0]["repositories"],
+        repositories
+    );
+    let token = json!({ "project": project, "repositories": ["https://me:s3cret@github.com/o/app"] });
+    let why = refused("update_project", token).await;
+    assert!(why.starts_with("Take the user, password or token out") && !why.contains("s3cret"), "{why}");
+    let bare = plan("update_project", json!({ "project": project, "repositories": [] })).await;
+    assert_eq!(bare["repositories"], json!([]));
     let teams = "A project needs one team at least, among those you see.";
     assert_eq!(refused("create_project", json!({ "name": "No", "teams": ["HID"] })).await, teams);
     assert_eq!(refused("update_project", json!({ "name": "No" })).await, "Id of the project, from list_projects.");

@@ -2210,7 +2210,10 @@ pub enum LinkKind {
 pub enum LinkProvider {
     Github,
     Gitlab,
+    /// Codeberg is one.
     Forgejo,
+    Gitea,
+    Bitbucket,
     Vitrine,
     Other,
 }
@@ -3540,12 +3543,25 @@ pub struct Project {
     /// Id of the initiative it serves.
     #[serde(default)]
     pub initiative: Option<String>,
+    /// Its git repositories, in order.
+    #[serde(default)]
+    pub repositories: Vec<ProjectRepository>,
     /// RFC 3339, in UTC.
     pub created_at: String,
     pub updated_at: String,
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
     pub canceled_at: Option<String>,
+}
+
+/// Where the code of a project is. Only a link: Bento never calls it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProjectRepository {
+    /// As it was given, to clone it: by HTTPS or SSH.
+    pub address: String,
+    /// The forge, as its host tells. `other` when it does not.
+    pub provider: LinkProvider,
 }
 
 /// A step of a project. Its issues are those that name it.
@@ -3586,6 +3602,10 @@ pub struct NewProject {
     /// Id of the initiative it serves.
     #[serde(default)]
     pub initiative: Option<String>,
+    /// Addresses of its git repositories, 20 at most: `https://host/owner/name`, `git@host:owner/name.git` or
+    /// `ssh://git@host/owner/name.git`, without a password or a token.
+    #[serde(default)]
+    pub repositories: Vec<String>,
     /// Markdown.
     #[serde(default)]
     pub description: String,
@@ -3620,6 +3640,10 @@ pub struct ProjectChange {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[serde(deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     pub initiative: Option<Option<String>>,
+    /// Addresses of all its git repositories, as in a new project: the list replaces the one it has, and an empty one
+    /// takes them all off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repositories: Option<Vec<String>>,
     /// Markdown, the whole text, merged with what others changed since `description_version`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,

@@ -35,6 +35,7 @@ macro_rules! select {
         concat!(
             "SELECT p.id, p.name, p.summary, p.color, p.status, p.lead_id, p.start_date, p.target_date, p.creator_id,
                     p.created_at, p.updated_at, p.started_at, p.completed_at, p.canceled_at, p.initiative_id,
+                    p.repositories,
                     ARRAY(SELECT x.team_id FROM project_teams x WHERE x.project_id = p.id ORDER BY x.team_id) AS teams,
                     ",
             progress!("i.project_id = p.id"),
@@ -63,6 +64,7 @@ struct Row {
     teams: Vec<Uuid>,
     progress: String,
     initiative_id: Option<Uuid>,
+    repositories: Vec<String>,
 }
 
 /// `issues/started/completed`, as `progress!` writes it.
@@ -91,6 +93,7 @@ impl TryFrom<Row> for Project {
                 target_date: row.target_date,
                 teams: row.teams.into_iter().map(TeamId).collect(),
                 initiative: row.initiative_id.map(InitiativeId),
+                repositories: row.repositories,
             },
             creator: row.creator_id.map(MemberId),
             progress: progress(&row.progress)?,
@@ -141,6 +144,7 @@ fn fields(details: &ProjectDetails) -> serde_json::Map<String, Value> {
         ("target_date".into(), json!(details.target_date)),
         ("teams".into(), json!(details.teams)),
         ("initiative".into(), json!(details.initiative)),
+        ("repositories".into(), json!(details.repositories)),
     ])
 }
 
@@ -397,10 +401,11 @@ impl ProjectStore for Postgres {
         let id = ProjectId::new();
         sqlx::query(
             "INSERT INTO projects (id, workspace_id, name, summary, color, description_id, status, lead_id, start_date,
-                                   target_date, creator_id, started_at, completed_at, canceled_at, initiative_id)
+                                   target_date, creator_id, started_at, completed_at, canceled_at, initiative_id,
+                                   repositories)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
                      CASE WHEN $7 IN ('started', 'paused', 'completed') THEN now() END,
-                     CASE WHEN $7 = 'completed' THEN now() END, CASE WHEN $7 = 'canceled' THEN now() END, $12)",
+                     CASE WHEN $7 = 'completed' THEN now() END, CASE WHEN $7 = 'canceled' THEN now() END, $12, $13)",
         )
         .bind(id.0)
         .bind(workspace.0)
@@ -414,6 +419,7 @@ impl ProjectStore for Postgres {
         .bind(details.target_date)
         .bind(by.0)
         .bind(details.initiative.map(|i| i.0))
+        .bind(&details.repositories)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -486,7 +492,7 @@ impl ProjectStore for Postgres {
         }
         sqlx::query(
             "UPDATE projects SET name = $2, summary = $3, color = $4, status = $5, lead_id = $6, start_date = $7,
-                 target_date = $8, initiative_id = $9, updated_at = clock_timestamp(),
+                 target_date = $8, initiative_id = $9, repositories = $10, updated_at = clock_timestamp(),
                  started_at = CASE WHEN $5 IN ('started', 'paused', 'completed') THEN coalesce(started_at, now())
                                    WHEN $5 = 'canceled' THEN started_at END,
                  completed_at = CASE WHEN $5 = 'completed' THEN coalesce(completed_at, now()) END,
@@ -502,6 +508,7 @@ impl ProjectStore for Postgres {
         .bind(new.start_date)
         .bind(new.target_date)
         .bind(new.initiative.map(|i| i.0))
+        .bind(&new.repositories)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -791,6 +798,30 @@ mod tests {
         pg.delete_milestone(ws, ann, ga, Some(beta)).await.unwrap();
         let (read, _) = IssueStore::read(&pg, ws, &bento_domain::IssueRef::Id(issue)).await.unwrap();
         assert_eq!(read.milestone, Some(beta));
+
+        // Its repositories are kept as given, in order, told in the event and to the clients, and on others too.
+        let addresses = |list: &[&str]| Some(list.iter().map(ToString::to_string).collect::<Vec<_>>());
+        let two = addresses(&["git@github.com:o/app.git", "https://codeberg.org/o/api"]);
+        for on in [id, elsewhere] {
+            let linked = ProjectChange { repositories: two.clone(), ..ProjectChange::default() };
+            pg.change_project(ws, ann, on, &linked).await.unwrap();
+        }
+        let renamed = ProjectChange { name: Some("Launch 2".into()), ..ProjectChange::default() };
+        pg.change_project(ws, ann, id, &renamed).await.unwrap();
+        assert_eq!(Some(pg.project(ws, id).await.unwrap().0.details.repositories), two);
+        let told: Value = sqlx::query_scalar(
+            "SELECT payload->'after'->'repositories' FROM events
+             WHERE name = 'project.updated' AND payload->'after' ? 'repositories' LIMIT 1",
+        )
+        .fetch_one(&pg.0)
+        .await
+        .unwrap();
+        assert_eq!(told, json!(two));
+        let none = ProjectChange { repositories: Some(vec![]), ..ProjectChange::default() };
+        pg.change_project(ws, ann, id, &none).await.unwrap();
+        assert_eq!(pg.project(ws, id).await.unwrap().0.details.repositories, Vec::<String>::new());
+        let blank = ProjectChange { repositories: addresses(&[""]), ..ProjectChange::default() };
+        assert!(matches!(pg.change_project(ws, ann, id, &blank).await, Err(StoreError::Invalid(_))));
 
         // Deleted: its issues stay, out of it.
         pg.delete_project(ws, ann, id).await.unwrap();

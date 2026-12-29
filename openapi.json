@@ -19534,6 +19534,8 @@
           "github",
           "gitlab",
           "forgejo",
+          "gitea",
+          "bitbucket",
           "vitrine",
           "other"
         ]
@@ -20678,6 +20680,13 @@
             "type": "string",
             "description": "1 to 255 characters, on one line."
           },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Addresses of its git repositories, 20 at most: `https://host/owner/name`, `git@host:owner/name.git` or\n`ssh://git@host/owner/name.git`, without a password or a token."
+          },
           "start_date": {
             "type": [
               "string",
@@ -21427,6 +21436,13 @@
           "progress": {
             "$ref": "#/components/schemas/Progress"
           },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectRepository"
+            },
+            "description": "Its git repositories, in order."
+          },
           "start_date": {
             "type": [
               "string",
@@ -21514,6 +21530,17 @@
             ],
             "default": null
           },
+          "repositories": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Addresses of all its git repositories, as in a new project: the list replaces the one it has, and an empty one\ntakes them all off.",
+            "default": null
+          },
           "start_date": {
             "type": [
               "string",
@@ -21559,6 +21586,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "ProjectRepository": {
+        "type": "object",
+        "description": "Where the code of a project is. Only a link: Bento never calls it.",
+        "required": [
+          "address",
+          "provider"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "As it was given, to clone it: by HTTPS or SSH."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/LinkProvider",
+            "description": "The forge, as its host tells. `other` when it does not."
+          }
+        }
       },
       "ProjectStatus": {
         "type": "string",

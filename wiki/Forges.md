@@ -6,6 +6,23 @@ branch, title or description names an issue (`ENG-12`) is linked to it, with its
 issue's **Code** section, as a dot in the lists, and on the run of the agent that pushed the branch. Once merged,
 "Closes ENG-12" (or *fixes*, *resolves*) moves the issue to its team's done state.
 
+## Without it: the repositories of a project
+
+A project's page can name its git repositories, up to 20, on any forge. That is only a link: Bento shows where the code
+is, asks the forge nothing and keeps no token. It needs no `bento-git`, and the two know nothing of each other: naming a
+repository there syncs nothing, and a repository in `bento-git.toml` does not show on a project by itself.
+
+- **Add repository**, among the properties of the project, takes `https://host/owner/name`, `git@host:owner/name.git` or
+  `ssh://git@host:port/owner/name.git`. Those who may edit the project add, change and remove them. The same repository can
+  be on several projects, but once on each, whether by HTTPS or SSH.
+- Pressing one opens its page over HTTPS. Its menu copies the address as it was given.
+- An address with a user, a password or a token in it is refused: everyone who sees the project would read it.
+- GitHub, GitLab, Bitbucket, Gitea, Forgejo and Codeberg show their logo. So does a forge of your own whose host says so
+  (`gitlab.example.com`), or that an admin named in the workspace's forges. Any other shows a plain git icon and its host.
+
+In the API and over MCP, `repositories` is the whole list: what is sent replaces what was there, `[]` empties it, and left
+out it stays.
+
 ## Set it up
 
 1. In **Settings → Agents**, make an agent for it and add it to the teams whose issues it links. Keep its key.

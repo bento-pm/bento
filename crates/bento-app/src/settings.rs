@@ -52,7 +52,6 @@ impl Page<'_> {
             Route::Members => self.members(),
             Route::ApiKeys => self.api_keys(),
             Route::ConnectedApps => self.connected_apps(),
-            Route::RecurringTasks(_) => self.recurring_tasks(),
             route if crate::admin::is_admin(route) => self.admin(),
             Route::NotFound => col().child(label(t!("settings.nothing-here"), UI, self.t.text_secondary)),
             _ => self.preferences(),

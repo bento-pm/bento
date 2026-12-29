@@ -52,7 +52,7 @@ connection is enough for all of them, with the same rights in each
 | Tool | What it does | Needs |
 |---|---|---|
 | `get_project` | One project: its description and its milestones, with their ids | read |
-| `create_project`, `update_project` | Its name, summary, status, lead, teams, initiative, dates and color | write |
+| `create_project`, `update_project` | Its name, summary, status, lead, teams, initiative, dates, color and git repositories | write |
 | `save_milestone` | Adds a milestone to a project, or changes one | write |
 | `create_initiative`, `update_initiative` | Its name, status, owner and target date | write |
 | `create_issue`, `update_issue` | Also the due date, the estimate, the parent and the milestone | write |

@@ -144,7 +144,8 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "list_projects",
-            description: "The projects of the teams this member sees. get_project gives the milestones of one.",
+            description: "The projects of the teams this member sees, with their git repositories. get_project gives the \
+                          milestones of one.",
             writes: false,
             input: || object(json!({})),
             run: |ctx, _| Box::pin(list_projects(ctx)),
@@ -496,7 +497,13 @@ async fn list_teams(ctx: &Ctx) -> Result<Done, Refusal> {
 
 async fn list_projects(ctx: &Ctx) -> Result<Done, Refusal> {
     let list = projects::list(&ctx.stores, &ctx.workspace).await?.0;
-    let text = lines(format!("{} projects.", list.len()), list.iter().map(|p| format!("{} (id {})", p.name, p.id)));
+    let text = lines(
+        format!("{} projects.", list.len()),
+        list.iter().map(|p| {
+            let repositories = p.repositories.iter().map(|r| format!(", {}", r.address)).collect::<String>();
+            format!("{} (id {}){repositories}", p.name, p.id)
+        }),
+    );
     listed("projects", list, text)
 }
 

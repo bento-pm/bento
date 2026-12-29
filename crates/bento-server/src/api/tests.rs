@@ -3646,6 +3646,26 @@ async fn projects_are_seen_through_their_teams_and_guests_only_read_them() {
     let (_, secret) = ann.json(Method::POST, &projects, secret).await;
     let path = format!("{projects}/{}", launch["id"].as_str().unwrap());
 
+    // Its repositories: links only, with the forge the server reads from the address.
+    let linked = ["https://gitlab.com/acme/app.git", "git@github.com:acme/api.git", "https://code.acme.dev/acme/web"];
+    let (status, read) = ann.json(Method::PATCH, &path, json!({ "repositories": linked })).await;
+    let told = json!([
+        { "address": linked[0], "provider": "gitlab" },
+        { "address": linked[1], "provider": "github" },
+        { "address": linked[2], "provider": "other" },
+    ]);
+    assert_eq!((status, &read["repositories"]), (200, &told));
+    for (wrong, why) in [
+        (json!(["https://ann:secret@github.com/acme/app"]), "token"),
+        (json!(["javascript:alert(1)"]), "starts with"),
+        (json!(["https://github.com/acme/app", "ssh://git@github.com:22/Acme/app.git"]), "already"),
+    ] {
+        let (status, refused) = ann.json(Method::PATCH, &path, json!({ "repositories": wrong })).await;
+        assert!(status == 422 && refused.to_string().contains(why), "{refused}");
+    }
+    let (_, read) = ann.json(Method::PATCH, &path, json!({ "summary": "Big" })).await;
+    assert_eq!(read["repositories"], told, "left out, they stay");
+
     // Milestones, in order; one goes and hands its issues to the other.
     let milestones = format!("{path}/milestones");
     ann.json(Method::POST, &milestones, json!({ "name": "Beta" })).await;
@@ -3683,6 +3703,7 @@ async fn projects_are_seen_through_their_teams_and_guests_only_read_them() {
     memory.data().teams[0].3.push(MemberId(bob_id.0));
     assert_eq!(bob.send(TestRequest::with_uri(&path)).await.0, 200);
     assert_eq!(bob.json(Method::PATCH, &path, json!({ "status": "started" })).await.0, 403);
+    assert_eq!(bob.json(Method::PATCH, &path, json!({ "repositories": [] })).await.0, 403);
     assert_eq!(bob.json(Method::POST, &projects, json!({ "name": "Mine", "teams": [team(0)] })).await.0, 403);
 
     // Deleted: its issues stay, out of it.

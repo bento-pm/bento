@@ -250,6 +250,134 @@ pub fn valid_repository(repository: &str) -> bool {
         && !repository.ends_with('/')
 }
 
+pub const REPOSITORIES_MAX: usize = 20;
+pub const REPOSITORY_ADDRESS_MAX: usize = 500;
+
+/// Why the repositories of a project are refused. It never repeats the address: it may hold a password.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepositoryRefusal {
+    TooLong,
+    Spaces,
+    Scheme,
+    Credentials,
+    Host,
+    Path,
+    Twice,
+    TooMany,
+}
+
+impl RepositoryRefusal {
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::TooLong => "The address of a repository takes 500 characters at most.",
+            Self::Spaces => "The address of a repository has no spaces or line breaks.",
+            Self::Scheme => "The address of a repository starts with https://, git@ or ssh://git@.",
+            Self::Credentials => {
+                "Take the user, password or token out of the address: everyone in the project sees it."
+            }
+            Self::Host => "The address of a repository names its host, such as github.com.",
+            Self::Path => "The address of a repository ends with its owner and name, such as github.com/owner/name.",
+            Self::Twice => "This repository is already on the project. Its HTTPS and SSH addresses are the same one.",
+            Self::TooMany => "A project has 20 repositories at most.",
+        }
+    }
+}
+
+/// What the address of a git repository says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repository {
+    /// Lowercase, without a port.
+    pub host: String,
+    /// `owner/name`, or deeper for a group, without `.git`.
+    pub path: String,
+    /// Where a browser opens it. Always `https`, and built from checked parts.
+    pub web: String,
+}
+
+impl Repository {
+    /// By HTTPS or SSH, on any port. Forges do not tell cases apart.
+    fn is(&self, other: &Self) -> bool {
+        self.host == other.host && self.path.eq_ignore_ascii_case(&other.path)
+    }
+}
+
+/// Reads an address, already trimmed: `https://host/owner/name`, `git@host:owner/name` or
+/// `ssh://git@host/owner/name`, each with or without `.git`.
+pub fn repository(address: &str) -> Result<Repository, RepositoryRefusal> {
+    use RepositoryRefusal::{Credentials, Host, Path, Scheme, Spaces, TooLong};
+    if address.len() > REPOSITORY_ADDRESS_MAX {
+        return Err(TooLong);
+    }
+    if address.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        return Err(Spaces);
+    }
+    let (https, user, at, path) = if let Some((scheme, rest)) = address.split_once("://") {
+        let https = scheme.eq_ignore_ascii_case("https");
+        if !https && !scheme.eq_ignore_ascii_case("ssh") {
+            return Err(Scheme);
+        }
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let (user, at) = authority.rsplit_once('@').map_or((None, authority), |(user, at)| (Some(user), at));
+        (https, user, at, path)
+    } else {
+        let (user, rest) = address.split_once('@').ok_or(Scheme)?;
+        let (at, path) = rest.split_once(':').unwrap_or((rest, ""));
+        (false, Some(user), at, path)
+    };
+    match user {
+        None if https => {}
+        Some("git") if !https => {}
+        Some(user) if https || user.contains(':') => return Err(Credentials),
+        _ => return Err(Scheme),
+    }
+    let (host, port) = at.split_once(':').map_or((at, None), |(host, port)| (host, Some(port)));
+    let port_valid = |port: &str| port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|p| p > 0);
+    let host = host.to_ascii_lowercase();
+    if !valid_host(&host) || !port.is_none_or(port_valid) {
+        return Err(Host);
+    }
+    // Where these forges answer SSH on port 443, which has no pages.
+    let host = match host.as_str() {
+        "ssh.github.com" => "github.com".to_owned(),
+        "altssh.gitlab.com" => "gitlab.com".to_owned(),
+        "altssh.bitbucket.org" => "bitbucket.org".to_owned(),
+        _ => host,
+    };
+    let given = path.strip_suffix('/').unwrap_or(path);
+    let path = given.strip_suffix(".git").unwrap_or(given);
+    let part_valid = |part: &str| {
+        !matches!(part, "" | "." | "..")
+            && !part.starts_with('-')
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~+".contains(&b))
+    };
+    if !path.contains('/') || !path.split('/').all(part_valid) {
+        return Err(Path);
+    }
+    // The port of SSH is not that of the pages. An HTTPS address keeps its `.git`, which some hosts need.
+    let web = match port {
+        Some(port) if https => format!("https://{host}:{port}/{given}"),
+        _ if https => format!("https://{host}/{given}"),
+        _ => format!("https://{host}/{path}"),
+    };
+    Ok(Repository { path: path.to_owned(), web, host })
+}
+
+/// The repositories of a project, each once, by their addresses already trimmed.
+pub fn repositories(addresses: &[String]) -> Result<Vec<Repository>, RepositoryRefusal> {
+    if addresses.len() > REPOSITORIES_MAX {
+        return Err(RepositoryRefusal::TooMany);
+    }
+    let mut read: Vec<Repository> = Vec::with_capacity(addresses.len());
+    for address in addresses {
+        let one = repository(address)?;
+        if read.iter().any(|other| other.is(&one)) {
+            return Err(RepositoryRefusal::Twice);
+        }
+        read.push(one);
+    }
+    Ok(read)
+}
+
 /// `host` is already trimmed and lowercase: a name with no scheme, port or path.
 pub fn valid_host(host: &str) -> bool {
     (1..=253).contains(&host.len())
@@ -498,6 +626,85 @@ mod tests {
         assert!(!valid_agent_settings(&settings(serde_json::json!({ "runs_on": [""] }))));
         assert!(!valid_agent_settings(&settings(serde_json::json!({ "runs_on": vec!["a"; 17] }))));
         assert!(!valid_agent_settings(&settings(serde_json::json!({ "big": "x".repeat(AGENT_SETTINGS_MAX) }))));
+    }
+
+    #[test]
+    fn a_repository_is_read_by_https_and_ssh() {
+        for (address, host, path, web) in [
+            ("https://github.com/o/r", "github.com", "o/r", "https://github.com/o/r"),
+            ("HTTPS://GitHub.com/O/r.git", "github.com", "O/r", "https://github.com/O/r.git"),
+            ("https://github.com/o/r/", "github.com", "o/r", "https://github.com/o/r"),
+            ("https://git.example:3000/o/r", "git.example", "o/r", "https://git.example:3000/o/r"),
+            ("https://git.sr.ht/~me/my_repo.rs", "git.sr.ht", "~me/my_repo.rs", "https://git.sr.ht/~me/my_repo.rs"),
+            ("git@gitlab.com:group/sub/r.git", "gitlab.com", "group/sub/r", "https://gitlab.com/group/sub/r"),
+            ("git@Codeberg.org:o/r", "codeberg.org", "o/r", "https://codeberg.org/o/r"),
+            ("ssh://git@git.example:2222/o/r.git", "git.example", "o/r", "https://git.example/o/r"),
+            ("ssh://git@ssh.github.com:443/o/r.git", "github.com", "o/r", "https://github.com/o/r"),
+        ] {
+            let read = Repository { host: host.into(), path: path.into(), web: web.into() };
+            assert_eq!(repository(address), Ok(read), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_repository_is_refused_with_its_reason() {
+        use RepositoryRefusal::{Credentials, Host, Path, Scheme, Spaces, TooLong, TooMany, Twice};
+        let long = format!("https://github.com/o/{}", "r".repeat(REPOSITORY_ADDRESS_MAX));
+        for (address, why) in [
+            ("", Scheme),
+            ("github.com/o/r", Scheme),
+            ("http://github.com/o/r", Scheme),
+            ("git://github.com/o/r", Scheme),
+            ("file:///etc/passwd", Scheme),
+            ("javascript://github.com/o/r", Scheme),
+            ("ext::sh -c id", Spaces),
+            ("://github.com/o/r", Scheme),
+            ("ssh://github.com/o/r", Scheme),
+            ("ssh://root@github.com/o/r", Scheme),
+            ("me@github.com:o/r", Scheme),
+            ("https://user:token@github.com/o/r", Credentials),
+            ("https://token@github.com/o/r", Credentials),
+            ("https://git@github.com/o/r", Credentials),
+            ("https://@github.com/o/r", Credentials),
+            ("https://github.com\\@evil.example/o/r", Credentials),
+            ("https://github.com?@evil.example/o/r", Credentials),
+            ("ssh://git:secret@github.com/o/r", Credentials),
+            ("git:secret@github.com:o/r", Credentials),
+            ("https:///o/r", Host),
+            ("ssh://git@-oProxyCommand=id/o/r", Host),
+            ("git@-oProxyCommand:o/r", Host),
+            ("https://[::1]/o/r", Host),
+            ("https://github.com:0/o/r", Host),
+            ("https://github.com:+80/o/r", Host),
+            ("https://github.com:/o/r", Host),
+            ("https://github.com:99999/o/r", Host),
+            ("https://g\u{456}thub.com/o/r", Host),
+            ("https://github.com", Path),
+            ("https://github.com/o", Path),
+            ("https://github.com//r", Path),
+            ("https://github.com/o/.git", Path),
+            ("https://github.com/o/../r", Path),
+            ("https://github.com/o/r?token=x", Path),
+            ("https://github.com/o/r#readme", Path),
+            ("https://github.com/o/r%0a", Path),
+            ("https://github.com/o/r\u{202e}", Path),
+            ("https://gitlab.com/g/r/-/merge_requests/2", Path),
+            ("git@github.com", Path),
+            ("git@github.com:/etc/passwd", Path),
+            ("https://github.com/o/r r", Spaces),
+            ("https://github.com/o/r\nx", Spaces),
+            ("https://github.com/o/r\0", Spaces),
+            (long.as_str(), TooLong),
+        ] {
+            assert_eq!(repository(address), Err(why), "{address:?}");
+        }
+        let list = |addresses: &[&str]| repositories(&addresses.iter().map(ToString::to_string).collect::<Vec<_>>());
+        assert_eq!(list(&["https://github.com/o/r", "https://gitlab.com/o/r"]).map(|l| l.len()), Ok(2));
+        for same in ["https://github.com/o/r", "git@github.com:O/R.git", "ssh://git@ssh.github.com:443/o/r/"] {
+            assert_eq!(list(&["https://github.com/o/r.git", same]), Err(Twice), "{same}");
+        }
+        let many: Vec<String> = (0..=REPOSITORIES_MAX).map(|n| format!("https://github.com/o/r{n}")).collect();
+        assert_eq!(repositories(&many), Err(TooMany));
     }
 
     #[test]

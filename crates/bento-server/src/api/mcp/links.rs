@@ -28,7 +28,7 @@ pub fn tools() -> Vec<Tool> {
                         "url": { "type": "string", "description": "http or https." },
                         "title": { "type": "string" },
                         "kind": { "enum": ["page", "merge_request", "issue", "pipeline"], "description": "Left out: page." },
-                        "provider": { "enum": ["vitrine", "github", "gitlab", "forgejo", "other"],
+                        "provider": { "enum": ["vitrine", "github", "gitlab", "forgejo", "gitea", "bitbucket", "other"],
                             "description": "Left out: guessed from the URL." },
                         "attachment": { "type": "string", "description": "Id of the capture, uploaded to this issue." },
                         "session": { "type": "string", "description": "The id of the session, from your runner" },

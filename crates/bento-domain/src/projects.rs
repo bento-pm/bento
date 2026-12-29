@@ -73,6 +73,8 @@ pub struct ProjectDetails {
     pub teams: Vec<TeamId>,
     /// The goal it serves, if any.
     pub initiative: Option<InitiativeId>,
+    /// Addresses of its git repositories, as they were given, in order. Only links: nothing reads them.
+    pub repositories: Vec<String>,
 }
 
 /// What to change in a project. `None` leaves the field as it is, `Some(None)` empties it.
@@ -87,6 +89,8 @@ pub struct ProjectChange {
     pub target_date: Option<Option<NaiveDate>>,
     pub teams: Option<Vec<TeamId>>,
     pub initiative: Option<Option<InitiativeId>>,
+    /// All of them.
+    pub repositories: Option<Vec<String>>,
     /// The new text, with the version it was written from: what others changed since is kept.
     pub description: Option<Description>,
 }
@@ -106,6 +110,7 @@ impl ProjectDetails {
             target_date: change.target_date.unwrap_or(self.target_date),
             teams,
             initiative: change.initiative.unwrap_or(self.initiative),
+            repositories: change.repositories.clone().unwrap_or_else(|| self.repositories.clone()),
         }
     }
 }
