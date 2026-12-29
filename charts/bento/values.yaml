@@ -110,3 +110,15 @@ discord:
   resources:
     requests: { cpu: 10m, memory: 32Mi }
     limits: { memory: 128Mi }
+
+# bento-shell, agent sessions in the browser (#283): off unless turned on. It serves under `/shell` of `publicUrl`, where
+# the Ingress or the HTTPRoute sends that path to it. In this version it opens no session yet.
+shell:
+  enabled: false
+  image:
+    repository: ghcr.io/bento-pm/bento-shell
+    # Empty: the chart's appVersion.
+    tag: ""
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }

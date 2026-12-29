@@ -2,14 +2,15 @@
 # bento-discord against a real Bento (#269), with a stub in place of Discord: it records what the bot writes, and the
 # interactions Discord would send are signed here with the application's key. Covers the commands registered, the
 # signed PING, a channel subscribed, an event posted, an issue filed, an account linked over OAuth, and a button that
-# acts as that member and whose event edits the message clicked. bento-slack and bento-git run beside it, all behind one
-# address as in ADR-0032, and an admin adds the three as extensions from their manifests. Tears everything down.
+# acts as that member and whose event edits the message clicked. bento-slack, bento-git and bento-shell run beside it, all behind
+# one address as in ADR-0032, and an admin adds the four as extensions from their manifests. Tears everything down.
 # Needs curl, jq, openssl 3, python3, and DATABASE_URL: a Postgres whose user may create databases.
 set -euo pipefail
 [ -n "${TRACE:-}" ] && set -x
 cd "$(dirname "$0")/.."
 
-# The public address: a proxy in front of Bento (8094), bento-discord (8093), bento-slack (8095) and bento-git (8098).
+# The public address: a proxy in front of Bento (8094), bento-discord (8093), bento-slack (8095), bento-git (8098) and
+# bento-shell (8099).
 BENTO=http://127.0.0.1:8097
 BOT=http://127.0.0.1:8093
 DISCORD=http://127.0.0.1:8096
@@ -19,7 +20,7 @@ DB_URL="${DATABASE_URL%/*}/bento_discord_e2e"
 APP=1234567890123456789 GUILD=1234567890123456780 CHANNEL=1322156700000000001 USER_ID=53908232506183680
 
 cleanup() {
-    for pid in "${BOT_PID:-}" "${SLACK_PID:-}" "${GIT_PID:-}" "${BENTO_PID:-}" "${PROXY_PID:-}" "${DISCORD_PID:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null; done
+    for pid in "${BOT_PID:-}" "${SLACK_PID:-}" "${GIT_PID:-}" "${SHELL_PID:-}" "${BENTO_PID:-}" "${PROXY_PID:-}" "${DISCORD_PID:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null; done
     if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
 }
 trap cleanup EXIT
@@ -31,12 +32,12 @@ fail() {
 }
 until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
 
-cargo build -q --locked -p bento-server -p bento-discord -p bento-slack -p bento-git
+cargo build -q --locked -p bento-server -p bento-discord -p bento-slack -p bento-git -p bento-shell
 
 python3 -I - >"$WORK/proxy.log" 2>&1 <<'PY' &
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-PORTS = {"discord": 8093, "slack": 8095, "git": 8098}
+PORTS = {"discord": 8093, "slack": 8095, "git": 8098, "shell": 8099}
 class Proxy(BaseHTTPRequestHandler):
     def forward(self):
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
@@ -171,7 +172,7 @@ FILED=$(discord 5 "$FORM" | jq -r .data.embeds[0].title | cut -d' ' -f1)
 [ "$(bento GET "/workspaces/$WS/issues/$FILED" | jq -r .creator)" = "$AGENT_ID" ] || fail "$FILED was not filed by the agent"
 echo "  $FILED, by the agent"
 
-echo "The three services, added as extensions…"
+echo "The four services, added as extensions…"
 # `beside <service> <port> <its own settings>`
 beside() {
     printf 'listen = "127.0.0.1:%s"\npublic_url = "%s"\n[bento]\nurl = "%s"\napi_key = "env:E2E_BENTO_KEY"\nwebhook_secret = "x"\n%s\n' \
@@ -181,14 +182,19 @@ beside() {
 }
 beside slack 8095 "$(printf '[slack]\nwebhook_url = "%s/hook"\nsigning_secret = "x"' "$DISCORD")"; SLACK_PID=$!
 beside git 8098 ""; GIT_PID=$!
-for service in slack git discord; do
+BENTO_SHELL_CONFIG=/nonexistent BENTO_SHELL__LISTEN=127.0.0.1:8099 BENTO_SHELL__PUBLIC_URL=$BENTO \
+    BENTO_SHELL__WEB_DIR=crates/bento-shell/web BENTO_SHELL__IMAGES_DIR=$WORK ./target/debug/bento-shell >"$WORK/shell.log" 2>&1 &
+SHELL_PID=$!
+for service in slack git discord shell; do
     until_ok "curl -sf $BENTO/$service/.well-known/bento-extension.json" "bento-$service serves no manifest"
-    bento POST "/workspaces/$WS/extensions" -d "{\"url\":\"$BENTO/$service\",\"scopes\":[\"read\",\"write\"]}" >"$WORK/extensions" \
+    bento POST "/workspaces/$WS/extensions" -d "{\"url\":\"$BENTO/$service\",\"scopes\":[\"read\",\"write\",\"sessions\"]}" >"$WORK/extensions" \
         || fail "Bento did not take the manifest of bento-$service"
 done
 [ "$(jq -c 'map(.manifest | [.name, .scopes])' "$WORK/extensions")" = \
-    '[["Bento in Discord",["read","write"]],["Bento in Slack",[]],["Forges (bento-git)",[]]]' ] \
+    '[["Bento in Discord",["read","write"]],["Bento in Slack",[]],["Bento in the browser",["sessions"]],["Forges (bento-git)",[]]]' ] \
     || fail "not the extensions expected: $(cat "$WORK/extensions")"
+jq -e '.[] | select(.manifest.name=="Bento in the browser") | .manifest.actions[0].label.en=="Open in browser"' \
+    "$WORK/extensions" >/dev/null || fail "bento-shell shows nowhere"
 echo "  listed, with what each asks for"
 
 echo "/bento link, allowed in Bento…"

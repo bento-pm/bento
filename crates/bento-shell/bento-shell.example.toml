@@ -1,0 +1,11 @@
+# bento-shell: agent sessions in the browser. Copy to bento-shell.toml.
+# Any setting can also come from a variable, `BENTO_SHELL__<NAME>`, such as BENTO_SHELL__PUBLIC_URL.
+
+# Everything is under /shell, on Bento's own address (ADR-0032): the proxy sends that path here.
+listen = "0.0.0.0:8093"
+# Bento's address, as browsers reach it.
+public_url = "https://bento.example.com"
+# The page.
+web_dir = "crates/bento-shell/web"
+# The guest images, each version under a name of its own: browsers keep them for a year.
+images_dir = "images"

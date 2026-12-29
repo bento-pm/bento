@@ -709,6 +709,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bento-shell"
+version = "0.1.0-beta.1"
+dependencies = [
+ "actix-files",
+ "actix-web",
+ "config",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "bento-slack"
 version = "0.1.0-beta.1"
 dependencies = [
