@@ -40,3 +40,4 @@ tasks:
     cmds:
       - task: rust:lint
       - task: sdk:typescript:lint
+      - task: shell:page:lint

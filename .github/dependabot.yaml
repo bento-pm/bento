@@ -9,9 +9,12 @@ updates:
     cooldown:
       default-days: 7
   - package-ecosystem: "npm"
-    directory: "/sdk/typescript"
+    directories: ["/sdk/typescript", "/crates/bento-shell/web"]
     schedule:
       interval: "daily"
+    # With the disk image, whose build has the same version (ADR-0044).
+    ignore:
+      - dependency-name: "unkernel"
     cooldown:
       default-days: 7
   - package-ecosystem: "github-actions"
