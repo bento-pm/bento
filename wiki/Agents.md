@@ -210,6 +210,24 @@ recurring task still makes its issue, without a session: launch the agent once t
 `GET` and `PUT /api/v1/workspaces/{id}/budget` and `…/teams/{team}/budget` do the same. Only an admin who is signed in sets
 them, never an API key.
 
+## Get help from a model, without a runner
+
+On its **AI** page, an admin may have Bento call a model directly. A team may choose otherwise in its settings. It then
+sorts new issues, and drafts what a member asks for:
+
+- a better title and description while creating an issue, a clearer block of a description or a doc, a clearer comment;
+- what to tell an agent in its next round, from the criteria, the last run and the reviews;
+- the summary of a long discussion, or of the charts of a team;
+- sub-issues: untick those you do not want;
+- a progress update of a project or a cycle, to turn into a doc;
+- where to start a review. It never says whether to approve.
+
+A draft changes nothing until you take it, and Bento keeps none. The model reads what the draft is about, such as the
+comments or the code of the merge request, so that leaves your instance. Each person may ask for 60 an hour. Budgets do
+not count them: look at what they cost at the provider.
+
+`POST /api/v1/workspaces/{id}/ai/drafts` does the same, for people who are signed in only: an agent has a model of its own.
+
 ## Merge without a person
 
 Under **Settings → Merge rules**, admins say what needs no eyes. A rule approves and merges a merge request when **all** of

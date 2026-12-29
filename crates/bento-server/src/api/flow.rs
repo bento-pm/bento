@@ -10,11 +10,12 @@ use bento_domain::ports::StoreError;
 use bento_domain::{IssueId, LabelId, MemberId, SLA_MINUTES_MAX, TeamId, Workspace, WorkspaceId};
 use uuid::Uuid;
 
-use super::issues::{date, find, members_only, priority, priority_body};
+use super::issues::{criteria, date, find, members_only, priority, priority_body};
 use super::members::admin;
 use super::teams::{may_change, not_found, own_workspace, seen};
 use super::{Answer, Refusal};
 use crate::Stores;
+use crate::suggest::Model;
 use crate::webhooks::{Seal, url_problem};
 
 const SLA_INVALID: &str = "A deadline is 1 minute to a year.";
@@ -24,6 +25,7 @@ const BUSY: &str = "The agent already has a session open on this issue.";
 const SUMMARY_MAX: usize = 2000;
 const DUPLICATES_MAX: usize = 5;
 const MODEL_MAX: usize = 200;
+const MODEL_INCOMPLETE: &str = "A model needs its URL and its name.";
 
 fn refusal(e: &StoreError) -> Refusal {
     if let Some(refusal) = super::agent_sessions::over_budget(e) {
@@ -178,11 +180,100 @@ pub async fn read_ai(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceI
     ai_answer(&stores, *id).await
 }
 
+/// Two URLs of the same scheme, host and port.
+fn same_host(one: Option<&str>, other: Option<&str>) -> bool {
+    let origin = |url: Option<&str>| url.and_then(|url| url::Url::parse(url).ok()).map(|url| url.origin());
+    origin(one).is_some_and(|one| Some(one) == origin(other))
+}
+
+/// The URL and the key to call a model with: the key given, or the one kept for this host.
+pub(super) async fn asked_model(
+    stores: &Stores,
+    seal: Option<&Seal>,
+    workspace: WorkspaceId,
+    change: &WorkspaceAiChange,
+) -> Result<(String, Option<String>), Refusal> {
+    let url = change.llm_url.as_deref().map(str::trim).filter(|url| !url.is_empty());
+    let url = url.ok_or_else(|| Refusal::invalid(MODEL_INCOMPLETE))?;
+    if let Some(problem) = url_problem(url) {
+        return Err(Refusal::invalid(problem));
+    }
+    let key = match change.llm_key.as_deref().map(str::trim) {
+        Some(key) => Some(key.to_owned()),
+        None => {
+            let kept = stores.suggestions.ai(workspace).await.map_err(|e| refusal(&e))?;
+            let sealed = kept.llm_key.filter(|key| !key.is_empty() && same_host(kept.llm_url.as_deref(), Some(url)));
+            match sealed {
+                None => None,
+                Some(sealed) => {
+                    let key = seal.and_then(|seal| seal.open(&sealed)).and_then(|key| String::from_utf8(key).ok());
+                    Some(key.ok_or_else(|| Refusal::invalid("The key kept cannot be read: enter it again."))?)
+                }
+            }
+        }
+    };
+    Ok((url.to_owned(), key.filter(|key| !key.is_empty())))
+}
+
+pub(super) fn model_client() -> Result<reqwest::Client, Refusal> {
+    crate::suggest::client().map_err(|e| Refusal::failed(&StoreError::backend(e)))
+}
+
+/// Try a model without saving it
+///
+/// One short call to `llm_url`, with `llm_key`, or the key kept when it is left out and the host is the same.
+#[utoipa::path(tag = "workspaces", params(("id" = String, Path, description = "Id of the workspace")), responses(
+    (status = 204, description = "The model answered as Bento needs"),
+    (status = 403, description = "Not an admin of this workspace", body = Problem),
+    (status = 404, description = "Not a member of this workspace", body = Problem),
+    (status = 422, description = "It did not, and the message says why", body = Problem),
+), security(("session" = [])))]
+#[post("/api/v1/workspaces/{id}/ai/test")]
+pub async fn test_ai(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    seal: Data<Option<Seal>>,
+    id: Path<WorkspaceId>,
+    body: Json<WorkspaceAiChange>,
+) -> Result<HttpResponse, Refusal> {
+    let workspace = admin(&req, &stores, *id).await?;
+    let (url, key) = asked_model(&stores, seal.as_ref().as_ref(), workspace.id, &body).await?;
+    let name = body.llm_model.as_deref().map(str::trim).filter(|name| !name.is_empty());
+    let name = name.ok_or_else(|| Refusal::invalid(MODEL_INCOMPLETE))?;
+    let model = Model { url: &url, name, key: key.as_deref() };
+    model.test(&model_client()?).await.map_err(Refusal::invalid)?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+/// List the models of a provider
+///
+/// Those `llm_url` names with `llm_key`, or with the key kept when it is left out and the host is the same.
+#[utoipa::path(tag = "workspaces", params(("id" = String, Path, description = "Id of the workspace")), responses(
+    (status = 200, description = "Their names, sorted", body = Vec<String>),
+    (status = 403, description = "Not an admin of this workspace", body = Problem),
+    (status = 404, description = "Not a member of this workspace", body = Problem),
+    (status = 422, description = "The provider does not list them, and the message says why", body = Problem),
+), security(("session" = [])))]
+#[post("/api/v1/workspaces/{id}/ai/models")]
+pub async fn list_ai_models(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    seal: Data<Option<Seal>>,
+    id: Path<WorkspaceId>,
+    body: Json<WorkspaceAiChange>,
+) -> Answer<Vec<String>> {
+    let workspace = admin(&req, &stores, *id).await?;
+    let (url, key) = asked_model(&stores, seal.as_ref().as_ref(), workspace.id, &body).await?;
+    let model = Model { url: &url, name: "", key: key.as_deref() };
+    Ok(Json(model.list(&model_client()?).await.map_err(Refusal::invalid)?))
+}
+
 /// Change how the workspace makes AI suggestions
 ///
 /// `agent`: a session of the agent, which one of its runners takes and answers with `PUT …/suggestion`. `llm`: the
-/// server calls an OpenAI-compatible chat completions URL, with the title and description of the issue, the labels
-/// and people of its team, and the titles of its other open issues. A team may choose otherwise.
+/// server calls an OpenAI-compatible chat completions URL, or Anthropic's when it ends in `/messages`, with the title
+/// and description of the issue, the labels and people of its team, and the titles of its other open issues. A team may
+/// choose otherwise. A key left out is kept while the URL stays on the same host, and taken away otherwise.
 #[utoipa::path(tag = "workspaces", params(("id" = String, Path, description = "Id of the workspace")), responses(
     (status = 200, description = "Saved", body = WorkspaceAi),
     (status = 403, description = "Not an admin of this workspace", body = Problem),
@@ -208,7 +299,13 @@ pub async fn set_ai(
     if llm_model.as_ref().is_some_and(|model| model.chars().count() > MODEL_MAX) {
         return Err(Refusal::invalid("A model is 1 to 200 characters."));
     }
+    if new_mode == AiMode::Llm && (llm_url.is_none() || llm_model.is_none()) {
+        return Err(Refusal::invalid(MODEL_INCOMPLETE));
+    }
+    let kept = stores.suggestions.ai(workspace.id).await.map_err(|e| refusal(&e))?;
     let llm_key = match llm_key.as_deref().map(str::trim) {
+        // Never sent to another host than the one it was given for.
+        None if !same_host(kept.llm_url.as_deref(), llm_url.as_deref()) => Some(Vec::new()),
         None => None,
         // Empty: sealed nothing, which a model is called without.
         Some("") => Some(Vec::new()),
@@ -248,6 +345,7 @@ fn suggestion_body(s: bento_domain::Suggestion) -> Suggestion {
         priority: s.answer.priority.map(priority_body),
         labels: s.answer.labels.iter().map(ToString::to_string).collect(),
         assignee: s.answer.assignee.map(|member| member.to_string()),
+        criteria: s.answer.criteria,
         error: s.error,
     }
 }
@@ -376,6 +474,7 @@ pub(crate) fn checked(body: SuggestionAnswer) -> Result<bento_domain::Suggestion
         priority: body.priority.map(priority),
         labels: body.labels.iter().map(|text| parse_id(text).map(LabelId)).collect::<Result<_, _>>()?,
         assignee: body.assignee.as_deref().map(parse_id).transpose()?.map(MemberId),
+        criteria: criteria(body.criteria)?,
     })
 }
 

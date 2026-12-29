@@ -87,7 +87,7 @@ async fn ask(tx: &mut PgConnection, workspace: WorkspaceId, by: Option<MemberId>
         "INSERT INTO issue_suggestions (issue_id, workspace_id, via, session_id, asked_by) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (issue_id) DO UPDATE SET via = excluded.via, session_id = excluded.session_id,
              asked_by = excluded.asked_by, asked_at = now(), answered_at = NULL, summary = NULL, duplicates = '{}',
-             priority = NULL, labels = '{}', assignee_id = NULL, error = NULL, lease_until = NULL, tries = 0",
+             priority = NULL, labels = '{}', assignee_id = NULL, criteria = '{}', error = NULL, lease_until = NULL, tries = 0",
     )
     .bind(issue.0)
     .bind(workspace.0)
@@ -127,6 +127,7 @@ struct Row {
     priority: Option<i16>,
     labels: Vec<Uuid>,
     assignee_id: Option<Uuid>,
+    criteria: Vec<String>,
     error: Option<String>,
     session_status: Option<String>,
 }
@@ -154,6 +155,7 @@ fn suggestion(row: Row) -> Result<Suggestion> {
             priority: row.priority.map(priority_of).transpose()?,
             labels: row.labels.into_iter().map(LabelId).collect(),
             assignee: row.assignee_id.map(MemberId),
+            criteria: row.criteria,
         },
         error: row.error,
     })
@@ -267,7 +269,7 @@ impl SuggestionStore for Postgres {
                 }
                 sqlx::query(
                     "UPDATE issue_suggestions SET answered_at = now(), summary = $2, duplicates = $3, priority = $4,
-                         labels = $5, assignee_id = $6, lease_until = NULL
+                         labels = $5, assignee_id = $6, criteria = $7, lease_until = NULL
                      WHERE issue_id = $1",
                 )
                 .bind(issue.0)
@@ -276,6 +278,7 @@ impl SuggestionStore for Postgres {
                 .bind(answer.priority.map(priority))
                 .bind(answer.labels.iter().map(|label| label.0).collect::<Vec<_>>())
                 .bind(answer.assignee.map(|member| member.0))
+                .bind(&answer.criteria)
                 .execute(&mut *tx)
                 .await
                 .map_err(error)?;
@@ -414,6 +417,7 @@ mod tests {
             summary: Some("Saving crashes".into()),
             duplicates: vec![first],
             priority: Some(Priority::High),
+            criteria: vec!["Saving works.".into()],
             ..SuggestionAnswer::default()
         };
         let bad = SuggestionAnswer { duplicates: vec![asked], ..answer.clone() };

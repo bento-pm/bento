@@ -12,6 +12,7 @@ use crate::client::{Body, Failure};
 use crate::comments::{self, Thread};
 use crate::compose::{NOBODY, PRIORITIES, estimate};
 use crate::cycles::Cycles;
+use crate::drafts::Place;
 use crate::icons;
 use crate::issues::{Issues, priority_key, priority_name};
 use crate::labels::{self, LabelBook};
@@ -1124,7 +1125,10 @@ fn activity(s: &State, t: &Theme, member: bool) -> El {
         .label(t!("issue.activity"))
         .children(waiting)
         .children(entries.into_iter().map(|(_, line)| line));
-    let section = col().key("activity").mt(24.0).gap(16.0).child(heading).child(lines);
+    let heading = row().gap(8.0).center_y().child(heading).child(rune::spacer());
+    let heading = heading.children(crate::drafts::button(s, t, Place::Discussion));
+    let section = col().key("activity").mt(24.0).gap(16.0).child(heading);
+    let section = section.children(crate::drafts::panel(s, t, &Place::Discussion)).child(lines);
     let section = match &s.detail.activity_error {
         Some(error) => {
             let retry = |s: &mut State, _: &mut Tx| {

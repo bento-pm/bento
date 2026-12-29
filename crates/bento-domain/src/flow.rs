@@ -50,7 +50,7 @@ impl AiMode {
 pub struct WorkspaceAi {
     pub mode: AiMode,
     pub agent: Option<MemberId>,
-    /// An OpenAI-compatible chat completions URL.
+    /// An OpenAI-compatible chat completions URL, or Anthropic's.
     pub llm_url: Option<String>,
     pub llm_model: Option<String>,
     /// Sealed with the instance key; never shown again.
@@ -85,6 +85,8 @@ pub struct SuggestionAnswer {
     pub priority: Option<Priority>,
     pub labels: Vec<LabelId>,
     pub assignee: Option<MemberId>,
+    /// What must be true for it to be done.
+    pub criteria: Vec<String>,
 }
 
 /// The last suggestion asked about an issue.

@@ -249,7 +249,8 @@ impl Client {
     ) {
         self.send(request, move |s, reply, tx| {
             let value = reply.and_then(|body| {
-                serde_json::from_slice(&body)
+                // A 204 has no body: `()` reads it.
+                serde_json::from_slice(if body.is_empty() { b"null" } else { &body })
                     .map_err(|e| Failure { status: 0, message: t!("client.unexpected", error = e) })
             });
             then(s, value, tx);

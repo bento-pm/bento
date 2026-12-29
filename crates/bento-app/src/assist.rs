@@ -1,8 +1,8 @@
 //! What helps a team sort an issue (#166): the triage queue it waits in, its deadline, and what AI suggests about it.
 
 use bento_api::{
-    AiMode, Issue, IssueChange, NewRelation, Priority, RelationKind, StateCategory, Suggestion, SuggestionStatus,
-    TeamFlow, WorkspaceAi,
+    AiMode, CriterionDraft, Issue, IssueChange, NewRelation, Priority, RelationKind, StateCategory, Suggestion,
+    SuggestionStatus, rules,
 };
 use rune::{El, col, row};
 
@@ -18,38 +18,13 @@ use crate::ui::{Tone, label, small_button};
 pub struct Assist {
     /// `None` until the server answers; `Some(None)` when none was asked, or it was dismissed.
     pub suggestion: Option<Option<Suggestion>>,
-    /// How the issue's team makes suggestions: its own choice, else the workspace's. `None` until both answer.
-    team_ai: Option<Option<AiMode>>,
-    workspace_ai: Option<AiMode>,
-}
-
-impl Assist {
-    /// AI is on for the issue's team.
-    fn on(&self) -> bool {
-        match (self.team_ai, self.workspace_ai) {
-            (Some(Some(mode)), _) | (Some(None), Some(mode)) => mode != AiMode::Off,
-            _ => false,
-        }
-    }
 }
 
 impl State {
     /// The suggestion about the open issue, and whether its team may ask for one.
     pub fn load_assist(&mut self) {
-        let (Some(workspace), Some(issue)) = (self.workspace_path(), self.detail.issue()) else { return };
-        let (id, team) = (issue.id.clone(), issue.team.clone());
-        let here = id.clone();
-        self.get(&format!("{workspace}/teams/{team}/flow"), move |s, flow: Result<TeamFlow, Failure>, _| {
-            if s.detail.issue().is_some_and(|issue| issue.id == here) {
-                s.detail.assist.team_ai = Some(flow.ok().and_then(|flow| flow.ai));
-            }
-        });
-        let here = id;
-        self.get(&format!("{workspace}/ai"), move |s, ai: Result<WorkspaceAi, Failure>, _| {
-            if s.detail.issue().is_some_and(|issue| issue.id == here) {
-                s.detail.assist.workspace_ai = Some(ai.map_or(AiMode::Off, |ai| ai.mode));
-            }
-        });
+        let Some(team) = self.detail.issue().map(|issue| issue.team.clone()) else { return };
+        self.load_ai(Some(&team));
         self.load_suggestion();
     }
 
@@ -112,13 +87,13 @@ impl State {
         });
     }
 
-    /// Takes what the suggestion says the issue lacks: its priority, its labels, its assignee. The labels add up.
-    fn apply_suggestion(&mut self) {
+    /// What the suggestion says the issue lacks: its priority, its labels, its assignee. The labels add up.
+    fn suggested_change(&self) -> IssueChange {
         let (Some(issue), Some(Some(suggestion))) = (self.detail.issue(), &self.detail.assist.suggestion) else {
-            return;
+            return IssueChange::default();
         };
         let mut change = IssueChange::default();
-        if let Some(priority) = suggestion.priority.filter(|priority| *priority != issue.priority) {
+        if let Some(priority) = suggestion.priority.filter(|p| *p != Priority::None && *p != issue.priority) {
             change.priority = Some(priority);
         }
         let mut labels = issue.labels.clone();
@@ -129,10 +104,38 @@ impl State {
         if let Some(assignee) = suggestion.assignee.clone().filter(|_| issue.assignee.is_none()) {
             change.assignee = Some(Some(assignee));
         }
+        change
+    }
+
+    /// The criteria it suggests that the issue does not have. None until its own are known.
+    fn suggested_criteria(&self) -> Vec<&String> {
+        let (Some(own), Some(Some(suggestion))) = (&self.detail.criteria.list, &self.detail.assist.suggestion) else {
+            return Vec::new();
+        };
+        let room = rules::CRITERIA_MAX.saturating_sub(own.len());
+        suggestion.criteria.iter().filter(|text| own.iter().all(|c| c.text != **text)).take(room).collect()
+    }
+
+    fn apply_suggestion(&mut self) {
+        let change = self.suggested_change();
         if change != IssueChange::default() {
             self.save(&change);
         }
-        self.dismiss_suggestion();
+        if self.suggested_criteria().is_empty() {
+            self.dismiss_suggestion();
+        }
+    }
+
+    /// Adds the criteria it suggests after those the issue has: agents are judged by them, so they are taken apart.
+    fn take_criteria(&mut self) {
+        let mut list = self.criterion_drafts();
+        list.extend(self.suggested_criteria().into_iter().map(|text| CriterionDraft { id: None, text: text.clone() }));
+        self.save_criteria(&list, |s, _| {
+            let more = s.detail.assist.suggestion.iter().flatten().any(|found| !found.duplicates.is_empty());
+            if !more && s.suggested_criteria().is_empty() && s.suggested_change() == IssueChange::default() {
+                s.dismiss_suggestion();
+            }
+        });
     }
 
     /// Marks the open issue as a duplicate of another, as the suggestion says.
@@ -161,7 +164,7 @@ fn button(t: &Theme, name: &str, key: &str, tone: Tone, then: fn(&mut State)) ->
     small_button(t, name, tone).key(key.to_owned()).on_press(move |s: &mut State| then(s))
 }
 
-fn panel(t: &Theme, key: &str) -> El {
+pub(crate) fn panel(t: &Theme, key: &str) -> El {
     col()
         .key(key.to_owned())
         .w_full()
@@ -199,7 +202,7 @@ fn suggestion(s: &State, t: &Theme, editable: bool) -> Option<El> {
     let assist = &s.detail.assist;
     let found = assist.suggestion.as_ref()?.as_ref();
     let Some(found) = found else {
-        if !(editable && assist.on()) {
+        if !editable || s.ai_mode(Some(&s.detail.issue()?.team)) == AiMode::Off {
             return None;
         }
         return Some(row().key("ai").child(button(t, t!("assist.ask-ai"), "ai-ask", Tone::Secondary, State::ask_ai)));
@@ -221,10 +224,7 @@ fn suggestion(s: &State, t: &Theme, editable: bool) -> Option<El> {
         }
         SuggestionStatus::Ready => {
             box_ = box_.children(answer(s, t, found, editable));
-            let takes = found.priority.is_some_and(|p| p != Priority::None)
-                || !found.labels.is_empty()
-                || found.assignee.is_some();
-            if editable && takes {
+            if editable && s.suggested_change() != IssueChange::default() {
                 actions =
                     actions.child(button(t, t!("assist.apply"), "ai-apply", Tone::Primary, State::apply_suggestion));
             }
@@ -257,6 +257,17 @@ fn answer(s: &State, t: &Theme, found: &Suggestion, editable: bool) -> Vec<El> {
     if !properties.is_empty() {
         let words = t!("assist.suggests", properties = properties.join(", "));
         lines.push(label(words, UI, t.text_secondary).wrap().key("ai-properties"));
+    }
+    let criteria = s.suggested_criteria();
+    if !criteria.is_empty() {
+        let each = criteria.iter().map(|text| label(format!("• {text}"), UI, t.text).wrap().role("listitem"));
+        lines.push(label(t!("assist.criteria"), UI_MEDIUM, t.text));
+        let name = t!("assist.criteria");
+        lines.push(col().key("ai-criteria").gap(4.0).role("list").label(name).children(each));
+        if editable {
+            let add = button(t, t!("assist.add-criteria"), "ai-add-criteria", Tone::Secondary, State::take_criteria);
+            lines.push(row().child(add));
+        }
     }
     for (at, id) in found.duplicates.iter().enumerate() {
         let name = s.issues.known_one(id).map_or_else(

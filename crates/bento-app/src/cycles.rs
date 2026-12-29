@@ -562,6 +562,9 @@ pub fn issues_header(s: &State, t: &Theme, narrow: bool) -> Option<El> {
         header = header.child(label(dates(cycle), MINI, t.text_secondary));
     }
     header = header.child(spacer());
+    if !narrow {
+        header = header.children(crate::drafts::button(s, t, crate::drafts::Place::Cycle));
+    }
     // A phone keeps the name: how far the cycle is shows in the list of cycles.
     if crate::ui::compact() {
         return Some(header);

@@ -29,6 +29,7 @@ pub mod attachments;
 pub mod budgets;
 pub mod comments;
 pub mod cycles;
+pub mod drafts;
 pub mod exports;
 pub mod extension_actions;
 pub mod extensions;

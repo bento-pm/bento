@@ -5,6 +5,7 @@ use rune::{El, TextEdit, Tx, col, el, row};
 
 use crate::blocks::markdown;
 use crate::client::{Body, Failure};
+use crate::drafts::{self, Place};
 use crate::icons;
 use crate::refs::Field;
 use crate::route::{PersonTab, Route};
@@ -90,6 +91,7 @@ impl State {
 
     fn open_draft(&mut self, draft: Draft, text: &str, tx: &mut Tx) {
         tx.focus_when_shown(key(&draft), true);
+        self.drop_draft(&Place::Comment(draft.clone()));
         self.detail.thread.open = Some((draft, TextEdit::new(text.to_owned())));
     }
 
@@ -122,6 +124,7 @@ impl State {
                 Ok(comment) => {
                     // Written, so the field is emptied: unless they went to another issue meanwhile.
                     if here(s, &comment.issue) {
+                        s.drop_draft(&Place::Comment(draft.clone()));
                         let thread = &mut s.detail.thread;
                         match draft {
                             Draft::New => {
@@ -149,7 +152,7 @@ impl State {
     }
 }
 
-fn key(draft: &Draft) -> String {
+pub(crate) fn key(draft: &Draft) -> String {
     match draft {
         Draft::New => "comment-new".to_owned(),
         Draft::Reply(id) => format!("comment-reply-{id}"),
@@ -185,6 +188,7 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
             .on_press(State::pick_for_comment);
         buttons = buttons.child(crate::attachments::held(s, t).grow(1.0).min_w(0.0)).child(clip);
     }
+    buttons = buttons.children(drafts::button(s, t, Place::Comment(draft.clone())));
     if draft != Draft::New {
         let cancel = small_button(t, t!("common.cancel"), Tone::Ghost).key(format!("{}-cancel", key(&draft)));
         buttons = buttons.child(cancel.on_press(|s: &mut State, _: &mut Tx| s.detail.thread.open = None));
@@ -223,6 +227,7 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
         })
         .child(field)
         .children(crate::refs::list(s, t, &Field::Comment(draft.clone())))
+        .children(drafts::panel(s, t, &Place::Comment(draft)))
         .child(buttons)
 }
 

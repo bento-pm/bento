@@ -5,6 +5,7 @@ use rune::{Autofill, El, Key, KeyEvent, TextEdit, Tx, col, row, text_input};
 use rune_kit::{MenuItem, MenuState};
 
 use crate::client::{Body, Failure};
+use crate::drafts::{self, Place};
 use crate::icons;
 use crate::list::state_icon;
 use crate::state::{State, request};
@@ -212,6 +213,7 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut Vec
         let parent = (issue.id.clone(), issue.team.clone(), issue.identifier.clone());
         heading = heading
             .child(rune::el().grow(1.0))
+            .children(drafts::button(s, t, Place::Split))
             .child(add.on_press(move |s: &mut State, tx: &mut Tx| s.compose_sub_issue(parent.clone(), tx)));
         let menu = Linking::ALL.into_iter().fold(
             crate::ui::menu("link-menu")
@@ -228,7 +230,7 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut Vec
             icon_button(t, &icons::LINK, t!("links.add-link")).key("link-button").hover_fill(t.tertiary_hover);
         heading = heading.child(menu.trigger(trigger).build(&t.kit, layer));
     }
-    section = section.child(heading);
+    section = section.child(heading).children(drafts::panel(s, t, &Place::Split));
     if count > 0 {
         section = section.child(children);
     }

@@ -14,6 +14,7 @@ use rune_kit::{Menu, MenuItem, MenuState};
 use crate::blocks;
 use crate::client::{Body, Failure};
 use crate::documents::PROJECT;
+use crate::drafts::Place;
 use crate::icons;
 use crate::labels;
 use crate::list::day;
@@ -290,6 +291,7 @@ impl State {
             // Its page lists its docs and names its initiative.
             self.load_docs();
             self.know_initiatives();
+            self.load_ai(None);
         }
         if self.issues.people().is_empty() {
             self.load_people();
@@ -1241,6 +1243,8 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     content = content.child(mark(t, &project.color, 36.0)).child(identity(s, t, project, editable));
     content = content.child(properties(s, t, project, editable, layer));
     content = content.child(progress(s, t, project));
+    content = content.children(crate::drafts::button(s, t, Place::Project).map(|ask| row().ml(-8.0).child(ask)));
+    content = content.children(crate::drafts::panel(s, t, &Place::Project));
     let name = format!("{PROJECT}{}", project.id);
     let text = project.description.as_deref().unwrap_or_default();
     content = content

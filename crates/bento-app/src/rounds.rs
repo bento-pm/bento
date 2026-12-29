@@ -5,17 +5,18 @@ use bento_api::{AgentSession, NewAgentSession, rules};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row};
 
 use crate::blocks::markdown;
+use crate::drafts::{self, Place};
 use crate::sessions::{is_open, usage_of};
 use crate::state::State;
 use crate::theme::{HAIRLINE, MINI, Theme, UI_MEDIUM, radius};
 use crate::ui::{Tone, bare_field, label, small_button};
 
-const FIELD: &str = "agent-instructions";
+pub(crate) const FIELD: &str = "agent-instructions";
 
 /// The instructions being written: for any agent of the launch menu, or for a round after an ended run.
 #[derive(Default)]
 pub struct Order {
-    text: TextEdit,
+    pub(crate) text: TextEdit,
     /// The run it goes on from.
     pub follows: Option<String>,
 }
@@ -74,6 +75,7 @@ pub fn told(s: &State, t: &Theme, run: &AgentSession) -> Option<El> {
 impl State {
     /// Opens the field, for the launch menu, or for a round after `follows`.
     pub fn write_order(&mut self, follows: Option<String>, tx: &mut Tx) {
+        self.drop_draft(&Place::Order);
         self.detail.sessions.order = Some(Order { text: TextEdit::default(), follows });
         tx.focus_when_shown(FIELD, true);
     }
@@ -118,7 +120,7 @@ pub fn follow_button(s: &State, t: &Theme, run: &AgentSession) -> Option<El> {
 }
 
 /// The field, with `launch` at its end: the launch menu, or a button for the agent of the run it follows.
-pub fn form(t: &Theme, order: &Order, launch: Option<El>) -> El {
+pub fn form(s: &State, t: &Theme, order: &Order, launch: Option<El>) -> El {
     let field = bare_field(t, FIELD, t!("rounds.instructions"), &order.text)
         .w_full()
         .min_h(44.0)
@@ -142,10 +144,11 @@ pub fn form(t: &Theme, order: &Order, launch: Option<El>) -> El {
         .gap(6.0)
         .justify_end()
         .center_y()
+        .children(drafts::button(s, t, Place::Order))
         .child(cancel.on_press(|s: &mut State, tx: &mut Tx| s.drop_order(tx)))
         .children(follow)
         .children(launch);
     let frame = col().key("agent-order").w_full().gap(4.0).px(12.0).pt(10.0).pb(8.0).radius(radius::FLOATING);
     let frame = frame.fill(t.card).border(HAIRLINE, t.border_solid).focus_within_ring(1.0, -1.0, t.accent);
-    frame.child(field).child(buttons)
+    frame.child(field).children(drafts::panel(s, t, &Place::Order)).child(buttons)
 }
