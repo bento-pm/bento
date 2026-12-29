@@ -13,7 +13,7 @@ use bento_api::{
     StorageSetting, Workspace, WorkspaceDetails, rules,
 };
 use bento_domain::ports::StoreError;
-use bento_domain::{User, WorkspaceId};
+use bento_domain::{KeyBearer, User, WorkspaceId};
 
 use crate::Stores;
 use crate::auth::{self, Caller, SignInError};
@@ -144,6 +144,15 @@ async fn workspace_admin(req: &HttpRequest, stores: &Stores, id: WorkspaceId) ->
     } else {
         Err(Refusal::new(StatusCode::FORBIDDEN, "Only an admin of this workspace can do this."))
     }
+}
+
+/// Those a key works in, as who it acts as in each sees them.
+async fn workspaces_of(stores: &Stores, key: &KeyBearer) -> Result<Vec<bento_domain::Workspace>, Refusal> {
+    let mut list = Vec::new();
+    for (_, member) in &key.members {
+        list.extend(stores.workspaces.of_member(*member).await.map_err(|e| Refusal::failed(&e))?);
+    }
+    Ok(list)
 }
 
 /// Reads the account again, so the answer shows what was really saved.
@@ -296,8 +305,9 @@ pub async fn sign_out(req: HttpRequest, stores: Data<Stores>) -> HttpResponse {
 
 /// Read the signed-in account and its workspaces
 ///
-/// With an API key: the member it acts as, and its workspace only. An agent has no account: `id` is its membership
-/// and `email` is empty.
+/// With an API key: the member it acts as, and its workspace only. With an OAuth token: those it was given, and
+/// `current_workspace` is null when there are several. An agent has no account: `id` is its membership and `email` is
+/// empty.
 #[utoipa::path(tag = "account", responses(
     (status = 200, description = "The account", body = Account),
     (status = 401, description = "Not signed in", body = Problem),
@@ -310,26 +320,29 @@ pub async fn read_account(req: HttpRequest, stores: Data<Stores>) -> Answer<Acco
         Caller::Sessions(_) => return Err(sessions_refused()),
         Caller::Runner(_) => return Err(runner_refused()),
     };
-    let workspace = stores.workspaces.of_member(bearer.member).await.map_err(|e| Refusal::failed(&e))?;
-    let workspace = workspace.ok_or_else(|| Refusal::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
+    let list = workspaces_of(&stores, &bearer).await?;
+    let first = list.first().ok_or_else(|| Refusal::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
+    let member = first.member;
+    // Of several, none is the one: whoever asks has to say which.
+    let current_workspace = (list.len() == 1).then(|| first.id.to_string());
+    let workspaces = list.into_iter().map(workspace_body).collect();
     let Some(user) = bearer.user else {
         // An agent: no account of its own, only its membership.
         return Ok(Json(Account {
-            id: bearer.member.to_string(),
+            id: member.to_string(),
             email: String::new(),
             name: bearer.name,
             is_admin: false,
             avatar: None,
-            current_workspace: Some(workspace.id.to_string()),
-            workspaces: vec![workspace_body(workspace)],
+            current_workspace,
+            workspaces,
             email_notifications: EmailNotifications::None,
             language: None,
         }));
     };
     let Json(mut account) = account_body(&user, &stores).await?;
-    let workspace = bearer.workspace.to_string();
-    account.workspaces.retain(|w| w.id == workspace);
-    account.current_workspace = Some(workspace);
+    account.workspaces = workspaces;
+    account.current_workspace = current_workspace;
     // The key cannot manage the instance.
     account.is_admin = false;
     Ok(Json(account))

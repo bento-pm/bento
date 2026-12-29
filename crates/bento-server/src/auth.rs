@@ -61,7 +61,7 @@ pub const RUNNER_PREFIX: &str = "bento_run_";
 /// Who a request comes from.
 pub enum Caller {
     Person(User),
-    /// A program, acting as someone in one workspace: with an API key or an OAuth access token.
+    /// A program, acting as someone in the workspaces it was given: with an API key or an OAuth access token.
     Key(KeyBearer),
     /// An application that may only run the sessions its member started (#285): no scope to read the workspace. It is
     /// refused by every route but those of these sessions.

@@ -196,7 +196,7 @@ LINK=$(discord 2 "$(command link)" | jq -r '.data.components[0].components[0].ur
 CONSENT=$(curl -s -b "$WORK/jar" -o /dev/null -w '%{redirect_url}' "$LINK")
 REQUEST=${CONSENT##*request=}
 [ -n "$REQUEST" ] && [ "$REQUEST" != "$CONSENT" ] || fail "the authorize URL did not lead to the consent page: $CONSENT"
-BACK=$(bento POST "/oauth/requests/$REQUEST/allow" -d "{\"workspace\":\"$WS\",\"scope\":\"write\"}" | jq -r .redirect_to)
+BACK=$(bento POST "/oauth/requests/$REQUEST/allow" -d "{\"workspaces\":[\"$WS\"],\"scope\":\"write\"}" | jq -r .redirect_to)
 curl -sf "$BACK" | grep -q "now acts as" || fail "the callback did not link the account"
 bento GET "/workspaces/$WS/oauth-grants" | jq -e 'map(.client_name) == ["Bento in Discord"]' >/dev/null \
     || fail "the grant is not listed under the bot's name: $(bento GET "/workspaces/$WS/oauth-grants")"

@@ -40,3 +40,4 @@
 | [0039](0039-agents-stop-at-a-budget-their-runners-report.md) | Agents stop at a budget their runners report | 2026-12-28 |
 | [0040](0040-a-rule-approves-in-its-own-name-and-only-what-the-forge-says.md) | A rule approves in its own name, and believes only the forge | 2026-12-28 |
 | [0041](0041-an-extension-runs-beside-bento-known-by-a-manifest.md) | An extension runs beside Bento, known by a manifest, and shows as links | 2026-12-28 |
+| [0042](0042-one-oauth-connection-covers-the-workspaces-its-person-chooses.md) | One OAuth connection covers the workspaces its person chooses | 2026-12-29 |

@@ -1,4 +1,5 @@
-//! The applications a member let act as them over OAuth, in the current workspace (ADR-0013).
+//! The applications a member let act as them over OAuth, in the current workspace (ADR-0013), and maybe in others
+//! (ADR-0042).
 
 use bento_api::{KeyScope, OAuthGrant};
 use rune::{El, Tx, col, row};
@@ -85,7 +86,8 @@ impl Page<'_> {
             .min_w(0.0)
             .gap(2.0)
             .child(label(grant.client_name.clone(), UI_MEDIUM, t.text).truncate())
-            .child(label(details(grant), MINI, t.text_secondary).wrap());
+            .child(label(details(grant), MINI, t.text_secondary).wrap())
+            .children(others(grant).map(|others| label(others, MINI, t.text_secondary).wrap()));
         let (id, name) = (grant.id.clone(), grant.client_name.clone());
         let line = row()
             .key(format!("app-{}", grant.id))
@@ -122,6 +124,11 @@ impl Page<'_> {
     }
 }
 
+/// Where else it works: revoking it here ends it there too.
+fn others(grant: &OAuthGrant) -> Option<String> {
+    (!grant.others.is_empty()).then(|| t!("connected-apps.others", others = grant.others.join(", ")))
+}
+
 fn details(grant: &OAuthGrant) -> String {
     let date = |at: &str| at.get(..10).map(day);
     let access = grant.scope.map(|scope| match scope {
@@ -153,12 +160,16 @@ mod tests {
             client_name: "Claude Code".into(),
             client_site: Some("https://claude.ai/code".into()),
             scope: Some(KeyScope::Write),
+            others: Vec::new(),
             sessions: false,
             review: false,
             created_at: "2026-12-21T10:00:00Z".into(),
             last_used_at: None,
         };
         assert_eq!(details(&grant), "claude.ai · Read and write · Allowed Dec 21, 2026 · Never used");
+        assert_eq!(others(&grant), None);
+        grant.others = vec!["Beta".into(), "Gamma".into()];
+        assert_eq!(others(&grant).as_deref(), Some("Also works in Beta, Gamma. Revoking ends it there too."));
         grant.client_site = None;
         grant.scope = Some(KeyScope::Read);
         grant.last_used_at = Some("2026-12-23T08:15Z".into());

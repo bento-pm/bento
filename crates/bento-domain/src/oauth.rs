@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 
-use crate::{MemberId, OAuthGrantId, WorkspaceId};
+use crate::{MemberId, OAuthGrantId};
 
 /// What a key or a grant may do (ADR-0013). None implies another: `write` always comes with `read`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,8 +76,8 @@ pub struct AuthRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Allowed {
     pub request: AuthRequest,
-    pub workspace: WorkspaceId,
-    pub member: MemberId,
+    /// Who the person is in each workspace they chose.
+    pub members: Vec<MemberId>,
     pub scopes: Scopes,
 }
 
@@ -95,7 +95,8 @@ pub struct OAuthGrant {
     pub id: OAuthGrantId,
     pub client_name: String,
     pub client_site: Option<String>,
-    pub member: MemberId,
+    /// Names of the other workspaces it works in.
+    pub others: Vec<String>,
     pub scopes: Scopes,
     pub created_at: DateTime<Utc>,
     /// To the minute.

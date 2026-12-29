@@ -3,7 +3,7 @@
 - Date: 2026-12-24
 - Deciders: Max Batleforc
 - Replaces: —
-- Related: ADR-0008, ADR-0009, ADR-0012
+- Related: ADR-0008, ADR-0009, ADR-0012, ADR-0042 (a grant covers several workspaces)
 
 ## Context
 

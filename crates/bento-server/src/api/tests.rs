@@ -52,6 +52,8 @@ const TEST_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 type Code = (String, bento_domain::Allowed);
 type WorkspaceRow = (Workspace, Vec<(UserId, Role)>, Option<StoredImage>);
 
+type Memberships = Vec<(WorkspaceId, MemberId)>;
+
 #[derive(Default)]
 struct Rows {
     users: Vec<(User, String)>,
@@ -97,11 +99,13 @@ struct Rows {
     links: Vec<(String, String, UserId)>,
     codes: Vec<(String, UserId, String)>,
     keys: Vec<(WorkspaceId, bento_domain::ApiKey, String)>,
+    /// A person's membership has the id of their account, but in the workspaces a test names here.
+    seats: Vec<(WorkspaceId, UserId, MemberId)>,
     oauth_clients: Vec<bento_domain::OAuthClient>,
     /// By the hash of their token, with the hash of their code once allowed.
     oauth_requests: Vec<(String, bento_domain::AuthRequest, Option<Code>)>,
-    /// With the client and whether it was revoked.
-    grants: Vec<(WorkspaceId, bento_domain::OAuthGrant, String, bool)>,
+    /// Who it acts as in each workspace, the client, and whether it was revoked.
+    grants: Vec<(Memberships, bento_domain::OAuthGrant, String, bool)>,
     /// The hash, its grant, whether it refreshes, and whether it was traded.
     oauth_tokens: Vec<(String, bento_domain::OAuthGrantId, bool, bool)>,
     /// Those deactivated are gone.
@@ -308,6 +312,17 @@ impl AccountStore for Memory {
     }
 }
 
+impl Rows {
+    fn seat(&self, workspace: WorkspaceId, user: UserId) -> MemberId {
+        let named = self.seats.iter().find(|(w, u, _)| (*w, *u) == (workspace, user));
+        named.map_or(MemberId(user.0), |(_, _, member)| *member)
+    }
+
+    fn person(&self, member: MemberId) -> UserId {
+        self.seats.iter().find(|(_, _, m)| *m == member).map_or(UserId(member.0), |(_, user, _)| *user)
+    }
+}
+
 #[async_trait]
 impl WorkspaceStore for Memory {
     async fn of(&self, user: UserId) -> Result<Vec<Workspace>> {
@@ -318,7 +333,8 @@ impl WorkspaceStore for Memory {
             .filter_map(|(w, members, icon)| {
                 let role = members.iter().find(|(id, _)| *id == user)?.1;
                 let create_agents = data.agent_makers.contains(&MemberId(user.0));
-                Some(Workspace { role, member: MemberId(user.0), has_icon: icon.is_some(), create_agents, ..w.clone() })
+                let member = data.seat(w.id, user);
+                Some(Workspace { role, member, has_icon: icon.is_some(), create_agents, ..w.clone() })
             })
             .collect())
     }
@@ -334,9 +350,8 @@ impl WorkspaceStore for Memory {
                 ..w.clone()
             }));
         }
-        // A person's membership has the id of their account here.
-        let theirs = self.of(UserId(member.0)).await?;
-        Ok(theirs.into_iter().next())
+        let user = self.data().person(member);
+        Ok(self.of(user).await?.into_iter().find(|w| w.member == member))
     }
     async fn create(&self, d: &WorkspaceDetails, team: &TeamDetails, admin: UserId) -> Result<WorkspaceId> {
         let mut data = self.data();
@@ -498,7 +513,7 @@ impl MemberStore for Memory {
             .filter_map(|(id, role)| {
                 let (user, _) = data.users.iter().find(|(u, _)| u.id == *id)?;
                 Some(bento_domain::Member {
-                    id: MemberId(id.0),
+                    id: data.seat(workspace, *id),
                     user: *id,
                     name: user.name.clone(),
                     email: user.email.clone(),
@@ -531,12 +546,17 @@ impl MemberStore for Memory {
     }
     async fn remove(&self, workspace: WorkspaceId, _: MemberId, member: MemberId) -> Result<()> {
         let mut data = self.data();
+        for grant in &mut data.grants {
+            grant.0.retain(|seat| *seat != (workspace, member));
+            grant.3 |= grant.0.is_empty();
+        }
+        let user = data.person(member);
         let people = &mut data.workspaces.iter_mut().find(|w| w.0.id == workspace).ok_or(StoreError::NotFound)?.1;
-        let owners = people.iter().filter(|(id, r)| *r == Role::Owner && id.0 != member.0).count();
-        if people.iter().any(|(id, r)| id.0 == member.0 && *r == Role::Owner) && owners == 0 {
+        let owners = people.iter().filter(|(id, r)| *r == Role::Owner && *id != user).count();
+        if people.iter().any(|(id, r)| *id == user && *r == Role::Owner) && owners == 0 {
             return Err(StoreError::Invalid("last_owner".into()));
         }
-        people.retain(|(id, _)| id.0 != member.0);
+        people.retain(|(id, _)| *id != user);
         data.teams.iter_mut().filter(|t| t.0 == workspace).for_each(|t| t.3.retain(|m| *m != member));
         Ok(())
     }
@@ -3822,20 +3842,18 @@ impl ApiKeyStore for Memory {
         let (member, workspace, scopes) = (key.member, *workspace, Scopes::key(key.writes));
         if let Some((_, agent)) = data.agents.iter().find(|(_, a)| a.id == member) {
             return Ok(Some(KeyBearer {
-                member,
+                members: vec![(workspace, member)],
                 name: agent.name.clone(),
                 user: None,
-                workspace,
                 scopes,
                 client: None,
             }));
         }
         let user = data.users.iter().find(|(u, _)| u.id.0 == member.0).map(|(u, _)| u.clone());
         Ok(user.map(|user| KeyBearer {
-            member,
+            members: vec![(workspace, member)],
             name: user.name.clone(),
             user: Some(user),
-            workspace,
             scopes,
             client: None,
         }))
@@ -3890,13 +3908,20 @@ impl OAuthStore for Memory {
             id: bento_domain::OAuthGrantId::new(),
             client_name: allowed.request.client_name.clone(),
             client_site: allowed.request.client_site.clone(),
-            member: allowed.member,
+            others: Vec::new(),
             scopes: allowed.scopes,
             created_at: DateTime::UNIX_EPOCH,
             last_used_at: None,
         };
+        let mut seats = Vec::new();
+        for member in &allowed.members {
+            seats.extend(self.of_member(*member).await?.map(|w| (w.id, *member)));
+        }
+        if seats.is_empty() {
+            return Err(StoreError::NotFound);
+        }
         let (mut data, id) = (self.data(), grant.id);
-        data.grants.push((allowed.workspace, grant, allowed.request.client_id.clone(), false));
+        data.grants.push((seats, grant, allowed.request.client_id.clone(), false));
         data.oauth_tokens.push((tokens.access_hash.clone(), id, false, false));
         data.oauth_tokens.push((tokens.refresh_hash.clone(), id, true, false));
         Ok(id)
@@ -3922,19 +3947,24 @@ impl OAuthStore for Memory {
         let Some(id) = data.oauth_tokens.iter().find(|t| t.0 == access_hash && !t.2).map(|t| t.1) else {
             return Ok(None);
         };
-        let Some((workspace, grant, _, _)) = data.grants.iter_mut().find(|g| g.1.id == id && !g.3) else {
+        let Some((members, grant, _, _)) = data.grants.iter_mut().find(|g| g.1.id == id && !g.3) else {
             return Ok(None);
         };
         grant.last_used_at = Some(Utc::now());
-        let (member, workspace, scopes) = (grant.member, *workspace, grant.scopes);
+        let (members, scopes) = (members.clone(), grant.scopes);
         let client = Some(grant.client_name.clone());
-        let user = data.users.iter().find(|(u, _)| u.id.0 == member.0).map(|(u, _)| u.clone());
-        Ok(user.map(|user| KeyBearer { member, name: user.name.clone(), user: Some(user), workspace, scopes, client }))
+        let user = data.person(members[0].1);
+        let user = data.users.iter().find(|(u, _)| u.id == user).map(|(u, _)| u.clone());
+        Ok(user.map(|user| KeyBearer { members, name: user.name.clone(), user: Some(user), scopes, client }))
     }
     async fn grants(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<bento_domain::OAuthGrant>> {
         let data = self.data();
-        let theirs = data.grants.iter().rev().filter(|g| g.0 == workspace && g.1.member == member && !g.3);
-        Ok(theirs.map(|g| g.1.clone()).collect())
+        let theirs = data.grants.iter().rev().filter(|g| g.0.contains(&(workspace, member)) && !g.3);
+        let name = |id| data.workspaces.iter().find(|(w, _, _)| w.id == id).map(|(w, _, _)| w.name.clone());
+        let others = |seats: &[(WorkspaceId, MemberId)]| {
+            seats.iter().filter(|(id, _)| *id != workspace).filter_map(|(id, _)| name(*id)).collect()
+        };
+        Ok(theirs.map(|g| bento_domain::OAuthGrant { others: others(&g.0), ..g.1.clone() }).collect())
     }
     async fn revoke_grant(
         &self,
@@ -3943,8 +3973,7 @@ impl OAuthStore for Memory {
         grant: bento_domain::OAuthGrantId,
     ) -> Result<()> {
         let mut data = self.data();
-        let found =
-            data.grants.iter_mut().find(|g| g.0 == workspace && g.1.member == member && g.1.id == grant && !g.3);
+        let found = data.grants.iter_mut().find(|g| g.0.contains(&(workspace, member)) && g.1.id == grant && !g.3);
         found.ok_or(StoreError::NotFound)?.3 = true;
         Ok(())
     }

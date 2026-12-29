@@ -521,16 +521,16 @@ pub struct OAuthRequest {
     /// It asks to approve and merge code in the person's name. Left out unless they choose it.
     #[serde(default)]
     pub review: bool,
-    /// Those it may act in, one of them.
+    /// Those the person is in: they choose one or several.
     pub workspaces: Vec<Workspace>,
 }
 
-/// What a person lets an application do: act as them in one workspace.
+/// What a person lets an application do: act as them in the workspaces they chose, the same in each.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct OAuthConsent {
-    /// Id of the workspace.
-    pub workspace: String,
+    /// Ids of the workspaces, one at least.
+    pub workspaces: Vec<String>,
     /// None when it does not ask for it.
     #[serde(default)]
     pub scope: Option<KeyScope>,
@@ -556,6 +556,9 @@ pub struct OAuthGrant {
     pub id: String,
     pub client_name: String,
     pub client_site: Option<String>,
+    /// Names of the other workspaces it works in: revoking ends it there too.
+    #[serde(default)]
+    pub others: Vec<String>,
     /// None: it neither reads nor writes the workspace.
     pub scope: Option<KeyScope>,
     /// It runs the interactive agent sessions the member starts, as their agent.

@@ -87,6 +87,7 @@ Bento is an OAuth 2.1 server with PKCE, for clients without a secret. Any OAuth 
    `state`, your `scope`, `resource=https://bento.example.com/mcp` (the same for the whole API), `code_challenge` and
    `code_challenge_method=S256`.
 2. The member allows it. They come back with `code` and `state`, or with `error`. The code lasts a minute.
+   They may allow several of their workspaces: the token then works in each, and `GET /api/v1/me` lists them.
 3. Trade it at `/oauth/token`, as a form: `grant_type=authorization_code`, `code`, `redirect_uri`, `client_id`,
    `code_verifier`.
 4. Call the [API](API) with `Authorization: Bearer <access_token>`. It lasts an hour.

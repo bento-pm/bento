@@ -1,10 +1,10 @@
 # MCP
 
 Each server is an MCP server at `/mcp` ([ADR-0012](https://github.com/bento-pm/bento/blob/main/docs/adr/0012-mcp-hand-written-over-streamable-http.md)): its tools
-search, read and change issues, comments, descriptions, projects and cycles, as you, in one workspace. A client signs in
-with OAuth: it opens Bento, you pick the workspace and *Read only* or *Read and write*, and it shows in **Settings →
-Connected apps**, where you revoke it ([ADR-0013](https://github.com/bento-pm/bento/blob/main/docs/adr/0013-bento-is-the-authorization-server-of-its-mcp.md)).
-Or it sends an API key, which only reads unless you made it read and write.
+search, read and change issues, comments, descriptions, projects and cycles, as you. A client signs in with OAuth: it
+opens Bento, you pick [your workspaces](#several-workspaces) and *Read only* or *Read and write*, and it shows in
+**Settings → Connected apps**, where you revoke it ([ADR-0013](https://github.com/bento-pm/bento/blob/main/docs/adr/0013-bento-is-the-authorization-server-of-its-mcp.md)).
+Or it sends an API key, for one workspace, which only reads unless you made it read and write.
 
 ## Claude Code
 
@@ -30,6 +30,20 @@ a key instead, add `"headers": { "Authorization": "Bearer bento_…" }` beside `
 In **Connectors**, *Add custom connector*, the URL
 `https://bento.example.com/mcp`, and *OAuth* (or *API key*, with the key, as `Authorization: Bearer`). Claude
 connects from Anthropic's cloud: the server must be reachable from the internet, over HTTPS on port 443.
+
+## Several workspaces
+
+When you are in several, the page asks which ones: tick those the assistant may work in, or *All workspaces*. One
+connection is enough for all of them, with the same rights in each
+([ADR-0042](https://github.com/bento-pm/bento/blob/main/docs/adr/0042-one-oauth-connection-covers-the-workspaces-its-person-chooses.md)).
+
+- Every tool but `whoami` then takes `workspace`, the key in the workspace's URL (`acme`) or its id. The assistant fills
+  it in: say *in acme* when it could be either. Without it the call is refused, never sent to one of them by default.
+- In each workspace it acts as you there, with your role there. `whoami` lists them.
+- **Settings → Connected apps** shows it in each of its workspaces. Revoking it in one ends it in all. Leaving a
+  workspace takes only that one away.
+- To add or remove one, connect again: in Claude Code, `/mcp` → *bento* → *Clear authentication*, then *Authenticate*.
+  A client connected before this existed keeps its one workspace until then.
 
 ## Steer your agents
 

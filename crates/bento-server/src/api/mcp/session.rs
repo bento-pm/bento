@@ -169,7 +169,7 @@ pub fn tools() -> Vec<Tool> {
 async fn get_session(ctx: &Ctx, args: Value) -> Result<Done, Refusal> {
     let (session, claim) = claimed(ctx, &args)?;
     let now = state(&ctx.stores, &ctx.workspace, session, claim).await?.0;
-    let open = ctx.stores.sessions.agent_sessions(ctx.workspace.id, ctx.key.member, None).await;
+    let open = ctx.stores.sessions.agent_sessions(ctx.workspace.id, ctx.workspace.member, None).await;
     let Some(found) = open.map_err(|e| refusal(&e))?.into_iter().find(|s| s.id == session) else {
         return Ok(said(now, "This session has ended: stop.".to_owned()));
     };

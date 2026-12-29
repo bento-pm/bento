@@ -400,6 +400,10 @@ async fn run(cli: Cli) -> Result<(), Stop> {
     }
 }
 
+/// A refresh token works once: two workspaces cannot share one (ADR-0036).
+const SEVERAL: &str = "You allowed bt in several workspaces, and it keeps one token for each. Run bt login again and \
+                       choose one, then again for the next. Revoke this one in Settings \u{2192} Connected apps.";
+
 async fn sign_in(server: &str, key: bool, review: bool) -> Result<(), Stop> {
     let server = login::server(server)?;
     let secret = if key {
@@ -414,6 +418,9 @@ async fn sign_in(server: &str, key: bool, review: bool) -> Result<(), Stop> {
         login::browser(&server, review).await?
     };
     let me = Client::new(&server, &secret.token)?.read_account().await?;
+    if me.workspaces.len() > 1 {
+        return Err(Stop::Refused(SEVERAL.into()));
+    }
     let workspace = me.current().ok_or_else(|| Stop::Refused("This opens no workspace.".into()))?;
     let host = server.strip_prefix("https://").unwrap_or(&server);
     let name = format!("{host}/{}", workspace.url_key);

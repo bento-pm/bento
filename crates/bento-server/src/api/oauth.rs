@@ -1,5 +1,6 @@
 //! Bento is the OAuth 2.1 authorization server of its `/mcp` (ADR-0013): metadata, client registration, the code
-//! with PKCE, and the tokens. A token acts as a key of the member who allowed it (ADR-0009).
+//! with PKCE, and the tokens. A token acts as a key of the member who allowed it (ADR-0009), in each workspace they chose
+//! (ADR-0042).
 
 use std::sync::LazyLock;
 
@@ -33,7 +34,8 @@ const CODE_MINUTES: i64 = 1;
 /// A metadata document is a few hundred bytes.
 const DOCUMENT_MAX: usize = 5 * 1024;
 const REDIRECT_URIS_MAX: usize = 10;
-const SCOPES_WAIT: &str = "An admin of this workspace has not approved this yet, in Settings → Extensions.";
+const SCOPES_WAIT: &str = "An admin of each workspace has to approve this first, in Settings → Extensions.";
+const WORKSPACE_MISSING: &str = "Choose a workspace at least.";
 const SCOPES_INVALID: &str = "Allow something, and no more than the application asks for.";
 
 static OUTSIDE: LazyLock<reqwest::Result<Client>> = LazyLock::new(|| webhooks::outside(true, "Bento-OAuth"));
@@ -464,7 +466,9 @@ async fn token(stores: Data<Stores>, sent: Result<Form<TokenAsk>, actix_web::Err
             }
             match stores.oauth.open_grant(&allowed, &tokens).await {
                 Ok(_) => issued(&access, &refresh, allowed.scopes),
-                Err(StoreError::NotFound) => invalid("invalid_grant", "The member is no longer in the workspace."),
+                Err(StoreError::NotFound) => {
+                    invalid("invalid_grant", "The member is no longer in any of the workspaces.")
+                }
                 Err(e) => failed(&e),
             }
         }
@@ -521,11 +525,12 @@ pub async fn read_oauth_request(req: HttpRequest, stores: Data<Stores>, token: P
 
 /// Allow an application
 ///
-/// It acts as you in this workspace, as an API key would: never on its members, keys, settings, or your account.
+/// It acts as you in the workspaces you choose, as an API key would: never on their members, keys, settings, or your
+/// account.
 #[utoipa::path(tag = "oauth", params(("token" = String, Path, description = "The request, from the consent page's URL")), responses(
     (status = 200, description = "Where to send the browser: back to the application, with a code", body = OAuthRedirect),
-    (status = 404, description = "No such request, or not a member of this workspace", body = Problem),
-    (status = 422, description = "Nothing allowed, or more than it asks for", body = Problem),
+    (status = 404, description = "No such request, or not a member of one of these workspaces", body = Problem),
+    (status = 422, description = "No workspace, nothing allowed, or more than it asks for", body = Problem),
 ), security(("session" = [])))]
 #[post("/api/v1/oauth/requests/{token}/allow")]
 pub async fn allow_oauth_request(
@@ -536,9 +541,14 @@ pub async fn allow_oauth_request(
 ) -> Answer<OAuthRedirect> {
     let user = signed_in(&req, &stores).await?;
     let asked = pending(&stores, &token).await?;
-    let id = sent.workspace.parse().map(WorkspaceId).map_err(|_| not_found())?;
+    if sent.workspaces.is_empty() {
+        return Err(Refusal::invalid(WORKSPACE_MISSING));
+    }
     let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
-    let workspace = list.into_iter().find(|w| w.id == id).ok_or_else(not_found)?;
+    if !sent.workspaces.iter().all(|id| list.iter().any(|w| w.id.to_string() == *id)) {
+        return Err(not_found());
+    }
+    let chosen: Vec<_> = list.into_iter().filter(|w| sent.workspaces.contains(&w.id.to_string())).collect();
     let code = auth::random_token();
     let expires_at = Utc::now()
         .checked_add_signed(TimeDelta::minutes(CODE_MINUTES))
@@ -556,14 +566,20 @@ pub async fn allow_oauth_request(
     {
         return Err(Refusal::invalid(SCOPES_INVALID));
     }
-    // An extension gets no more than what an admin approved here, whatever the person ticked.
-    let extension = stores.extensions.extensions(id).await.map_err(|e| Refusal::failed(&e))?;
-    let extension = extension.into_iter().find(|e| e.manifest.client_id == asked.client_id);
-    let scopes = extension.map_or(scopes, |e| scopes.both(e.approved));
+    // An extension gets no more than what an admin approved, whatever the person ticked. A grant has the same scopes
+    // everywhere: those approved in every workspace that has the extension.
+    let mut scopes = scopes;
+    for workspace in &chosen {
+        let extensions = stores.extensions.extensions(workspace.id).await.map_err(|e| Refusal::failed(&e))?;
+        if let Some(extension) = extensions.into_iter().find(|e| e.manifest.client_id == asked.client_id) {
+            scopes = scopes.both(extension.approved);
+        }
+    }
     if scopes == Scopes::default() {
         return Err(Refusal::invalid(SCOPES_WAIT));
     }
-    let allowed = Allowed { request: asked.clone(), workspace: id, member: workspace.member, scopes };
+    let members = chosen.iter().map(|workspace| workspace.member).collect();
+    let allowed = Allowed { request: asked.clone(), members, scopes };
     stores
         .oauth
         .allow(&auth::sha256(&token), &auth::sha256(&code), &allowed, expires_at)
@@ -591,6 +607,7 @@ fn grant_body(grant: bento_domain::OAuthGrant) -> OAuthGrant {
         id: grant.id.to_string(),
         client_name: grant.client_name,
         client_site: grant.client_site,
+        others: grant.others,
         scope: match grant.scopes {
             Scopes { write: true, .. } => Some(KeyScope::Write),
             Scopes { read: true, .. } => Some(KeyScope::Read),
@@ -624,7 +641,7 @@ pub async fn read_oauth_grants(
 
 /// Revoke an application
 ///
-/// Its tokens stop working at once.
+/// Its tokens stop working at once, in every workspace it was given.
 #[utoipa::path(tag = "oauth", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("grant" = String, Path, description = "Id of the grant"),

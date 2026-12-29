@@ -175,21 +175,22 @@ impl ExtensionStore for Postgres {
                 .await
                 .map_err(error)?;
         // A code someone allowed a second ago would open a grant after this.
-        sqlx::query("DELETE FROM oauth_requests WHERE workspace_id = $1 AND client_id = $2")
-            .bind(workspace.0)
+        sqlx::query(
+            "UPDATE oauth_requests SET member_ids = ARRAY(
+                 SELECT unnest(member_ids) EXCEPT SELECT id FROM workspace_members WHERE workspace_id = $1)
+             WHERE client_id = $2 AND member_ids IS NOT NULL",
+        )
+        .bind(workspace.0)
+        .bind(&client)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        sqlx::query("DELETE FROM oauth_requests WHERE client_id = $1 AND member_ids = '{}'")
             .bind(&client)
             .execute(&mut *tx)
             .await
             .map_err(error)?;
-        let revoked: Vec<Uuid> = sqlx::query_scalar(
-            "UPDATE oauth_grants SET revoked_at = now()
-             WHERE workspace_id = $1 AND client_id = $2 AND revoked_at IS NULL RETURNING id",
-        )
-        .bind(workspace.0)
-        .bind(&client)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(error)?;
+        let revoked = crate::oauth::leave(&mut tx, workspace, None, Some(&client)).await?;
         for grant in &revoked {
             let why = json!({ "name": name, "why": "its extension was removed" });
             log::event(&mut tx, workspace, by, "oauth_grant.revoked", ("oauth_grant", *grant), &why).await?;
@@ -305,8 +306,7 @@ mod tests {
                 state: None,
                 scopes: asks.scopes,
             },
-            workspace: ws,
-            member: admin,
+            members: vec![admin],
             scopes: asks.scopes,
         };
         for (client, token) in [(URL, "its"), ("https://other.example/c.json", "other")] {
@@ -326,5 +326,51 @@ mod tests {
         assert!(pg.token_bearer("other").await.unwrap().is_some());
         assert!(pg.take_code("code").await.unwrap().is_none(), "a code on its way opens nothing");
         assert!(pg.extensions(ws).await.unwrap().is_empty());
+    }
+
+    #[sqlx::test]
+    async fn removed_from_one_workspace_a_grant_goes_on_in_the_others(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.members(ws).await.unwrap().remove(0);
+        let (two, there): (Uuid, Uuid) = sqlx::query_as(
+            "WITH w AS (INSERT INTO workspaces (name, url_key) VALUES ('Two', 'two') RETURNING id)
+             INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $1, 'owner' FROM w
+             RETURNING workspace_id, id",
+        )
+        .bind(admin.user.0)
+        .fetch_one(&pg.0)
+        .await
+        .unwrap();
+        let asks = manifest("1.0.0", &["read"]);
+        let id = pg.add_extension(ws, admin.id, &asks, asks.scopes).await.unwrap();
+        let soon = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
+        let allowed = Allowed {
+            request: AuthRequest {
+                client_id: URL.into(),
+                client_name: "Shell".into(),
+                client_site: None,
+                redirect_uri: "https://shell.example/cb".into(),
+                challenge: "c".into(),
+                state: None,
+                scopes: asks.scopes,
+            },
+            members: vec![admin.id, MemberId(there)],
+            scopes: asks.scopes,
+        };
+        let tokens = NewTokens {
+            access_hash: "a".into(),
+            access_expires_at: soon,
+            refresh_hash: "r".into(),
+            refresh_expires_at: soon,
+        };
+        pg.open_grant(&allowed, &tokens).await.unwrap();
+        pg.ask("asked", &allowed.request, soon).await.unwrap();
+        pg.allow("asked", "code", &allowed, soon).await.unwrap();
+
+        pg.remove_extension(ws, admin.id, id).await.unwrap();
+        let left = pg.token_bearer("a").await.unwrap().unwrap().members;
+        assert_eq!(left, [(WorkspaceId(two), MemberId(there))]);
+        assert_eq!(pg.take_code("code").await.unwrap().unwrap().members, [MemberId(there)]);
     }
 }

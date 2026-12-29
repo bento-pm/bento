@@ -3642,7 +3642,7 @@ fn an_application_is_allowed_in_the_chosen_workspace_and_the_browser_goes_back_t
     let path = "/api/v1/oauth/requests/ab12";
     app.answer(&format!("GET {path}"), Ok(&json(&oauth_request())));
     let consent = &app.0.state.consent;
-    assert_eq!((consent.workspace.as_str(), consent.scope), ("a", KeyScope::Read), "the current one, read only");
+    assert_eq!((consent.workspaces.len(), consent.scope), (0, KeyScope::Read), "none chosen for them, read only");
     assert!(app.0.find("consent-allow").is_some() && app.0.find("consent-deny").is_some());
 
     app.click("consent-workspace-b");
@@ -3653,7 +3653,7 @@ fn an_application_is_allowed_in_the_chosen_workspace_and_the_browser_goes_back_t
         app.answer(&format!("POST {path}/allow"), Ok(&json(&bento_api::OAuthRedirect { redirect_to: back.into() })));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
-        serde_json::json!({ "workspace": "b", "scope": "write", "sessions": false, "review": false })
+        serde_json::json!({ "workspaces": ["b"], "scope": "write", "sessions": false, "review": false })
     );
     assert_eq!(app.0.take_url_requests(), [back]);
     assert!(app.0.state.busy && app.0.find("consent-leaving").is_some(), "answered: nothing left to press");
@@ -3667,6 +3667,53 @@ fn an_application_is_allowed_in_the_chosen_workspace_and_the_browser_goes_back_t
 }
 
 #[test]
+fn several_workspaces_are_chosen_with_the_keyboard_alone() {
+    let mut app = consent_at("ab12");
+    let path = "/api/v1/oauth/requests/ab12";
+    app.answer(&format!("GET {path}"), Ok(&json(&oauth_request())));
+    app.press(Key::Enter);
+    assert!(app.0.find("consent-choose").is_some());
+    app.click("consent-allow");
+    assert!(app.0.state.client.sent.is_empty(), "nothing chosen, nothing to allow");
+
+    let to = |app: &mut App, key: &str| {
+        for _ in 0..20 {
+            if app.focused().ends_with(key) {
+                return;
+            }
+            app.press(Key::Tab);
+        }
+        panic!("Tab does not reach {key}");
+    };
+    let chosen = |app: &App| app.0.state.consent.workspaces.clone();
+    to(&mut app, "consent-every-workspace");
+    app.press(Key::Text(" ".into()));
+    assert_eq!(chosen(&app), ["a", "b"]);
+    assert!(app.0.find("consent-choose").is_none());
+    app.press(Key::Text(" ".into()));
+    assert!(chosen(&app).is_empty(), "again: none");
+    to(&mut app, "consent-workspace-a");
+    app.press(Key::Text(" ".into()));
+    to(&mut app, "consent-workspace-b");
+    app.press(Key::Text(" ".into()));
+    to(&mut app, "consent-allow");
+    app.press(Key::Enter);
+    let back = bento_api::OAuthRedirect { redirect_to: "http://127.0.0.1:33418/callback?code=c".into() };
+    let sent = app.answer(&format!("POST {path}/allow"), Ok(&json(&back)));
+    let sent: bento_api::OAuthConsent = serde_json::from_str(&sent).unwrap();
+    assert_eq!((sent.workspaces, sent.scope, sent.review), (vec!["a".into(), "b".into()], Some(KeyScope::Read), false));
+
+    // In a single one, there is nothing to choose.
+    let mut app = consent_at("ab12");
+    let asked = bento_api::OAuthRequest { workspaces: vec![workspace("b", Role::Member)], ..oauth_request() };
+    app.answer(&format!("GET {path}"), Ok(&json(&asked)));
+    assert!(app.0.find("consent-every-workspace").is_none());
+    app.click("consent-allow");
+    let sent = app.answer(&format!("POST {path}/allow"), Ok(&json(&back)));
+    assert!(sent.contains(r#""workspaces":["b"]"#), "{sent}");
+}
+
+#[test]
 fn an_application_that_only_runs_sessions_gets_nothing_else() {
     let mut app = consent_at("ab12");
     let path = "/api/v1/oauth/requests/ab12";
@@ -3677,12 +3724,13 @@ fn an_application_that_only_runs_sessions_gets_nothing_else() {
     let asked = bento_api::OAuthRequest { access: false, sessions: true, ..oauth_request() };
     app.answer(&format!("GET {path}"), Ok(&json(&asked)));
     assert!(app.0.find("consent-sessions").is_some() && app.0.find("consent-scope-read").is_none());
+    app.click("consent-workspace-a");
     app.click("consent-allow");
     let back = bento_api::OAuthRedirect { redirect_to: "http://127.0.0.1:33418/callback?code=c".into() };
     let sent = app.answer(&format!("POST {path}/allow"), Ok(&json(&back)));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
-        serde_json::json!({ "workspace": "a", "scope": null, "sessions": true, "review": false })
+        serde_json::json!({ "workspaces": ["a"], "scope": null, "sessions": true, "review": false })
     );
 }
 
@@ -3693,6 +3741,8 @@ fn approving_code_is_ticked_by_the_person_and_no_one_else() {
     for ticks in [0, 1, 2] {
         let mut app = consent_at("ab12");
         app.answer(&format!("GET {path}"), Ok(&json(&asked)));
+        app.click("consent-every-workspace");
+        assert!(!app.0.state.consent.review, "every workspace is not every right");
         for _ in 0..ticks {
             app.click("consent-review");
         }
@@ -3713,6 +3763,7 @@ fn an_expired_or_made_up_request_says_so_and_asks_nothing() {
     // Answered meanwhile, in another tab.
     let mut app = consent_at("ab12");
     app.answer("GET /api/v1/oauth/requests/ab12", Ok(&json(&oauth_request())));
+    app.click("consent-workspace-a");
     app.click("consent-allow");
     app.answer("POST /api/v1/oauth/requests/ab12/allow", Err(404));
     assert!(app.0.find("consent-gone").is_some());
@@ -3753,6 +3804,7 @@ fn a_connected_app_is_listed_and_revoked_once_confirmed() {
         id: id.into(),
         client_name: name.into(),
         client_site: Some("https://cursor.com".into()),
+        others: Vec::new(),
         scope: Some(KeyScope::Read),
         sessions: false,
         review: false,

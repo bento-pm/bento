@@ -15,6 +15,8 @@ theirs back. The tools are those of the `bento` MCP server. If they are missing,
   person what it says and where.
 - **Bring decisions, do not take them.** You may recommend. You act on what the person said in this conversation, or on
   what they allowed in advance for this very kind of question.
+- **The right workspace.** When the connection covers several, each tool but `whoami` takes `workspace`. Take it from what
+  the person said or from `whoami`; when it could be either, ask before you write. For "what needs me", look in each.
 - **Short.** Lead with what needs them. Name issues by their key and title. Nothing waits? Say so in one sentence, and
   stop there.
 

@@ -97,7 +97,7 @@ where
     B: MessageBody,
 {
     let request = consent(ann, client).await;
-    let body = json!({ "workspace": workspace, "scope": scope });
+    let body = json!({ "workspaces": [workspace], "scope": scope });
     let (status, said) = ann.json(Method::POST, &format!("/api/v1/oauth/requests/{request}/allow"), body).await;
     assert_eq!(status, 200);
     let back = url::Url::parse(said["redirect_to"].as_str().unwrap()).unwrap();
@@ -301,6 +301,188 @@ where
     (issued, access)
 }
 
+/// Ann owns `one`, and is a plain member of bob's `two` and `three`, with a membership of its own in each. Their ids, and
+/// hers.
+async fn three_workspaces<S, B>(memory: &Memory, app: &S, ann: &Client<'_, S>) -> ([String; 3], [String; 3], String)
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = Error>,
+    B: MessageBody,
+{
+    let (one, client) = ready(app, ann).await;
+    let bob = sign_in_as(app, "bob@b.c").await;
+    for key in ["two", "three"] {
+        let body = json!({ "name": format!("Name of {key}"), "url_key": key, "color": bento_api::rules::COLORS[0] });
+        assert_eq!(bob.json(Method::POST, "/api/v1/workspaces", body).await.0, 200);
+    }
+    let user = memory.credentials("ann@b.c").await.unwrap().unwrap().user;
+    let mut data = memory.data();
+    let mut hers = vec![user.0.to_string()];
+    let mut ids = vec![one];
+    for key in ["two", "three"] {
+        let row = data.workspaces.iter_mut().find(|w| w.0.url_key == key).unwrap();
+        row.1.push((user, Role::Member));
+        let (id, member) = (row.0.id, MemberId::new());
+        data.seats.push((id, user, member));
+        data.teams.iter_mut().find(|t| t.0 == id).unwrap().3.push(member);
+        ids.push(id.to_string());
+        hers.push(member.to_string());
+    }
+    (ids.try_into().unwrap(), hers.try_into().unwrap(), client)
+}
+
+#[actix_web::test]
+async fn one_connection_acts_in_each_workspace_chosen_as_its_member_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let ([one, two, three], [in_one, in_two, _], client) = three_workspaces(&memory, &app, &ann).await;
+
+    // What she is not in, or nothing at all, is not hers to give.
+    let request = consent(&ann, &client).await;
+    let allow = format!("/api/v1/oauth/requests/{request}/allow");
+    let stranger = WorkspaceId::new().to_string();
+    for (chosen, status) in [(json!([one, stranger]), 404), (json!(["one"]), 404), (json!([]), 422)] {
+        let sent = json!({ "workspaces": chosen, "scope": "write" });
+        assert_eq!(ann.json(Method::POST, &allow, sent).await.0, status, "{chosen}");
+    }
+
+    let both = json!({ "workspaces": [one, two], "scope": "write" });
+    let (issued, access) = granted(&ann, &client, "read write", both).await;
+    let rpc = async |token: &str, method: &str, params: Value| {
+        with_key(&app, token, super::mcp::rpc(method, params)).await.1["result"].clone()
+    };
+    let call = async |token: &str, name: &str, args: Value| {
+        rpc(token, "tools/call", json!({ "name": name, "arguments": args })).await
+    };
+    let said = |answer: &Value| answer["content"][0]["text"].as_str().unwrap().to_owned();
+
+    let hello = rpc(&access, "initialize", json!({})).await;
+    assert!(hello["instructions"].as_str().unwrap().contains("One of: one, two."), "{hello}");
+    let tools = rpc(&access, "tools/list", json!({})).await;
+    for tool in tools["tools"].as_array().unwrap() {
+        let takes = tool["inputSchema"]["properties"].get("workspace").is_some();
+        assert_eq!(takes, tool["name"] != "whoami", "{tool}");
+    }
+    let who = call(&access, "whoami", json!({})).await["structuredContent"].clone();
+    let each: Vec<_> = who["workspaces"].as_array().unwrap().iter().collect();
+    assert_eq!(each.len(), 2);
+    for (at, key, member, role) in [(0, "one", &in_one, "owner"), (1, "two", &in_two, "member")] {
+        assert_eq!(each[at]["workspace"]["url_key"], key);
+        assert_eq!((&each[at]["member"]["id"], &each[at]["member"]["role"]), (&json!(member), &json!(role)));
+    }
+    assert!(who.get("workspace").is_none(), "none of them is the one: {who}");
+
+    // As the member of each, by key or id.
+    for (name, id, member) in [("one", &one, &in_one), ("two", &two, &in_two)] {
+        let team = memory.data().teams.iter().find(|t| t.0.to_string() == *id).unwrap().2.key.to_string();
+        for named in [name, id.as_str()] {
+            let new = json!({ "workspace": named, "team": team, "title": "T" });
+            let made = call(&access, "create_issue", new).await;
+            assert_eq!(made["isError"], false, "{made}");
+            assert_eq!(made["structuredContent"]["creator"], json!(member), "{made}");
+            let made = made["structuredContent"]["id"].as_str().unwrap();
+            let kept = memory.data().issues.iter().find(|(_, i, _)| i.id.to_string() == made).unwrap().0;
+            assert_eq!(kept.to_string(), *id);
+        }
+    }
+
+    // Said by no one, or not given: refused, in the same words whether it exists or not.
+    let before = memory.data().issues.len();
+    let new = json!({ "team": "ONE", "title": "T" });
+    let refused = call(&access, "create_issue", new).await;
+    assert_eq!(refused["isError"], true);
+    assert!(said(&refused).contains("one, two") && !said(&refused).contains("three"), "{refused}");
+    assert_eq!(call(&access, "needs_me", json!({})).await["isError"], true);
+    let mut words = Vec::new();
+    for named in [json!("three"), json!(three), json!("nowhere"), json!(stranger), json!(3)] {
+        let refused = call(&access, "list_teams", json!({ "workspace": named })).await;
+        assert_eq!(refused["isError"], true, "{named}");
+        words.push(said(&refused));
+    }
+    words.dedup();
+    assert_eq!(words.len(), 1, "{words:?}");
+    assert_eq!(memory.data().issues.len(), before);
+
+    // Over REST the path says which.
+    let teams = async |token: &str, id: &str| {
+        with_key(&app, token, TestRequest::with_uri(&format!("/api/v1/workspaces/{id}/teams"))).await.0
+    };
+    assert_eq!([teams(&access, &one).await, teams(&access, &two).await, teams(&access, &three).await], [200, 200, 404]);
+    let me = with_key(&app, &access, TestRequest::with_uri("/api/v1/me")).await.1;
+    assert_eq!((&me["current_workspace"], me["workspaces"].as_array().unwrap().len()), (&Value::Null, 2));
+    assert_eq!(me["workspaces"][1]["member"], json!(in_two));
+
+    // It shows in each, and says it covers the other.
+    let grants =
+        async |id: &str| ann.send(TestRequest::with_uri(&format!("/api/v1/workspaces/{id}/oauth-grants"))).await.1;
+    assert_eq!(grants(&one).await[0]["others"], json!(["Name of two"]));
+    assert_eq!(grants(&two).await[0]["others"], json!(["W"]));
+    assert_eq!(grants(&three).await, json!([]));
+
+    // Refreshed: the same two. Then she leaves one, and the other goes on, alone.
+    let refresh = async |old: &Value| {
+        let form = [("grant_type", "refresh_token"), ("refresh_token", old.as_str().unwrap()), ("client_id", &client)];
+        trade(&app, &form).await.1
+    };
+    let newer = refresh(&issued["refresh_token"]).await;
+    let access = newer["access_token"].as_str().unwrap().to_owned();
+    let who = call(&access, "whoami", json!({})).await;
+    assert_eq!(who["structuredContent"]["workspaces"].as_array().unwrap().len(), 2);
+    let (workspace, member) = {
+        let data = memory.data();
+        (data.workspaces.iter().find(|w| w.0.url_key == "two").unwrap().0.id, data.seats[0].2)
+    };
+    MemberStore::remove(memory.as_ref(), workspace, member, member).await.unwrap();
+    assert_eq!(call(&access, "list_teams", json!({ "workspace": "two" })).await["isError"], true);
+    assert_eq!(teams(&access, &two).await, 404);
+    for args in [json!({}), json!({ "workspace": "one" })] {
+        assert_eq!(call(&access, "list_teams", args).await["isError"], false, "the only one left");
+    }
+    assert_eq!(grants(&one).await[0]["others"], json!([]));
+    let tools = rpc(&access, "tools/list", json!({})).await;
+    assert!(!tools.to_string().contains("One of: one"), "as a connection of one workspace");
+}
+
+#[actix_web::test]
+async fn what_a_connection_may_do_holds_in_each_workspace_and_revoking_ends_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let ([one, two, _], _, client) = three_workspaces(&memory, &app, &ann).await;
+    let both = json!({ "workspaces": [one, two], "scope": "read" });
+    let (issued, access) = granted(&ann, &client, "read write review", both).await;
+    assert_eq!(issued["scope"], "read");
+
+    for (name, id) in [("one", &one), ("two", &two)] {
+        let call = async |tool: &str, args: Value| {
+            let params = json!({ "name": tool, "arguments": args });
+            with_key(&app, &access, super::mcp::rpc("tools/call", params)).await.1["result"].clone()
+        };
+        assert_eq!(call("list_teams", json!({ "workspace": name })).await["isError"], false);
+        let new = json!({ "workspace": name, "team": "ONE", "title": "T" });
+        let refused = call("create_issue", new).await;
+        assert!(refused["content"][0]["text"].as_str().unwrap().contains("only reads"), "{refused}");
+        let review = json!({ "workspace": name, "issue": "ONE-1", "url": "u", "head": "h", "verdict": "approved" });
+        assert_eq!(call("submit_review", review).await["isError"], true);
+        let label = json!({ "name": "Bug", "color": "#eb5757" });
+        let label = TestRequest::post().uri(&format!("/api/v1/workspaces/{id}/labels")).set_json(label);
+        assert_eq!(with_key(&app, &access, label).await.0, 403);
+    }
+    assert!(memory.data().issues.is_empty());
+
+    let grants = format!("/api/v1/workspaces/{two}/oauth-grants");
+    let id = ann.send(TestRequest::with_uri(&grants)).await.1[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(ann.send(TestRequest::delete().uri(&format!("{grants}/{id}"))).await, (200, json!([])));
+    assert_eq!(with_key(&app, &access, whoami()).await.0, 401);
+    let left = ann.send(TestRequest::with_uri(&format!("/api/v1/workspaces/{one}/oauth-grants"))).await.1;
+    assert_eq!(left, json!([]), "gone from the other too");
+    let old = issued["refresh_token"].as_str().unwrap();
+    let form = [("grant_type", "refresh_token"), ("refresh_token", old), ("client_id", &client)];
+    assert_eq!(trade(&app, &form).await.0, 400);
+}
+
 #[actix_web::test]
 async fn a_person_allows_no_more_than_what_is_asked() {
     let dir = tempfile::tempdir().unwrap();
@@ -316,18 +498,18 @@ async fn a_person_allows_no_more_than_what_is_asked() {
         let at = format!("/api/v1/oauth/requests/{request}");
         let asked = ann.send(TestRequest::with_uri(&at)).await.1;
         assert_eq!((&asked["access"], &asked["sessions"]), (&json!(access), &json!(sessions)), "{asks}");
-        let mut more = vec![json!({ "workspace": workspace })];
+        let mut more = vec![json!({ "workspaces": [workspace] })];
         if !access {
-            more.push(json!({ "workspace": workspace, "scope": "read", "sessions": true }));
+            more.push(json!({ "workspaces": [workspace], "scope": "read", "sessions": true }));
         }
         if !sessions {
-            more.push(json!({ "workspace": workspace, "scope": "read", "sessions": true }));
+            more.push(json!({ "workspaces": [workspace], "scope": "read", "sessions": true }));
         }
         for sent in more {
             assert_eq!(ann.json(Method::POST, &format!("{at}/allow"), sent.clone()).await.0, 422, "{asks}: {sent}");
         }
     }
-    let both = json!({ "workspace": workspace, "scope": "write", "sessions": true });
+    let both = json!({ "workspaces": [workspace], "scope": "write", "sessions": true });
     let (issued, access) = granted(&ann, &client, "write sessions", both).await;
     assert_eq!(issued["scope"], "read write sessions");
     assert_eq!(with_key(&app, &access, whoami()).await.1["result"]["structuredContent"]["access"], "read-write");
@@ -371,7 +553,7 @@ async fn a_sessions_token_runs_the_interactive_sessions_its_person_started_and_n
         runs.push(made[0]["id"].as_str().unwrap().to_owned());
     }
     let [mine, anns, headless] = [&runs[0], &runs[1], &runs[2]];
-    let (issued, token) = granted(&bob, &client, "sessions", json!({ "workspace": id, "sessions": true })).await;
+    let (issued, token) = granted(&bob, &client, "sessions", json!({ "workspaces": [id], "sessions": true })).await;
     assert_eq!(issued["scope"], "sessions");
     let call = async |method: Method, path: &str, body: Value| {
         let request = TestRequest::with_uri(&format!("{ws}{path}")).method(method).set_json(body);
@@ -505,7 +687,7 @@ async fn only_an_application_let_do_it_approves_and_merges_and_its_name_stays() 
     };
 
     // Asked for, the box not ticked: as a `read write` grant from before.
-    let left = json!({ "workspace": id, "scope": "write" });
+    let left = json!({ "workspaces": [id], "scope": "write" });
     let (issued, writes) = granted(&ann, &client, "read write review", left).await;
     assert_eq!(issued["scope"], "read write");
     assert_eq!(names(&writes).await, [true, false, false]);
@@ -518,8 +700,8 @@ async fn only_an_application_let_do_it_approves_and_merges_and_its_name_stays() 
 
     // Neither what was not asked for, nor deciding on what cannot be read.
     for (asks, given) in [
-        ("read write", json!({ "workspace": id, "scope": "write", "review": true })),
-        ("read review sessions", json!({ "workspace": id, "sessions": true, "review": true })),
+        ("read write", json!({ "workspaces": [id], "scope": "write", "review": true })),
+        ("read review sessions", json!({ "workspaces": [id], "sessions": true, "review": true })),
     ] {
         let at = format!("/api/v1/oauth/requests/{}/allow", consent_for(&ann, &client, asks).await);
         assert_eq!(ann.json(Method::POST, &at, given).await.0, 422, "{asks}");
@@ -527,7 +709,7 @@ async fn only_an_application_let_do_it_approves_and_merges_and_its_name_stays() 
 
     // Ticked, without writing.
     let (issued, reviews) =
-        granted(&ann, &client, "review", json!({ "workspace": id, "scope": "read", "review": true })).await;
+        granted(&ann, &client, "review", json!({ "workspaces": [id], "scope": "read", "review": true })).await;
     assert_eq!(issued["scope"], "read review");
     assert_eq!(names(&reviews).await, [true, true, true]);
     let call = async |name: &str, args: Value| with_key(&app, &reviews, tool(name, args)).await.1["result"].clone();

@@ -30,20 +30,22 @@ fn refusal(e: &StoreError) -> Refusal {
 /// The workspace as who asks sees it. Someone else's is a plain 404. The one way in for API keys: a route that gives
 /// more than the content of the workspace starts with `signed_in`.
 pub(super) async fn own_workspace(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Workspace, Refusal> {
-    let key = match caller(req, stores).await? {
+    let member = match caller(req, stores).await? {
         Caller::Person(user) => {
             let list = stores.workspaces.of(user.id).await.map_err(|e| Refusal::failed(&e))?;
             return list.into_iter().find(|w| w.id == id).ok_or_else(not_found);
         }
-        Caller::Key(key) if key.workspace != id => return Err(not_found()),
-        Caller::Key(key) if !key.scopes.write && !req.method().is_safe() => {
-            return Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads."));
+        Caller::Key(key) => {
+            let member = key.member(id).ok_or_else(not_found)?;
+            if !key.scopes.write && !req.method().is_safe() {
+                return Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads."));
+            }
+            member
         }
-        Caller::Key(key) => key,
         Caller::Sessions(_) => return Err(super::sessions_refused()),
         Caller::Runner(_) => return Err(super::runner_refused()),
     };
-    stores.workspaces.of_member(key.member).await.map_err(|e| Refusal::failed(&e))?.ok_or_else(not_found)
+    stores.workspaces.of_member(member).await.map_err(|e| Refusal::failed(&e))?.ok_or_else(not_found)
 }
 
 /// Who decides on code: a person in Bento, or through an application they gave the `review` scope, whose name comes with
@@ -55,10 +57,8 @@ pub(super) async fn deciding(
 ) -> Result<(Workspace, Option<String>), Refusal> {
     match caller(req, stores).await? {
         Caller::Key(key) if key.scopes.review => {
-            if key.workspace != id {
-                return Err(not_found());
-            }
-            let workspace = stores.workspaces.of_member(key.member).await.map_err(|e| Refusal::failed(&e))?;
+            let member = key.member(id).ok_or_else(not_found)?;
+            let workspace = stores.workspaces.of_member(member).await.map_err(|e| Refusal::failed(&e))?;
             Ok((workspace.ok_or_else(not_found)?, key.client))
         }
         Caller::Key(_) => Err(Refusal::new(StatusCode::FORBIDDEN, NOT_A_REVIEWER)),

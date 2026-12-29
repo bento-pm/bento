@@ -159,7 +159,7 @@ cat >"$WORK/bin/xdg-open" <<STUB
 #!/usr/bin/env bash
 set -euo pipefail
 to=\$(curl -s -b "$WORK/jar" -o /dev/null -w '%{redirect_url}' "\$1")
-curl -sf "\$(curl -sf -b "$WORK/jar" -H 'content-type: application/json' -d '{"workspace":"$WS","scope":"write","review":true}' \
+curl -sf "\$(curl -sf -b "$WORK/jar" -H 'content-type: application/json' -d '{"workspaces":["$WS"],"scope":"write","review":true}' \
     "$BENTO/api/v1/oauth/requests/\${to##*request=}/allow" | jq -r .redirect_to)" >/dev/null
 STUB
 printf '#!/bin/sh\nsed -i "s/^> +cart.txt$/&\\nWhere is the test?/" "$1"\n' >"$WORK/bin/noting"
