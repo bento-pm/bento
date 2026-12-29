@@ -21,3 +21,24 @@ tasks:
     cmds:
       - task: sdk:typescript:lint
       - pnpm test
+
+  shell:page:
+    desc: Build the page of bento-shell into crates/bento-shell/web/dist
+    dir: crates/bento-shell/web
+    cmds:
+      - pnpm install --frozen-lockfile
+      - pnpm run build
+
+  shell:page:lint:
+    desc: Type-check the page of bento-shell
+    dir: crates/bento-shell/web
+    cmds:
+      - pnpm install --frozen-lockfile
+      - pnpm run typecheck
+
+  shell:page:test:
+    desc: Build and test the page of bento-shell
+    dir: crates/bento-shell/web
+    cmds:
+      - task: shell:page
+      - pnpm test

@@ -5,8 +5,8 @@
 listen = "0.0.0.0:8093"
 # Bento's address, as browsers reach it.
 public_url = "https://bento.example.com"
-# The page.
-web_dir = "crates/bento-shell/web"
+# The page, as `task shell:page` builds it.
+web_dir = "crates/bento-shell/web/dist"
 # The guest images, each version under a name of its own: browsers keep them for a year. `guest/build <folder>` makes the one of
 # the container image, in <folder>/images.
 images_dir = "images"

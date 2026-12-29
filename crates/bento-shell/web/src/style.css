@@ -1,0 +1,38 @@
+/* The dark colors of Bento's client (crates/bento-app/src/theme.rs): a terminal is dark whatever the system prefers. */
+:root {
+  --base: #111212;
+  --raised: #1d1e1f;
+  --border: #2c2d2f;
+  --field: #6e6f71;
+  --text: #e2e3e5;
+  --soft: #949597;
+  --accent: #5e69d1;
+  color-scheme: dark;
+  font: 14px/1.5 Inter, system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--base); color: var(--text); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+h1 { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+#status { margin: 0; flex: 1; min-width: 12em; color: var(--soft); }
+#actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#alert { margin: 0; padding: 8px 12px; background: #4a1d20; color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
+button { min-height: 28px; padding: 2px 10px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--field); border-radius: 6px; cursor: pointer; }
+button:hover { background: #28292b; }
+button.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 2px solid #a5adf5; outline-offset: 2px; }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; }
+#tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+[role="tab"][aria-selected="true"] { background: #3b3f63; border-color: #a5adf5; }
+#keys { color: var(--soft); font-size: 12px; }
+#panels { flex: 1; min-height: 0; }
+[role="tabpanel"] { height: 100%; padding: 0 4px 4px 12px; }
+dialog { width: min(30rem, 90vw); color: var(--text); background: var(--raised); border: 1px solid var(--field); border-radius: 10px; }
+dialog::backdrop { background: #000a; }
+dialog h2 { margin: 0 0 12px; font-size: 16px; }
+dialog label { display: block; margin-bottom: 12px; }
+dialog :is(input, select, textarea) { display: block; width: 100%; margin-top: 4px; padding: 6px 8px; font: inherit; color: var(--text); background: var(--base); border: 1px solid var(--field); border-radius: 6px; }
+menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }

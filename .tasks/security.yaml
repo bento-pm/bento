@@ -3,12 +3,13 @@ version: "3"
 # `task audit` checks the dependencies and the image for CVEs. The exception policy: weebo-security.
 tasks:
   audit:
-    desc: "The mandatory audit: Rust advisories and bans, the SDK's npm advisories, the image's CVEs, open exceptions"
+    desc: "The mandatory audit: Rust advisories and bans, the npm advisories of the SDK and of bento-shell's page, the image's CVEs, open exceptions"
     cmds:
       - task: audit:expiry
       - task: audit:rust
       - task: deny
       - task: sdk:typescript:audit
+      - task: shell:page:audit
       - task: audit:image
 
   audit:expiry:
@@ -32,6 +33,12 @@ tasks:
     dir: sdk/typescript
     cmds:
       # From pnpm-lock.yaml, so no install; the whole tree, dev dependencies too: they build what ships.
+      - pnpm audit --audit-level high
+
+  shell:page:audit:
+    desc: Check the npm dependencies of bento-shell's page for high and critical advisories
+    dir: crates/bento-shell/web
+    cmds:
       - pnpm audit --audit-level high
 
   audit:image:

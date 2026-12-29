@@ -54,7 +54,7 @@ impl Manifest {
                     "on": "agent_session",
                     "when": { "mode": "interactive", "runs_on": "browser", "started_by": "me" },
                     "label": { "en": "Open in browser", "fr": "Ouvrir dans le navigateur" },
-                    "url": format!("{at}/?session={{session.id}}"),
+                    "url": format!("{at}/?workspace={{workspace.id}}&session={{session.id}}"),
                 }],
             },
         }))
@@ -204,6 +204,9 @@ mod tests {
         let said: serde_json::Value =
             serde_json::from_slice(&read_body(get("/shell/.well-known/bento-extension.json").await).await).unwrap();
         assert_eq!(said["client_id"], "https://b.example/shell/.well-known/bento-extension.json");
-        assert_eq!(said["bento"]["actions"][0]["url"], "https://b.example/shell/?session={session.id}");
+        assert_eq!(
+            said["bento"]["actions"][0]["url"],
+            "https://b.example/shell/?workspace={workspace.id}&session={session.id}"
+        );
     }
 }

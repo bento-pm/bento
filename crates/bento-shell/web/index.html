@@ -1,10 +1,43 @@
 <!DOCTYPE html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>Bento in the browser</title>
-<main>
-<h1>Not here yet</h1>
-<p>This version of bento-shell cannot open a session in the browser yet. Run it on a machine instead.</p>
-</main>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta name="color-scheme" content="dark" />
+    <title>Bento in the browser</title>
+    <link rel="icon" href="data:," />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <header>
+      <h1 id="title">Bento</h1>
+      <p id="status" role="status"></p>
+      <div id="actions" hidden>
+        <button id="waiting" type="button"></button>
+        <button id="finish" type="button" class="main"></button>
+        <button id="clear" type="button"></button>
+        <label><input id="reader" type="checkbox" /> <span id="reader-label"></span></label>
+      </div>
+    </header>
+    <p id="alert" role="alert" hidden></p>
+    <main>
+      <div id="bar" hidden>
+        <div id="tabs" role="tablist"></div>
+        <button id="new" type="button"></button>
+        <span id="keys"></span>
+      </div>
+      <div id="panels"></div>
+    </main>
+    <dialog id="ask" aria-labelledby="ask-title">
+      <form method="dialog">
+        <h2 id="ask-title"></h2>
+        <div id="ask-fields"></div>
+        <menu>
+          <button type="button" id="ask-no"></button>
+          <button value="yes" class="main" id="ask-yes"></button>
+        </menu>
+      </form>
+    </dialog>
+    <noscript>This page needs JavaScript.</noscript>
+  </body>
 </html>

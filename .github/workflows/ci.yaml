@@ -78,6 +78,7 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with: { install_args: "task node pnpm" }
       - run: task sdk:typescript:test
+      - run: task shell:page:test
 
   web:
     runs-on: ubuntu-24.04

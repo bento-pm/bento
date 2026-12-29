@@ -64,11 +64,19 @@ RUN case "$(uname -m)" in \
 COPY crates/bento-shell/guest /guest
 RUN /guest/build /out
 
+# Its page (#294).
+FROM node:24-trixie AS page
+RUN npm install -g pnpm@12.31.0
+WORKDIR /bento
+COPY openapi.json .
+COPY crates/bento-shell/web crates/bento-shell/web
+RUN cd crates/bento-shell/web && pnpm install --frozen-lockfile && pnpm run build
+
 # bento-shell, agent sessions in the browser (#283): `--target bento-shell`.
 FROM debian:trixie-slim AS bento-shell
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/bento-shell /usr/local/bin/bento-shell
-COPY crates/bento-shell/web /usr/share/bento-shell/web
+COPY --from=page /bento/crates/bento-shell/web/dist /usr/share/bento-shell/web
 COPY --from=guest /out /usr/share/bento-shell
 USER 10001
 ENV BENTO_SHELL_CONFIG=/etc/bento-shell/bento-shell.toml \
