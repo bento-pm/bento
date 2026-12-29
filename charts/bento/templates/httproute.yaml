@@ -14,6 +14,13 @@ spec:
       backendRefs:
         - { name: {{ include "bento.name" . }}-discord, port: 8092 }
     {{- end }}
+    {{- if .Values.shell.enabled }}
+    - matches: [{ path: { type: PathPrefix, value: /shell } }]
+      backendRefs:
+        - { name: {{ include "bento.name" . }}-shell, port: 8093 }
+      # The terminals' network is one connection that stays open (#292).
+      timeouts: { request: "0s" }
+    {{- end }}
     - backendRefs:
         - { name: {{ include "bento.name" . }}, port: {{ .Values.service.port }} }
       # Live connections stay open: no request timeout.

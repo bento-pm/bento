@@ -30,7 +30,7 @@ pub const URL_KEY_INVALID: &str =
 pub const URL_KEY_RESERVED: &str = "This URL is taken by one of Bento's own pages: pick another.";
 /// The first part of the paths of Bento's own pages, and of the services that may share its address (ADR-0032): a
 /// workspace's pages start with its URL, so none may be one of these.
-pub const RESERVED_URL_KEYS: [&str; 26] = [
+pub const RESERVED_URL_KEYS: [&str; 27] = [
     "api",
     "app",
     "assets",
@@ -53,6 +53,7 @@ pub const RESERVED_URL_KEYS: [&str; 26] = [
     "ready",
     "reset-password",
     "settings",
+    "shell",
     "sign-up",
     "slack",
     "users",

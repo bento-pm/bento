@@ -2,8 +2,8 @@ name: Image
 
 # The images on ghcr.io, built from main and from each version tag for amd64 and arm64, scanned, then signed: the
 # server's, and bento-git's (the forge service, #188) as `<repository>-git`, bento-slack's (#65) as
-# `<repository>-slack`, and bento-discord's (#263) as `<repository>-discord`. Each version tag also publishes the Helm
-# chart (#248), signed too.
+# `<repository>-slack`, bento-discord's (#263) as `<repository>-discord`, and bento-shell's (#291) as
+# `<repository>-shell`. Each version tag also publishes the Helm chart (#248), signed too.
 on:
   push:
     branches: [main]
@@ -28,6 +28,7 @@ jobs:
           - { name: git, target: bento-git, suffix: "-git" }
           - { name: slack, target: bento-slack, suffix: "-slack" }
           - { name: discord, target: bento-discord, suffix: "-discord" }
+          - { name: shell, target: bento-shell, suffix: "-shell" }
         arch:
           - { name: amd64, runner: ubuntu-24.04 }
           - { name: arm64, runner: ubuntu-24.04-arm }
@@ -103,6 +104,7 @@ jobs:
           - { name: git, suffix: "-git" }
           - { name: slack, suffix: "-slack" }
           - { name: discord, suffix: "-discord" }
+          - { name: shell, suffix: "-shell" }
     env:
       IMAGE: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
     runs-on: ubuntu-24.04

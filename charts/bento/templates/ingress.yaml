@@ -26,6 +26,12 @@ spec:
             backend:
               service: { name: {{ include "bento.name" . }}-discord, port: { name: http } }
           {{- end }}
+          {{- if .Values.shell.enabled }}
+          - path: /shell
+            pathType: Prefix
+            backend:
+              service: { name: {{ include "bento.name" . }}-shell, port: { name: http } }
+          {{- end }}
           - path: /
             pathType: Prefix
             backend:

@@ -5,9 +5,9 @@ ENV RUSTUP_TOOLCHAIN=1.100.1
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/bento/target \
-    cargo build --release --locked -p bento-server -p bento-git -p bento-slack -p bento-discord \
+    cargo build --release --locked -p bento-server -p bento-git -p bento-slack -p bento-discord -p bento-shell \
     && cp target/release/bento target/release/bento-git target/release/bento-slack target/release/bento-discord \
-        /usr/local/bin/
+        target/release/bento-shell /usr/local/bin/
 
 FROM rust:1.100.1-trixie AS web
 WORKDIR /bento
@@ -50,6 +50,16 @@ WORKDIR /var/lib/bento-discord
 ENV BENTO_DISCORD_CONFIG=/etc/bento-discord/bento-discord.toml
 EXPOSE 8092
 CMD ["bento-discord"]
+
+# bento-shell, agent sessions in the browser (#283): `--target bento-shell`. It reaches nothing: no certificates.
+FROM debian:trixie-slim AS bento-shell
+COPY --from=build /usr/local/bin/bento-shell /usr/local/bin/bento-shell
+COPY crates/bento-shell/web /usr/share/bento-shell/web
+USER 10001
+ENV BENTO_SHELL_CONFIG=/etc/bento-shell/bento-shell.toml \
+    BENTO_SHELL__WEB_DIR=/usr/share/bento-shell/web BENTO_SHELL__IMAGES_DIR=/usr/share/bento-shell/images
+EXPOSE 8093
+CMD ["bento-shell"]
 
 # The server, the default target.
 FROM debian:trixie-slim

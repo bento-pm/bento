@@ -22,7 +22,8 @@ certificate, one DNS name, one Ingress), they could not be routed apart.
   that forges, Slack and Bento were given then. `bento-discord`, unreleased, moved without them.
 - Bento refuses a workspace URL that is the first segment of one of its own paths or of one of these services
   (`rules::RESERVED_URL_KEYS`), when a workspace is made or renamed. One that already has such a URL keeps it.
-- The Helm chart routes `/discord` to the bot on Bento's own host, and the bot's public URL defaults to Bento's.
+- The Helm chart routes `/discord` to the bot on Bento's own host, and the bot's public URL defaults to Bento's. It routes
+  `/shell` to `bento-shell` in the same way.
 
 ## Alternatives
 
