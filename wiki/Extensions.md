@@ -33,7 +33,8 @@ permission.
 
 [Discord](Discord), [Slack](Slack) and [the forges](Forges) are services you run beside Bento. Each has its manifest, at
 `…/discord`, `…/slack` and `…/git`, once its `public_url` is set. Adding one does not set it up: its guide does. Only
-Discord asks for rights, to act as the members who link their account.
+Discord asks for rights, to act as the members who link their account. A fourth, at `…/shell`, runs agent sessions
+[in the browser](Browser), and asks for that right.
 
 ## What an approval does
 

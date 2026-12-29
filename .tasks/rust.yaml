@@ -47,6 +47,11 @@ tasks:
     cmds:
       - scripts/discord-e2e
 
+  test:shell:
+    desc: "Run an agent session in a real Chrome, against a real Bento (needs podman or docker, jq, node, pnpm, python3, and `task db`)"
+    cmds:
+      - scripts/shell-e2e
+
   test:bt:
     desc: Run bt against two real Bento servers (needs curl, jq, git, and `task db`)
     cmds:

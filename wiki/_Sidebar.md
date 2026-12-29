@@ -15,6 +15,7 @@
 - [MCP](MCP)
 - [caffeine](Caffeine)
 - [hooked](Hooked)
+- [In the browser](Browser)
 - [Recurring maintenance](Recurring-Maintenance)
 - [Vitrine](Vitrine)
 

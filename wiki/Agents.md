@@ -282,6 +282,7 @@ time spent waiting for a person, and merge requests that were reverted.
 
 - [caffeine](Caffeine): each session becomes a run of a pipeline, without anyone in front of it.
 - [hooked](Hooked): a person starts each session and drives it.
+- [In the browser](Browser): the same in a tab, without a machine to register.
 - [Over MCP](MCP#an-agent-that-reports-over-mcp): the coding agent reports by itself.
 - [Recurring maintenance](Recurring-Maintenance): a schedule opens the issues.
 - [Vitrine](Vitrine): the pages an agent publishes, on its issues.
