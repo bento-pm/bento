@@ -275,3 +275,45 @@ where
 {
     who.send(TestRequest::with_uri("/api/v1/me")).await.1["id"].clone()
 }
+
+#[actix_web::test]
+async fn an_issue_moves_to_another_team_of_the_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let (_, me) = ann.json(Method::POST, "/api/v1/workspaces", body).await;
+    let ws = format!("/api/v1/workspaces/{}", me["current_workspace"].as_str().unwrap());
+    let new_team = async |key: &str| {
+        let team = json!({ "key": key, "name": key, "private": false });
+        assert_eq!(ann.json(Method::POST, &format!("{ws}/teams"), team).await.0, 200);
+        memory.data().teams.iter().find(|t| t.2.key.to_string() == key).unwrap().1
+    };
+    let (eng, ops, out) = (new_team("ENG").await, new_team("OPS").await, new_team("OUT").await);
+    // She sees it, and is not in it.
+    memory.data().teams.iter_mut().filter(|t| t.1 == out).for_each(|t| t.3.clear());
+    assert_eq!(ann.json(Method::POST, &format!("{ws}/teams/{eng}/issues"), json!({ "title": "Lost" })).await.0, 200);
+    let made = ann.json(Method::POST, &format!("{ws}/api-keys"), json!({ "name": "MCP", "scope": "write" })).await.1;
+    let token = made["token"].as_str().unwrap();
+    let call = async |method: &str, args: Value| with_key(&app, token, rpc(method, args)).await.1["result"].clone();
+    let tool = async |name: &str, args: Value| call("tools/call", json!({ "name": name, "arguments": args })).await;
+
+    let listed = call("tools/list", json!({})).await;
+    let update = listed["tools"].as_array().unwrap().iter().find(|t| t["name"] == "update_issue").unwrap();
+    assert_eq!(update["inputSchema"]["properties"]["team"]["type"], "string");
+
+    let old = tool("search_issues", json!({ "team": "ENG" })).await["structuredContent"]["issues"][0].clone();
+    let before = old["identifier"].as_str().unwrap();
+    for (team, why) in [("OUT", "Only the members of this team can do this."), ("NOPE", "Not found.")] {
+        let refused = tool("update_issue", json!({ "issue": before, "team": team })).await;
+        assert_eq!((&refused["isError"], &refused["content"][0]["text"]), (&json!(true), &json!(why)));
+    }
+    let moved = tool("update_issue", json!({ "issue": before, "team": "ops", "state": "doing" })).await;
+    let now = &moved["structuredContent"];
+    assert!(now["identifier"].as_str().unwrap().starts_with("OPS-"), "{moved}");
+    // Each team here has a state "Doing", with the id of the team.
+    assert_eq!((&now["id"], &now["team"], &now["state"]), (&old["id"], &json!(ops), &json!(ops)));
+    let found = tool("get_issue", json!({ "issue": before })).await;
+    assert_eq!(found["structuredContent"]["identifier"], now["identifier"]);
+}

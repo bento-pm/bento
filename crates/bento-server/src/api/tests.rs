@@ -82,6 +82,8 @@ struct Rows {
     groups: Vec<LabelGroup>,
     views: Vec<SavedView>,
     relations: Vec<Relation>,
+    /// The identifiers issues had in other teams.
+    aliases: Vec<(String, IssueId)>,
     criteria: HashMap<IssueId, Vec<bento_domain::Criterion>>,
     photos: HashMap<UserId, StoredImage>,
     settings: HashMap<String, String>,
@@ -1066,7 +1068,9 @@ impl IssueStore for Memory {
         let data = self.data();
         let named = |i: &Issue| match name {
             IssueRef::Id(id) => i.id == *id,
-            IssueRef::Identifier(key, number) => i.key == *key && i.number == *number,
+            IssueRef::Identifier(key, number) => {
+                (i.key == *key && i.number == *number) || data.aliases.contains(&(format!("{key}-{number}"), i.id))
+            }
         };
         let (_, issue, text) =
             data.issues.iter().find(|(ws, i, _)| *ws == workspace && named(i)).ok_or(StoreError::NotFound)?;
@@ -1124,6 +1128,20 @@ impl IssueStore for Memory {
                 // As Postgres does: the text is written on the version it was read at, then merged.
                 let read = Document::from_updates(typed[..since].iter().map(Vec::as_slice)).unwrap();
                 data.updates.push((issue, read.set_markdown(&new.text)));
+            }
+        }
+        if let Some(to) = change.team {
+            if change.state.is_some_and(|state| state.0 != to.0) {
+                return Err(StoreError::Invalid("state".into()));
+            }
+            let mut data = self.data();
+            let key = data.teams.iter().find(|t| t.1 == to).unwrap().2.key.clone();
+            let number = i64::try_from(data.issues.len().saturating_add(data.aliases.len()).saturating_add(1)).unwrap();
+            let (_, moved, _) = data.issues.iter_mut().find(|(_, i, _)| i.id == issue).unwrap();
+            if moved.team != to {
+                let before = moved.identifier();
+                (moved.key, moved.number, moved.state) = (key, number, WorkflowStateId(to.0));
+                data.aliases.push((before, issue));
             }
         }
         self.edit(issue, |i| {
