@@ -33,6 +33,7 @@ jobs:
         with: { install_args: "task node pnpm" }
       - run: task lint
       - run: task test
+      - run: task fuzz:check
       - run: task test:s3
       # bento-git against a real Forgejo, in a container next to the job's Postgres (#191).
       - run: task test:forge

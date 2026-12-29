@@ -41,3 +41,4 @@
 | [0040](0040-a-rule-approves-in-its-own-name-and-only-what-the-forge-says.md) | A rule approves in its own name, and believes only the forge | 2026-12-28 |
 | [0041](0041-an-extension-runs-beside-bento-known-by-a-manifest.md) | An extension runs beside Bento, known by a manifest, and shows as links | 2026-12-28 |
 | [0042](0042-one-oauth-connection-covers-the-workspaces-its-person-chooses.md) | One OAuth connection covers the workspaces its person chooses | 2026-12-29 |
+| [0043](0043-the-browsers-linux-reaches-the-internet-through-our-own-wisp-server.md) | The browser's Linux reaches the internet through our own Wisp server | 2026-12-29 |

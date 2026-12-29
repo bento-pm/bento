@@ -96,3 +96,16 @@ tasks:
     desc: Format the Rust code
     cmds:
       - cargo fmt --all
+
+  fuzz:
+    desc: Fuzz the Wisp frames of bento-shell for MAX_TIME seconds (30 by default; needs the nightly toolchain and cargo-fuzz)
+    cmds:
+      # The host's target, not the static musl of a prebuilt cargo-fuzz, which takes no sanitizer.
+      - >-
+        ASAN_OPTIONS=detect_leaks=0 cargo +nightly fuzz run wisp_frame
+        --target "$(rustc +nightly -vV | sed -n 's/^host: //p')" -- -max_total_time={{.MAX_TIME | default "30"}}
+
+  fuzz:check:
+    desc: Check that the fuzz target compiles, which the workspace does not see
+    cmds:
+      - cargo check --locked --manifest-path fuzz/Cargo.toml --bins

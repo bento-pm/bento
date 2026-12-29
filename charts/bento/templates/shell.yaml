@@ -33,6 +33,12 @@ spec:
             - { name: http, containerPort: 8093 }
           env:
             - { name: BENTO_SHELL__PUBLIC_URL, value: {{ $.Values.publicUrl | quote }} }
+            - { name: BENTO_SHELL__PRIVATE_NETWORKS, value: {{ join "," .privateNetworks | quote }} }
+            {{- if include "bento.metricsOn" $ }}
+            - name: BENTO_SHELL__METRICS_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ include "bento.metricsSecret" $ }}, key: {{ $.Values.metrics.existingSecretKey }} }
+            {{- end }}
           readinessProbe:
             httpGet: { path: /health, port: http }
           livenessProbe:
