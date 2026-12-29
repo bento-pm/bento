@@ -33,6 +33,9 @@ pub const OAUTH_REGISTER: Limit = Limit { max: 20, window: HOUR };
 /// Drafts a member asks of the model, which the workspace pays for.
 pub const DRAFT: Limit = Limit { max: 60, window: HOUR };
 
+/// Issues a key makes of the errors it reports: past it, a loop writes its titles.
+pub const ERRORS: Limit = Limit { max: 30, window: HOUR };
+
 /// Past this many keys, those whose window is over are dropped.
 const KEPT: usize = 10_000;
 

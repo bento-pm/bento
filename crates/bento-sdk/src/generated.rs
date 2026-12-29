@@ -6,6 +6,18 @@ use reqwest::Method;
 use crate::{Client, Result, segment};
 
 impl Client {
+    /// Report an error
+    ///
+    /// For a program to say that something is broken, with a key of the `errors` scope, which does nothing else. It makes
+    /// an issue in the project of the key, with the label `external-error` and the name of the key before its title. While
+    /// that issue is open, the same title makes no other.
+    ///
+    /// `POST /api/v1/errors`
+    pub async fn report_error(&self, body: &bento_api::NewError) -> Result<bento_api::ReportedError> {
+        let request = self.request(Method::POST, "/api/v1/errors").json(body);
+        Self::json(request).await
+    }
+
     /// Read the signed-in account and its workspaces
     ///
     /// With an API key: the member it acts as, and its workspace only. With an OAuth token: those it was given, and

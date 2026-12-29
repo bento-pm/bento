@@ -462,6 +462,39 @@ pub enum KeyScope {
     Read,
     /// Reads too.
     Write,
+    /// Only reports errors, which make issues. Never of an application.
+    Errors,
+}
+
+/// Where a key that only reports errors makes its issues.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ErrorTarget {
+    /// Id of a team its member is in.
+    pub team: String,
+    /// Id of a project.
+    pub project: String,
+}
+
+/// What went wrong in a program.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewError {
+    /// What makes it the same error or another: leave out ids and dates. Put on one line, and cut when too long.
+    pub title: String,
+    /// Markdown: the stack, the request. Everyone who sees the issue reads it.
+    #[serde(default)]
+    pub description: String,
+}
+
+/// The issue of an error.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ReportedError {
+    /// Such as `ENG-123`.
+    pub issue: String,
+    /// False: it was open already, and is left as it is.
+    pub created: bool,
 }
 
 /// A key a program calls the API with. It acts as its member, in this workspace only.
@@ -471,6 +504,9 @@ pub struct ApiKey {
     pub id: String,
     pub name: String,
     pub scope: KeyScope,
+    /// With the `errors` scope only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errors: Option<ErrorTarget>,
     /// Id of the membership it acts as.
     pub member: String,
     /// Their name.
@@ -493,6 +529,9 @@ pub struct NewApiKey {
     /// How many days it works, from 1 to 365. None: until it is revoked.
     #[serde(default)]
     pub days: Option<u16>,
+    /// With the `errors` scope, and only with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errors: Option<ErrorTarget>,
 }
 
 /// A key just made. Its token is only given here.

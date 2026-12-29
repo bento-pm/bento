@@ -250,7 +250,7 @@ impl AgentStore for Postgres {
         let payload = payload(details);
         log::event(&mut tx, workspace, by, "agent.created", ("member", id), &payload).await?;
         log::change(&mut tx, workspace, ("member", id), ChangeOp::Upsert, &payload).await?;
-        api_keys::insert(&mut tx, workspace, by, MemberId(id), &new.key).await?;
+        api_keys::insert(&mut tx, workspace, by, MemberId(id), &new.key, None).await?;
         tx.commit().await.map_err(error)?;
         Ok(MemberId(id))
     }
@@ -337,7 +337,7 @@ impl AgentStore for Postgres {
         let mut tx = self.0.begin().await.map_err(error)?;
         active(&mut tx, workspace, agent).await?;
         revoke_keys(&mut tx, workspace, by, agent).await?;
-        api_keys::insert(&mut tx, workspace, by, agent, key).await?;
+        api_keys::insert(&mut tx, workspace, by, agent, key, None).await?;
         tx.commit().await.map_err(error)
     }
 }

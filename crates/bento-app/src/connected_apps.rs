@@ -133,7 +133,8 @@ fn details(grant: &OAuthGrant) -> String {
     let date = |at: &str| at.get(..10).map(day);
     let access = grant.scope.map(|scope| match scope {
         KeyScope::Write => t!("connected-apps.read-write"),
-        KeyScope::Read => t!("connected-apps.read-only"),
+        // No application has the last one.
+        KeyScope::Read | KeyScope::Errors => t!("connected-apps.read-only"),
     });
     let sessions = grant.sessions.then_some(t!("connected-apps.sessions"));
     let review = grant.review.then_some(t!("connected-apps.review"));

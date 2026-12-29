@@ -1,6 +1,6 @@
 //! The API keys of the current workspace: one's own, and everyone's for an admin (ADR-0009).
 
-use bento_api::{ApiKey, ApiKeyCreated, KeyScope, NewApiKey, Workspace, rules};
+use bento_api::{ApiKey, ApiKeyCreated, ErrorTarget, KeyScope, NewApiKey, Workspace, rules};
 use rune::{Autofill, El, TextEdit, Tx, col, row};
 use rune_kit::SelectOption;
 
@@ -12,8 +12,12 @@ use crate::state::{State, request};
 use crate::theme::{MINI, Theme, UI, UI_MEDIUM};
 use crate::ui::{Tone, button, card, field, label, locked_field, section, select_look, setting, small_button};
 
-fn scopes() -> [(&'static str, KeyScope, &'static str); 2] {
-    [("read", KeyScope::Read, t!("api-keys.read-only")), ("write", KeyScope::Write, t!("api-keys.read-write"))]
+fn scopes() -> [(&'static str, KeyScope, &'static str); 3] {
+    [
+        ("read", KeyScope::Read, t!("api-keys.read-only")),
+        ("write", KeyScope::Write, t!("api-keys.read-write")),
+        ("errors", KeyScope::Errors, t!("api-keys.errors")),
+    ]
 }
 
 fn days() -> [(&'static str, Option<u16>, &'static str); 4] {
@@ -30,6 +34,8 @@ pub struct Keys {
     list: Option<Vec<ApiKey>>,
     name: TextEdit,
     scope: KeyScope,
+    /// Where it reports errors, as the id of an option of `error_targets`. None: the first.
+    errors: Option<String>,
     days: Option<u16>,
     /// The one just made, with its token: the server gives it only once.
     made: Option<ApiKeyCreated>,
@@ -37,7 +43,7 @@ pub struct Keys {
 
 impl Default for Keys {
     fn default() -> Self {
-        Self { list: None, name: TextEdit::default(), scope: KeyScope::Read, days: Some(90), made: None }
+        Self { list: None, name: TextEdit::default(), scope: KeyScope::Read, errors: None, days: Some(90), made: None }
     }
 }
 
@@ -52,6 +58,7 @@ impl State {
 
     pub fn open_keys(&mut self) {
         self.keys = Keys::default();
+        self.know_projects();
         let Some(path) = self.keys_path() else { return };
         self.get(&path, |s, list: Result<Vec<ApiKey>, Failure>, _| s.got_keys(list));
     }
@@ -67,12 +74,37 @@ impl State {
         }
     }
 
+    /// Each project with each of its teams they are in: an issue is of one team. The id, where, and in words.
+    fn error_targets(&self) -> Vec<(String, ErrorTarget, String)> {
+        let projects = self.projects.list.iter().flatten();
+        projects
+            .flat_map(|project| {
+                let teams = self.own_teams().filter(|team| project.teams.contains(&team.id));
+                teams.map(|team| {
+                    let to = ErrorTarget { team: team.id.clone(), project: project.id.clone() };
+                    (format!("{}/{}", to.project, to.team), to, format!("{} · {}", project.name, team.name))
+                })
+            })
+            .collect()
+    }
+
+    fn error_target(&self) -> Option<(String, ErrorTarget, String)> {
+        let targets = self.error_targets();
+        let chosen = targets.iter().position(|(id, ..)| Some(id) == self.keys.errors.as_ref());
+        targets.into_iter().nth(chosen.unwrap_or(0))
+    }
+
     fn create_key(&mut self, _: &mut Tx) {
         let Some(path) = self.keys_path() else { return };
         let form = &self.keys;
-        let new = NewApiKey { name: form.name.text.trim().to_owned(), scope: form.scope, days: form.days };
+        let errors =
+            if form.scope == KeyScope::Errors { self.error_target().map(|(_, target, _)| target) } else { None };
+        let new = NewApiKey { name: form.name.text.trim().to_owned(), scope: form.scope, days: form.days, errors };
         if !rules::valid_name(&new.name) {
             return self.fail(rules::NAME_INVALID);
+        }
+        if new.scope == KeyScope::Errors && new.errors.is_none() {
+            return self.fail(t!("api-keys.errors-no-project"));
         }
         let then = |s: &mut State, made: Result<ApiKeyCreated, Failure>, tx: &mut Tx| match made {
             Ok(made) if s.route == Route::ApiKeys => {
@@ -147,6 +179,18 @@ impl Page<'_> {
         let help = t!("api-keys.access-help");
         let scope = setting(t, t!("api-keys.access"), help, select_look(t, scope), narrow);
 
+        let errors = (s.keys.scope == KeyScope::Errors).then(|| {
+            let options: Vec<_> =
+                s.error_targets().into_iter().map(|(id, _, name)| SelectOption::new(id, name)).collect();
+            let current = s.error_target().map(|(id, ..)| id).unwrap_or_default();
+            let project = self
+                .select("key-errors", t!("api-keys.errors-project"), &options, &current, options.is_empty())
+                .on_choose(|s: &mut State, id, _: &mut Tx| s.keys.errors = Some(id.to_owned()))
+                .build(&t.kit, self.layer);
+            let help = if options.is_empty() { t!("api-keys.errors-no-project") } else { t!("api-keys.errors-help") };
+            setting(t, t!("api-keys.errors-project"), help, select_look(t, project), narrow)
+        });
+
         let options = days().map(|(id, _, name)| SelectOption::new(id, name));
         let current = days().iter().find(|(_, of, _)| *of == s.keys.days).map_or("90", |(id, _, _)| *id);
         let days = self
@@ -159,14 +203,19 @@ impl Page<'_> {
         let days = setting(t, t!("api-keys.expiration"), help, select_look(t, days), narrow);
         col()
             .child(section(t, t!("api-keys.new-key"), first))
-            .child(card(t, [name, scope, days]))
+            .child(card(t, [name, scope].into_iter().chain(errors).chain([days])))
             .child(actions().child(self.submit(t!("api-keys.create-key"), State::create_key)))
     }
 
     fn key_row(&self, key: &ApiKey) -> El {
         let t = self.t;
         let mine = self.account.current().is_some_and(|w: &Workspace| w.member == key.member);
-        let details = details(key, mine);
+        let mut details = details(key, mine);
+        let project =
+            key.errors.as_ref().and_then(|to| self.s.projects.list.iter().flatten().find(|p| p.id == to.project));
+        if let Some(project) = project {
+            details = format!("{} · {details}", project.name);
+        }
         let words = col()
             .grow(1.0)
             .min_w(0.0)
@@ -237,6 +286,7 @@ mod tests {
             id: "k1".into(),
             name: "CI".into(),
             scope: KeyScope::Write,
+            errors: None,
             member: "m1".into(),
             owner: "Bob".into(),
             created_at: "2026-12-21T10:00:00Z".into(),

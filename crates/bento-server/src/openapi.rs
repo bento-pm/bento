@@ -121,6 +121,7 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(api_keys::read_api_keys)
         .service(api_keys::create_api_key)
         .service(api_keys::revoke_api_key)
+        .service(api_keys::report_error)
         .service(oauth::read_oauth_request)
         .service(oauth::allow_oauth_request)
         .service(oauth::deny_oauth_request)

@@ -3859,6 +3859,7 @@ impl ApiKeyStore for Memory {
             member: by,
             owner: "Ann".into(),
             writes: new.writes,
+            errors: None,
             created_at: DateTime::UNIX_EPOCH,
             expires_at: new.expires_at,
             last_used_at: None,
@@ -3892,6 +3893,36 @@ impl ApiKeyStore for Memory {
             scopes,
             client: None,
         }))
+    }
+    async fn add_error_key(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        new: &bento_domain::NewApiKey,
+        to: bento_domain::ErrorTarget,
+    ) -> Result<ApiKeyId> {
+        let id = self.add_key(workspace, by, new).await?;
+        self.data().keys.last_mut().unwrap().1.errors = Some(to);
+        Ok(id)
+    }
+    async fn error_key(&self, token_hash: &str) -> Result<Option<ApiKeyId>> {
+        Ok(self.data().keys.iter().find(|k| k.2 == token_hash && k.1.errors.is_some()).map(|k| k.1.id))
+    }
+    async fn report_error(&self, key: ApiKeyId, title: &str, description: &str) -> Result<bento_domain::ReportedError> {
+        let (workspace, key) = self.data().keys.iter().find(|k| k.1.id == key).map(|k| (k.0, k.1.clone())).unwrap();
+        let to = key.errors.unwrap();
+        let title = bento_domain::error_title(&key.name, title).ok_or_else(|| StoreError::Invalid("title".into()))?;
+        let open = self.data().issues.iter().find(|(_, issue, _)| issue.title == title).map(|(_, issue, _)| issue.id);
+        let issue = match open {
+            Some(id) => id,
+            None => {
+                let project = Some(to.project);
+                let new = NewIssue { title, description: description.into(), project, ..NewIssue::default() };
+                IssueStore::create(self, workspace, key.member, to.team, &new).await?
+            }
+        };
+        let identifier = self.data().issues.iter().find(|(_, i, _)| i.id == issue).unwrap().1.identifier();
+        Ok(bento_domain::ReportedError { issue, identifier, created: open.is_none() })
     }
 }
 
@@ -5084,6 +5115,60 @@ async fn a_key_acts_as_its_member_in_its_workspace_only() {
     let (status, left) = ann.send(TestRequest::delete().uri(&format!("{keys}/{id}"))).await;
     assert_eq!((status, left.as_array().unwrap().len()), (200, 1));
     assert_eq!(with_key(&app, &read, TestRequest::with_uri("/api/v1/me")).await.0, 401, "revoked");
+}
+
+#[actix_web::test]
+async fn a_key_for_errors_only_reports_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let body = json!({ "name": "W", "url_key": "one", "color": bento_api::rules::COLORS[0] });
+    let made = ann.json(Method::POST, "/api/v1/workspaces", body).await.1;
+    let ws = format!("/api/v1/workspaces/{}", made["workspaces"][0]["id"].as_str().unwrap());
+    let team = json!({ "name": "Ops", "key": "OPS", "private": false });
+    let made = ann.json(Method::POST, &format!("{ws}/teams"), team).await.1;
+    let team = made.as_array().unwrap().iter().find(|team| team["key"] == "OPS").unwrap()["id"].clone();
+    let project = json!({ "name": "Workers", "color": "#5e6ad2", "teams": [team] });
+    let (status, project) = ann.json(Method::POST, &format!("{ws}/projects"), project).await;
+    assert_eq!(status, 200, "{project}");
+    let to = json!({ "team": team, "project": project["id"] });
+    let key = async |body: Value| ann.json(Method::POST, &format!("{ws}/api-keys"), body).await;
+    for wrong in [json!({ "name": "sync", "scope": "errors" }), json!({ "name": "s", "scope": "read", "errors": to })] {
+        assert_eq!(key(wrong).await.0, 422);
+    }
+    let nowhere = json!({ "team": team, "project": ProjectId::new() });
+    assert_eq!(key(json!({ "name": "sync", "scope": "errors", "errors": nowhere })).await.0, 422);
+    let (status, made) = key(json!({ "name": "sync", "scope": "errors", "errors": to })).await;
+    assert_eq!((status, &made["key"]["scope"], &made["key"]["errors"]), (200, &json!("errors"), &to));
+    let token = made["token"].as_str().unwrap();
+    assert!(token.starts_with("bento_err_"));
+
+    let report = async |token: &str, title: &str| {
+        let body = json!({ "title": title, "description": "At `run`.\0" });
+        with_key(&app, token, TestRequest::post().uri("/api/v1/errors").set_json(body)).await
+    };
+    let (status, first) = report(token, "Timeout\n").await;
+    assert_eq!((status, &first["created"]), (200, &json!(true)));
+    for _ in 0..limits::ERRORS.max {
+        assert_eq!(report(token, "Timeout").await, (200, json!({ "issue": first["issue"], "created": false })));
+    }
+    let issue = ann.send(TestRequest::with_uri(&format!("{ws}/issues/{}", first["issue"].as_str().unwrap()))).await.1;
+    assert_eq!((&issue["title"], &issue["description"]), (&json!("[sync] Timeout"), &json!("At `run`.")));
+    assert_eq!(report(token, " ").await.0, 422);
+
+    // Nothing else, and no other key reports.
+    for uri in ["/api/v1/me", &format!("{ws}/labels"), &format!("{ws}/projects")] {
+        assert_eq!(with_key(&app, token, TestRequest::with_uri(uri)).await.0, 401, "{uri}");
+    }
+    let write = key(json!({ "name": "CI", "scope": "write" })).await.1;
+    assert_eq!(report(write["token"].as_str().unwrap(), "Timeout").await.0, 401);
+    assert_eq!(report("bento_err_wrong", "Timeout").await.0, 401);
+
+    for n in 1..limits::ERRORS.max {
+        assert_eq!(report(token, &format!("Error {n}")).await.0, 200);
+    }
+    assert_eq!(report(token, "One more").await.0, 429);
 }
 
 #[actix_web::test]
