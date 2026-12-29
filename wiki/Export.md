@@ -16,7 +16,7 @@ The archive has one folder, `bento-export-<date>/`, which holds:
 | `members.json` | `[{id, kind, name, email, role, joined_at, deactivated_at}]`. `kind` is `person` or `agent`; an agent has no email. |
 | `teams.json` | `[{id, key, name, private, triage, created_at, states: [{id, name, category, color}], members: [member id]}]`. States are in their order. |
 | `labels.json` | `[{id, name, color, team, group}]`. `team` is null for a label of the workspace; `group` is the name of its group. |
-| `projects.json` | `[{id, name, summary, description, status, color, lead, start_date, target_date, initiative, creator, created_at, updated_at, started_at, completed_at, canceled_at, deleted_at, teams: [team id], milestones: [{id, name, target_date}]}]` |
+| `projects.json` | `[{id, name, summary, description, status, color, lead, start_date, target_date, initiative, creator, created_at, updated_at, started_at, completed_at, canceled_at, deleted_at, teams: [team id], repositories: [address], milestones: [{id, name, target_date}]}]` |
 | `cycles.json` | `[{id, team, number, name, starts_at, ends_at, closed_at}]` |
 | `initiatives.json` | `[{id, name, description, status, owner, target_date, creator, created_at, updated_at, deleted_at}]` |
 | `docs.json`, `docs/<id>.md` | `[{id, title, file, project, initiative, creator, created_at, updated_at, deleted_at}]`; `file` is the doc's Markdown. |

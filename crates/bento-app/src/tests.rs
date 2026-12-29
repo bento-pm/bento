@@ -2044,6 +2044,7 @@ fn project(id: &str, name: &str) -> bento_api::Project {
         start_date: None,
         target_date: Some("2027-03-31".into()),
         teams: vec!["eng".into()],
+        repositories: vec![],
         creator: Some("m1".into()),
         progress: bento_api::Progress { issues: 10, started: 2, completed: 3 },
         description: None,
@@ -2153,6 +2154,75 @@ fn a_project_is_created_and_its_page_says_what_deleting_keeps() {
     app.answer("DELETE /api/v1/workspaces/a/projects/p2", Ok(&json(&vec![project("p1", "Launch")])));
     assert_eq!(app.route(), &Route::Projects);
     assert!(matches!(&app.0.state.notice, Some(Notice::Done(words)) if words.contains("stay")));
+}
+
+#[test]
+fn the_repositories_of_a_project_are_added_opened_changed_and_removed_by_keyboard() {
+    const PROJECT: &str = "GET /api/v1/workspaces/a/projects/p1";
+    const CHANGE: &str = "PATCH /api/v1/workspaces/a/projects/p1";
+    let with = |all: &[(&str, bento_api::LinkProvider)]| {
+        let one = |(address, provider): &(&str, _)| bento_api::ProjectRepository {
+            address: (*address).to_owned(),
+            provider: *provider,
+        };
+        json(&bento_api::Project { repositories: all.iter().map(one).collect(), ..project("p1", "Launch") })
+    };
+    let github = ("https://github.com/acme/app", bento_api::LinkProvider::Github);
+    let forge = ("ssh://git@code.acme.dev:2222/acme/api.git", bento_api::LinkProvider::Other);
+    let route = Route::Project { workspace: "team-a".into(), id: "p1".into(), issues: false };
+    let mut app = App::signed_in(route, account(false));
+    app.answer(PROJECT, Ok(&with(&[])));
+    app.answer(PEOPLE, Ok(&people()));
+    assert!(app.0.find("project-repositories").is_none(), "a project without one looks as it did");
+
+    // A token never leaves the app, and what was typed stays.
+    app.0.update(|_, tx| tx.focus("repository-add", false));
+    app.press(Key::Enter);
+    app.type_in("repository-address", "https://me:token@github.com/acme/app");
+    app.press(Key::Enter);
+    let (invalid, why) = app.field_state("repository-address");
+    assert!(invalid && why.is_some_and(|why| why.contains("token")));
+    assert!(!app.0.state.client.sent.iter().any(|(sent, _)| sent.method == "PATCH"));
+    app.type_in("repository-address", " https://github.com/acme/app ");
+    app.press(Key::Enter);
+    let sent = app.answer(CHANGE, Ok(&with(&[github])));
+    assert_eq!(sent, r#"{"repositories":["https://github.com/acme/app"]}"#);
+    assert!(app.0.find("repository-address").is_none() && app.focused().contains("repository-add"));
+
+    // The same one by SSH is refused; Escape gives up.
+    app.press(Key::Enter);
+    app.type_in("repository-address", "git@github.com:acme/app.git");
+    app.press(Key::Enter);
+    assert!(app.0.find("repository-error").is_some());
+    app.press(Key::Escape);
+    assert!(app.0.find("repository-address").is_none() && app.focused().contains("repository-add"));
+
+    // An SSH address opens its page in the browser, and is copied as it was given.
+    app.0.update(|s, _| s.hear_projects());
+    app.answer(PROJECT, Ok(&with(&[github, forge])));
+    app.0.update(|_, tx| tx.focus(format!("repository-open-{}", forge.0), false));
+    app.press(Key::Enter);
+    let opened: Vec<String> = app.0.take_url_requests().iter().map(ToString::to_string).collect();
+    assert_eq!(opened, ["https://code.acme.dev/acme/api"]);
+    app.click(&format!("repository-more-{}", forge.0));
+    app.click("repository-copy");
+    assert!(matches!(&app.0.state.notice, Some(Notice::Done(_))));
+
+    // Changed in place, then removed.
+    app.click(&format!("repository-more-{}", forge.0));
+    app.click("repository-change");
+    app.type_in("repository-address", "https://codeberg.org/acme/api");
+    app.press(Key::Enter);
+    let codeberg = ("https://codeberg.org/acme/api", bento_api::LinkProvider::Forgejo);
+    let sent = app.answer(CHANGE, Ok(&with(&[github, codeberg])));
+    assert_eq!(sent, r#"{"repositories":["https://github.com/acme/app","https://codeberg.org/acme/api"]}"#);
+    app.0.update(|_, tx| tx.focus(format!("repository-more-{}", github.0), false));
+    for key in [Key::Enter, Key::End, Key::Enter] {
+        app.press(key);
+    }
+    let sent = app.answer(CHANGE, Ok(&with(&[codeberg])));
+    assert_eq!(sent, r#"{"repositories":["https://codeberg.org/acme/api"]}"#);
+    assert!(app.focused().contains("repository-add"));
 }
 
 fn extension_action(on: bento_api::ActionTarget, object: &str) -> bento_api::ObjectAction {

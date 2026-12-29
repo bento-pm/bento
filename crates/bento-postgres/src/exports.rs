@@ -86,8 +86,8 @@ fn query(file: &str) -> Option<String> {
         "projects" => list(
             &format!(
                 "SELECT t.id, t.name, t.summary, {description} AS description, t.status, t.color, t.lead_id AS lead,
-                        t.start_date, t.target_date, t.initiative_id AS initiative, t.creator_id AS creator,
-                        t.created_at, t.updated_at, t.started_at, t.completed_at, t.canceled_at, t.deleted_at,
+                        t.start_date, t.target_date, t.initiative_id AS initiative, t.repositories,
+                        t.creator_id AS creator, t.created_at, t.updated_at, t.started_at, t.completed_at, t.canceled_at, t.deleted_at,
                         (SELECT COALESCE(jsonb_agg(pt.team_id ORDER BY pt.team_id), '[]')
                          FROM project_teams pt WHERE pt.project_id = t.id) AS teams,
                         (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', m.id, 'name', m.name,

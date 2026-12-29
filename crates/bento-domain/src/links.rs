@@ -38,11 +38,17 @@ named!(LinkKind { MergeRequest => "merge_request", Issue => "issue", Pipeline =>
 pub enum LinkProvider {
     Github,
     Gitlab,
+    /// Codeberg is one.
     Forgejo,
+    Gitea,
+    Bitbucket,
     Vitrine,
     Other,
 }
-named!(LinkProvider { Github => "github", Gitlab => "gitlab", Forgejo => "forgejo", Vitrine => "vitrine", Other => "other" });
+named!(LinkProvider {
+    Github => "github", Gitlab => "gitlab", Forgejo => "forgejo", Gitea => "gitea", Bitbucket => "bitbucket",
+    Vitrine => "vitrine", Other => "other",
+});
 
 impl LinkProvider {
     /// What its URL tells, with the forges the workspace named. Another domain is `Other`: whoever writes the link
@@ -56,8 +62,18 @@ impl LinkProvider {
             "github.com" => Self::Github,
             "gitlab.com" => Self::Gitlab,
             "codeberg.org" => Self::Forgejo,
-            _ => Self::Other,
+            "gitea.com" => Self::Gitea,
+            "bitbucket.org" => Self::Bitbucket,
+            host => Self::self_hosted(host).unwrap_or(Self::Other),
         }
+    }
+
+    /// A forge on a domain that names it first, such as `gitlab.example.com`. Not `gitlab.com.example.net`, which
+    /// passes for another.
+    fn self_hosted(host: &str) -> Option<Self> {
+        let (name, domain) = host.split_once('.')?;
+        let forge = Self::parse(name).filter(|forge| !matches!(forge, Self::Vitrine | Self::Other))?;
+        (domain.contains('.') && !domain.starts_with("com.") && !domain.starts_with("org.")).then_some(forge)
     }
 }
 
@@ -197,5 +213,25 @@ mod tests {
         let forges = [Forge { host: "git.example".into(), provider: LinkProvider::Forgejo }];
         assert_eq!(LinkProvider::guess(self_hosted, &forges), LinkProvider::Forgejo);
         assert_eq!(host("git.example"), "git.example");
+        for (url, forge) in [
+            ("git@github.com:o/r.git", LinkProvider::Github),
+            ("ssh://git@codeberg.org/o/r", LinkProvider::Forgejo),
+            ("https://gitea.com/o/r", LinkProvider::Gitea),
+            ("https://bitbucket.org/o/r", LinkProvider::Bitbucket),
+            ("https://gitlab.example.com/o/r", LinkProvider::Gitlab),
+            ("https://github.acme.co.uk/o/r", LinkProvider::Github),
+            ("https://forgejo.example.com:3000/o/r", LinkProvider::Forgejo),
+            ("https://github.com.evil.example/o/r", LinkProvider::Other),
+            ("https://gitlab.com.evil.example/o/r", LinkProvider::Other),
+            ("https://bitbucket.org.evil.example/o/r", LinkProvider::Other),
+            ("https://evil-github.com/o/r", LinkProvider::Other),
+            ("https://mygitlab.example.com/o/r", LinkProvider::Other),
+            ("https://github.evil/o/r", LinkProvider::Other),
+            ("https://github.com@evil.example/o/r", LinkProvider::Other),
+            ("https://vitrine.example.com/p", LinkProvider::Other),
+            ("https://git.example.com/github.com/r", LinkProvider::Other),
+        ] {
+            assert_eq!(LinkProvider::guess(url, &[]), forge, "{url}");
+        }
     }
 }

@@ -5,18 +5,19 @@ use actix_web::web::{Data, Json, Path, Query};
 use actix_web::{HttpRequest, delete, get, patch, post};
 use bento_api::{
     IssuePage, Milestone, MilestoneChange, NewMilestone, NewProject, Problem, Progress, Project, ProjectChange,
-    ProjectStatus, rules,
+    ProjectRepository, ProjectStatus, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    Description, InitiativeId, IssueFilter, IssueId, MemberId, MilestoneId, ProjectDetails, ProjectId, TeamId,
-    Workspace, WorkspaceId,
+    Description, Forge, InitiativeId, IssueFilter, IssueId, LinkProvider, MemberId, MilestoneId, ProjectDetails,
+    ProjectId, TeamId, Workspace, WorkspaceId,
 };
 use chrono::NaiveDate;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::issues::{date, page};
+use super::links::to_api;
 use super::teams::{not_found, own_workspace};
 use super::{Answer, Refusal};
 use crate::Stores;
@@ -70,9 +71,20 @@ fn progress(progress: bento_domain::Progress) -> Progress {
     Progress { issues: progress.issues, started: progress.started, completed: progress.completed }
 }
 
-pub(super) fn body(project: bento_domain::Project) -> Project {
+/// Its forge is told each time it is read: an admin may name the host of one later.
+fn repository(address: String, forges: &[Forge]) -> Result<ProjectRepository, Refusal> {
+    let provider =
+        rules::repository(&address).map_or(LinkProvider::Other, |read| LinkProvider::guess(&read.web, forges));
+    Ok(ProjectRepository { address, provider: to_api(provider.as_str())? })
+}
+
+async fn forges(stores: &Stores, workspace: &Workspace) -> Result<Vec<Forge>, Refusal> {
+    stores.links.forges(workspace.id).await.map_err(|e| Refusal::failed(&e))
+}
+
+fn body(project: bento_domain::Project, forges: &[Forge]) -> Result<Project, Refusal> {
     let details = project.details;
-    Project {
+    Ok(Project {
         id: project.id.to_string(),
         name: details.name,
         summary: details.summary,
@@ -88,12 +100,13 @@ pub(super) fn body(project: bento_domain::Project) -> Project {
         description_version: None,
         milestones: None,
         initiative: details.initiative.map(|i| i.to_string()),
+        repositories: details.repositories.into_iter().map(|a| repository(a, forges)).collect::<Result<_, _>>()?,
         created_at: date(project.created_at),
         updated_at: date(project.updated_at),
         started_at: project.started_at.map(date),
         completed_at: project.completed_at.map(date),
         canceled_at: project.canceled_at.map(date),
-    }
+    })
 }
 
 fn milestone(milestone: bento_domain::Milestone) -> Milestone {
@@ -136,6 +149,15 @@ fn member(id: &str) -> Result<MemberId, Refusal> {
 
 fn initiative(id: &str) -> Result<InitiativeId, Refusal> {
     Uuid::try_parse(id).map(InitiativeId).map_err(|_| Refusal::invalid(INITIATIVE_INVALID))
+}
+
+/// Trimmed, and otherwise as they were given.
+fn repositories(addresses: &[String]) -> Result<Vec<String>, Refusal> {
+    let addresses: Vec<String> = addresses.iter().map(|address| address.trim().to_owned()).collect();
+    match rules::repositories(&addresses) {
+        Ok(_) => Ok(addresses),
+        Err(why) => Err(Refusal::invalid(why.message())),
+    }
 }
 
 fn description(text: String) -> Result<String, Refusal> {
@@ -212,7 +234,7 @@ pub(super) async fn answer(stores: &Stores, workspace: &Workspace, id: ProjectId
         description: Some(text),
         description_version: Some(version),
         milestones: Some(milestones.into_iter().map(milestone).collect()),
-        ..body(project)
+        ..body(project, &forges(stores, workspace).await?)?
     }))
 }
 
@@ -229,7 +251,8 @@ pub async fn read_projects(req: HttpRequest, stores: Data<Stores>, id: Path<Work
 pub(super) async fn list(stores: &Stores, workspace: &Workspace) -> Answer<Vec<Project>> {
     let teams = seen_teams(stores, workspace).await?;
     let list = stores.projects.projects(workspace.id, &teams).await.map_err(|e| refusal(&e))?;
-    Ok(Json(list.into_iter().map(body).collect()))
+    let forges = forges(stores, workspace).await?;
+    Ok(Json(list.into_iter().map(|project| body(project, &forges)).collect::<Result<_, _>>()?))
 }
 
 /// Create a project
@@ -261,6 +284,7 @@ pub(super) async fn create(stores: &Stores, workspace: &Workspace, new: NewProje
         target_date: new.target_date.as_deref().map(day).transpose()?,
         teams: teams(stores, workspace, &new.teams).await?,
         initiative: new.initiative.as_deref().map(initiative).transpose()?,
+        repositories: repositories(&new.repositories)?,
     };
     let text = description(new.description)?;
     let project = stores
@@ -345,6 +369,7 @@ pub(super) async fn change(
         target_date: body.target_date.as_ref().map(|new| new.as_deref().map(day).transpose()).transpose()?,
         teams: new_teams,
         initiative: body.initiative.as_ref().map(|new| new.as_deref().map(initiative).transpose()).transpose()?,
+        repositories: body.repositories.as_deref().map(repositories).transpose()?,
         description: text,
     };
     stores.projects.change_project(workspace.id, workspace.member, project, &change).await.map_err(|e| refusal(&e))?;
@@ -372,9 +397,7 @@ pub async fn delete_project(
     let workspace = own_workspace(&req, &stores, id).await?;
     own(&stores, &workspace, project).await?;
     stores.projects.delete_project(id, workspace.member, project).await.map_err(|e| refusal(&e))?;
-    let teams = seen_teams(&stores, &workspace).await?;
-    let list = stores.projects.projects(workspace.id, &teams).await.map_err(|e| refusal(&e))?;
-    Ok(Json(list.into_iter().map(body).collect()))
+    list(&stores, &workspace).await
 }
 
 #[derive(Deserialize)]

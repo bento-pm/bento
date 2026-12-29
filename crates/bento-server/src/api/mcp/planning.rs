@@ -16,13 +16,18 @@ const PROJECT: &str = "Id of the project, from list_projects.";
 const INITIATIVE: &str = "Id of an initiative, from list_initiatives.";
 const MEMBER: &str = "Id of a member, or `me`.";
 const COLOR: &str = "Such as #5e6ad2.";
+const REPOSITORIES: &str = "Addresses of its git repositories, by HTTPS (https://github.com/owner/name) or SSH \
+                            (git@github.com:owner/name.git), without a password or a token.";
+const ALL_REPOSITORIES: &str = "Addresses of all its git repositories, by HTTPS or SSH: the list replaces the one it \
+                                has. To add one, send those of get_project too; [] takes them all off.";
 const ONE_OF: &str = "Give `project` to add a milestone to it, or `milestone` to change that one: not both.";
 
 pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "get_project",
-            description: "Read a project: its description in Markdown, and its milestones, in order, with their ids.",
+            description: "Read a project: its description in Markdown, its git repositories, and its milestones, in order, \
+                          with their ids.",
             writes: false,
             input: || required(json!({ "project": { "type": "string", "description": PROJECT } }), &["project"]),
             run: |ctx, args| Box::pin(get_project(ctx, args)),
@@ -44,6 +49,8 @@ pub fn tools() -> Vec<Tool> {
                             "description": "Left out: backlog." },
                         "lead": { "type": "string", "description": MEMBER },
                         "initiative": { "type": "string", "description": INITIATIVE },
+                        "repositories": { "type": "array", "items": { "type": "string" },
+                            "description": REPOSITORIES },
                         "start_date": { "type": "string", "description": DAY },
                         "target_date": { "type": "string", "description": DAY },
                         "color": { "type": "string", "description": COLOR },
@@ -69,6 +76,8 @@ pub fn tools() -> Vec<Tool> {
                         "status": { "enum": ["backlog", "planned", "started", "paused", "completed", "canceled"] },
                         "lead": { "type": ["string", "null"], "description": MEMBER },
                         "initiative": { "type": ["string", "null"], "description": INITIATIVE },
+                        "repositories": { "type": "array", "items": { "type": "string" },
+                            "description": ALL_REPOSITORIES },
                         "start_date": { "type": ["string", "null"], "description": DAY },
                         "target_date": { "type": ["string", "null"], "description": DAY },
                         "color": { "type": "string", "description": COLOR },
@@ -207,12 +216,13 @@ fn project_done(verb: &str, project: Project) -> Result<Done, Refusal> {
         project.id
     );
     let description = project.description.iter().filter(|text| !text.is_empty()).map(|text| format!("\n{text}"));
+    let repositories = project.repositories.iter().map(|r| format!("Repository: {}", r.address));
     let milestones = project.milestones.as_deref().unwrap_or_default();
     let title = (!milestones.is_empty()).then(|| "\nMilestones:".to_owned());
     let rows = milestones.iter().map(|m| {
         format!("- {}{}, {}% done (id {})", m.name, target(m.target_date.as_deref()), m.progress.percent(), m.id)
     });
-    done(lines(head, description.chain(title).chain(rows)), project)
+    done(lines(head, repositories.chain(description).chain(title).chain(rows)), project)
 }
 
 fn initiative_done(verb: &str, initiative: Initiative) -> Result<Done, Refusal> {

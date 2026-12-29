@@ -51,6 +51,8 @@ icons! {
     FILTER = r#"<path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/>"#;
     DISPLAY = r#"<path d="M4 2.5v3M4 9.5v4M8 2.5v6M8 12.5v1M12 2.5v1M12 7.5v6"/><circle cx="4" cy="7.5" r="1.5"/><circle cx="8" cy="10.5" r="1.5"/><circle cx="12" cy="5.5" r="1.5"/>"#;
     TRASH = r#"<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>"#;
+    GIT = r#"<circle cx="4.5" cy="3.750" r="1.5"/><circle cx="4.5" cy="12.250" r="1.5"/><circle cx="11.5" cy="5.250" r="1.5"/><path d="M4.5 5.250v5.500M11.5 6.750c0 2-1.500 2.500-3.500 2.500-1.750 0-3.500 0-3.500 1.500"/>"#;
+    OPEN_OUT = r#"<path d="M9.5 3h3.500v3.500M13 3 7.500 8.500M11.500 9.500V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.500a1 1 0 0 1 1-1h2.500"/>"#;
     LINK = r#"<path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.7.7M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.7-.7"/>"#;
     MORE = r#"<circle cx="3.5" cy="8" r=".9" fill="currentColor"/><circle cx="8" cy="8" r=".9" fill="currentColor"/><circle cx="12.5" cy="8" r=".9" fill="currentColor"/>"#;
     CHEVRON_UP = r#"<path d="m5 9.5 3-3 3 3"/>"#;

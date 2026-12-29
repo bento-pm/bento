@@ -2,7 +2,7 @@
 //! capture uploaded with its link, read as an attachment: Bento never calls the page's host. A press opens the page
 //! in the browser, where its own rights apply.
 
-use bento_api::{ExternalLink, LinkKind, LinkProvider};
+use bento_api::{ExternalLink, LinkKind};
 use rune::{El, SurfaceFit, Tx, col, el, row};
 
 use crate::state::State;
@@ -30,17 +30,12 @@ impl State {
 }
 
 fn provider(link: &ExternalLink) -> String {
-    match link.provider {
-        LinkProvider::Vitrine => "Vitrine".to_owned(),
-        LinkProvider::Github => "GitHub".to_owned(),
-        LinkProvider::Gitlab => "GitLab".to_owned(),
-        LinkProvider::Forgejo => "Forgejo".to_owned(),
-        // Its host, such as pages.example.
-        LinkProvider::Other => {
-            let host = link.url.split_once("://").map_or(link.url.as_str(), |(_, rest)| rest);
-            host.split(['/', '?', '#']).next().unwrap_or(host).to_owned()
-        }
+    if let Some(name) = crate::forges::name(link.provider) {
+        return name.to_owned();
     }
+    // Its host, such as pages.example.
+    let host = link.url.split_once("://").map_or(link.url.as_str(), |(_, rest)| rest);
+    host.split(['/', '?', '#']).next().unwrap_or(host).to_owned()
 }
 
 /// One page: its capture, or none when it has none or it cannot be read, then its title, where it is and when the

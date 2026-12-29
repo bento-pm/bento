@@ -129,6 +129,7 @@ pub struct Projects {
     new_milestone: Option<TextEdit>,
     /// The milestone being renamed, and its name as typed.
     renaming: Option<(String, TextEdit)>,
+    pub repositories: crate::repositories::Repositories,
     /// The target date of each milestone, as typed.
     milestone_dates: HashMap<String, TextEdit>,
     pub deleting: Option<Deleting>,
@@ -325,6 +326,7 @@ impl State {
         self.open_document(&name);
         project.description = self.written(&name).or(project.description);
         let page = &mut self.projects;
+        page.repositories.saved(&project, tx);
         let old = page.open.replace(project.clone());
         let text = |p: &Project, field: usize| match field {
             0 => p.name.clone(),
@@ -377,6 +379,7 @@ impl State {
         let page = &mut self.projects;
         page.open_asked = page.open_asked.wrapping_add(1);
         (page.new_milestone, page.renaming, page.deleting) = (None, None, None);
+        page.repositories = crate::repositories::Repositories::default();
         self.detail.editing = None;
     }
 
@@ -577,6 +580,7 @@ impl State {
             teams: form.teams.clone(),
             initiative: None,
             description: form.description.text.trim().to_owned(),
+            repositories: Vec::new(),
         };
         self.projects.form.sending = true;
         self.projects.form.error = None;
@@ -1240,6 +1244,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     }
     content = content.child(mark(t, &project.color, 36.0)).child(identity(s, t, project, editable));
     content = content.child(properties(s, t, project, editable, layer));
+    content = content.children(crate::repositories::view(s, t, project, editable, TEXT.min(room), layer));
     content = content.child(progress(s, t, project));
     let name = format!("{PROJECT}{}", project.id);
     let text = project.description.as_deref().unwrap_or_default();
@@ -1390,7 +1395,14 @@ fn properties(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
                 }
             })
     });
-    row_.child(status).child(lead).child(teams).child(initiative).child(start).child(target).child(color)
+    row_.child(status)
+        .child(lead)
+        .child(teams)
+        .child(initiative)
+        .child(start)
+        .child(target)
+        .child(color)
+        .children(crate::repositories::add_first(s, t, project))
 }
 
 /// How far it went, as a card: the share done, a bar, and what is left.
