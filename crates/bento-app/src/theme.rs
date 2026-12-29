@@ -57,7 +57,11 @@ pub mod hue {
     pub const STARTED: u32 = 0xf2c94c;
     pub const PAUSED: u32 = 0xf2994a;
     pub const DONE: u32 = 0x5e6ad2;
-    pub const URGENT: u32 = 0xfc7840;
+    /// The priorities: pastel, then a bright red that stays above them.
+    pub const LOW: u32 = 0xf5dc82;
+    pub const MEDIUM: u32 = 0xf7b27a;
+    pub const HIGH: u32 = 0xf28b8b;
+    pub const URGENT: u32 = 0xf03a3a;
     /// The second line of a chart.
     pub const SECOND: u32 = 0x26b5ce;
 }
@@ -360,7 +364,8 @@ mod tests {
     #[test]
     fn a_mark_shows_whatever_its_color() {
         for t in [Theme::new(true), Theme::new(false)] {
-            for hex in [0xffffff, 0x000000, 0xf2c94c, 0xe2e2e2, 0x95a2b3, hue::DONE, hue::URGENT] {
+            let priorities = [hue::LOW, hue::MEDIUM, hue::HIGH, hue::URGENT];
+            for hex in [0xffffff, 0x000000, 0xf2c94c, 0xe2e2e2, 0x95a2b3, hue::DONE].into_iter().chain(priorities) {
                 let ink = t.ink(Color::srgb(hex));
                 for surface in [t.base, t.sub] {
                     let ratio = contrast(ink, Color::srgba(0), surface);

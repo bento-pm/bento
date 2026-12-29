@@ -812,9 +812,9 @@ pub fn priority_icon(t: &Theme, priority: Priority) -> El {
     let (glyph, color): (&'static Icon, Color) = match priority {
         Priority::None => (&icons::PRIORITY_NONE, t.text_secondary),
         Priority::Urgent => (&icons::PRIORITY_URGENT, t.ink(Color::srgb(hue::URGENT))),
-        Priority::High => (&icons::PRIORITY_HIGH, t.text_secondary),
-        Priority::Medium => (&icons::PRIORITY_MEDIUM, t.text_secondary),
-        Priority::Low => (&icons::PRIORITY_LOW, t.text_secondary),
+        Priority::High => (&icons::PRIORITY_HIGH, t.ink(Color::srgb(hue::HIGH))),
+        Priority::Medium => (&icons::PRIORITY_MEDIUM, t.ink(Color::srgb(hue::MEDIUM))),
+        Priority::Low => (&icons::PRIORITY_LOW, t.ink(Color::srgb(hue::LOW))),
     };
     icon(glyph, 16.0).color(color).a11y_hidden()
 }

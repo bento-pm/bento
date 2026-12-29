@@ -89,7 +89,7 @@ Statuts (couleurs par défaut des workflows Linear, ~) :
 | Canceled | `#95a2b3` | cercle avec une croix |
 | Triage | orange | — |
 
-**Priorité :** 3 barres en `--text-secondary`, remplies selon le niveau (Low 1, Medium 2, High 3). **Urgent** est un carré orange arrondi avec un « ! ». « No priority » est affiché en « — » tertiaire.
+**Priorité :** 3 barres remplies selon le niveau, en pastel : Low 1 en jaune `#f5dc82`, Medium 2 en orange `#f7b27a`, High 3 en rouge `#f28b8b` (Linear les laisse en gris). **Urgent** est un carré rouge vif `#f03a3a` arrondi avec un « ! ». En clair, `Theme::ink` les fonce jusqu'à 3:1. « No priority » est affiché en « — » tertiaire.
 
 ## 3. Typographie
 
@@ -469,7 +469,7 @@ Le nom, le logo et les icônes sont ceux de Bento. Rien ne vient des images ou d
 2. **13px partout**, en Inter Variable avec les features `cv01` et `ss03`. Le 15px est réservé à l'éditeur et à Cmd+K, et la police est la même aux grandes tailles grâce à l'axe optique.
 3. **Corps de texte en graisse 450**, pas 400 ; 500 pour l'UI active, 600 pour les titres, letter-spacing légèrement négatif.
 4. **Dark par défaut, en gris neutres très proches** (`#09090a` → `#1d1e1f`). La profondeur vient des **bordures de 0,5px** et de liserés intérieurs, pas des ombres.
-5. **Une seule couleur d'UI**, l'indigo `#5e69d1`. Les couleurs vives sont réservées aux statuts, aux labels et à la priorité urgente.
+5. **Une seule couleur d'UI**, l'indigo `#5e69d1`. Les couleurs vives sont réservées aux statuts, aux labels et aux priorités.
 6. **Quatre niveaux de texte** (titre, primaire, secondaire, tertiaire). L'inactif est gris, et rien n'est blanc pur hors titres.
 7. **Shell en panneau inset** : sidebar de 244px fondue dans le chrome, contenu dans un panneau à radius 12px et bordure de 0,5px.
 8. **Une grille de densité :** contrôles de 28px, lignes d'environ 36px, radius 6px pour tout ce qui se clique, 8px pour ce qui flotte, 12px pour les modales, pilule pour les onglets, les badges et les gros boutons.
