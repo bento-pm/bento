@@ -1,0 +1,29 @@
+name: Guest
+
+# The Linux that agent sessions boot in the browser (#293): built, then booted once to check its tools. Only when what it
+# is made of changes: it takes several minutes. image.yaml publishes it, in bento-shell's image.
+on:
+  pull_request:
+    paths: [crates/bento-shell/guest/**, Dockerfile, .github/workflows/guest.yaml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guest:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: docker build --target guest -t guest .
+      # Two replicas on different machines serve one image: these must be the same on both.
+      - run: docker run --rm guest sh -c 'cat /out/web/image.json; sha256sum /out/images/*/*'
