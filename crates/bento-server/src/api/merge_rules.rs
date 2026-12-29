@@ -82,7 +82,12 @@ pub(super) async fn judged(
     links.into_iter().find(|link| link.url == url).ok_or_else(super::teams::not_found)
 }
 
-async fn read_diff(stores: &Stores, files: &Storage, workspace: &Workspace, link: &ExternalLink) -> Option<Vec<u8>> {
+pub(super) async fn read_diff(
+    stores: &Stores,
+    files: &Storage,
+    workspace: &Workspace,
+    link: &ExternalLink,
+) -> Option<Vec<u8>> {
     let attachment = stores.attachments.read(workspace.id, link.attachment?).await.ok()?;
     if attachment.size > DIFF_BYTES {
         return None;

@@ -74,6 +74,7 @@ pub struct State {
     /// The issue that is open.
     pub detail: Detail,
     pub compose: Compose,
+    pub drafts: crate::drafts::Drafts,
     pub inbox: crate::inbox::Inbox,
     pub attention: crate::attention::Attention,
     /// The reviews they began and left, by merge request.
@@ -145,6 +146,7 @@ impl Default for State {
             projects: crate::projects::Projects::default(),
             cycles: crate::cycles::Cycles::default(),
             insights: crate::insights::Insights::default(),
+            drafts: crate::drafts::Drafts::default(),
             storage: StorageForm::default(),
             email: EmailForm::default(),
             providers: crate::providers::Providers::default(),

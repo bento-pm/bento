@@ -114,7 +114,12 @@ pub fn view(
     let below =
         (compact && matches!(s.route, Route::TeamIssues { .. } | Route::View { .. }) && s.listed_team().is_some())
             .then(|| row().key("issues-views").px(16.0).pb(8.0).child(views(s, t)));
-    let page = col().child(header.key("issues-header")).children(below).child(line("header-line"));
+    let update = crate::drafts::panel(s, t, &crate::drafts::Place::Cycle).map(|update| {
+        // The issues keep most of the page.
+        let part = col().key("cycle-update").px(16.0).pb(12.0).max_h(320.0);
+        part.scroll(ScrollSpec { stick_bottom: false }).child(update)
+    });
+    let page = col().child(header.key("issues-header")).children(below).children(update).child(line("header-line"));
     let page = match &s.notice {
         Some(message) => page.child(col().key("issues-notice").px(16.0).pt(16.0).child(notice(t, message))),
         None => page,

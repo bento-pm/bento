@@ -449,7 +449,7 @@ fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool, layer: &mu
         .role("listitem")
         .child(head);
     let order = sessions.order.as_ref().filter(|order| editable && order.follows.as_ref() == Some(&session.id));
-    card = card.children(order.map(|order| crate::rounds::form(t, order, None)));
+    card = card.children(order.map(|order| crate::rounds::form(s, t, order, None)));
     card = card.children(crate::rounds::told(s, t, session));
     if session.status == SessionStatus::Waiting {
         card = card.child(waiting(s, t, session, layer));
@@ -628,7 +628,7 @@ pub fn view(s: &State, t: &Theme, editable: bool, layer: &mut Vec<El>) -> Option
         .child(label(t!("sessions.agents"), SECTION, t.title).role("heading").level(2).grow(1.0))
         .children(above);
     let mut section = col().key("agent-sessions").mt(24.0).gap(12.0).child(heading);
-    section = section.children(order.map(|order| crate::rounds::form(t, order, within)));
+    section = section.children(order.map(|order| crate::rounds::form(s, t, order, within)));
     if let Some(error) = &sessions.error {
         section = section.child(label(error.clone(), UI, t.danger_text).wrap().role("alert"));
     }

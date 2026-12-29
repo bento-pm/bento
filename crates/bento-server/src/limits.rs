@@ -30,6 +30,8 @@ pub const SIGN_UP_ADDRESS: Limit = Limit { max: 10, window: HOUR };
 pub const OAUTH_ADDRESS: Limit = Limit { max: 30, window: Duration::from_secs(15 * 60) };
 /// Clients registered from one address: each one is a row for good.
 pub const OAUTH_REGISTER: Limit = Limit { max: 20, window: HOUR };
+/// Drafts a member asks of the model, which the workspace pays for.
+pub const DRAFT: Limit = Limit { max: 60, window: HOUR };
 
 /// Past this many keys, those whose window is over are dropped.
 const KEPT: usize = 10_000;

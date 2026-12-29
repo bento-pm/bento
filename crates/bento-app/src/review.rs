@@ -15,6 +15,7 @@ use rune_kit::syntax::Highlight;
 use crate::changes::{Kind, Line, Mark, Passages, Shown, between, mark, passages, whole};
 use crate::client::{Body, Failure};
 use crate::code::{Diff, commit, parse};
+use crate::drafts::Place;
 use crate::route::Route;
 use crate::state::{State, request};
 use crate::theme::{CODE, HAIRLINE, MINI, MINI_MEDIUM, SECTION, Theme, UI, UI_MEDIUM, radius};
@@ -294,6 +295,12 @@ impl State {
     fn reviewed_link(&self) -> Option<&ExternalLink> {
         let url = self.detail.review.url.as_ref()?;
         self.detail.code.list.iter().find(|link| &link.url == url)
+    }
+
+    /// The URL of the merge request being read, once there is code to say something about.
+    pub fn readable_review(&self) -> Option<&str> {
+        let diff = self.detail.review.now.as_ref()?.diff.as_ref()?;
+        self.reviewed_link().filter(|_| !diff.files.is_empty()).map(|link| link.url.as_str())
     }
 
     /// Once the links and the reviews are there: finds what to read. Later calls change nothing.
@@ -600,7 +607,9 @@ pub fn view(s: &State, t: &Rc<Theme>, window: (f32, f32), narrow: bool) -> El {
         .child(asked(s, t, issue.description.as_deref(), title))
         .children(crate::evidence::beside(s, t, run))
         .children(crate::decisions::view(s, t, "review", 2, behind.into_iter().rev()))
-        .child(look_at(s, t, link, run));
+        .child(look_at(s, t, link, run))
+        .children(crate::drafts::button(s, t, Place::Review).map(|ask| row().ml(-8.0).child(ask)))
+        .children(crate::drafts::panel(s, t, &Place::Review));
     let code = diff(s, t, link, narrow);
     // On a short window, the decision scrolls with the rest.
     let (last, below) = if window.1 < SHORT { (Some(decision(s, t)), None) } else { (None, Some(decision(s, t))) };

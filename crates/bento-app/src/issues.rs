@@ -984,6 +984,7 @@ impl State {
                     return self.show(Route::NotFound, tx);
                 };
                 self.load_burnup(&cycle);
+                self.load_ai(Some(&team));
                 Scope::Cycle(cycle)
             }
             Route::Insights { .. } => {

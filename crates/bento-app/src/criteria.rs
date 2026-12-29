@@ -64,13 +64,17 @@ impl State {
         }
     }
 
-    fn criterion_drafts(&self) -> Vec<CriterionDraft> {
+    pub(crate) fn criterion_drafts(&self) -> Vec<CriterionDraft> {
         let list = self.detail.criteria.list.iter().flatten();
         list.map(|c| CriterionDraft { id: Some(c.id.clone()), text: c.text.clone() }).collect()
     }
 
     /// Sends the whole list, one at a time: `then` runs once it is saved.
-    fn save_criteria(&mut self, list: &[CriterionDraft], then: impl FnOnce(&mut Self, &mut Tx) + Send + 'static) {
+    pub(crate) fn save_criteria(
+        &mut self,
+        list: &[CriterionDraft],
+        then: impl FnOnce(&mut Self, &mut Tx) + Send + 'static,
+    ) {
         let (Some(workspace), Some(issue)) = (self.workspace_path(), self.detail.issue()) else { return };
         let (path, id) = (format!("{workspace}/issues/{}/criteria", issue.id), issue.id.clone());
         self.change(request("PUT", &path, Body::json(&list)), move |s, saved: Result<Vec<Criterion>, Failure>, tx| {

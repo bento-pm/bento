@@ -2856,18 +2856,32 @@ async fn outsiders_file_in_triage_and_members_ask_ai() {
         "llm_key": "sk-secret" });
     assert_eq!(bob.json(Method::PUT, &ai, llm.clone()).await.0, 403);
     let private = json!({ "mode": "llm", "llm_url": "http://10.0.0.2/v1/chat/completions", "llm_model": "small" });
-    assert_eq!(ann.json(Method::PUT, &ai, private).await.0, 422);
+    for path in [ai.clone(), format!("{ai}/test"), format!("{ai}/models")] {
+        let method = if path == ai { Method::PUT } else { Method::POST };
+        assert_eq!(ann.json(method.clone(), &path, private.clone()).await.0, 422, "{path}: private");
+        assert_eq!(ann.json(method.clone(), &path, json!({ "mode": "llm" })).await.0, 422, "{path}: no URL");
+        assert_eq!(bob.json(method, &path, llm.clone()).await.0, 403, "{path}: admins only");
+    }
     let (status, saved) = ann.json(Method::PUT, &ai, llm).await;
     assert_eq!((status, &saved["llm_key_set"], saved.get("llm_key")), (200, &json!(true), None));
     let sealed = memory.data().ai.values().next().unwrap().llm_key.clone().unwrap();
     assert!(!sealed.windows(9).any(|w| w == b"sk-secret"), "sealed");
+    let moved = |url: &str| json!({ "mode": "llm", "llm_url": url, "llm_model": "small" });
+    let (_, saved) = ann.json(Method::PUT, &ai, moved("https://llm.example/v2/chat/completions")).await;
+    assert_eq!(saved["llm_key_set"], json!(true), "kept on its host");
+    let (_, saved) = ann.json(Method::PUT, &ai, moved("https://other.example/v1/chat/completions")).await;
+    assert_eq!(saved["llm_key_set"], json!(false), "never sent to another");
 
     let (status, asked) = ann.bytes(Method::POST, &suggestion, b"").await;
     assert_eq!((status, &asked["status"], &asked["via"]), (200, &json!("pending"), &json!("llm")));
-    let answer = json!({ "summary": "Help is wanted.", "priority": "high", "duplicates": [own["id"]] });
+    let answer = json!({ "summary": "Help is wanted.", "priority": "high", "duplicates": [own["id"]],
+        "criteria": ["Help came."] });
+    let two_lines = json!({ "criteria": ["one\ntwo"] });
+    assert_eq!(ann.json(Method::PUT, &suggestion, two_lines).await.0, 422);
     assert_eq!(bob.json(Method::PUT, &suggestion, answer.clone()).await.0, 403);
     let (status, ready) = ann.json(Method::PUT, &suggestion, answer.clone()).await;
     assert_eq!((status, &ready["status"], &ready["duplicates"]), (200, &json!("ready"), &json!([own["id"]])));
+    assert_eq!(ready["criteria"], json!(["Help came."]));
     assert_eq!(ann.json(Method::PUT, &suggestion, answer).await.0, 404, "answered once");
     assert_eq!(bob.send(TestRequest::with_uri(&suggestion)).await.1["summary"], json!("Help is wanted."));
     assert_eq!(bob.bytes(Method::DELETE, &suggestion, b"").await.0, 403);
@@ -5771,6 +5785,7 @@ async fn a_runner_takes_a_session_with_the_agents_key_and_reports_on_it() {
 mod attention;
 mod budgets;
 mod criteria;
+mod drafts;
 mod evidence;
 mod exports;
 mod extensions;

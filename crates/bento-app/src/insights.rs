@@ -5,6 +5,7 @@ use bento_api::{AgentResult, AgentResults, Burnup, CreatedClosed, CycleTime, Tea
 use rune::{Color, El, ScrollSpec, Shape, Tx, canvas, col, el, row, spacer};
 
 use crate::client::Failure;
+use crate::drafts::Place;
 use crate::icons;
 use crate::route::Route;
 use crate::state::State;
@@ -43,6 +44,7 @@ impl State {
     pub fn load_insights(&mut self, team: &Team) {
         let Some(workspace) = self.workspace_path() else { return };
         let charts = format!("{workspace}/teams/{}/insights", team.id);
+        self.load_ai(Some(&team.id));
         self.insights = Insights { team: team.id.clone(), burnup: self.insights.burnup.take(), ..Insights::default() };
         let team = team.id.clone();
         let fail = |s: &mut State, failure: Failure| s.insights.error = Some(failure.message);
@@ -70,6 +72,15 @@ impl State {
             Ok(_) => {}
             Err(failure) => fail(s, failure),
         });
+    }
+}
+
+impl Insights {
+    /// The charts of the team as numbers, for a model to sum up. What agents did is left out: it judges nobody.
+    pub fn numbers(&self) -> Option<String> {
+        let (velocity, time, flow) =
+            (self.velocity.as_ref()?, self.cycle_time.as_ref()?, self.created_closed.as_ref()?);
+        serde_json::to_string(&(velocity, time, flow)).ok()
     }
 }
 
@@ -240,6 +251,9 @@ pub fn page(s: &State, t: &Theme) -> El {
         col().grow(1.0).center().child(label(t!("insights.loading-charts"), UI, t.text_secondary).role("status"))
     } else {
         let mut charts = col().key("insights-charts").w_full().max_w(960.0).px(24.0).py(24.0).gap(16.0);
+        charts = charts
+            .children(crate::drafts::button(s, t, Place::Insights).map(|ask| row().ml(-8.0).child(ask)))
+            .children(crate::drafts::panel(s, t, &Place::Insights));
         if let Some(velocity) = i.velocity.as_ref().filter(|v| !v.cycles.is_empty()) {
             let labels: Vec<String> =
                 velocity.cycles.iter().map(|c| t!("cycles.cycle-number", number = c.number)).collect();

@@ -5,6 +5,7 @@ use rune::{Autofill, El, Icon, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el,
 use rune_kit::{Menu, MenuItem, MenuState, Switch};
 
 use crate::client::{Body, Failure};
+use crate::drafts::{self, Place};
 use crate::icons;
 use crate::issues::{Trait, priority_key, priority_name};
 use crate::list::{priority_icon, state_icon};
@@ -54,6 +55,12 @@ pub struct Compose {
 impl Compose {
     fn is_blank(&self) -> bool {
         self.title.text.trim().is_empty() && self.description.text.trim().is_empty()
+    }
+
+    /// Its team, title and description, once there is something written.
+    pub fn written(&self) -> Option<(String, String, String)> {
+        let written = || (self.team.clone(), self.title.text.clone(), self.description.text.clone());
+        (!self.is_blank()).then(written)
     }
 
     /// What the server would refuse is refused here first, when it is simple to tell.
@@ -162,6 +169,7 @@ impl State {
     fn load_compose_team(&mut self) {
         let Some(workspace) = self.workspace_path() else { return };
         let team = self.compose.team.clone();
+        self.load_ai(Some(&team));
         self.load_states([team.clone()]);
         self.get(
             &format!("{workspace}/teams/{team}/members"),
@@ -198,6 +206,7 @@ impl State {
             }
             match created {
                 Ok(issue) => {
+                    s.drop_draft(&Place::Compose);
                     // Created one by one, it opens; with Create more, the dialog stays for the next.
                     let open = if s.compose.more { None } else { s.issue_route(&issue) };
                     if s.compose.more {
@@ -293,12 +302,13 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .placeholder(t!("compose.add-description"), t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.compose.description)
         .on_submit(State::create_issue);
-    let writing = col()
-        .key("compose-fields")
-        .min_h(0.0)
-        .shrink()
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().px(PADDING).pt(6.0).gap(10.0).child(title).child(description));
+    let writing = col().key("compose-fields").min_h(0.0).shrink().scroll(ScrollSpec { stick_bottom: false }).child(
+        col().px(PADDING).pt(6.0).gap(10.0).child(title).child(description).children(drafts::panel(
+            s,
+            t,
+            &Place::Compose,
+        )),
+    );
 
     let chips = [
         state_menu(s, t).trigger(state_chip(s, t)).build(&t.kit, &mut menus),
@@ -355,9 +365,12 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     } else if !form.is_blank() && !form.sending {
         // Closing keeps the draft; this throws it away.
         let discard = small_button(t, t!("compose.discard"), Tone::Ghost).key("compose-cancel");
-        footer = footer.child(discard.on_press(|s: &mut State| s.compose = Compose::default()));
+        footer = footer.child(discard.on_press(|s: &mut State| {
+            s.compose = Compose::default();
+            s.drop_draft(&Place::Compose);
+        }));
     }
-    let footer = footer.child(spacer()).child(more).child(create);
+    let footer = footer.children(drafts::button(s, t, Place::Compose)).child(spacer()).child(more).child(create);
 
     let panel = col()
         .w(width)

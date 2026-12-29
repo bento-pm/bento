@@ -6,6 +6,7 @@ use rune::time::UNIX_EPOCH;
 use rune::{Cursor, El, KeyEvent, TextEdit, Tx, col, row};
 
 use crate::documents::Shared;
+use crate::drafts::{self, Place as DraftPlace};
 use crate::icons;
 use crate::presence::{highlights, people, writers};
 use crate::refs::{Field, linked};
@@ -58,7 +59,7 @@ impl Editing {
 
 impl State {
     /// Opens a block, in place of the one that is open. No text: a new one at the end.
-    fn edit_block(&mut self, at: usize, text: &str, tx: &mut Tx) {
+    pub(crate) fn edit_block(&mut self, at: usize, text: &str, tx: &mut Tx) {
         self.close_block(false, tx);
         let shared = self.described().and_then(|(name, _)| self.documents.get(&name));
         let Some(shared) = shared.filter(|shared| shared.ready) else {
@@ -157,6 +158,7 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
                 let here = shared.map(|shared| writers(shared, start, last)).unwrap_or_default();
                 let here = people(s, t, &format!("block-{at}-people"), &here, t!("blocks.writing-here"), false);
                 rows.push(closed(s, t, at, block, here));
+                rows.extend(drafts::panel(s, t, &DraftPlace::Block(at, block.to_owned())));
             }
             start = end;
         }
@@ -209,7 +211,11 @@ fn closed(s: &State, t: &Theme, at: usize, block: &str, here: Option<El>) -> El 
     let start: String = block.trim().chars().take(40).collect();
     let text = block.to_owned();
     let opened = text.clone();
-    let edit = icon_button(t, &icons::EDIT, &t!("blocks.edit", start = start.replace('\n', " ")))
+    let start = start.replace('\n', " ");
+    // Code is not prose.
+    let improve =
+        (!fenced(block)).then(|| drafts::block_button(s, t, DraftPlace::Block(at, text.clone()), &start)).flatten();
+    let edit = icon_button(t, &icons::EDIT, &t!("blocks.edit", start = start))
         .key(format!("edit-{at}"))
         .size(24.0, 24.0)
         .hover_fill(t.tertiary_hover)
@@ -232,6 +238,7 @@ fn closed(s: &State, t: &Theme, at: usize, block: &str, here: Option<El>) -> El 
         .on_press(move |s: &mut State, tx: &mut Tx| s.edit_block(at, &opened, tx))
         .child(col().key(key).grow(1.0).min_w(0.0).child(text))
         .children(here.map(|people| people.h(24.0)))
+        .children(improve)
         .child(edit)
 }
 

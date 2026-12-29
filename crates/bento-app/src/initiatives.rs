@@ -10,6 +10,7 @@ use rune_kit::{MenuItem, MenuState};
 
 use crate::blocks;
 use crate::client::{Body, Failure};
+use crate::drafts::Place;
 use crate::icons;
 use crate::projects::{
     LEAD, bar, chip, columns, failed, lead_photo, line, person_name, section_title, short_day, typed_day,
@@ -116,6 +117,7 @@ impl State {
 
     /// What a page of initiatives or docs names besides: the projects, the people, and the other list.
     pub fn open_workspace_pages(&mut self) {
+        self.load_ai(None);
         self.know_projects();
         if self.issues.people().is_empty() {
             self.load_people();
@@ -318,10 +320,17 @@ impl State {
 
     /// A new doc, of a project or an initiative or of neither, opened at once.
     pub fn create_doc(&mut self, project: Option<String>, initiative: Option<String>) {
+        let title = t!("initiatives.untitled-doc").into();
+        self.write_doc(&NewDoc { title, project, initiative, content: String::new() });
+    }
+
+    pub fn write_doc(&mut self, new: &NewDoc) {
         let Some(path) = self.docs_path() else { return };
-        let new = NewDoc { title: t!("initiatives.untitled-doc").into(), project, initiative, content: String::new() };
-        self.change(request("POST", &path, Body::json(&new)), |s, made: Result<Doc, Failure>, tx| match made {
+        self.change(request("POST", &path, Body::json(new)), |s, made: Result<Doc, Failure>, tx| match made {
             Ok(made) => {
+                // Made from a draft, it is in the doc now.
+                s.drop_draft(&Place::Project);
+                s.drop_draft(&Place::Cycle);
                 s.load_docs();
                 if let Some(to) = s.doc_route(&made.id) {
                     s.go(to, tx);

@@ -3344,14 +3344,15 @@ pub struct WorkspaceAi {
     pub mode: AiMode,
     /// Id of the agent that suggests when it runs as `agent`.
     pub agent: Option<String>,
-    /// An OpenAI-compatible chat completions URL, such as `https://api.openai.com/v1/chat/completions`.
+    /// An OpenAI-compatible chat completions URL, such as `https://api.openai.com/v1/chat/completions`, or Anthropic's,
+    /// `https://api.anthropic.com/v1/messages`.
     pub llm_url: Option<String>,
     pub llm_model: Option<String>,
     /// Whether a key is kept. It is never shown again.
     pub llm_key_set: bool,
 }
 
-/// What to change. A key left out keeps the one kept.
+/// What to change. A key left out keeps the one kept, unless the URL goes to another host.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default, deny_unknown_fields)]
@@ -3390,6 +3391,8 @@ pub struct SuggestionAnswer {
     pub labels: Vec<String>,
     /// Id of a member of the team.
     pub assignee: Option<String>,
+    /// What must be true for it to be done, that its criteria do not say yet: as `rules::CRITERIA_INVALID` wants them.
+    pub criteria: Vec<String>,
     /// It could not suggest: why. The rest is then left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -3413,7 +3416,78 @@ pub struct Suggestion {
     pub priority: Option<Priority>,
     pub labels: Vec<String>,
     pub assignee: Option<String>,
+    #[serde(default)]
+    pub criteria: Vec<String>,
     pub error: Option<String>,
+}
+
+/// What a draft is of, and what the model reads for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DraftKind {
+    /// An issue being written: `title` and `text`, said better.
+    Issue,
+    /// A piece of Markdown, such as a comment or a block of a description: `text`, said better.
+    #[default]
+    Text,
+    /// What an agent is told to do next on the issue `about`: from `text`, the last run and the reviews.
+    Instructions,
+    /// What was said on the issue `about`, in short.
+    Discussion,
+    /// The sub-issues the issue `about` could be split into.
+    Split,
+    /// How the project `about` goes.
+    Project,
+    /// How the cycle `about` goes.
+    Cycle,
+    /// Where to start reading the open merge request of the issue `about`, at `url` when it has several.
+    Review,
+    /// What the numbers of the team's charts, in `text`, say.
+    Insights,
+}
+
+/// Asks the model of the workspace to write something, for a person to read, change and save themselves.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewDraft {
+    pub kind: DraftKind,
+    /// Id of what it is about. An issue may go by its identifier.
+    #[serde(default)]
+    pub about: Option<String>,
+    /// Id of the team the text is for, whose choice of AI counts. Left out: the workspace's.
+    #[serde(default)]
+    pub team: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    /// At most 20,000 characters.
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    /// `en` or `fr`: what a summary is written in. Left out: the language of what it is about.
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+/// What the model wrote. Bento keeps nothing of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Draft {
+    /// Of an issue.
+    pub title: Option<String>,
+    /// Markdown. Empty for a split.
+    pub text: String,
+    /// Of a split, 10 at most.
+    pub issues: Vec<DraftIssue>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DraftIssue {
+    pub title: String,
+    pub description: String,
 }
 
 /// The cycles of a team, first first, and how it schedules them: `None` when it has none.

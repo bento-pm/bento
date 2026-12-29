@@ -3217,9 +3217,16 @@ fn an_agent_is_told_what_to_do_and_goes_on_from_an_earlier_run() {
     // From an ended run: a second round, by the same agent. Not while it runs.
     app.click("agent-follow-s1");
     app.type_in("agent-instructions", "Add a test");
+    // A model may write the rest of it, from what they began.
+    model_on(&mut app);
+    app.click("draft-order");
+    let draft = bento_api::Draft { text: "Add a test of the empty case".into(), ..bento_api::Draft::default() };
+    let asked: bento_api::NewDraft = serde_json::from_str(&app.answer(DRAFTS, Ok(&json(&draft)))).unwrap();
+    assert_eq!((asked.about.as_deref(), asked.text.as_str()), (Some("1"), "Add a test"));
+    app.click("draft-take");
     app.click("agent-instructions-launch");
     let body = sent(&mut app, vec![run("s2", Some("s1"), "running"), run("s1", None, "succeeded")]);
-    let expected = serde_json::json!({ "agent": "a1", "runs_on": [], "instructions": "Add a test", "follows": "s1" });
+    let expected = serde_json::json!({ "agent": "a1", "runs_on": [], "instructions": draft.text, "follows": "s1" });
     assert_eq!(body, expected);
     assert!(app.0.find("agent-follow-s1").is_none() && app.0.find("agent-follow-s2").is_none());
 
@@ -4374,6 +4381,7 @@ fn what_waits_in_triage_is_accepted_and_a_suggestion_is_applied() {
         priority: Some(Priority::High),
         labels: vec!["bug".into()],
         assignee: Some("m2".into()),
+        criteria: Vec::new(),
         error: None,
     };
     app.0.update(move |s, _| s.detail.assist.suggestion = Some(Some(ready)));
@@ -4389,6 +4397,105 @@ fn what_waits_in_triage_is_accepted_and_a_suggestion_is_applied() {
     assert_eq!(sent, r#"{"priority":"high","assignee":"m2","labels":["bug"]}"#);
     app.0.state.client.sent.retain(|(r, _)| !(r.method == "DELETE" && r.path == format!("{ISSUE}/suggestion")));
     assert!(app.0.find("ai").is_none(), "applied, it is dismissed");
+}
+
+/// An issue of a team they are in, where a model writes.
+fn with_model() -> App {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    model_on(&mut app);
+    app
+}
+
+fn model_on(app: &mut App) {
+    let ai = bento_api::WorkspaceAi { mode: bento_api::AiMode::Llm, ..bento_api::WorkspaceAi::default() };
+    app.0.update(|s, _| s.load_ai(Some("eng")));
+    app.answer("GET /api/v1/workspaces/a/teams/eng/flow", Ok(&json(&bento_api::TeamFlow::default())));
+    app.answer("GET /api/v1/workspaces/a/ai", Ok(&json(&ai)));
+    app.0.state.client.sent.clear();
+}
+
+const DRAFTS: &str = "POST /api/v1/workspaces/a/ai/drafts";
+
+#[test]
+fn a_comment_is_said_better_only_once_the_draft_is_taken() {
+    let mut app = with_model();
+    assert!(app.0.find("draft-comment-new").is_none(), "nothing written");
+    app.0.update(|s, _| {
+        *crate::comments::draft_mut(s, &crate::comments::Draft::New).unwrap() = rune::TextEdit::new("it brok");
+    });
+    app.frame();
+    app.click("draft-comment-new");
+    let draft = bento_api::Draft { text: "It broke.".into(), ..bento_api::Draft::default() };
+    assert!(app.focused().contains("draft-dismiss"), "{}", app.focused());
+    let sent: bento_api::NewDraft = serde_json::from_str(&app.answer(DRAFTS, Ok(&json(&draft)))).unwrap();
+    assert!(app.focused().contains("draft-dismiss"), "kept when the answer comes: {}", app.focused());
+    assert_eq!((sent.kind, sent.text.as_str()), (bento_api::DraftKind::Text, "it brok"));
+    assert_eq!(sent.team.as_deref(), Some("eng"));
+    let typed = |app: &App| app.0.state.detail.thread.draft(&crate::comments::Draft::New).unwrap().text.clone();
+    assert_eq!(typed(&app), "it brok", "still theirs");
+    app.click("draft-take");
+    assert_eq!(typed(&app), "It broke.");
+    assert!(app.0.find("draft").is_none() && app.0.state.client.sent.is_empty(), "taken, and nothing sent");
+
+    // Refused, it says why and changes nothing.
+    app.click("draft-comment-new");
+    app.answer(DRAFTS, Err(422));
+    assert!(app.0.find("draft-take").is_none());
+    app.click("draft-dismiss");
+    assert!(app.0.find("draft").is_none());
+}
+
+#[test]
+fn an_issue_is_split_in_the_sub_issues_they_keep() {
+    let mut app = with_model();
+    app.click("draft-split");
+    let part = |title: &str| bento_api::DraftIssue { title: title.into(), description: "Why.".into() };
+    let draft = bento_api::Draft { issues: vec![part("One"), part("Two"), part("Three")], ..Default::default() };
+    app.answer(DRAFTS, Ok(&json(&draft)));
+    app.click("draft-issue-1");
+    app.click("draft-take");
+    let path = "POST /api/v1/workspaces/a/teams/eng/issues";
+    let sent = app.answer(path, Ok(&json(&issue("11", "eng-todo", Priority::None))));
+    let sent: bento_api::NewIssue = serde_json::from_str(&sent).unwrap();
+    assert_eq!((sent.title.as_str(), sent.parent.as_deref()), ("One", Some("1")));
+    let sent = app.answer(path, Err(500));
+    assert!(sent.contains("Three"), "the one not ticked is left: {sent}");
+    app.frame();
+    assert!(app.0.find("draft-issue-1").is_some(), "what is left, and what failed");
+    assert!(app.0.find("draft-take").is_none(), "nothing ticked");
+}
+
+#[test]
+fn suggested_criteria_are_added_apart_from_the_rest() {
+    let mut app = with_model();
+    let own = bento_api::Criterion { id: "c1".into(), text: "It saves.".into(), author: None };
+    let suggestion = bento_api::Suggestion {
+        issue: "1".into(),
+        status: bento_api::SuggestionStatus::Ready,
+        via: bento_api::AiMode::Llm,
+        session: None,
+        asked_by: None,
+        asked_at: "2026-12-24T10:00:00Z".into(),
+        summary: None,
+        duplicates: vec![],
+        priority: None,
+        labels: vec![],
+        assignee: None,
+        criteria: vec!["It saves.".into(), "It says so.".into()],
+        error: None,
+    };
+    let known = vec![own.clone()];
+    app.0.update(move |s, _| {
+        s.detail.criteria.list = Some(known);
+        s.detail.assist.suggestion = Some(Some(suggestion));
+    });
+    app.frame();
+    assert!(app.0.find("ai-apply").is_none(), "nothing else to take");
+    app.click("ai-add-criteria");
+    let added = bento_api::Criterion { id: "c2".into(), text: "It says so.".into(), ..own.clone() };
+    let sent = app.answer(&format!("PUT {ISSUE}/criteria"), Ok(&json(&vec![own, added])));
+    assert_eq!(sent, r#"[{"id":"c1","text":"It saves."},{"text":"It says so."}]"#);
+    assert!(app.0.find("ai-ask").is_some(), "all taken, it is dismissed");
 }
 
 fn initiative(id: &str, name: &str, projects: Vec<String>) -> bento_api::Initiative {
@@ -5205,6 +5312,37 @@ fn what_an_extension_adds_to_the_menu_of_an_issue_opens_from_the_keyboard() {
     }
     let opened: Vec<String> = app.0.take_url_requests().iter().map(ToString::to_string).collect();
     assert_eq!(opened, ["https://shell.example/1"], "{}", app.focused());
+}
+
+#[test]
+fn a_model_is_picked_from_its_provider_and_tried_before_it_is_saved() {
+    let mut app = App::signed_in(Route::Ai, account(false));
+    let kept = bento_api::WorkspaceAi {
+        mode: bento_api::AiMode::Llm,
+        llm_url: Some("https://api.openai.com/v1/chat/completions".into()),
+        llm_model: Some("gpt".into()),
+        llm_key_set: true,
+        ..Default::default()
+    };
+    app.0.update(|s, _| s.show_ai(&kept));
+    app.frame();
+    assert!(app.0.find("ai-key-remove").is_some(), "a key is kept for this provider");
+    app.click("ai-provider-mistral");
+    assert!(app.0.find("ai-key-remove").is_none(), "but not for this one");
+    app.click("save");
+    assert!(app.0.find("notice").is_some(), "no model yet");
+
+    app.click("ai-models");
+    let sent = app.answer_last("POST /api/v1/workspaces/a/ai/models", r#"["large","small"]"#);
+    assert!(sent.contains("https://api.mistral.ai/v1/chat/completions"), "{sent}");
+    app.click("ai-model-small");
+    assert!(app.0.find("ai-models-found").is_none(), "picked");
+
+    app.click("save");
+    let tried = app.answer_last("POST /api/v1/workspaces/a/ai/test", "");
+    assert!(tried.contains(r#""llm_model":"small""#), "{tried}");
+    app.frame();
+    assert_eq!(app.answer_last("PUT /api/v1/workspaces/a/ai", &json(&kept)), tried, "what was tried is what is saved");
 }
 
 #[test]

@@ -3381,7 +3381,7 @@
           "workspaces"
         ],
         "summary": "Change how the workspace makes AI suggestions",
-        "description": "`agent`: a session of the agent, which one of its runners takes and answers with `PUT …/suggestion`. `llm`: the\nserver calls an OpenAI-compatible chat completions URL, with the title and description of the issue, the labels\nand people of its team, and the titles of its other open issues. A team may choose otherwise.",
+        "description": "`agent`: a session of the agent, which one of its runners takes and answers with `PUT …/suggestion`. `llm`: the\nserver calls an OpenAI-compatible chat completions URL, or Anthropic's when it ends in `/messages`, with the title\nand description of the issue, the labels and people of its team, and the titles of its other open issues. A team may\nchoose otherwise. A key left out is kept while the URL stays on the same host, and taken away otherwise.",
         "operationId": "set_ai",
         "parameters": [
           {
@@ -3447,6 +3447,256 @@
           },
           "422": {
             "description": "A field is not valid, or the URL is in a private network",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/ai/drafts": {
+      "post": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Have the model write a draft",
+        "description": "Of a text to say better, of a summary, of sub-issues: `kind` says which. Bento keeps nothing and changes nothing: a\nperson reads the draft, changes it and saves it themselves. Only where AI runs as `llm`, for the members of the team,\nwith what they see. A person may ask 60 an hour. `review` sends the code of the merge request to the model.",
+        "operationId": "write_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What it wrote",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the team, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace, or nothing they see goes by this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AI is off there, or runs as an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid, or the model did not answer: the message says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many: the message says how long to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/ai/models": {
+      "post": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "List the models of a provider",
+        "description": "Those `llm_url` names with `llm_key`, or with the key kept when it is left out and the host is the same.",
+        "operationId": "list_ai_models",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceAiChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Their names, sorted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The provider does not list them, and the message says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/ai/test": {
+      "post": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Try a model without saving it",
+        "description": "One short call to `llm_url`, with `llm_key`, or the key kept when it is left out and the host is the same.",
+        "operationId": "test_ai",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceAiChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The model answered as Bento needs"
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "It did not, and the message says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -17828,6 +18078,64 @@
         },
         "additionalProperties": false
       },
+      "Draft": {
+        "type": "object",
+        "description": "What the model wrote. Bento keeps nothing of it.",
+        "required": [
+          "text",
+          "issues"
+        ],
+        "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftIssue"
+            },
+            "description": "Of a split, 10 at most."
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown. Empty for a split."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Of an issue."
+          }
+        }
+      },
+      "DraftIssue": {
+        "type": "object",
+        "required": [
+          "title",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "DraftKind": {
+        "type": "string",
+        "description": "What a draft is of, and what the model reads for it.",
+        "enum": [
+          "issue",
+          "text",
+          "instructions",
+          "discussion",
+          "split",
+          "project",
+          "cycle",
+          "review",
+          "insights"
+        ]
+      },
       "EarlierSession": {
         "type": "object",
         "description": "The session another one goes on from.",
@@ -20384,6 +20692,53 @@
           "title": {
             "type": "string",
             "description": "1 to 255 characters, on one line."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewDraft": {
+        "type": "object",
+        "description": "Asks the model of the workspace to write something, for a person to read, change and save themselves.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "about": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of what it is about. An issue may go by its identifier."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DraftKind"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`en` or `fr`: what a summary is written in. Left out: the language of what it is about."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the team the text is for, whose choice of AI counts. Left out: the workspace's."
+          },
+          "text": {
+            "type": "string",
+            "description": "At most 20,000 characters."
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -23187,6 +23542,12 @@
               "null"
             ]
           },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "duplicates": {
             "type": "array",
             "items": {
@@ -23251,6 +23612,14 @@
             ],
             "description": "Id of a member of the team.",
             "default": null
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What must be true for it to be done, that its criteria do not say yet: as `rules::CRITERIA_INVALID` wants them.",
+            "default": []
           },
           "duplicates": {
             "type": "array",
@@ -24030,7 +24399,7 @@
               "string",
               "null"
             ],
-            "description": "An OpenAI-compatible chat completions URL, such as `https://api.openai.com/v1/chat/completions`."
+            "description": "An OpenAI-compatible chat completions URL, such as `https://api.openai.com/v1/chat/completions`, or Anthropic's,\n`https://api.anthropic.com/v1/messages`."
           },
           "mode": {
             "$ref": "#/components/schemas/AiMode"
@@ -24039,7 +24408,7 @@
       },
       "WorkspaceAiChange": {
         "type": "object",
-        "description": "What to change. A key left out keeps the one kept.",
+        "description": "What to change. A key left out keeps the one kept, unless the URL goes to another host.",
         "properties": {
           "agent": {
             "type": [
