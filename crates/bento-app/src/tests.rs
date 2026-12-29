@@ -406,6 +406,17 @@ fn every_language_has_every_message_with_its_placeholders() {
     assert_eq!(crate::i18n::I18N.text_in(fr, KEY), "Langue");
 }
 
+/// Read in the source: what is drawn does not say which icon it is.
+#[test]
+fn no_two_entries_of_the_settings_share_an_icon() {
+    let sidebar = include_str!("settings.rs").split_once("fn sidebar(").unwrap().1.split_once("\n    fn ").unwrap().0;
+    let mut icons: Vec<_> = sidebar.split("&icons::").skip(1).map(|rest| rest.split_once(',').unwrap().0).collect();
+    assert!(icons.len() > 15, "{icons:?}");
+    icons.sort_unstable();
+    let shared: Vec<_> = icons.windows(2).filter(|pair| pair[0] == pair[1]).collect();
+    assert!(shared.is_empty(), "{shared:?}");
+}
+
 #[test]
 fn a_bad_name_is_refused_before_it_is_sent() {
     let mut app = App::signed_in(Route::Profile, account(false));
