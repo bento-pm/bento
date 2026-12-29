@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::iter::once;
 
 use actix_web::http::StatusCode;
-use bento_api::{Criterion, CriterionDraft, Issue, IssueChange, IssuePage, NewComment, NewIssue};
+use bento_api::{Criterion, CriterionDraft, Issue, IssueChange, IssueLinks, IssuePage, NewComment, NewIssue};
 use bento_domain::{CiStatus, CycleId, IssueFilter, IssueId, LabelId, MemberId, ProjectId, TeamId, WorkflowStateId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -42,7 +42,8 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "get_issue",
-            description: "Read an issue, with its description in Markdown and its criteria: what must be true for it to be done.",
+            description: "Read an issue, with its description in Markdown, its criteria: what must be true for it to be done, \
+                          its parent, its sub-issues and its relations to others.",
             writes: false,
             input: || required(json!({ "issue": { "type": "string", "description": ISSUE } }), &["issue"]),
             run: |ctx, args| Box::pin(get_issue(ctx, args)),
@@ -59,9 +60,13 @@ pub fn tools() -> Vec<Tool> {
                         "description": { "type": "string", "description": "Markdown." },
                         "state": { "type": "string", "description": "Id or name of one of the team's states." },
                         "priority": { "enum": ["none", "urgent", "high", "medium", "low"] },
+                        "estimate": { "type": "integer", "minimum": 0, "maximum": 255 },
+                        "due_date": { "type": "string", "description": DAY },
                         "assignee": { "type": "string", "description": "Id of a member of the team, or `me`." },
                         "labels": { "type": "array", "items": { "type": "string" }, "description": "Ids of labels." },
+                        "parent": { "type": "string", "description": "The issue it is a sub-issue of: ENG-42 or id." },
                         "project": { "type": "string", "description": "Id of a project." },
+                        "milestone": { "type": "string", "description": "Id of a milestone of that project, from get_project." },
                         "cycle": { "type": "string", "description": "Id of a cycle of the team, not over." },
                         "criteria": { "type": "array", "items": { "type": "string" }, "maxItems": 20,
                             "description": "What must be true for it to be done, each one checkable, on one line." },
@@ -73,7 +78,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "update_issue",
-            description: "Change an issue. Fields left out keep their value; `null` empties the assignee, project or cycle.",
+            description: "Change an issue. Fields left out keep their value; `null` empties those that take it.",
             writes: true,
             input: || {
                 required(
@@ -82,9 +87,16 @@ pub fn tools() -> Vec<Tool> {
                         "title": { "type": "string" },
                         "state": { "type": "string", "description": "Id or name of one of the team's states." },
                         "priority": { "enum": ["none", "urgent", "high", "medium", "low"] },
+                        "estimate": { "type": ["integer", "null"], "minimum": 0, "maximum": 255 },
+                        "due_date": { "type": ["string", "null"], "description": DAY },
                         "assignee": { "type": ["string", "null"], "description": "Id of a member of the team, or `me`." },
                         "labels": { "type": "array", "items": { "type": "string" }, "description": "All its labels: ids." },
-                        "project": { "type": ["string", "null"], "description": "Id of a project." },
+                        "parent": { "type": ["string", "null"],
+                            "description": "The issue it is a sub-issue of: ENG-42 or id." },
+                        "project": { "type": ["string", "null"],
+                            "description": "Id of a project. Another one takes the issue out of its milestone." },
+                        "milestone": { "type": ["string", "null"],
+                            "description": "Id of a milestone of the project it has then, from get_project." },
                         "cycle": { "type": ["string", "null"], "description": "Id of a cycle of the team, not over." },
                         "criteria": {
                             "type": "array",
@@ -132,7 +144,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "list_projects",
-            description: "The projects of the teams this member sees.",
+            description: "The projects of the teams this member sees. get_project gives the milestones of one.",
             writes: false,
             input: || object(json!({})),
             run: |ctx, _| Box::pin(list_projects(ctx)),
@@ -192,6 +204,7 @@ pub fn tools() -> Vec<Tool> {
 }
 
 pub(super) const ISSUE: &str = "Identifier, such as ENG-42, or id of the issue.";
+pub(super) const DAY: &str = "Such as 2026-12-31.";
 
 pub(super) fn object(properties: Value) -> Value {
     json!({ "type": "object", "properties": properties })
@@ -220,16 +233,16 @@ pub(super) fn lines(head: String, rows: impl Iterator<Item = String>) -> String 
     once(head).chain(rows).collect::<Vec<_>>().join("\n")
 }
 
-fn take(args: &mut Value, name: &str) -> Option<Value> {
+pub(super) fn take(args: &mut Value, name: &str) -> Option<Value> {
     args.as_object_mut()?.remove(name)
 }
 
-fn text_of(value: Option<Value>) -> Option<String> {
+pub(super) fn text_of(value: Option<Value>) -> Option<String> {
     value.as_ref().and_then(Value::as_str).map(str::to_owned)
 }
 
 /// A team they see, by key or id.
-async fn team(ctx: &Ctx, given: &str) -> Result<bento_domain::Team, Refusal> {
+pub(super) async fn team(ctx: &Ctx, given: &str) -> Result<bento_domain::Team, Refusal> {
     let (stores, workspace) = (&ctx.stores, &ctx.workspace);
     if let Ok(id) = Uuid::try_parse(given) {
         return seen(stores, workspace, TeamId(id)).await;
@@ -252,6 +265,15 @@ fn member(ctx: &Ctx, given: &str) -> Result<MemberId, Refusal> {
     Uuid::try_parse(given).map(MemberId).map_err(|_| Refusal::invalid("The assignee is not a member of this team."))
 }
 
+/// `me`, where the REST body takes the id of a member.
+pub(super) fn me(ctx: &Ctx, args: &mut Value, field: &str) {
+    if let Some(slot) = args.get_mut(field)
+        && slot.as_str() == Some("me")
+    {
+        *slot = ctx.workspace.member.to_string().into();
+    }
+}
+
 /// Names the REST body takes as ids, given by key, name or `me`.
 async fn resolve(ctx: &Ctx, args: &mut Value, team: TeamId) -> Result<(), Refusal> {
     if let Some(slot) = args.get_mut("state")
@@ -259,11 +281,7 @@ async fn resolve(ctx: &Ctx, args: &mut Value, team: TeamId) -> Result<(), Refusa
     {
         *slot = state(ctx, team, given).await?.to_string().into();
     }
-    if let Some(slot) = args.get_mut("assignee")
-        && slot.as_str() == Some("me")
-    {
-        *slot = ctx.workspace.member.to_string().into();
-    }
+    me(ctx, args, "assignee");
     Ok(())
 }
 
@@ -282,6 +300,31 @@ pub(super) fn with_criteria(mut done: Done, criteria: &[Criterion]) -> Done {
         data.insert("criteria".into(), json!(criteria));
     }
     done
+}
+
+/// The issues around it, under its text and in its data. Nothing more without any.
+fn with_related(mut done: Done, around: &IssueLinks) -> Done {
+    if let Some(parent) = &around.parent {
+        done.text = format!("{}\nSub-issue of {}", done.text, line(parent));
+    }
+    if !around.children.is_empty() {
+        let rows = around.children.iter().map(|child| format!("- {}", line(child)));
+        done.text = lines(format!("{}\nSub-issues:", done.text), rows);
+        if let Some(data) = done.data.as_object_mut() {
+            data.insert("children".into(), json!(around.children));
+        }
+    }
+    if !around.relations.is_empty() {
+        done.text = lines(format!("{}\nRelations:", done.text), related(around));
+        if let Some(data) = done.data.as_object_mut() {
+            data.insert("relations".into(), json!(around.relations));
+        }
+    }
+    done
+}
+
+pub(super) fn related(around: &IssueLinks) -> impl Iterator<Item = String> {
+    around.relations.iter().map(|r| format!("- {} {}", r.kind.name(), line(&r.issue)))
 }
 
 fn issue_done(verb: &str, issue: Issue) -> Result<Done, Refusal> {
@@ -358,7 +401,9 @@ async fn get_issue(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
     let issue_id = issue.id;
     let links = ctx.stores.links.list(ctx.workspace.id, issue.id).await.map_err(|e| Refusal::failed(&e))?;
     let criteria = issues::criteria_of(&ctx.stores, &ctx.workspace, issue.id).await?.0;
+    let around = issues::links(&ctx.stores, &ctx.workspace, &issue).await?.0;
     let mut done = with_criteria(issue_done("", issues::full(issue, description))?, &criteria);
+    done = with_related(done, &around);
     let sessions = ctx.stores.sessions.sessions(ctx.workspace.id, issue_id).await.map_err(|e| Refusal::failed(&e))?;
     if let Some(run) = sessions.into_iter().map(session_body).find(|run| !run.evidence.is_empty()) {
         let rows = run.evidence.iter().map(|e| {

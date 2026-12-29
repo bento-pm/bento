@@ -127,10 +127,13 @@ pub async fn create_label(
     id: Path<WorkspaceId>,
     new: Json<NewLabel>,
 ) -> Answer<Label> {
-    let workspace = own_workspace(&req, &stores, *id).await?;
+    create(&stores, &own_workspace(&req, &stores, *id).await?, new.into_inner()).await
+}
+
+pub(super) async fn create(stores: &Stores, workspace: &Workspace, new: NewLabel) -> Answer<Label> {
     let team =
         new.team.as_deref().map(|team| Uuid::try_parse(team).map(TeamId).map_err(|_| not_found())).transpose()?;
-    may_manage(&stores, &workspace, team).await?;
+    may_manage(stores, workspace, team).await?;
     let details = LabelDetails {
         name: name(&new.name)?,
         color: color(&new.color)?,

@@ -797,7 +797,7 @@ pub async fn read_activity(
 }
 
 /// What the issue links to, in the teams they see and out of the trash.
-async fn links(stores: &Stores, workspace: &Workspace, issue: &bento_domain::Issue) -> Answer<IssueLinks> {
+pub(super) async fn links(stores: &Stores, workspace: &Workspace, issue: &bento_domain::Issue) -> Answer<IssueLinks> {
     let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
     let teams: Vec<TeamId> = teams.iter().map(|team| team.id).collect();
     // shortcut: one read per linked issue, fine for the few an issue has; a join when it shows in the times.
@@ -890,15 +890,23 @@ pub async fn relate(
     body: Json<NewRelation>,
 ) -> Answer<IssueLinks> {
     let (id, name) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = own(&stores, &workspace, &name).await?;
-    let (other, ..) = find(&stores, &workspace, &body.issue).await.map_err(|_| Refusal::invalid(RELATED_INVALID))?;
+    relate_to(&stores, &own_workspace(&req, &stores, id).await?, &name, body.into_inner()).await
+}
+
+pub(super) async fn relate_to(
+    stores: &Stores,
+    workspace: &Workspace,
+    name: &str,
+    body: NewRelation,
+) -> Answer<IssueLinks> {
+    let issue = own(stores, workspace, name).await?;
+    let (other, ..) = find(stores, workspace, &body.issue).await.map_err(|_| Refusal::invalid(RELATED_INVALID))?;
     if other.id == issue.id || other.trashed_at.is_some() {
         return Err(Refusal::invalid(RELATED_INVALID));
     }
     let relation = relation(issue.id, body.kind, other.id);
-    stores.issues.relate(id, workspace.member, relation).await.map_err(|e| refusal(&e))?;
-    links(&stores, &workspace, &issue).await
+    stores.issues.relate(workspace.id, workspace.member, relation).await.map_err(|e| refusal(&e))?;
+    links(stores, workspace, &issue).await
 }
 
 /// Take a relation off
@@ -919,8 +927,17 @@ pub async fn unrelate(
     path: Path<(WorkspaceId, String, RelationKind, IssueId)>,
 ) -> Answer<IssueLinks> {
     let (id, name, kind, other) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    let issue = own(&stores, &workspace, &name).await?;
-    stores.issues.unrelate(id, workspace.member, relation(issue.id, kind, other)).await.map_err(|e| refusal(&e))?;
-    links(&stores, &workspace, &issue).await
+    unrelate_from(&stores, &own_workspace(&req, &stores, id).await?, &name, (kind, other)).await
+}
+
+pub(super) async fn unrelate_from(
+    stores: &Stores,
+    workspace: &Workspace,
+    name: &str,
+    (kind, other): (RelationKind, IssueId),
+) -> Answer<IssueLinks> {
+    let issue = own(stores, workspace, name).await?;
+    let relation = relation(issue.id, kind, other);
+    stores.issues.unrelate(workspace.id, workspace.member, relation).await.map_err(|e| refusal(&e))?;
+    links(stores, workspace, &issue).await
 }

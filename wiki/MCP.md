@@ -45,6 +45,24 @@ connection is enough for all of them, with the same rights in each
 - To add or remove one, connect again: in Claude Code, `/mcp` → *bento* → *Clear authentication*, then *Authenticate*.
   A client connected before this existed keeps its one workspace until then.
 
+## Plan the work
+
+*Create a project for the mobile app, with a beta in March and a release in April, and put ENG-42 in the beta.*
+
+| Tool | What it does | Needs |
+|---|---|---|
+| `get_project` | One project: its description and its milestones, with their ids | read |
+| `create_project`, `update_project` | Its name, summary, status, lead, teams, initiative, dates and color | write |
+| `save_milestone` | Adds a milestone to a project, or changes one | write |
+| `create_initiative`, `update_initiative` | Its name, status, owner and target date | write |
+| `create_issue`, `update_issue` | Also the due date, the estimate, the parent and the milestone | write |
+| `get_issue` | Also the parent, the sub-issues and the relations | read |
+| `relate_issues` | Says that an issue blocks, duplicates or relates to another, or takes that back | write |
+| `create_label` | A label of a team, or a shared one if you are an admin | write |
+
+The rights are those of the app. `edit_document` changes a description once it is written. An assistant deletes no
+project, milestone, initiative or label: that stays in the app.
+
 ## Steer your agents
 
 From an assistant, wherever it runs: *what needs me? Tell the first one yes, launch the fixer on ENG-42 on the big
