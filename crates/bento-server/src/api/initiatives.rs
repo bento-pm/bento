@@ -163,9 +163,11 @@ pub async fn create_initiative(
     id: Path<WorkspaceId>,
     new: Json<NewInitiative>,
 ) -> Answer<Initiative> {
-    let workspace = own_workspace(&req, &stores, *id).await?;
-    may_change(&workspace)?;
-    let new = new.into_inner();
+    create_one(&stores, &own_workspace(&req, &stores, *id).await?, new.into_inner()).await
+}
+
+pub(super) async fn create_one(stores: &Stores, workspace: &Workspace, new: NewInitiative) -> Answer<Initiative> {
+    may_change(workspace)?;
     let details = InitiativeDetails {
         name: name(&new.name)?,
         status: status(new.status),
@@ -178,7 +180,7 @@ pub async fn create_initiative(
         .create_initiative(workspace.id, workspace.member, &details, &description)
         .await
         .map_err(|e| refusal(&e))?;
-    initiative_answer(&stores, &workspace, made).await
+    initiative_answer(stores, workspace, made).await
 }
 
 /// Read an initiative

@@ -206,7 +206,7 @@ async fn own_milestone(stores: &Stores, workspace: &Workspace, id: MilestoneId) 
 }
 
 /// Reads the project again, so the answer shows what was really saved.
-async fn answer(stores: &Stores, workspace: &Workspace, id: ProjectId) -> Answer<Project> {
+pub(super) async fn answer(stores: &Stores, workspace: &Workspace, id: ProjectId) -> Answer<Project> {
     let (project, Description { text, version }, milestones) = visible(stores, workspace, id).await?;
     Ok(Json(Project {
         description: Some(text),
@@ -246,9 +246,11 @@ pub async fn create_project(
     id: Path<WorkspaceId>,
     new: Json<NewProject>,
 ) -> Answer<Project> {
-    let workspace = own_workspace(&req, &stores, *id).await?;
-    may_change(&workspace)?;
-    let new = new.into_inner();
+    create(&stores, &own_workspace(&req, &stores, *id).await?, new.into_inner()).await
+}
+
+pub(super) async fn create(stores: &Stores, workspace: &Workspace, new: NewProject) -> Answer<Project> {
+    may_change(workspace)?;
     let details = ProjectDetails {
         name: name(&new.name)?,
         summary: summary(&new.summary)?,
@@ -257,7 +259,7 @@ pub async fn create_project(
         lead: new.lead.as_deref().map(member).transpose()?,
         start_date: new.start_date.as_deref().map(day).transpose()?,
         target_date: new.target_date.as_deref().map(day).transpose()?,
-        teams: teams(&stores, &workspace, &new.teams).await?,
+        teams: teams(stores, workspace, &new.teams).await?,
         initiative: new.initiative.as_deref().map(initiative).transpose()?,
     };
     let text = description(new.description)?;
@@ -266,7 +268,7 @@ pub async fn create_project(
         .create_project(workspace.id, workspace.member, &details, &text)
         .await
         .map_err(|e| refusal(&e))?;
-    answer(&stores, &workspace, project).await
+    answer(stores, workspace, project).await
 }
 
 /// Read a project
@@ -430,15 +432,23 @@ pub async fn create_milestone(
     new: Json<NewMilestone>,
 ) -> Answer<Project> {
     let (id, project) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    own(&stores, &workspace, project).await?;
+    add_milestone(&stores, &own_workspace(&req, &stores, id).await?, project, new.into_inner()).await
+}
+
+pub(super) async fn add_milestone(
+    stores: &Stores,
+    workspace: &Workspace,
+    project: ProjectId,
+    new: NewMilestone,
+) -> Answer<Project> {
+    own(stores, workspace, project).await?;
     let target = new.target_date.as_deref().map(day).transpose()?;
     stores
         .projects
-        .create_milestone(id, workspace.member, project, &name(&new.name)?, target)
+        .create_milestone(workspace.id, workspace.member, project, &name(&new.name)?, target)
         .await
         .map_err(|e| refusal(&e))?;
-    answer(&stores, &workspace, project).await
+    answer(stores, workspace, project).await
 }
 
 /// Change a milestone, or move it in the list
@@ -459,15 +469,27 @@ pub async fn change_milestone(
     body: Json<MilestoneChange>,
 ) -> Answer<Project> {
     let (id, milestone) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
-    let project = own_milestone(&stores, &workspace, milestone).await?;
+    change_a_milestone(&stores, &own_workspace(&req, &stores, id).await?, milestone, body.into_inner()).await
+}
+
+pub(super) async fn change_a_milestone(
+    stores: &Stores,
+    workspace: &Workspace,
+    milestone: MilestoneId,
+    body: MilestoneChange,
+) -> Answer<Project> {
+    let project = own_milestone(stores, workspace, milestone).await?;
     let change = bento_domain::MilestoneChange {
         name: body.name.as_deref().map(name).transpose()?,
         target_date: body.target_date.as_ref().map(|new| new.as_deref().map(day).transpose()).transpose()?,
         position: body.position,
     };
-    stores.projects.change_milestone(id, workspace.member, milestone, &change).await.map_err(|e| refusal(&e))?;
-    answer(&stores, &workspace, project).await
+    stores
+        .projects
+        .change_milestone(workspace.id, workspace.member, milestone, &change)
+        .await
+        .map_err(|e| refusal(&e))?;
+    answer(stores, workspace, project).await
 }
 
 /// Delete a milestone

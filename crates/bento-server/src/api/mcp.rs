@@ -20,6 +20,7 @@ use crate::storage::Storage;
 mod documents;
 mod identity;
 mod links;
+mod planning;
 mod review;
 mod session;
 mod steer;
@@ -72,6 +73,7 @@ fn tools() -> impl Iterator<Item = Tool> {
     identity::tools()
         .into_iter()
         .chain(work::tools())
+        .chain(planning::tools())
         .chain(links::tools())
         .chain(documents::tools())
         .chain(steer::tools())

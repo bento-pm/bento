@@ -41,7 +41,7 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
 
     let listed = with_key(&app, &read, rpc("tools/list", json!({}))).await.1;
     let names: Vec<_> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].clone()).collect();
-    assert_eq!(names.len(), 36, "{names:?}");
+    assert_eq!(names.len(), 44, "{names:?}");
 
     let reads = [
         ("list_teams", json!({}), rest(format!("{ws}/teams")).await, Some("teams")),
@@ -133,6 +133,123 @@ async fn every_work_tool_says_what_its_route_says_with_the_same_key() {
     assert_eq!(hidden["content"][0]["text"], "Not found.");
     let wrong = call(&write, "update_issue", json!({ "issue": "ENG-2", "state": "Shipped" })).await;
     assert_eq!(wrong["content"][0]["text"], "This state is not one of the team's.");
+
+    // Planning: refused to a key that only reads, then what the route says once it is saved.
+    let me = me_of(&bob).await;
+    let plan = async |name: &str, args: Value| {
+        let refused = call(&read, name, args.clone()).await;
+        assert_eq!(refused["content"][0]["text"], "This API key only reads.", "{name}");
+        let result = call(&write, name, args).await;
+        assert_eq!(result["isError"], false, "{name}: {result}");
+        result["structuredContent"].clone()
+    };
+    let refused = async |name: &str, args: Value| {
+        let result = call(&write, name, args).await;
+        assert_eq!(result["isError"], true, "{name}: {result}");
+        result["content"][0]["text"].as_str().unwrap().to_owned()
+    };
+    let id_of = |made: &Value| made["id"].as_str().unwrap().to_owned();
+
+    let new = json!({ "name": "V1", "status": "active", "owner": "me", "target_date": "2027-03-31" });
+    let goal = id_of(&plan("create_initiative", new).await);
+    let goal_route = format!("{ws}/initiatives/{goal}");
+    let saved = plan("update_initiative", json!({ "initiative": goal, "name": "V2", "target_date": null })).await;
+    assert_eq!(saved, rest(goal_route.clone()).await);
+    assert_eq!(
+        (&saved["name"], &saved["status"], &saved["owner"], &saved["target_date"]),
+        (&json!("V2"), &json!("active"), &me, &Value::Null)
+    );
+
+    let new = json!({
+        "name": "Launch", "teams": ["eng"], "summary": "Ship it", "description": "Goals.", "status": "planned",
+        "lead": "me", "initiative": goal, "start_date": "2027-01-01", "target_date": "2027-02-01", "color": "#26b5ce",
+    });
+    let made = plan("create_project", new).await;
+    let project = id_of(&made);
+    let route = format!("{ws}/projects/{project}");
+    assert_eq!(made, rest(route.clone()).await);
+    assert_eq!((&made["teams"], &made["lead"], &made["initiative"]), (&json!([eng]), &me, &json!(goal)));
+    assert_eq!((&made["description"], &made["color"]), (&json!("Goals."), &json!("#26b5ce")));
+    let change = json!({ "project": project, "status": "started", "lead": null, "teams": ["ENG"] });
+    let saved = plan("update_project", change).await;
+    assert_eq!(saved, rest(route.clone()).await);
+    assert_eq!(
+        (&saved["status"], &saved["lead"], &saved["target_date"]),
+        (&json!("started"), &Value::Null, &json!("2027-02-01"))
+    );
+    let teams = "A project needs one team at least, among those you see.";
+    assert_eq!(refused("create_project", json!({ "name": "No", "teams": ["HID"] })).await, teams);
+    assert_eq!(refused("update_project", json!({ "name": "No" })).await, "Id of the project, from list_projects.");
+
+    let new = json!({ "project": project, "name": "Beta", "target_date": "2027-01-15" });
+    let milestone = id_of(&plan("save_milestone", new).await["milestones"][0]);
+    let saved = plan("save_milestone", json!({ "milestone": milestone, "name": "Public beta" })).await;
+    assert_eq!(saved, rest(route.clone()).await);
+    assert_eq!(
+        (&saved["milestones"][0]["name"], &saved["milestones"][0]["target_date"]),
+        (&json!("Public beta"), &json!("2027-01-15"))
+    );
+    for args in [json!({ "name": "No" }), json!({ "project": project, "milestone": milestone })] {
+        assert!(refused("save_milestone", args).await.contains("not both"));
+    }
+    let got = call(&read, "get_project", json!({ "project": project })).await;
+    assert_eq!(got["structuredContent"], rest(route).await);
+    let text = got["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains(&format!("- Public beta, target 2027-01-15, 0% done (id {milestone})")), "{text}");
+
+    let new = json!({
+        "team": "ENG", "title": "Step", "due_date": "2027-01-10", "estimate": 3, "parent": "ENG-2",
+        "project": project, "milestone": milestone,
+    });
+    let step = plan("create_issue", new).await;
+    assert_eq!(step, rest(format!("{ws}/issues/{}", step["identifier"].as_str().unwrap())).await);
+    assert_eq!(
+        (&step["due_date"], &step["estimate"], &step["parent"], &step["milestone"]),
+        (&json!("2027-01-10"), &json!(3), &changed["id"], &json!(milestone))
+    );
+    let change = json!({
+        "issue": step["identifier"], "due_date": null, "estimate": 5, "parent": null, "milestone": null,
+    });
+    let step = plan("update_issue", change).await;
+    assert_eq!(
+        (&step["due_date"], &step["estimate"], &step["parent"], &step["milestone"], &step["project"]),
+        (&Value::Null, &json!(5), &Value::Null, &Value::Null, &json!(project))
+    );
+
+    let label = plan("create_label", json!({ "name": "Regression", "color": "#eb5757", "team": "ENG" })).await;
+    assert!(rest(format!("{ws}/labels")).await["labels"].as_array().unwrap().contains(&label));
+    assert_eq!(label["team"], json!(eng));
+    let shared = refused("create_label", json!({ "name": "Shared", "color": "#eb5757" })).await;
+    assert_eq!(shared, "Only the admins of the workspace manage the shared labels.");
+
+    let relation = json!({ "issue": "ENG-2", "kind": "blocked_by", "other": step["identifier"] });
+    let links = plan("relate_issues", relation.clone()).await;
+    assert_eq!(links, rest(format!("{ws}/issues/ENG-2/links")).await);
+    assert_eq!(
+        (&links["relations"][0]["kind"], &links["relations"][0]["issue"]["id"]),
+        (&json!("blocked_by"), &step["id"])
+    );
+    let sub = plan("create_issue", json!({ "team": "ENG", "title": "Sub", "parent": "ENG-2" })).await;
+    let got = call(&read, "get_issue", json!({ "issue": "ENG-2" })).await;
+    let links = rest(format!("{ws}/issues/ENG-2/links")).await;
+    let data = &got["structuredContent"];
+    assert_eq!((&data["children"], &data["relations"]), (&links["children"], &links["relations"]));
+    let text = got["content"][0]["text"].as_str().unwrap();
+    let [step_name, sub_name] = [&step, &sub].map(|issue| issue["identifier"].as_str().unwrap());
+    let around = format!("Sub-issues:\n- {sub_name} Sub\nRelations:\n- blocked_by {step_name} Step");
+    assert!(text.contains(&around), "{text}");
+    let got = call(&read, "get_issue", json!({ "issue": sub_name })).await;
+    assert!(got["content"][0]["text"].as_str().unwrap().contains("Sub-issue of ENG-2 Renamed"), "{got}");
+    // What is around it in a team they do not see stays hidden.
+    let hidden = json!({ "kind": "relates", "issue": sub_name });
+    assert_eq!(ann.json(Method::POST, &format!("{ws}/issues/HID-1/relations"), hidden).await.0, 200);
+    let got = call(&read, "get_issue", json!({ "issue": sub_name })).await;
+    assert!(got["structuredContent"].get("relations").is_none() && !got.to_string().contains("HID-1"), "{got}");
+    let mut relation = relation;
+    relation["remove"] = json!(true);
+    assert_eq!(plan("relate_issues", relation).await["relations"], json!([]));
+    let hidden = refused("relate_issues", json!({ "issue": "ENG-2", "kind": "relates", "other": "HID-1" })).await;
+    assert_eq!(hidden, "The other issue is not one out of the trash, or it is this one.");
 }
 
 /// The id of their membership: an account's, in this store.

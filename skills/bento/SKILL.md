@@ -28,6 +28,14 @@ theirs back. The tools are those of the `bento` MCP server. If they are missing,
    wait for the person. Send their answer with `answer_session`, as one of the choices when there are some.
 4. For a failure: why it stopped, from `read_session`. Propose what to do; do not launch it again by yourself.
 
+## Plan
+
+1. Look before you create: `list_projects`, `list_initiatives` and `list_labels` say what is there. Reuse it.
+2. For a plan of several things, show it whole first: the project, its milestones, the issues. Create it once the person agrees.
+3. Make the project with `create_project`, its steps with `save_milestone`, then the issues with `create_issue`, each in its
+   milestone. `get_project` gives the ids of the milestones.
+4. Do not invent a date, an estimate or a lead: leave out what nobody said.
+
 ## Before changing code
 
 Before you remove or simplify code that looks odd, ask `why` with the commit of its line, from `git blame`. If a reason was
