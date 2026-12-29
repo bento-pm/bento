@@ -20,7 +20,7 @@ done
 if [ -n "$repository" ]; then
   if [ ! -d "$path/.git" ]; then
     sudo install -d -o user /data/work
-    git clone -- "$repository" "$path" ||
+    git clone -- "$repository" "$path" && sync ||
       say "Not cloned. If it asks who you are: gh auth login. Then: git clone $repository $path"
   fi
   cd "$path" 2>/dev/null

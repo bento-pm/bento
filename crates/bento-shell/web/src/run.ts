@@ -172,7 +172,11 @@ export class Run {
     this.#hear(await this.#call<SessionState>("POST", `${this.#one}/steps`, { steps: [step] }));
   }
 
+  /** What to do before Bento says that it is over, and the person closes the page. */
+  beforeEnd: () => Promise<unknown> = async () => {};
+
   async finish(end: SessionEnd): Promise<void> {
+    await this.beforeEnd();
     await this.#call<SessionState>("POST", `${this.#one}/finish`, end);
     this.#close(end.status);
   }

@@ -3,7 +3,7 @@ import "./style.css";
 import { checkSupport, type KernelHandle, opfsAvailable } from "unkernel";
 import { Auth, Lacking, SignedOut } from "./auth.ts";
 import { bento } from "./command.ts";
-import { boot, clear, imageOf, lockDisk, stop } from "./guest.ts";
+import { boot, clear, imageOf, lockDisk, save, stop } from "./guest.ts";
 import { type News, Over, Refused, Run } from "./run.ts";
 import { clonePath, SETUP } from "./setup.ts";
 import { Terminals } from "./terminals.ts";
@@ -147,6 +147,7 @@ async function start(): Promise<void> {
   async function beat(): Promise<void> {
     await run.beat();
     if (ended || !booted) return;
+    void save(vm);
     await reach();
     // Once a minute: a guest whose disk is gone only says that programs fail.
     if (++beats % 3) return;
@@ -154,6 +155,13 @@ async function start(): Promise<void> {
     alert("image", there ? undefined : t("imageGone"));
   }
   booted = true;
+  run.beforeEnd = () => save(vm);
+  // The browser asks before it closes the page, which stops the programs. The disk is written meanwhile.
+  addEventListener("beforeunload", (e) => {
+    if (ended) return;
+    e.preventDefault();
+    void save(vm);
+  });
   status(t("running"));
 
   const add = el<HTMLButtonElement>("new");

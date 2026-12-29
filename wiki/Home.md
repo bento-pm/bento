@@ -21,6 +21,7 @@ Self-hosted issue tracker, Linear-style, for people and coding agents. New here?
 | [MCP](MCP) | Claude Code, Cursor and Claude Desktop on your issues |
 | [caffeine](Caffeine) | Each issue becomes a run of a pipeline |
 | [hooked](Hooked) | Each issue becomes a session a person drives |
+| [In the browser](Browser) | The same in a tab, without a machine |
 | [Recurring maintenance](Recurring-Maintenance) | Issues on a schedule, pull requests to review |
 | [Vitrine](Vitrine) | The pages an agent publishes, on its issues |
 

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# An agent session in the browser, end to end (#295): Bento and bento-shell behind one address, and Linux in a real
+# Chrome. The page is the one the session's button opens. It is allowed over OAuth, clones a repository through the Wisp server,
+# reports a step, asks a question and finishes. A second session finds the files of the first. Tears everything down.
+# Needs podman or docker, git, curl, jq, node, pnpm, python3, and DATABASE_URL: a Postgres whose user may create
+# databases. GUEST_IMAGE: the `guest` stage of the Dockerfile, already built, and ENGINE: which of the two has it.
+set -euo pipefail
+[ -n "${TRACE:-}" ] && set -x
+cd "$(dirname "$0")/.."
+
+# The public address: a proxy in front of Bento (8102) and bento-shell (8103).
+export BENTO=http://127.0.0.1:8101
+ENGINE=${ENGINE:-$(command -v podman || command -v docker)}
+WORK=$(mktemp -d)
+export WORK
+DB_URL="${DATABASE_URL%/*}/bento_shell_e2e"
+# This machine as the guest reaches it: 127.0.0.1 would be the guest itself.
+HOST_IP=$(hostname -I | cut -d' ' -f1)
+
+cleanup() {
+    for pid in "${SHELL_PID:-}" "${BENTO_PID:-}" "${PROXY_PID:-}" "${GIT_PID:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null; done
+    if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
+}
+trap cleanup EXIT
+fail() {
+    echo "FAIL: $*" >&2
+    for log in bento shell; do echo "--- $log" >&2; tail -20 "$WORK/$log.log" >&2 || true; done
+    exit 1
+}
+until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
+
+echo "The page, and the Linux it boots…"
+cargo build -q --locked -p bento-server -p bento-shell
+(cd crates/bento-shell/web && pnpm install --frozen-lockfile && pnpm run build) >"$WORK/page.log" 2>&1 || { cat "$WORK/page.log"; exit 1; }
+# Its browser, once: the system libraries it needs too on CI, where there is sudo.
+(cd crates/bento-shell/web && pnpm exec playwright-core install ${CI:+--with-deps} --no-shell chromium) >"$WORK/chrome.log" 2>&1 \
+    || { cat "$WORK/chrome.log"; exit 1; }
+[ -n "${GUEST_IMAGE:-}" ] || { GUEST_IMAGE=bento-guest:e2e; "$ENGINE" build -q --target guest -t "$GUEST_IMAGE" . >/dev/null; }
+mkdir "$WORK/guest"
+"$ENGINE" run --rm "$GUEST_IMAGE" tar -C /out -c . | tar -C "$WORK/guest" -x
+cp -R crates/bento-shell/web/dist/. "$WORK/guest/web/"
+
+# A repository, read over plain HTTP.
+git init -q -b main "$WORK/notes"
+echo "Buy tea" >"$WORK/notes/list.md"
+git -C "$WORK/notes" add list.md
+git -C "$WORK/notes" -c user.name=e2e -c user.email=e2e@bento.local -c commit.gpgsign=false commit -qm "A list"
+git clone -q --bare "$WORK/notes" "$WORK/git/team/notes.git"
+git -C "$WORK/git/team/notes.git" update-server-info
+python3 -I -m http.server 8104 --bind "$HOST_IP" --directory "$WORK/git" >"$WORK/git.log" 2>&1 &
+GIT_PID=$!
+
+# WebSockets go through it too. One request per connection, so that each goes to its service.
+node - >"$WORK/proxy.log" 2>&1 <<'JS' &
+require("node:net").createServer((from) => from.once("data", (first) => {
+  const head = first.toString("latin1");
+  const to = require("node:net").connect(head.split(" ")[1].startsWith("/shell") ? 8103 : 8102, "127.0.0.1");
+  to.write(/^upgrade: websocket/im.test(head) ? first
+    : Buffer.from(head.replace(/\r\nconnection:[^\r]*/i, "").replace("\r\n", "\r\nConnection: close\r\n"), "latin1"));
+  from.pipe(to).pipe(from);
+  from.on("error", () => to.destroy());
+  to.on("error", () => from.destroy());
+}).on("error", () => {})).listen(8101, "127.0.0.1");
+JS
+PROXY_PID=$!
+
+echo "Bento…"
+psql "$DATABASE_URL" -qc "DROP DATABASE IF EXISTS bento_shell_e2e" -c "CREATE DATABASE bento_shell_e2e" 2>/dev/null \
+    || "$ENGINE" exec bento-dev-db psql -U bento -d bento -qc "DROP DATABASE IF EXISTS bento_shell_e2e" \
+        -c "CREATE DATABASE bento_shell_e2e"
+BENTO_CONFIG=/nonexistent BENTO__DATABASE__URL=$DB_URL BENTO__SERVER__PORT=8102 BENTO__SERVER__PUBLIC_URL=$BENTO \
+    ADMIN_PASSWORD=e2e-password-1 ./target/debug/bento >"$WORK/bento.log" 2>&1 &
+BENTO_PID=$!
+BENTO_SHELL_CONFIG=/nonexistent BENTO_SHELL__LISTEN=127.0.0.1:8103 BENTO_SHELL__PUBLIC_URL=$BENTO \
+    BENTO_SHELL__PRIVATE_NETWORKS="$HOST_IP/32" BENTO_SHELL__WEB_DIR=$WORK/guest/web \
+    BENTO_SHELL__IMAGES_DIR=$WORK/guest/images ./target/debug/bento-shell >"$WORK/shell.log" 2>&1 &
+SHELL_PID=$!
+until_ok "curl -sf $BENTO/api/v1/instance" "Bento did not start"
+until_ok "curl -sf $BENTO/shell/.well-known/bento-extension.json" "bento-shell did not start"
+
+REPOSITORY=http://$HOST_IP:8104/team/notes.git node crates/bento-shell/web/test/e2e.ts || fail "the session in the browser"
+
+echo "OK: a session runs in the browser, from its link to its end, and the next one finds its files"

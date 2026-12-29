@@ -112,7 +112,7 @@ discord:
     limits: { memory: 128Mi }
 
 # bento-shell, agent sessions in the browser (#283): off unless turned on. It serves under `/shell` of `publicUrl`, where
-# the Ingress or the HTTPRoute sends that path to it. In this version it opens no session yet.
+# the Ingress or the HTTPRoute sends that path to it: wiki/Browser.md.
 shell:
   enabled: false
   image:
