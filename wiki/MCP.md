@@ -55,7 +55,7 @@ connection is enough for all of them, with the same rights in each
 | `create_project`, `update_project` | Its name, summary, status, lead, teams, initiative, dates, color and git repositories | write |
 | `save_milestone` | Adds a milestone to a project, or changes one | write |
 | `create_initiative`, `update_initiative` | Its name, status, owner and target date | write |
-| `create_issue`, `update_issue` | Also the due date, the estimate, the parent and the milestone | write |
+| `create_issue`, `update_issue` | Also the due date, the estimate, the parent and the milestone. `update_issue` moves an issue to another of your teams too: it gets a new identifier, and the old one still works | write |
 | `get_issue` | Also the parent, the sub-issues and the relations | read |
 | `relate_issues` | Says that an issue blocks, duplicates or relates to another, or takes that back | write |
 | `create_label` | A label of a team, or a shared one if you are an admin | write |

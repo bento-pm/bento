@@ -85,7 +85,14 @@ pub fn tools() -> Vec<Tool> {
                     json!({
                         "issue": { "type": "string", "description": ISSUE },
                         "title": { "type": "string" },
-                        "state": { "type": "string", "description": "Id or name of one of the team's states." },
+                        "team": { "type": "string",
+                            "description": "Key (ENG) or id of a team this member is in. Moves the issue there: it gets a \
+                                            new identifier, and the old one still works. It leaves its cycle and loses \
+                                            the labels of the old team. Without `state`, it takes the closest one. \
+                                            Refused when its assignee is not in the new team: give another `assignee`, \
+                                            or null, in the same call." },
+                        "state": { "type": "string",
+                            "description": "Id or name of one of the team's states: the new team's, with `team`." },
                         "priority": { "enum": ["none", "urgent", "high", "medium", "low"] },
                         "estimate": { "type": ["integer", "null"], "minimum": 0, "maximum": 255 },
                         "due_date": { "type": ["string", "null"], "description": DAY },
