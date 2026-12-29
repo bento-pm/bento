@@ -3060,6 +3060,7 @@ fn a_key_is_made_shown_once_and_revoked() {
         id: id.into(),
         name: name.into(),
         scope: KeyScope::Write,
+        errors: None,
         member: member.into(),
         owner: "Bob".into(),
         created_at: "2026-12-21T10:00:00Z".into(),
@@ -3084,6 +3085,43 @@ fn a_key_is_made_shown_once_and_revoked() {
     app.click("revoke-key-k2");
     app.answer(&format!("DELETE {path}/k2"), Ok(&json(&[key("k1", "Bot", "someone")])));
     assert!(app.0.find("revoke-key-k2").is_none() && app.0.find("revoke-key-k1").is_some());
+}
+
+#[test]
+fn a_key_that_reports_errors_names_its_project() {
+    let mut app = App::signed_in_at(App::open_sized(Route::ApiKeys, 1400.0), account(false), &[]);
+    let ws = app.0.state.workspace_path().unwrap();
+    app.answer_any(&format!("GET {ws}/api-keys"), "[]");
+    app.type_in("key-name", "sync");
+    assert!(app.0.find("key-errors-trigger").is_none());
+    app.click("key-scope-trigger");
+    app.click("key-scope-option-errors");
+    app.click("save");
+    assert_eq!(app.0.state.notice, Some(Notice::Error("Create a project in one of your teams first.".into())));
+    let projects = [project("p1", "Theirs"), project("p2", "Workers")];
+    let [mut theirs, mut ours] = projects;
+    (theirs.teams, ours.teams) = (vec!["ops".into()], vec!["ops".into(), "eng".into()]);
+    app.answer_any(&format!("GET {ws}/projects"), &json(&[theirs, ours]));
+    assert!(app.0.find("key-errors-trigger").is_some());
+    app.click("save");
+    let made = ApiKeyCreated {
+        key: ApiKey {
+            id: "k1".into(),
+            name: "sync".into(),
+            scope: KeyScope::Errors,
+            errors: Some(bento_api::ErrorTarget { team: "eng".into(), project: "p2".into() }),
+            member: "someone".into(),
+            owner: "Bob".into(),
+            created_at: "2026-12-21T10:00:00Z".into(),
+            expires_at: None,
+            expired: false,
+            last_used_at: None,
+        },
+        token: "bento_err_abc".into(),
+    };
+    let sent = app.answer_last(&format!("POST {ws}/api-keys"), &json(&made));
+    assert_eq!(sent, r#"{"name":"sync","scope":"errors","days":90,"errors":{"team":"eng","project":"p2"}}"#);
+    assert!(app.0.find("api-key-k1").is_some());
 }
 
 #[test]

@@ -141,7 +141,7 @@ fn fields(issue: &Issue) -> Map<String, Value> {
 }
 
 /// Such as `ENG-12`, for the activity: an id would say nothing once the issue is gone.
-async fn identifier(tx: &mut PgConnection, id: IssueId) -> Result<String> {
+pub(crate) async fn identifier(tx: &mut PgConnection, id: IssueId) -> Result<String> {
     sqlx::query_scalar("SELECT t.key || '-' || i.number FROM issues i JOIN teams t ON t.id = i.team_id WHERE i.id = $1")
         .bind(id.0)
         .fetch_one(tx)

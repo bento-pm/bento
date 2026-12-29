@@ -44,7 +44,7 @@ pub use agent_sessions::{
     Runner, RunnerSign, SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, Step, Usage,
 };
 pub use agents::{Agent, AgentDetails, Grantee, LaunchMode, NewAgent, OnOwnerLeave};
-pub use api_keys::{ApiKey, KeyBearer, NewApiKey};
+pub use api_keys::{ApiKey, ERROR_LABEL, ErrorTarget, KeyBearer, NewApiKey, ReportedError, error_title};
 pub use attachments::{Attachment, attachment_key, preview_key};
 pub use attention::{AttentionItem, AttentionKind, ToReview};
 pub use budgets::{Budget, BudgetUse};

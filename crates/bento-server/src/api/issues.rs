@@ -39,7 +39,7 @@ const OUTSIDE_FIELDS: &str = "Only the members of this team set the state, assig
 const SEARCH_MAX: usize = 200;
 const SEARCH_INVALID: &str = "Type between 1 and 200 characters to search.";
 
-fn refusal(e: &StoreError) -> Refusal {
+pub(super) fn refusal(e: &StoreError) -> Refusal {
     if let Some(refusal) = super::agent_sessions::over_budget(e) {
         return refusal;
     }
@@ -213,7 +213,11 @@ async fn parent(stores: &Stores, workspace: &Workspace, id: &str) -> Result<Issu
 }
 
 /// A project they see, or none.
-async fn project(stores: &Stores, workspace: &Workspace, id: Option<&str>) -> Result<Option<ProjectId>, Refusal> {
+pub(super) async fn project(
+    stores: &Stores,
+    workspace: &Workspace,
+    id: Option<&str>,
+) -> Result<Option<ProjectId>, Refusal> {
     let Some(id) = id else { return Ok(None) };
     let id = Uuid::try_parse(id).map(ProjectId).map_err(|_| Refusal::invalid(PROJECT_INVALID))?;
     match super::projects::visible(stores, workspace, id).await {

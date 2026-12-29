@@ -14,20 +14,20 @@ use crate::{
     Agent, AgentDetails, AgentSession, AgentSessionId, Allowed, ApiKey, ApiKeyId, Attachment, AttachmentId,
     AttentionItem, AuthRequest, Budget, BudgetUse, Changes, Comment, CommentId, Credentials, Criterion, CriterionId,
     Cycle, CycleId, CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery,
-    DueSuggestion, EmailNotifications, Event, EventId, Export, ExportId, Extension, ExtensionId, ExternalIdentity,
-    ExternalLink, ExternalRef, Fired, FirstSteps, Forge, Grantee, Held, IdentityProvider, IdentityProviderDetails,
-    IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId,
-    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
-    LabelGroupId, LabelId, LinkCommits, Mailing, Manifest, Member, MemberId, MergeCandidate, MergeRule,
-    MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange, MilestoneId, NewAgent,
-    NewApiKey, NewInvitation, NewIssue, NewReview, NewTokens, NewWebhook, Notice, Notification, NotificationId,
-    OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof,
-    PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, Review, Role,
-    Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack,
-    SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, Step, StoredImage,
-    Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId,
-    Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails,
-    WorkspaceId,
+    DueSuggestion, EmailNotifications, ErrorTarget, Event, EventId, Export, ExportId, Extension, ExtensionId,
+    ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, Grantee, Held, IdentityProvider,
+    IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId,
+    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkCommits, Mailing, Manifest, Member, MemberId, MergeCandidate,
+    MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange, MilestoneId,
+    NewAgent, NewApiKey, NewInvitation, NewIssue, NewReview, NewTokens, NewWebhook, Notice, Notification,
+    NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails,
+    ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation,
+    ReportedError, Review, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId,
+    Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, Step,
+    StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User,
+    UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, Workspace, WorkspaceAi,
+    WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -161,7 +161,21 @@ pub trait ApiKeyStore: Send + Sync {
     async fn add_key(&self, workspace: WorkspaceId, by: MemberId, key: &NewApiKey) -> Result<ApiKeyId>;
     async fn revoke_key(&self, workspace: WorkspaceId, by: MemberId, key: ApiKeyId) -> Result<()>;
     /// Who a request comes from, and that the key was used. `None`: no such key, revoked, expired, or its member left.
+    /// Nor a key that only reports errors.
     async fn key_bearer(&self, token_hash: &str) -> Result<Option<KeyBearer>>;
+    /// A key that only reports errors, there. Its `writes` says nothing.
+    async fn add_error_key(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        key: &NewApiKey,
+        to: ErrorTarget,
+    ) -> Result<ApiKeyId>;
+    /// The key that reports errors with this token. `None`: as for `key_bearer`, or its member left the team.
+    async fn error_key(&self, token_hash: &str) -> Result<Option<ApiKeyId>>;
+    /// Makes the issue of an error, as the member of the key, unless one with this title is open in its project. The
+    /// name of the key goes before the title. `Invalid("title")`: it says nothing; `Invalid("project")`: it is deleted.
+    async fn report_error(&self, key: ApiKeyId, title: &str, description: &str) -> Result<ReportedError>;
 }
 
 /// The applications members let act as them over OAuth (ADR-0013). Granting and revoking write `events` (ADR-0004).

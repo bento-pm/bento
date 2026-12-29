@@ -21,6 +21,11 @@ body with a key and compares with `openapi.json`.
 
 A key is `bento_` and 244 random bits, shown once. Only its SHA-256 is stored.
 
+A third scope, `errors`, neither reads nor writes: the key sits in a worker and only says that something is broken, on
+`POST /api/v1/errors`. Whoever makes the key chooses the team and the project. It makes issues there as its member, with
+the label `external-error`, once per title while the issue is open, and 30 an hour at most. Its token starts with
+`bento_err_`, and `auth::caller` knows no one by it, so every other route refuses it.
+
 ## Alternatives considered
 
 - **A key of the account, for all its workspaces**: one leak reaches every tenant.

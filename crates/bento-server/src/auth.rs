@@ -58,6 +58,9 @@ pub const REFRESH_PREFIX: &str = "bento_rt_";
 /// The key of a registered runner (ADR-0034).
 pub const RUNNER_PREFIX: &str = "bento_run_";
 
+/// A key that only reports errors. No hexadecimal has an `r` either.
+pub const ERRORS_PREFIX: &str = "bento_err_";
+
 /// Who a request comes from.
 pub enum Caller {
     Person(User),
@@ -71,7 +74,7 @@ pub enum Caller {
 }
 
 /// The token of an API key. Another `Authorization` is none of ours: a proxy in front may have its own.
-fn key_token(req: &HttpRequest) -> Option<&str> {
+pub fn key_token(req: &HttpRequest) -> Option<&str> {
     let (scheme, token) = req.headers().get(AUTHORIZATION)?.to_str().ok()?.split_once(' ')?;
     Some(token.trim()).filter(|token| scheme.eq_ignore_ascii_case("bearer") && token.starts_with(KEY_PREFIX))
 }
@@ -83,6 +86,8 @@ pub async fn caller(req: &HttpRequest, stores: &Stores) -> Option<Caller> {
             bearer.map(|key| if key.scopes.read { Caller::Key(key) } else { Caller::Sessions(key) })
         }),
         Some(token) if token.starts_with(RUNNER_PREFIX) => stores.runners.runner_bearer(&sha256(token)).await.map(|runner| runner.map(Caller::Runner)),
+        // Only `api_keys::report_error` takes it: everywhere else it is no one's.
+        Some(token) if token.starts_with(ERRORS_PREFIX) => return None,
         Some(token) => stores.keys.key_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
         None => stores.accounts.session_user(&sha256(req.cookie_0_18(COOKIE)?.value())).await.map(|user| user.map(Caller::Person)),
     };

@@ -74,6 +74,39 @@ async fn logged(
     log::change(tx, workspace, entity, op, &json!({ "team": team })).await
 }
 
+/// The label of this name shared by the workspace, made if there is none, in the caller's transaction.
+pub(crate) async fn shared(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    name: &str,
+    color: &str,
+) -> Result<LabelId> {
+    let new = LabelId::new();
+    let made = sqlx::query(
+        "INSERT INTO labels (id, workspace_id, name, color) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (workspace_id, team_id, name) DO NOTHING",
+    )
+    .bind(new.0)
+    .bind(workspace.0)
+    .bind(name)
+    .bind(color)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    if made.rows_affected() > 0 {
+        logged(tx, workspace, by, "label.created", ("label", new.0), None, ChangeOp::Upsert).await?;
+        return Ok(new);
+    }
+    sqlx::query_scalar("SELECT id FROM labels WHERE workspace_id = $1 AND team_id IS NULL AND name = $2")
+        .bind(workspace.0)
+        .bind(name)
+        .fetch_one(tx)
+        .await
+        .map(LabelId)
+        .map_err(error)
+}
+
 #[async_trait]
 impl LabelStore for Postgres {
     async fn labels(&self, workspace: WorkspaceId, teams: &[TeamId]) -> Result<(Vec<LabelGroup>, Vec<Label>)> {

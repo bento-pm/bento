@@ -494,6 +494,73 @@
         ]
       }
     },
+    "/api/v1/errors": {
+      "post": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Report an error",
+        "description": "For a program to say that something is broken, with a key of the `errors` scope, which does nothing else. It makes\nan issue in the project of the key, with the label `external-error` and the name of the key before its title. While\nthat issue is open, the same title makes no other.",
+        "operationId": "report_error",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewError"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Its issue, new or open already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportedError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a key that reports errors, or it no longer works",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The title is empty, or the project of the key is deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many new issues in an hour: the message says how long to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/instance": {
       "get": {
         "tags": [
@@ -3768,7 +3835,7 @@
           "api-keys"
         ],
         "summary": "Create an API key",
-        "description": "It acts as you, in this workspace only, and stops working if you leave it. It cannot manage members, invitations,\nAPI keys, the workspace itself or your account.",
+        "description": "It acts as you, in this workspace only, and stops working if you leave it. It cannot manage members, invitations,\nAPI keys, the workspace itself or your account. With the `errors` scope, it only reports errors, in one project.",
         "operationId": "create_api_key",
         "parameters": [
           {
@@ -16887,6 +16954,17 @@
             "type": "string",
             "description": "RFC 3339, in UTC."
           },
+          "errors": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ErrorTarget",
+                "description": "With the `errors` scope only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expired": {
             "type": "boolean"
           },
@@ -18256,6 +18334,24 @@
           "none"
         ]
       },
+      "ErrorTarget": {
+        "type": "object",
+        "description": "Where a key that only reports errors makes its issues.",
+        "required": [
+          "team",
+          "project"
+        ],
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Id of a project."
+          },
+          "team": {
+            "type": "string",
+            "description": "Id of a team its member is in."
+          }
+        }
+      },
       "Evidence": {
         "type": "object",
         "description": "What an agent says of one criterion of its issue. It is its word: Bento checked nothing.",
@@ -19600,7 +19696,8 @@
         "description": "What a key may do.",
         "enum": [
           "read",
-          "write"
+          "write",
+          "errors"
         ]
       },
       "Label": {
@@ -20613,6 +20710,17 @@
             "description": "How many days it works, from 1 to 365. None: until it is revoked.",
             "minimum": 0
           },
+          "errors": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ErrorTarget",
+                "description": "With the `errors` scope, and only with it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string",
             "description": "What will use it."
@@ -20742,6 +20850,23 @@
           }
         },
         "additionalProperties": false
+      },
+      "NewError": {
+        "type": "object",
+        "description": "What went wrong in a program.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Markdown: the stack, the request. Everyone who sees the issue reads it."
+          },
+          "title": {
+            "type": "string",
+            "description": "What makes it the same error or another: leave out ids and dates. Put on one line, and cut when too long."
+          }
+        }
       },
       "NewExport": {
         "type": "object",
@@ -22371,6 +22496,24 @@
           "duplicates",
           "duplicated_by"
         ]
+      },
+      "ReportedError": {
+        "type": "object",
+        "description": "The issue of an error.",
+        "required": [
+          "issue",
+          "created"
+        ],
+        "properties": {
+          "created": {
+            "type": "boolean",
+            "description": "False: it was open already, and is left as it is."
+          },
+          "issue": {
+            "type": "string",
+            "description": "Such as `ENG-123`."
+          }
+        }
       },
       "Review": {
         "type": "object",

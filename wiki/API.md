@@ -9,6 +9,40 @@ curl -H "Authorization: Bearer bento_…" https://bento.example.com/api/v1/me
 
 Bento is an [MCP server](MCP) too.
 
+## Report errors from a program
+
+A worker or an app can open an issue when something breaks. In **Settings → API keys**, make a key with the access
+**Report errors only** and choose its project. The key can do nothing else: it does not even read.
+
+```ts
+// A Cloudflare Worker, with the key set by `wrangler secret put BENTO_ERRORS_KEY`.
+const report = (env: Env, error: unknown) =>
+  fetch("https://bento.example.com/api/v1/errors", {
+    method: "POST",
+    headers: { "Authorization": `Bearer ${env.BENTO_ERRORS_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: String(error),
+      description: "```\n" + ((error as Error)?.stack ?? "") + "\n```",
+    }),
+  }).catch(() => {});
+
+export default {
+  async fetch(request, env, ctx) {
+    try {
+      return await handle(request, env);
+    } catch (error) {
+      ctx.waitUntil(report(env, error));
+      return new Response("Internal error", { status: 500 });
+    }
+  },
+};
+```
+
+The issue gets the label `external-error` and the name of the key: `[my-worker] TypeError: …`. While it is open, the
+same title opens no other, so leave ids and dates out of it. The answer says which issue it is, and whether it is new:
+`{"issue": "OPS-12", "created": true}`. A key opens 30 issues an hour at most. It is called from a server, not from a
+page: browsers of other sites are refused, and the key would be public.
+
 ## Rust
 
 From Rust, `crates/bento-sdk` has a method for each route a key may use, written from `openapi.json`, with the types

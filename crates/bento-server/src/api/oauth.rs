@@ -560,6 +560,7 @@ pub async fn allow_oauth_request(
         review: sent.review,
     };
     if scopes == Scopes::default()
+        || sent.scope == Some(KeyScope::Errors)
         || (scopes.read && !asked.scopes.read)
         || (scopes.sessions && !asked.scopes.sessions)
         || (scopes.review && !(asked.scopes.review && scopes.read))
