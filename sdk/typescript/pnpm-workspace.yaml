@@ -1,3 +1,6 @@
+# Two versions of TypeScript: `tsc` is 7, in @typescript/native. The package `typescript` stays Microsoft's 6 for tools:
+# @hey-api/openapi-ts needs the compiler's JavaScript API, which 7 no longer has.
+
 # Of @hey-api/openapi-ts, which runs at build time only: the versions that fix their advisories.
 overrides:
   js-yaml@>=4.0.0 <4.3.2: ^4.3.2
