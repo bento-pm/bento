@@ -51,11 +51,25 @@ ENV BENTO_DISCORD_CONFIG=/etc/bento-discord/bento-discord.toml
 EXPOSE 8092
 CMD ["bento-discord"]
 
+# The Linux that the browser boots (#293). It is for aarch64 whatever this machine is.
+FROM node:24-trixie AS guest
+RUN apt-get update && apt-get install -y --no-install-recommends gpgv patch zstd xz-utils && rm -rf /var/lib/apt/lists/*
+RUN case "$(uname -m)" in \
+      x86_64) sum=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00 ;; \
+      aarch64) sum=ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17 ;; \
+    esac; curl -fsSLo /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-$(uname -m)-linux-0.16.0.tar.xz" \
+    && echo "$sum  /tmp/zig.tar.xz" | sha256sum -c --quiet \
+    && mkdir /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 && rm /tmp/zig.tar.xz \
+    && ln -s /opt/zig/zig /usr/local/bin/zig
+COPY crates/bento-shell/guest /guest
+RUN /guest/build /out
+
 # bento-shell, agent sessions in the browser (#283): `--target bento-shell`.
 FROM debian:trixie-slim AS bento-shell
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/bento-shell /usr/local/bin/bento-shell
 COPY crates/bento-shell/web /usr/share/bento-shell/web
+COPY --from=guest /out /usr/share/bento-shell
 USER 10001
 ENV BENTO_SHELL_CONFIG=/etc/bento-shell/bento-shell.toml \
     BENTO_SHELL__WEB_DIR=/usr/share/bento-shell/web BENTO_SHELL__IMAGES_DIR=/usr/share/bento-shell/images
