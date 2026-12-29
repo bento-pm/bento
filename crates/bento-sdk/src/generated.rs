@@ -8,8 +8,9 @@ use crate::{Client, Result, segment};
 impl Client {
     /// Read the signed-in account and its workspaces
     ///
-    /// With an API key: the member it acts as, and its workspace only. An agent has no account: `id` is its membership
-    /// and `email` is empty.
+    /// With an API key: the member it acts as, and its workspace only. With an OAuth token: those it was given, and
+    /// `current_workspace` is null when there are several. An agent has no account: `id` is its membership and `email` is
+    /// empty.
     ///
     /// `GET /api/v1/me`
     pub async fn read_account(&self) -> Result<bento_api::Account> {

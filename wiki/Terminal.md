@@ -135,7 +135,7 @@ ENG-214 Payments are sometimes charged twice
 
 ## Several workspaces
 
-Each `bt login` adds one, on any server. `bt use` lists them, `bt use acme` changes the current one, and `-w acme` picks
+Each `bt login` adds one, on any server: choose a single one in the browser. `bt use` lists them, `bt use acme` changes the current one, and `-w acme` picks
 one for a single command. Two of the same name are told apart by their server: `bento.example.com/acme`.
 `bt logout` forgets the current one.
 

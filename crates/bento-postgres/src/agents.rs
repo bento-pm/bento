@@ -378,8 +378,8 @@ mod tests {
 
         let bearer = pg.key_bearer("a1").await.unwrap().unwrap();
         assert_eq!(
-            (bearer.member, bearer.name.as_str(), bearer.user, bearer.scopes.write),
-            (id, "Reviewer", None, true)
+            (bearer.member(workspace), bearer.name.as_str(), bearer.user, bearer.scopes.write),
+            (Some(id), "Reviewer", None, true)
         );
         let seen = pg.of_member(id).await.unwrap().unwrap();
         assert_eq!((seen.id, seen.member, seen.members), (workspace, id, 1));

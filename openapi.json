@@ -703,7 +703,7 @@
           "account"
         ],
         "summary": "Read the signed-in account and its workspaces",
-        "description": "With an API key: the member it acts as, and its workspace only. An agent has no account: `id` is its membership\nand `email` is empty.",
+        "description": "With an API key: the member it acts as, and its workspace only. With an OAuth token: those it was given, and\n`current_workspace` is null when there are several. An agent has no account: `id` is its membership and `email` is\nempty.",
         "operationId": "read_account",
         "responses": {
           "200": {
@@ -1059,7 +1059,7 @@
           "oauth"
         ],
         "summary": "Allow an application",
-        "description": "It acts as you in this workspace, as an API key would: never on its members, keys, settings, or your account.",
+        "description": "It acts as you in the workspaces you choose, as an API key would: never on their members, keys, settings, or your\naccount.",
         "operationId": "allow_oauth_request",
         "parameters": [
           {
@@ -1094,7 +1094,7 @@
             }
           },
           "404": {
-            "description": "No such request, or not a member of this workspace",
+            "description": "No such request, or not a member of one of these workspaces",
             "content": {
               "application/json": {
                 "schema": {
@@ -1104,7 +1104,7 @@
             }
           },
           "422": {
-            "description": "Nothing allowed, or more than it asks for",
+            "description": "No workspace, nothing allowed, or more than it asks for",
             "content": {
               "application/json": {
                 "schema": {
@@ -11646,7 +11646,7 @@
           "oauth"
         ],
         "summary": "Revoke an application",
-        "description": "Its tokens stop working at once.",
+        "description": "Its tokens stop working at once, in every workspace it was given.",
         "operationId": "revoke_oauth_grant",
         "parameters": [
           {
@@ -21023,9 +21023,9 @@
       },
       "OAuthConsent": {
         "type": "object",
-        "description": "What a person lets an application do: act as them in one workspace.",
+        "description": "What a person lets an application do: act as them in the workspaces they chose, the same in each.",
         "required": [
-          "workspace"
+          "workspaces"
         ],
         "properties": {
           "review": {
@@ -21047,9 +21047,12 @@
             "type": "boolean",
             "description": "To run the interactive agent sessions they start. Only when it asks for it."
           },
-          "workspace": {
-            "type": "string",
-            "description": "Id of the workspace."
+          "workspaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the workspaces, one at least."
           }
         }
       },
@@ -21084,6 +21087,13 @@
               "null"
             ],
             "description": "RFC 3339, in UTC, to the minute."
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the other workspaces it works in: revoking ends it there too."
           },
           "review": {
             "type": "boolean",
@@ -21165,7 +21175,7 @@
             "items": {
               "$ref": "#/components/schemas/Workspace"
             },
-            "description": "Those it may act in, one of them."
+            "description": "Those the person is in: they choose one or several."
           }
         }
       },

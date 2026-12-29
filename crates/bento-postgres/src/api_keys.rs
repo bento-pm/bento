@@ -140,7 +140,7 @@ pub(crate) fn bearer(
     (member, name, user, email, current, is_admin, avatar_key, choice, language, workspace, scopes, client): BearerRow,
 ) -> KeyBearer {
     KeyBearer {
-        member: MemberId(member),
+        members: vec![(WorkspaceId(workspace), MemberId(member))],
         user: user.zip(email).map(|(id, email)| User {
             id: UserId(id),
             email,
@@ -152,7 +152,6 @@ pub(crate) fn bearer(
             language,
         }),
         name,
-        workspace: WorkspaceId(workspace),
         scopes: Scopes::of(&scopes),
         client,
     }
@@ -182,8 +181,8 @@ mod tests {
 
         let found = pg.key_bearer("one").await.unwrap().unwrap();
         assert_eq!(
-            (found.user.map(|u| u.id), found.member, found.workspace, found.scopes.write),
-            (Some(ann.user), ann.id, workspace, true)
+            (found.user.map(|u| u.id), found.members, found.scopes.write),
+            (Some(ann.user), vec![(workspace, ann.id)], true)
         );
         assert!(!pg.key_bearer("two").await.unwrap().unwrap().scopes.write);
         assert!(pg.key_bearer("three").await.unwrap().is_none());

@@ -57,7 +57,7 @@ set -euo pipefail
 case \$1 in *oauth/authorize*) ;; *) echo "\$1" >>"$WORK/opened"; exit ;; esac
 to=\$(curl -s -b "$WORK/8097.jar" -o /dev/null -w '%{redirect_url}' "\$1")
 back=\$(curl -sf -b "$WORK/8097.jar" -H 'content-type: application/json' \
-    -d "{\"workspace\":\"$WS1\",\"scope\":\"write\",\"review\":\$([[ \$1 = *review* ]] && echo true || echo false)}" "$ONE/api/v1/oauth/requests/\${to##*request=}/allow" | jq -r .redirect_to)
+    -d "{\"workspaces\":[\"$WS1\"],\"scope\":\"write\",\"review\":\$([[ \$1 = *review* ]] && echo true || echo false)}" "$ONE/api/v1/oauth/requests/\${to##*request=}/allow" | jq -r .redirect_to)
 curl -sf "\$back" >"$WORK/page"
 STUB
 printf '#!/bin/sh\n[ "$1" = --wait ] && echo Written >"$2"\n' >"$WORK/bin/editor"

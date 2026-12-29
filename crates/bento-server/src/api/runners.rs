@@ -56,11 +56,7 @@ async fn holding(stores: &Stores, runner: RunnerId, session: AgentSessionId) -> 
 pub(super) async fn driver(req: &HttpRequest, stores: &Stores, id: WorkspaceId) -> Result<Option<MemberId>, Refusal> {
     match caller(req, stores).await? {
         Caller::Key(key) | Caller::Sessions(key) if key.scopes.sessions => {
-            if key.workspace == id {
-                Ok(Some(key.member))
-            } else {
-                Err(not_found())
-            }
+            key.member(id).map(Some).ok_or_else(not_found)
         }
         _ => Ok(None),
     }

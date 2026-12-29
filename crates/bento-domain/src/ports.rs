@@ -186,17 +186,18 @@ pub trait OAuthStore: Send + Sync {
     async fn deny(&self, token_hash: &str) -> Result<AuthRequest>;
     /// What a code opens, once. `None`: unknown, used, or too old.
     async fn take_code(&self, code_hash: &str) -> Result<Option<Allowed>>;
-    /// The grant and its first tokens. `NotFound`: the member left.
+    /// The grant and its first tokens, without the workspaces they left since. `NotFound`: they left them all.
     async fn open_grant(&self, allowed: &Allowed, tokens: &NewTokens) -> Result<OAuthGrantId>;
     /// Trades a refresh token of `client_id` for new tokens, and returns what they may do. `NotFound`: unknown,
-    /// expired, of another client, its grant revoked or its member gone. `Invalid`: it was traded already, which
+    /// expired, of another client, its grant revoked or its members gone. `Invalid`: it was traded already, which
     /// revokes its grant.
     async fn refresh(&self, client_id: &str, refresh_hash: &str, tokens: &NewTokens) -> Result<Scopes>;
-    /// Who an access token acts as, and that its grant was used. `None`: unknown, expired, revoked, or its member left.
+    /// Who an access token acts as in each workspace, and that its grant was used. `None`: unknown, expired, revoked, or
+    /// its members left.
     async fn token_bearer(&self, access_hash: &str) -> Result<Option<KeyBearer>>;
     /// Those of a member not revoked, the last first.
     async fn grants(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<OAuthGrant>>;
-    /// Its tokens stop working at once. `NotFound`: not one of the member's.
+    /// Its tokens stop working at once, in all its workspaces. `NotFound`: not one of the member's.
     async fn revoke_grant(&self, workspace: WorkspaceId, member: MemberId, grant: OAuthGrantId) -> Result<()>;
 }
 

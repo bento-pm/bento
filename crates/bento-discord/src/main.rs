@@ -470,7 +470,7 @@ impl Service {
         let tokens = accounts.exchange(code, &verifier).await.map_err(|e| format!("Bento refused it: {e}"))?;
         let (name, workspace) = accounts.who(&tokens.access).await.map_err(|e| format!("Bento did not answer: {e}"))?;
         if workspace.as_deref() != Some(self.workspace.as_str()) {
-            return Err("That is another workspace: `/bento link` again, and pick this bot's.".into());
+            return Err("The bot works in one workspace: `/bento link` again, and choose only this bot's.".into());
         }
         self.store
             .link(&user, &Linked { name: name.clone(), tokens })
@@ -1509,7 +1509,7 @@ mod tests {
         let service = linking(FakeBento::default(), FakeDiscord::default(), Some(accounts), false);
         let (state, _) = service.pending.start(MASON);
         let back = Callback { code: Some("good".into()), state: Some(state), error_description: None };
-        assert!(service.linked(&back).await.unwrap_err().contains("another workspace"));
+        assert!(service.linked(&back).await.unwrap_err().contains("choose only this bot's"));
         assert!(service.store.member(MASON).await.unwrap().is_none());
     }
 

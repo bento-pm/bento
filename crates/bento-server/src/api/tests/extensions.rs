@@ -116,12 +116,18 @@ async fn an_admin_adds_an_extension_and_nobody_gives_it_more_than_is_approved() 
         let token = to.strip_prefix("/oauth/consent?request=").unwrap();
         ann.json(Method::POST, &format!("/api/v1/oauth/requests/{token}/allow"), consent).await
     };
-    let both = json!({ "workspace": id, "scope": "write", "sessions": true });
+    let both = json!({ "workspaces": [id], "scope": "write", "sessions": true });
     assert_eq!(allow("write%20sessions", both.clone()).await.0, 200);
     let given = || memory.data().oauth_requests.last().unwrap().2.clone().unwrap().1.scopes.names();
     assert_eq!(given(), ["sessions"]);
-    let (status, why) = allow("write", json!({ "workspace": id, "scope": "write" })).await;
+    let (status, why) = allow("write", json!({ "workspaces": [id], "scope": "write" })).await;
     assert_eq!(status, 422, "{why}");
+    // With another workspace, which does not have it: no more than what was approved in the first.
+    let body = json!({ "name": "Two", "url_key": "two", "color": bento_api::rules::COLORS[0] });
+    let other = ann.json(Method::POST, "/api/v1/workspaces", body).await.1["current_workspace"].clone();
+    let wide = json!({ "workspaces": [other, id], "scope": "write", "sessions": true });
+    assert_eq!(allow("write%20sessions", wide).await.0, 200);
+    assert_eq!(given(), ["sessions"]);
     let (status, list) = ann.json(Method::POST, &format!("{its}/scopes"), json!({ "scopes": ["write"] })).await;
     assert_eq!((status, &list[0]["waiting"]), (200, &json!([])), "{list}");
     assert_eq!(allow("write%20sessions", both).await.0, 200);

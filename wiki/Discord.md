@@ -63,7 +63,7 @@ docker-compose: `docker compose --profile discord up`, with the `DISCORD_*` vari
 
 ## Linked accounts
 
-`/bento link` shows you a button to Bento, which works once and for ten minutes. Sign in, pick the bot's workspace and
+`/bento link` shows you a button to Bento, which works once and for ten minutes. Sign in, pick the bot's workspace, only that one, and
 allow it: from then on, what you do from Discord is done as you, with your rights. It is an OAuth grant like any
 connected app: **Settings → Connected apps** lists it as *Bento in Discord* and revokes it, and it ends when you leave the workspace.
 `/bento unlink` makes the bot forget you; revoke the grant there too.
