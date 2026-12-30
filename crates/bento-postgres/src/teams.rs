@@ -89,6 +89,7 @@ async fn log_member(
 #[async_trait]
 impl TeamStore for Postgres {
     async fn list(&self, workspace: WorkspaceId, viewer: MemberId) -> Result<Vec<Team>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<TeamRow> = sqlx::query_as(
             "SELECT t.id, t.key, t.name, t.private,
                     (SELECT count(*) FROM team_members x WHERE x.team_id = t.id), m.team_id IS NOT NULL,
@@ -103,7 +104,7 @@ impl TeamStore for Postgres {
         )
         .bind(workspace.0)
         .bind(viewer.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter()
@@ -114,14 +115,14 @@ impl TeamStore for Postgres {
     }
 
     async fn create(&self, workspace: WorkspaceId, by: MemberId, details: &TeamDetails) -> Result<TeamId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let team = insert(&mut tx, workspace, by, details).await?;
         tx.commit().await.map_err(error)?;
         Ok(team)
     }
 
     async fn change(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &TeamDetails) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = sqlx::query_as(
             "SELECT key, name, private FROM teams
              WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE",
@@ -167,6 +168,7 @@ impl TeamStore for Postgres {
     }
 
     async fn people(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<TeamPerson>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<PersonRow> = sqlx::query_as(
             "SELECT w.id, u.id, coalesce(u.name, w.name), u.avatar_key, m.team_id IS NOT NULL
              FROM workspace_members w
@@ -177,7 +179,7 @@ impl TeamStore for Postgres {
         )
         .bind(workspace.0)
         .bind(team.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         Ok(rows
@@ -193,13 +195,14 @@ impl TeamStore for Postgres {
     }
 
     async fn states(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<WorkflowState>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
             "SELECT id, name, category, color FROM workflow_states
              WHERE workspace_id = $1 AND team_id = $2 ORDER BY position, id",
         )
         .bind(workspace.0)
         .bind(team.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter()
@@ -212,7 +215,7 @@ impl TeamStore for Postgres {
     }
 
     async fn join(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let added = sqlx::query(
             "INSERT INTO team_members (workspace_id, team_id, member_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
         )
@@ -230,7 +233,7 @@ impl TeamStore for Postgres {
     }
 
     async fn leave(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let removed =
             sqlx::query("DELETE FROM team_members WHERE workspace_id = $1 AND team_id = $2 AND member_id = $3")
                 .bind(workspace.0)
@@ -248,18 +251,19 @@ impl TeamStore for Postgres {
     }
 
     async fn flow(&self, workspace: WorkspaceId, team: TeamId) -> Result<TeamFlow> {
+        let mut tx = self.tenant(workspace).await?;
         let (triage, ai, ai_agent): (bool, Option<String>, Option<Uuid>) = sqlx::query_as(
             "SELECT triage, ai_mode, ai_agent_id FROM teams WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL",
         )
         .bind(workspace.0)
         .bind(team.0)
-        .fetch_one(&self.0)
+        .fetch_one(&mut *tx)
         .await
         .map_err(error)?;
         let slas: Vec<(i16, i32)> =
             sqlx::query_as("SELECT priority, minutes FROM team_slas WHERE team_id = $1 ORDER BY priority")
                 .bind(team.0)
-                .fetch_all(&self.0)
+                .fetch_all(&mut *tx)
                 .await
                 .map_err(error)?;
         let slas = slas
@@ -273,7 +277,7 @@ impl TeamStore for Postgres {
     }
 
     async fn set_flow(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, flow: &TeamFlow) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         if let Some(agent) = flow.ai_agent {
             crate::suggestions::check_agent(&mut tx, workspace, agent).await?;
         }

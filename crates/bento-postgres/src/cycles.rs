@@ -183,7 +183,7 @@ async fn lock_team(tx: &mut PgConnection, workspace: WorkspaceId, team: TeamId) 
 #[async_trait]
 impl CycleStore for Postgres {
     async fn cycles(&self, workspace: WorkspaceId, team: TeamId) -> Result<(Option<CycleSettings>, Vec<Cycle>)> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let settings = read_settings(&mut tx, team, false).await?;
         let list = sqlx::query_as::<_, Row>(
             "SELECT c.id, c.team_id, c.number, c.name, c.starts_at, c.ends_at, c.closed_at, c.moved,
@@ -216,7 +216,7 @@ impl CycleStore for Postgres {
         if settings.is_some_and(|settings| !settings.valid()) {
             return Err(StoreError::Invalid("settings".into()));
         }
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock_team(&mut tx, workspace, team).await?;
         let before = read_settings(&mut tx, team, false).await?;
         if before.as_ref() == settings {
@@ -258,7 +258,7 @@ impl CycleStore for Postgres {
     }
 
     async fn rename_cycle(&self, workspace: WorkspaceId, by: MemberId, id: CycleId, name: Option<&str>) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let team: Uuid =
             sqlx::query_scalar("UPDATE cycles SET name = $3 WHERE workspace_id = $1 AND id = $2 RETURNING team_id")
                 .bind(workspace.0)
@@ -274,10 +274,11 @@ impl CycleStore for Postgres {
     }
 
     async fn team_of(&self, workspace: WorkspaceId, id: CycleId) -> Result<TeamId> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_scalar("SELECT team_id FROM cycles WHERE workspace_id = $1 AND id = $2")
             .bind(workspace.0)
             .bind(id.0)
-            .fetch_optional(&self.0)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(error)?
             .map(TeamId)
@@ -289,13 +290,13 @@ impl CycleStore for Postgres {
             "SELECT t.workspace_id, t.id FROM team_cycles x JOIN teams t ON t.id = x.team_id
              WHERE t.deleted_at IS NULL ORDER BY t.id",
         )
-        .fetch_all(&self.0)
+        .fetch_all(self.everywhere())
         .await
         .map_err(error)?;
         let mut ended = 0u64;
         for (workspace, team) in teams {
             let (workspace, team) = (WorkspaceId(workspace), TeamId(team));
-            let mut tx = self.0.begin().await.map_err(error)?;
+            let mut tx = self.everywhere().begin().await.map_err(error)?;
             // Another server on it: it does this team.
             let Some(settings) = read_settings(&mut tx, team, true).await? else { continue };
             let over: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(

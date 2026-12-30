@@ -66,7 +66,8 @@ impl WorkspaceStore for Postgres {
             " JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $1
              AND m.deactivated_at IS NULL ORDER BY lower(w.name)"
         );
-        let rows: Vec<WorkspaceRow> = sqlx::query_as(sql).bind(user.0).fetch_all(&self.0).await.map_err(error)?;
+        let rows: Vec<WorkspaceRow> =
+            sqlx::query_as(sql).bind(user.0).fetch_all(self.everywhere()).await.map_err(error)?;
         rows.into_iter().map(workspace).collect()
     }
 
@@ -77,12 +78,12 @@ impl WorkspaceStore for Postgres {
              AND m.deactivated_at IS NULL"
         );
         let row: Option<WorkspaceRow> =
-            sqlx::query_as(sql).bind(member.0).fetch_optional(&self.0).await.map_err(error)?;
+            sqlx::query_as(sql).bind(member.0).fetch_optional(self.everywhere()).await.map_err(error)?;
         row.map(workspace).transpose()
     }
 
     async fn create(&self, details: &WorkspaceDetails, team: &TeamDetails, admin: UserId) -> Result<WorkspaceId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let id = WorkspaceId::new();
         let member = sqlx::query_scalar(
             "WITH w AS (INSERT INTO workspaces (id, name, url_key, color, join_domains) VALUES ($1, $2, $3, $4, $6)
@@ -105,6 +106,7 @@ impl WorkspaceStore for Postgres {
     }
 
     async fn update(&self, id: WorkspaceId, details: &WorkspaceDetails) -> Result<()> {
+        let mut tx = self.tenant(id).await?;
         sqlx::query(
             "UPDATE workspaces SET name = $1, url_key = $2, color = $3, join_domains = $5, updated_at = now()
              WHERE id = $4",
@@ -114,14 +116,14 @@ impl WorkspaceStore for Postgres {
         .bind(&details.color)
         .bind(id.0)
         .bind(&details.join_domains)
-        .execute(&self.0)
+        .execute(&mut *tx)
         .await
         .map_err(error)?;
-        Ok(())
+        tx.commit().await.map_err(error)
     }
 
     async fn delete(&self, id: WorkspaceId) -> Result<Vec<String>> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         // Kept from new ones until the commit, so that none is left behind.
         let mut keys: Vec<String> = sqlx::query_scalar(
             "SELECT concat('workspaces/', a.workspace_id, '/attachments/', a.id) FROM attachments a
@@ -157,14 +159,15 @@ impl WorkspaceStore for Postgres {
         )
         .bind(to.0)
         .bind(user.0)
-        .execute(&self.0)
+        .execute(self.everywhere())
         .await
         .map_err(error)?;
         Ok(())
     }
 
     async fn set_icon(&self, id: WorkspaceId, image: Option<&StoredImage>) -> Result<Option<String>> {
-        sqlx::query_scalar(
+        let mut tx = self.tenant(id).await?;
+        let old = sqlx::query_scalar(
             "WITH old AS (SELECT icon_key FROM workspaces WHERE id = $3 FOR UPDATE)
              UPDATE workspaces SET icon_key = $1, icon_type = $2, updated_at = now() FROM old
              WHERE workspaces.id = $3 RETURNING old.icon_key",
@@ -172,12 +175,15 @@ impl WorkspaceStore for Postgres {
         .bind(image.map(|i| &i.key))
         .bind(image.map(|i| &i.content_type))
         .bind(id.0)
-        .fetch_one(&self.0)
+        .fetch_one(&mut *tx)
         .await
-        .map_err(error)
+        .map_err(error)?;
+        tx.commit().await.map_err(error)?;
+        Ok(old)
     }
 
     async fn icon(&self, id: WorkspaceId, viewer: UserId) -> Result<Option<StoredImage>> {
+        let mut tx = self.tenant(id).await?;
         let row: Option<(String, String)> = sqlx::query_as(
             "SELECT w.icon_key, w.icon_type FROM workspaces w
              JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2 AND m.deactivated_at IS NULL
@@ -185,13 +191,14 @@ impl WorkspaceStore for Postgres {
         )
         .bind(id.0)
         .bind(viewer.0)
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
         Ok(row.map(|(key, content_type)| StoredImage { key, content_type }))
     }
 
     async fn first_steps(&self, id: WorkspaceId) -> Result<FirstSteps> {
+        let mut tx = self.tenant(id).await?;
         let agent: Option<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
             "SELECT m.id, m.name, t.team_id FROM agents a
              JOIN workspace_members m ON m.id = a.member_id AND m.deactivated_at IS NULL
@@ -199,7 +206,7 @@ impl WorkspaceStore for Postgres {
              WHERE a.workspace_id = $1 ORDER BY t.team_id IS NULL, a.created_at, t.team_id LIMIT 1",
         )
         .bind(id.0)
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
         // Those registered, and those that call with the key of an agent.
@@ -210,7 +217,7 @@ impl WorkspaceStore for Postgres {
              ) r ORDER BY seen DESC, at DESC LIMIT 1",
         )
         .bind(id.0)
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
         let issue: Option<String> = sqlx::query_scalar(
@@ -219,7 +226,7 @@ impl WorkspaceStore for Postgres {
              WHERE s.workspace_id = $1 ORDER BY s.created_at, s.id LIMIT 1",
         )
         .bind(id.0)
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
         // Without a forge connected there is no commit to approve: closing the issue is how a person accepts the work.
@@ -238,11 +245,12 @@ impl WorkspaceStore for Postgres {
              )",
         )
         .bind(id.0)
-        .fetch_one(&self.0)
+        .fetch_one(&mut *tx)
         .await
         .map_err(error)?;
         let agent = agent.map(|(id, name, team)| FirstAgent { id: MemberId(id), name, team: team.map(TeamId) });
         let steps = FirstSteps { agent, runner, issue, approved };
+        drop(tx);
         if steps.done() {
             self.end_first_steps(id).await?;
         }
@@ -250,12 +258,13 @@ impl WorkspaceStore for Postgres {
     }
 
     async fn end_first_steps(&self, id: WorkspaceId) -> Result<()> {
+        let mut tx = self.tenant(id).await?;
         sqlx::query("UPDATE workspaces SET first_steps = FALSE WHERE id = $1 AND first_steps")
             .bind(id.0)
-            .execute(&self.0)
+            .execute(&mut *tx)
             .await
             .map_err(error)?;
-        Ok(())
+        tx.commit().await.map_err(error)
     }
 }
 

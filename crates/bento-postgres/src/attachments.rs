@@ -45,27 +45,29 @@ async fn told(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId, of: &
 #[async_trait]
 impl AttachmentStore for Postgres {
     async fn list(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Attachment>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as(select!("WHERE workspace_id = $1 AND issue_id = $2 ORDER BY id"))
             .bind(workspace.0)
             .bind(issue.0)
-            .fetch_all(&self.0)
+            .fetch_all(&mut *tx)
             .await
             .map_err(error)?;
         Ok(rows.into_iter().map(attachment).collect())
     }
 
     async fn read(&self, workspace: WorkspaceId, id: AttachmentId) -> Result<Attachment> {
+        let mut tx = self.tenant(workspace).await?;
         let row: Option<Row> = sqlx::query_as(select!("WHERE workspace_id = $1 AND id = $2"))
             .bind(workspace.0)
             .bind(id.0)
-            .fetch_optional(&self.0)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(error)?;
         row.map(attachment).ok_or(StoreError::NotFound)
     }
 
     async fn create(&self, workspace: WorkspaceId, by: MemberId, of: &Attachment) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock_open(&mut tx, workspace, of.issue).await?;
         sqlx::query(
             "INSERT INTO attachments (id, workspace_id, issue_id, comment_id, file_name, content_type, size_bytes, uploaded_by)
@@ -88,7 +90,7 @@ impl AttachmentStore for Postgres {
 
     async fn delete(&self, workspace: WorkspaceId, by: MemberId, id: AttachmentId) -> Result<Attachment> {
         let of = self.read(workspace, id).await?;
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock_open(&mut tx, workspace, of.issue).await?;
         let shown = links::showing(&mut tx, &[id.0]).await?;
         let gone = sqlx::query("DELETE FROM attachments WHERE workspace_id = $1 AND id = $2")

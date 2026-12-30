@@ -143,11 +143,12 @@ pub(crate) async fn text_event(
 #[async_trait]
 impl InitiativeStore for Postgres {
     async fn initiatives(&self, workspace: WorkspaceId) -> Result<Vec<Initiative>> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
             "{SELECT} WHERE i.workspace_id = $1 AND i.deleted_at IS NULL ORDER BY lower(i.name), i.id"
         )))
         .bind(workspace.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?
         .into_iter()
@@ -156,7 +157,7 @@ impl InitiativeStore for Postgres {
     }
 
     async fn initiative(&self, workspace: WorkspaceId, id: InitiativeId) -> Result<(Initiative, Description)> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let row = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
             "{SELECT} WHERE i.workspace_id = $1 AND i.id = $2 AND i.deleted_at IS NULL"
         )))
@@ -185,7 +186,7 @@ impl InitiativeStore for Postgres {
         details: &InitiativeDetails,
         description: &str,
     ) -> Result<InitiativeId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         check(&mut tx, workspace, details).await?;
         let document = documents::insert(&mut tx, workspace, description).await?;
         let id = InitiativeId::new();
@@ -218,7 +219,7 @@ impl InitiativeStore for Postgres {
         id: InitiativeId,
         change: &InitiativeChange,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = lock(&mut tx, workspace, id).await?;
         let new = old.details.changed(change);
         let rewritten = match &change.description {
@@ -259,7 +260,7 @@ impl InitiativeStore for Postgres {
     }
 
     async fn delete_initiative(&self, workspace: WorkspaceId, by: MemberId, id: InitiativeId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock(&mut tx, workspace, id).await?;
         let projects: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
             "UPDATE projects p SET initiative_id = NULL, updated_at = clock_timestamp() WHERE p.initiative_id = $1
@@ -295,11 +296,11 @@ impl InitiativeStore for Postgres {
     }
 
     async fn document(&self, workspace: WorkspaceId, id: InitiativeId) -> Result<DocumentId> {
-        document(&mut *self.0.acquire().await.map_err(error)?, workspace, id).await
+        document(&mut *self.tenant(workspace).await?, workspace, id).await
     }
 
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: InitiativeId, update: &[u8]) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock(&mut tx, workspace, id).await?;
         let document = document(&mut tx, workspace, id).await?;
         if !documents::edit(&mut tx, workspace, document, update).await? {
@@ -311,7 +312,7 @@ impl InitiativeStore for Postgres {
     }
 
     async fn settle(&self, workspace: WorkspaceId, id: InitiativeId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         touch(&mut tx, workspace, id, "i.updated_at < d.updated_at").await?;
         tx.commit().await.map_err(error)
     }

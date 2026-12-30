@@ -320,16 +320,17 @@ async fn approve(
 #[async_trait]
 impl MergeRuleStore for Postgres {
     async fn merge_ruling(&self, workspace: WorkspaceId) -> Result<MergeRuling> {
+        let mut tx = self.tenant(workspace).await?;
         let row = sqlx::query_as("SELECT stopped, forge_id, person_paths FROM merge_rulings WHERE workspace_id = $1")
             .bind(workspace.0)
-            .fetch_optional(&self.0)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(error)?;
         Ok(ruling(row))
     }
 
     async fn set_merge_ruling(&self, workspace: WorkspaceId, by: MemberId, new: &MergeRuling) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let before = hold(&mut tx, workspace).await?;
         if let Some(forge) = new.forge {
             let named = rules(&mut tx, workspace).await?.iter().any(|rule| rule.details.agents.contains(&forge));
@@ -352,7 +353,7 @@ impl MergeRuleStore for Postgres {
     }
 
     async fn merge_rules(&self, workspace: WorkspaceId) -> Result<Vec<MergeRule>> {
-        rules(&mut *self.0.acquire().await.map_err(error)?, workspace).await
+        rules(&mut *self.tenant(workspace).await?, workspace).await
     }
 
     async fn write_merge_rule(
@@ -362,7 +363,7 @@ impl MergeRuleStore for Postgres {
         id: Option<MergeRuleId>,
         details: &MergeRuleDetails,
     ) -> Result<MergeRuleId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let (ruling, before) = match id {
             Some(id) => held(&mut tx, workspace, id).await.map(|(ruling, rule)| (ruling, Some(rule)))?,
             None => (hold(&mut tx, workspace).await?, None),
@@ -419,7 +420,7 @@ impl MergeRuleStore for Postgres {
     }
 
     async fn turn_merge_rule(&self, workspace: WorkspaceId, by: MemberId, id: MergeRuleId, on: bool) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let (_, rule) = held(&mut tx, workspace, id).await?;
         if on && rule.tried < MERGE_RULE_TRIALS {
             return Err(StoreError::Invalid("tried".into()));
@@ -445,7 +446,7 @@ impl MergeRuleStore for Postgres {
     }
 
     async fn delete_merge_rule(&self, workspace: WorkspaceId, by: MemberId, id: MergeRuleId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let (_, rule) = held(&mut tx, workspace, id).await?;
         call_off(&mut tx, workspace, Some(id)).await?;
         sqlx::query("DELETE FROM merge_rules WHERE id = $1").bind(id.0).execute(&mut *tx).await.map_err(error)?;
@@ -455,6 +456,7 @@ impl MergeRuleStore for Postgres {
     }
 
     async fn merge_rules_say(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<MergeRuleSaid>> {
+        let mut tx = self.tenant(workspace).await?;
         type SaidRow = (Uuid, String, String, String, Option<String>, Option<String>);
         let rows: Vec<SaidRow> = sqlx::query_as(
             "SELECT s.rule_id, m.name, s.url, s.head, s.doubt, s.about
@@ -463,7 +465,7 @@ impl MergeRuleStore for Postgres {
         )
         .bind(workspace.0)
         .bind(issue.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter()
@@ -481,7 +483,7 @@ impl MergeRuleStore for Postgres {
     }
 
     async fn judge(&self, workspace: WorkspaceId, candidate: &MergeCandidate) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         // Held until the end, as the issue: a rule turned off, a label taken away or a verdict comes before, or after.
         let row = sqlx::query_as(
             "SELECT stopped, forge_id, person_paths FROM merge_rulings WHERE workspace_id = $1 FOR SHARE",

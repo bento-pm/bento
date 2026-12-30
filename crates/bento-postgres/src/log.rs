@@ -106,11 +106,20 @@ async fn notify(tx: &mut PgConnection, channel: &str, message: String) -> Result
     Ok(())
 }
 
+async fn last(tx: &mut PgConnection, workspace: WorkspaceId) -> Result<i64> {
+    sqlx::query_scalar("SELECT change_seq FROM workspaces WHERE id = $1")
+        .bind(workspace.0)
+        .fetch_one(tx)
+        .await
+        .map_err(error)
+}
+
 #[async_trait]
 impl ChangeLog for Postgres {
     async fn since(&self, workspace: WorkspaceId, seq: i64, limit: u16) -> Result<Changes> {
+        let mut tx = self.tenant(workspace).await?;
         // The counter first: a change committed between the two reads then only adds rows.
-        let last = self.last(workspace).await?;
+        let last = last(&mut tx, workspace).await?;
         let rows: Vec<(i64, String, Uuid, String, Value)> = sqlx::query_as(
             "SELECT seq, entity, entity_id, op, payload FROM change_log
              WHERE workspace_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
@@ -118,7 +127,7 @@ impl ChangeLog for Postgres {
         .bind(workspace.0)
         .bind(seq)
         .bind(i64::from(limit))
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
 
@@ -142,20 +151,16 @@ impl ChangeLog for Postgres {
     }
 
     async fn last(&self, workspace: WorkspaceId) -> Result<i64> {
-        sqlx::query_scalar("SELECT change_seq FROM workspaces WHERE id = $1")
-            .bind(workspace.0)
-            .fetch_one(&self.0)
-            .await
-            .map_err(error)
+        last(&mut *self.tenant(workspace).await?, workspace).await
     }
 
     async fn tell(&self, presence: &Presence) -> Result<()> {
         let message = serde_json::to_string(presence).map_err(StoreError::backend)?;
-        notify(&mut *self.0.acquire().await.map_err(error)?, PRESENCE, message).await
+        notify(&mut *self.everywhere().acquire().await.map_err(error)?, PRESENCE, message).await
     }
 
     async fn watch(&self, heard: &(dyn Fn(Notice) + Send + Sync)) -> Result<()> {
-        let mut listener = PgListener::connect_with(&self.0).await.map_err(error)?;
+        let mut listener = PgListener::connect_with(self.everywhere()).await.map_err(error)?;
         listener.listen_all([CHANNEL, DOCUMENTS, PRESENCE, PENDING, DELIVERIES]).await.map_err(error)?;
         heard(Notice::Missed);
         loop {
@@ -178,7 +183,7 @@ impl ChangeLog for Postgres {
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64> {
         let delete = "DELETE FROM change_log WHERE (workspace_id, seq) IN
              (SELECT workspace_id, seq FROM change_log WHERE created_at < $1 ORDER BY created_at, seq LIMIT $2)";
-        crate::purge(&self.0, delete, before).await
+        crate::purge(self.everywhere(), delete, before).await
     }
 }
 
@@ -204,6 +209,7 @@ impl EventStore for Postgres {
         after: Option<EventId>,
         limit: u16,
     ) -> Result<Vec<Event>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<EventRow> = sqlx::query_as(
             "SELECT id, occurred_at, name, actor_id, subject_kind, subject_id, payload FROM events
              WHERE workspace_id = $1 AND subject_id = $2 AND id > $3 ORDER BY id LIMIT $4",
@@ -212,7 +218,7 @@ impl EventStore for Postgres {
         .bind(subject)
         .bind(after.map_or(Uuid::nil(), |id| id.0))
         .bind(i64::from(limit))
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         Ok(rows.into_iter().map(event_of).collect())
@@ -225,6 +231,7 @@ impl EventStore for Postgres {
         before: Option<EventId>,
         limit: u16,
     ) -> Result<Vec<Event>> {
+        let mut tx = self.tenant(workspace).await?;
         let mut rows: Vec<EventRow> = sqlx::query_as(
             "SELECT id, occurred_at, name, actor_id, subject_kind, subject_id, payload FROM events
              WHERE workspace_id = $1 AND subject_id = $2 AND ($3::uuid IS NULL OR id < $3) ORDER BY id DESC LIMIT $4",
@@ -233,7 +240,7 @@ impl EventStore for Postgres {
         .bind(subject)
         .bind(before.map(|id| id.0))
         .bind(i64::from(limit))
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.reverse();
@@ -246,6 +253,7 @@ impl EventStore for Postgres {
         within: Within,
         since: Option<DateTime<Utc>>,
     ) -> Result<Vec<Event>> {
+        let mut tx = self.tenant(workspace).await?;
         let (field, id) = within.field();
         // shortcut: reads every issue event of the workspace, indexed by workspace only; an index on the fields, or
         // ClickHouse (ADR-0004), when a workspace has millions of them.
@@ -262,7 +270,7 @@ impl EventStore for Postgres {
         .bind(field)
         .bind(id.to_string())
         .bind(since)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         Ok(rows.into_iter().map(event_of).collect())
@@ -271,7 +279,7 @@ impl EventStore for Postgres {
     async fn purge_before(&self, before: DateTime<Utc>) -> Result<u64> {
         let delete = "DELETE FROM events WHERE id IN
              (SELECT id FROM events WHERE occurred_at < $1 ORDER BY occurred_at LIMIT $2)";
-        crate::purge(&self.0, delete, before).await
+        crate::purge(self.everywhere(), delete, before).await
     }
 }
 

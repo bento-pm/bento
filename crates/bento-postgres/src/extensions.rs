@@ -52,9 +52,10 @@ fn payload(manifest: &Manifest, approved: Scopes) -> Value {
 #[async_trait]
 impl ExtensionStore for Postgres {
     async fn extensions(&self, workspace: WorkspaceId) -> Result<Vec<Extension>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as("SELECT * FROM extensions WHERE workspace_id = $1 ORDER BY name, id")
             .bind(workspace.0)
-            .fetch_all(&self.0)
+            .fetch_all(&mut *tx)
             .await
             .map_err(error)?;
         Ok(rows.into_iter().map(extension).collect())
@@ -67,7 +68,7 @@ impl ExtensionStore for Postgres {
         manifest: &Manifest,
         approved: Scopes,
     ) -> Result<ExtensionId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let id = ExtensionId::new();
         sqlx::query(
             "INSERT INTO extensions (id, workspace_id, client_id, name, site, version, actions, asked, scopes)
@@ -98,7 +99,7 @@ impl ExtensionStore for Postgres {
         id: ExtensionId,
         read: std::result::Result<&Manifest, &str>,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let was: Row = sqlx::query_as("SELECT * FROM extensions WHERE workspace_id = $1 AND id = $2 FOR UPDATE")
             .bind(workspace.0)
             .bind(id.0)
@@ -147,7 +148,7 @@ impl ExtensionStore for Postgres {
         id: ExtensionId,
         scopes: Scopes,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let row: Row = sqlx::query_as(
             "UPDATE extensions
              SET scopes = ARRAY(SELECT a FROM unnest(asked) a WHERE a = ANY(scopes) OR a = ANY($3))
@@ -166,7 +167,8 @@ impl ExtensionStore for Postgres {
     }
 
     async fn remove_extension(&self, workspace: WorkspaceId, by: MemberId, id: ExtensionId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        // Everywhere: a grant only ends if no other workspace is left in it.
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let (client, name): (String, String) =
             sqlx::query_as("DELETE FROM extensions WHERE workspace_id = $1 AND id = $2 RETURNING client_id, name")
                 .bind(workspace.0)
@@ -208,7 +210,7 @@ impl ExtensionStore for Postgres {
              RETURNING *",
         )
         .bind(limit)
-        .fetch_all(&self.0)
+        .fetch_all(self.everywhere())
         .await
         .map_err(error)?;
         Ok(rows.into_iter().map(extension).collect())

@@ -223,6 +223,7 @@ struct Mailed {
 #[async_trait]
 impl InboxStore for Postgres {
     async fn notifications(&self, workspace: WorkspaceId, member: MemberId, limit: u16) -> Result<Vec<Notification>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as(concat!(
             select!(""),
             " WHERE n.workspace_id = $1 AND n.recipient_id = $2 AND n.archived_at IS NULL AND ",
@@ -232,14 +233,14 @@ impl InboxStore for Postgres {
         .bind(workspace.0)
         .bind(member.0)
         .bind(i64::from(limit))
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter().map(notification).collect()
     }
 
     async fn set_read(&self, workspace: WorkspaceId, member: MemberId, id: NotificationId, read: bool) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let done = sqlx::query(
             "UPDATE notifications SET read_at = CASE WHEN $4 THEN coalesce(read_at, now()) END
              WHERE workspace_id = $1 AND recipient_id = $2 AND id = $3 AND archived_at IS NULL",
@@ -261,7 +262,7 @@ impl InboxStore for Postgres {
     }
 
     async fn archive(&self, workspace: WorkspaceId, member: MemberId, id: NotificationId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let done = sqlx::query(
             "UPDATE notifications SET archived_at = now(), read_at = coalesce(read_at, now())
              WHERE workspace_id = $1 AND recipient_id = $2 AND id = $3 AND archived_at IS NULL",
@@ -281,7 +282,7 @@ impl InboxStore for Postgres {
     }
 
     async fn read_all(&self, workspace: WorkspaceId, member: MemberId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let read: Vec<Uuid> = sqlx::query_scalar(
             "UPDATE notifications SET read_at = now()
              WHERE workspace_id = $1 AND recipient_id = $2 AND read_at IS NULL AND archived_at IS NULL RETURNING id",
@@ -300,19 +301,20 @@ impl InboxStore for Postgres {
     }
 
     async fn subscribed(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId) -> Result<bool> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM issue_subscribers WHERE workspace_id = $1 AND issue_id = $2 AND member_id = $3)",
         )
         .bind(workspace.0)
         .bind(issue.0)
         .bind(member.0)
-        .fetch_one(&self.0)
+        .fetch_one(&mut *tx)
         .await
         .map_err(error)
     }
 
     async fn subscribe(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId, on: bool) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         if on {
             subscribe(&mut tx, workspace, issue, &[member]).await?;
         } else {
@@ -330,11 +332,11 @@ impl InboxStore for Postgres {
     }
 
     async fn attention(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<AttentionItem>> {
-        attention::list(&self.0, workspace, member).await
+        attention::list(&mut *self.tenant(workspace).await?, workspace, member).await
     }
 
     async fn dismiss(&self, workspace: WorkspaceId, member: MemberId, session: AgentSessionId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let issue: Option<Uuid> = sqlx::query_scalar(concat!(
             "WITH d AS (INSERT INTO attention_dismissals (workspace_id, member_id, session_id)
                         SELECT s.workspace_id, $2, s.id FROM agent_sessions s
@@ -360,11 +362,11 @@ impl InboxStore for Postgres {
     async fn purge_archived(&self, before: DateTime<Utc>) -> Result<u64> {
         let delete = "DELETE FROM notifications WHERE id IN
              (SELECT id FROM notifications WHERE archived_at < $1 LIMIT $2)";
-        crate::purge(&self.0, delete, before).await
+        crate::purge(self.everywhere(), delete, before).await
     }
 
     async fn take_mailings(&self, now: DateTime<Utc>, limit: u16) -> Result<Vec<Mailing>> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         // Locked until sent as taken: two servers do not send the same email.
         let people: Vec<(Uuid, String, String, String, String, Option<String>)> = sqlx::query_as(concat!(
             "SELECT u.id, u.email, u.name, u.email_notifications, u.unsubscribe_token, u.language FROM users u
@@ -442,7 +444,7 @@ impl InboxStore for Postgres {
              WHERE id IN (SELECT m.user_id FROM back JOIN workspace_members m ON m.id = back.recipient_id)",
         )
         .bind(&ids)
-        .execute(&self.0)
+        .execute(self.everywhere())
         .await
         .map_err(error)?;
         Ok(())

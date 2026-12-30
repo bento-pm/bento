@@ -25,8 +25,9 @@ right and hold nothing. And some work belongs to no workspace: finding whose tok
 - **A database user that may not make the role gets a warning, and Bento runs without the guard**, as it did before. The wiki
   gives the two lines an administrator runs.
 
-This is done in steps. This one covers `labels`, `label_groups`, `issue_labels` and `comments`, and the stores of labels and
-comments. The other stores still read as the owner, those four tables included.
+This is done in steps. The policies cover `labels`, `label_groups`, `issue_labels` and `comments` so far. Every
+store goes through one of two doors: `tenant`, or `everywhere` for what belongs to no workspace or to several, which stays the
+owner. A test refuses a query straight on the pool.
 
 ## What it costs
 

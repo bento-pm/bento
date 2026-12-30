@@ -102,7 +102,7 @@ struct EvidenceRow {
 
 /// The sessions, each with what was decided, and what it says of the criteria of its issue. A proof is outdated once the merge request its
 /// session made or worked on is at a commit that is not its own, given in full or by its first characters.
-async fn complete(pool: &sqlx::PgPool, rows: Vec<Row>) -> Result<Vec<AgentSession>> {
+async fn complete(tx: &mut PgConnection, rows: Vec<Row>) -> Result<Vec<AgentSession>> {
     let mut sessions = rows.into_iter().map(session).collect::<Result<Vec<_>>>()?;
     let ids: Vec<Uuid> = sessions.iter().map(|s| s.id.0).collect();
     if ids.is_empty() {
@@ -121,7 +121,7 @@ async fn complete(pool: &sqlx::PgPool, rows: Vec<Row>) -> Result<Vec<AgentSessio
          WHERE e.session_id = ANY($1) ORDER BY c.position, e.criterion_id",
     )
     .bind(&ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(error)?;
     type DecisionRow = (Uuid, String, Option<String>, Option<String>, Option<String>, Option<Uuid>, DateTime<Utc>);
@@ -130,7 +130,7 @@ async fn complete(pool: &sqlx::PgPool, rows: Vec<Row>) -> Result<Vec<AgentSessio
          WHERE session_id = ANY($1) ORDER BY id",
     )
     .bind(&ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(error)?;
     for (of, what, why, instead_of, question, answered_by, created_at) in decided {
@@ -241,7 +241,7 @@ impl<'a> Taker<'a> {
 }
 
 /// The pending sessions a registered runner may take, and those it runs, the oldest first.
-pub(crate) async fn sessions_for(pool: &sqlx::PgPool, by: &Taker<'_>) -> Result<Vec<AgentSession>> {
+pub(crate) async fn sessions_for(tx: &mut PgConnection, by: &Taker<'_>) -> Result<Vec<AgentSession>> {
     let rows: Vec<Row> = sqlx::query_as(select!(
         "WHERE s.workspace_id = $1 AND s.agent_id = ANY($2)
            AND ((s.status = 'pending' AND s.runs_on <@ $3::text[])
@@ -253,10 +253,10 @@ pub(crate) async fn sessions_for(pool: &sqlx::PgPool, by: &Taker<'_>) -> Result<
     .bind(&by.matches)
     .bind(by.registered)
     .bind(i64::from(bento_domain::AGENT_SESSIONS_MAX))
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(error)?;
-    complete(pool, rows).await
+    complete(tx, rows).await
 }
 
 /// Takes the oldest pending session it may, or `only` that one, with the token of this claim.
@@ -672,14 +672,15 @@ fn seconds(lease: u16) -> f64 {
 #[async_trait]
 impl AgentSessionStore for Postgres {
     async fn sessions(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<AgentSession>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> =
             sqlx::query_as(select!("WHERE s.workspace_id = $1 AND s.issue_id = $2 ORDER BY s.id DESC"))
                 .bind(workspace.0)
                 .bind(issue.0)
-                .fetch_all(&self.0)
+                .fetch_all(&mut *tx)
                 .await
                 .map_err(error)?;
-        complete(&self.0, rows).await
+        complete(&mut tx, rows).await
     }
 
     async fn agent_sessions(
@@ -688,6 +689,7 @@ impl AgentSessionStore for Postgres {
         agent: MemberId,
         status: Option<SessionStatus>,
     ) -> Result<Vec<AgentSession>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as(select!(
             "WHERE s.workspace_id = $1 AND s.agent_id = $2
                        AND coalesce(s.status = $3, s.status IN ('pending', 'running', 'waiting'))
@@ -697,10 +699,10 @@ impl AgentSessionStore for Postgres {
         .bind(agent.0)
         .bind(status.map(SessionStatus::as_str))
         .bind(i64::from(bento_domain::AGENT_SESSIONS_MAX))
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
-        complete(&self.0, rows).await
+        complete(&mut tx, rows).await
     }
 
     async fn seen_sessions(
@@ -709,6 +711,7 @@ impl AgentSessionStore for Postgres {
         member: MemberId,
         filter: &SessionFilter,
     ) -> Result<Vec<AgentSession>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as(select!(
             "JOIN issues i ON i.id = s.issue_id JOIN teams t ON t.id = i.team_id
              JOIN workspace_members m ON m.workspace_id = s.workspace_id AND m.id = $2
@@ -731,15 +734,14 @@ impl AgentSessionStore for Postgres {
         .bind(filter.open)
         .bind(filter.owner.map(|id| id.0))
         .bind(i64::from(bento_domain::AGENT_SESSIONS_MAX))
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
-        complete(&self.0, rows).await
+        complete(&mut tx, rows).await
     }
 
     async fn budget(&self, workspace: WorkspaceId, team: Option<TeamId>) -> Result<BudgetUse> {
-        let mut on = self.0.acquire().await.map_err(error)?;
-        budgets::read(&mut on, workspace, team).await
+        budgets::read(&mut *self.tenant(workspace).await?, workspace, team).await
     }
 
     async fn set_budget(
@@ -749,16 +751,17 @@ impl AgentSessionStore for Postgres {
         team: Option<TeamId>,
         budget: &Budget,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         budgets::write(&mut tx, workspace, by, team, budget).await?;
         tx.commit().await.map_err(error)
     }
 
     async fn worked(&self, workspace: WorkspaceId, team: TeamId, since: DateTime<Utc>) -> Result<Vec<Worked>> {
-        results::worked(&self.0, workspace, team, since).await
+        results::worked(&mut *self.tenant(workspace).await?, workspace, team, since).await
     }
 
     async fn driven_by(&self, workspace: WorkspaceId, member: MemberId, session: AgentSessionId) -> Result<MemberId> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_scalar(concat!(
             "SELECT s.agent_id FROM agent_sessions s JOIN agents a ON a.member_id = s.agent_id
              JOIN issues i ON i.id = s.issue_id JOIN teams t ON t.id = i.team_id
@@ -773,7 +776,7 @@ impl AgentSessionStore for Postgres {
         .bind(workspace.0)
         .bind(member.0)
         .bind(session.0)
-        .fetch_one(&self.0)
+        .fetch_one(&mut *tx)
         .await
         .map(MemberId)
         .map_err(error)
@@ -787,7 +790,7 @@ impl AgentSessionStore for Postgres {
         agent: MemberId,
         order: &SessionOrder,
     ) -> Result<AgentSessionId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         if !in_use(&mut tx, workspace, agent, issue).await? {
             return Err(StoreError::Invalid("agent".into()));
         }
@@ -799,7 +802,7 @@ impl AgentSessionStore for Postgres {
     }
 
     async fn answer(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId, answer: &str) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         type Asked = (String, Uuid, Uuid, Vec<String>, Option<String>, Option<String>);
         let (status, issue, agent, choices, given, question): Asked = sqlx::query_as(
             "SELECT status, issue_id, agent_id, choices, answer, waiting_for FROM agent_sessions
@@ -852,7 +855,7 @@ impl AgentSessionStore for Postgres {
         member: MemberId,
         on: bool,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let (issue, agent): (Uuid, Uuid) = sqlx::query_as(
             "SELECT issue_id, agent_id FROM agent_sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE",
         )
@@ -877,13 +880,13 @@ impl AgentSessionStore for Postgres {
     }
 
     async fn seen(&self, workspace: WorkspaceId, agent: MemberId, runner: &RunnerSign) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         seen(&mut tx, workspace, agent, runner).await?;
         tx.commit().await.map_err(error)
     }
 
     async fn cancel(&self, workspace: WorkspaceId, by: MemberId, session: AgentSessionId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let (status, issue, agent): (String, Uuid, Uuid) = sqlx::query_as(
             "SELECT status, issue_id, agent_id FROM agent_sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE",
         )
@@ -908,6 +911,7 @@ impl AgentSessionStore for Postgres {
     }
 
     async fn runners(&self, workspace: WorkspaceId) -> Result<Vec<Runner>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<(Uuid, String, Vec<String>, DateTime<Utc>, i64, bool)> = sqlx::query_as(
             "SELECT r.agent_id, r.name, r.labels, r.last_seen_at,
                     (SELECT count(*) FROM agent_sessions s
@@ -924,7 +928,7 @@ impl AgentSessionStore for Postgres {
              ORDER BY 4 DESC, 2",
         )
         .bind(workspace.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         Ok(rows
@@ -948,7 +952,7 @@ impl AgentSessionStore for Postgres {
         only: Option<AgentSessionId>,
         lease: u16,
     ) -> Result<Option<(AgentSession, Uuid)>> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         seen(&mut tx, workspace, agent, runner).await?;
         let by = Taker { person: runner.person, ..Taker::new(workspace, vec![agent.0], &runner.name, &runner.labels) };
         let taken = take(&mut tx, &by, only, lease).await?;
@@ -964,7 +968,7 @@ impl AgentSessionStore for Postgres {
         claim: Uuid,
         lease: u16,
     ) -> Result<Held> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let (status, _) = held(&mut tx, workspace, agent, session, claim).await?;
         let answer: Option<String> = sqlx::query_scalar("SELECT answer FROM agent_sessions WHERE id = $1")
             .bind(session.0)
@@ -996,7 +1000,7 @@ impl AgentSessionStore for Postgres {
         claim: Uuid,
         report: &SessionReport,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let issue = running(&mut tx, workspace, agent, session, claim).await?;
         // Saying where it is takes up the answer, if any: the runner got it, or moved on.
         type Reported = (String, Option<String>, Vec<String>, Option<String>, String);
@@ -1045,7 +1049,7 @@ impl AgentSessionStore for Postgres {
         steps: &[Step],
         usage: Usage,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let issue = running(&mut tx, workspace, agent, session, claim).await?;
         for step in steps {
             let payload =
@@ -1070,7 +1074,7 @@ impl AgentSessionStore for Postgres {
         claim: Uuid,
         proofs: &[Proof],
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let issue = running(&mut tx, workspace, agent, session, claim).await?;
         for proof in proofs {
             let attachment = proof.attachment.map(|a| a.0);
@@ -1132,7 +1136,7 @@ impl AgentSessionStore for Postgres {
         claim: Uuid,
         end: &SessionEnd,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         // The issue before its session, as when an issue changes: closing it below cannot deadlock.
         sqlx::query("SELECT 1 FROM issues WHERE id = (SELECT issue_id FROM agent_sessions WHERE id = $1) FOR UPDATE")
             .bind(session.0)
@@ -1195,7 +1199,7 @@ impl AgentSessionStore for Postgres {
     }
 
     async fn release_expired(&self, tries: i32) -> Result<u64> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let released: Vec<(Uuid, Uuid, Uuid, Uuid, String)> = sqlx::query_as(
             "UPDATE agent_sessions
              SET status = CASE WHEN claims >= $1 THEN 'failed' ELSE 'pending' END,

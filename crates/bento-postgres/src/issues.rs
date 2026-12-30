@@ -826,19 +826,20 @@ pub(crate) async fn change(
 #[async_trait]
 impl IssueStore for Postgres {
     async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &NewIssue) -> Result<IssueId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let id = insert(&mut tx, workspace, Some(by), team, new).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
     }
 
     async fn read(&self, workspace: WorkspaceId, issue: &IssueRef) -> Result<(Issue, Description)> {
+        let mut tx = self.tenant(workspace).await?;
         let row = match issue {
             IssueRef::Id(id) => {
                 sqlx::query_as::<_, Row>(select!("WHERE i.workspace_id = $1 AND i.id = $2"))
                     .bind(workspace.0)
                     .bind(id.0)
-                    .fetch_one(&self.0)
+                    .fetch_one(&mut *tx)
                     .await
             }
             // An identifier in use wins over the same one, used before by another issue.
@@ -852,7 +853,7 @@ impl IssueStore for Postgres {
                 .bind(workspace.0)
                 .bind(key.as_str())
                 .bind(number)
-                .fetch_one(&self.0)
+                .fetch_one(&mut *tx)
                 .await
             }
         };
@@ -861,14 +862,14 @@ impl IssueStore for Postgres {
             "SELECT d.markdown, d.last_seq FROM documents d JOIN issues i ON i.description_id = d.id WHERE i.id = $1",
         )
         .bind(issue.id.0)
-        .fetch_one(&self.0)
+        .fetch_one(&mut *tx)
         .await
         .map_err(error)?;
         Ok((issue, Description { text, version }))
     }
 
     async fn criteria(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Criterion>> {
-        criteria(&mut *self.0.acquire().await.map_err(error)?, workspace, issue).await
+        criteria(&mut *self.tenant(workspace).await?, workspace, issue).await
     }
 
     async fn set_criteria(
@@ -878,7 +879,7 @@ impl IssueStore for Postgres {
         issue: IssueId,
         wanted: &[(Option<CriterionId>, String)],
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock_open(&mut tx, workspace, issue).await?;
         let agent: bool = sqlx::query_scalar("SELECT kind = 'agent' FROM workspace_members WHERE id = $1")
             .bind(by.0)
@@ -920,6 +921,7 @@ impl IssueStore for Postgres {
         before: Option<IssueId>,
         limit: u16,
     ) -> Result<Vec<Issue>> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_as::<_, Row>(select!(
             "WHERE i.workspace_id = $1 AND i.team_id = ANY($2) AND (i.deleted_at IS NOT NULL) = $3
                AND ($4 IS NULL OR i.assignee_id = $4) AND ($5 IS NULL OR i.creator_id = $5)
@@ -962,7 +964,7 @@ impl IssueStore for Postgres {
         .bind(filter.recurring_task.map(|task| task.0))
         .bind(filter.recurring)
         .bind(filter.triage)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?
         .into_iter()
@@ -971,17 +973,17 @@ impl IssueStore for Postgres {
     }
 
     async fn change(&self, workspace: WorkspaceId, by: MemberId, id: IssueId, change: &IssueChange) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         self::change(&mut tx, workspace, by, (id, change), &[]).await?;
         tx.commit().await.map_err(error)
     }
 
     async fn document(&self, workspace: WorkspaceId, issue: IssueId) -> Result<DocumentId> {
-        document(&mut *self.0.acquire().await.map_err(error)?, workspace, issue).await
+        document(&mut *self.tenant(workspace).await?, workspace, issue).await
     }
 
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: IssueId, update: &[u8]) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         if lock(&mut tx, workspace, id).await?.trashed_at.is_some() {
             return Err(StoreError::NotFound);
         }
@@ -1009,7 +1011,7 @@ impl IssueStore for Postgres {
     }
 
     async fn settle(&self, workspace: WorkspaceId, id: IssueId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         touch(&mut tx, workspace, id, "i.updated_at < d.updated_at").await?;
         tx.commit().await.map_err(error)
     }
@@ -1023,7 +1025,7 @@ impl IssueStore for Postgres {
     }
 
     async fn purge_trash(&self, before: DateTime<Utc>) -> Result<PurgedIssues> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let gone: Vec<(Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(
             "SELECT id, workspace_id, team_id, description_id FROM issues WHERE deleted_at < $1
              ORDER BY deleted_at LIMIT $2 FOR UPDATE SKIP LOCKED",
@@ -1058,13 +1060,14 @@ impl IssueStore for Postgres {
     }
 
     async fn relations(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Relation>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
             "SELECT issue_id, related_id, kind FROM issue_relations
              WHERE workspace_id = $1 AND (issue_id = $2 OR related_id = $2) ORDER BY created_at, kind",
         )
         .bind(workspace.0)
         .bind(issue.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter()
@@ -1089,7 +1092,7 @@ impl IssueStore for Postgres {
     async fn alert_slas(&self, now: DateTime<Utc>) -> Result<u64> {
         let mut told = 0;
         loop {
-            let mut tx = self.0.begin().await.map_err(error)?;
+            let mut tx = self.everywhere().begin().await.map_err(error)?;
             // Near: a quarter of its time left. Another server skips those taken here.
             let due: Vec<(Uuid, Uuid, Uuid, Option<Uuid>, DateTime<Utc>, bool)> = sqlx::query_as(
                 "SELECT id, workspace_id, team_id, assignee_id, sla_due_at, sla_due_at <= $1 FROM issues

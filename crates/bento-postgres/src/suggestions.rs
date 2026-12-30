@@ -164,11 +164,12 @@ fn suggestion(row: Row) -> Result<Suggestion> {
 #[async_trait]
 impl SuggestionStore for Postgres {
     async fn ai(&self, workspace: WorkspaceId) -> Result<WorkspaceAi> {
+        let mut tx = self.tenant(workspace).await?;
         let row: Option<(String, Option<Uuid>, Option<String>, Option<String>, Option<Vec<u8>>)> = sqlx::query_as(
             "SELECT mode, agent_id, llm_url, llm_model, llm_key FROM workspace_ai WHERE workspace_id = $1",
         )
         .bind(workspace.0)
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
         let Some((mode, agent, llm_url, llm_model, llm_key)) = row else { return Ok(WorkspaceAi::default()) };
@@ -177,7 +178,7 @@ impl SuggestionStore for Postgres {
     }
 
     async fn set_ai(&self, workspace: WorkspaceId, by: MemberId, ai: &WorkspaceAi) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         if let Some(agent) = ai.agent {
             check_agent(&mut tx, workspace, agent).await?;
         }
@@ -210,6 +211,7 @@ impl SuggestionStore for Postgres {
     }
 
     async fn suggestion(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Option<Suggestion>> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_as::<_, Row>(
             "SELECT g.*, s.status AS session_status FROM issue_suggestions g
              LEFT JOIN agent_sessions s ON s.id = g.session_id
@@ -217,7 +219,7 @@ impl SuggestionStore for Postgres {
         )
         .bind(workspace.0)
         .bind(issue.0)
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(error)?
         .map(suggestion)
@@ -225,7 +227,7 @@ impl SuggestionStore for Postgres {
     }
 
     async fn ask_suggestion(&self, workspace: WorkspaceId, by: Option<MemberId>, issue: IssueId) -> Result<Suggestion> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         self::ask(&mut tx, workspace, by, issue).await?;
         tx.commit().await.map_err(error)?;
         self.suggestion(workspace, issue).await?.ok_or(StoreError::NotFound)
@@ -238,7 +240,7 @@ impl SuggestionStore for Postgres {
         issue: IssueId,
         answer: std::result::Result<&SuggestionAnswer, &str>,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let team: Uuid = sqlx::query_scalar(
             "SELECT i.team_id FROM issue_suggestions g JOIN issues i ON i.id = g.issue_id
              WHERE g.workspace_id = $1 AND g.issue_id = $2 AND g.answered_at IS NULL AND g.error IS NULL
@@ -300,7 +302,7 @@ impl SuggestionStore for Postgres {
     }
 
     async fn dismiss_suggestion(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let gone = sqlx::query("DELETE FROM issue_suggestions WHERE workspace_id = $1 AND issue_id = $2")
             .bind(workspace.0)
             .bind(issue.0)
@@ -328,7 +330,7 @@ impl SuggestionStore for Postgres {
         )
         .bind(i64::from(limit))
         .bind(f64::from(lease))
-        .fetch_all(&self.0)
+        .fetch_all(self.everywhere())
         .await
         .map_err(error)?;
         Ok(rows
@@ -345,7 +347,7 @@ impl SuggestionStore for Postgres {
     }
 
     async fn retry_suggestion(&self, workspace: WorkspaceId, issue: IssueId, why: &str, tries: i16) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let given_up: Option<bool> = sqlx::query_scalar(
             "UPDATE issue_suggestions SET tries = tries + 1,
                  error = CASE WHEN tries + 1 >= $3 THEN $4 END,

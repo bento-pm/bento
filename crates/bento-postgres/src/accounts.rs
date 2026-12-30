@@ -21,13 +21,13 @@ const WITH_PASSWORD: &str = "SELECT u.id, u.name, u.password_hash, u.language FR
 #[async_trait]
 impl AccountStore for Postgres {
     async fn has_users(&self) -> Result<bool> {
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users)").fetch_one(&self.0).await.map_err(error)
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users)").fetch_one(self.everywhere()).await.map_err(error)
     }
 
     async fn create_first_admin(&self, email: &str, password_hash: &str) -> Result<()> {
         let key = TeamKey::try_from("BEN".to_owned()).map_err(StoreError::backend)?;
         let team = TeamDetails { key, name: "Bento".into(), private: false };
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let (workspace, member) = sqlx::query_as(
             "WITH w AS (INSERT INTO workspaces (name, url_key) VALUES ('Bento', 'bento') RETURNING id),
                   u AS (INSERT INTO users (email, name, password_hash, is_admin, current_workspace_id)
@@ -46,7 +46,7 @@ impl AccountStore for Postgres {
 
     async fn credentials(&self, email: &str) -> Result<Option<Credentials>> {
         let row: Option<(Uuid, String, String, Option<String>)> =
-            sqlx::query_as(WITH_PASSWORD).bind(email).fetch_optional(&self.0).await.map_err(error)?;
+            sqlx::query_as(WITH_PASSWORD).bind(email).fetch_optional(self.everywhere()).await.map_err(error)?;
         Ok(row.map(|(id, _, password_hash, _)| Credentials { user: UserId(id), password_hash }))
     }
 
@@ -55,7 +55,7 @@ impl AccountStore for Postgres {
             .bind(token_hash)
             .bind(user.0)
             .bind(expires_at)
-            .execute(&self.0)
+            .execute(self.everywhere())
             .await
             .map_err(error)?;
         Ok(())
@@ -69,7 +69,7 @@ impl AccountStore for Postgres {
              WHERE s.token_hash = $1 AND s.expires_at > now()",
         )
         .bind(token_hash)
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)?;
         Ok(row.map(|(id, email, name, workspace, is_admin, avatar_key, choice, language)| User {
@@ -87,14 +87,14 @@ impl AccountStore for Postgres {
     async fn close_session(&self, token_hash: &str) -> Result<()> {
         sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
             .bind(token_hash)
-            .execute(&self.0)
+            .execute(self.everywhere())
             .await
             .map_err(error)?;
         Ok(())
     }
 
     async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<(String, Option<String>)>> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let found: Option<(Uuid, String, String, Option<String>)> =
             sqlx::query_as(WITH_PASSWORD).bind(email).fetch_optional(&mut *tx).await.map_err(error)?;
         let Some((user, name, _, language)) = found else { return Ok(None) };
@@ -121,13 +121,13 @@ impl AccountStore for Postgres {
              WHERE r.token_hash = $1 AND r.expires_at > now()",
         )
         .bind(token_hash)
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)
     }
 
     async fn reset_password(&self, token_hash: &str, password_hash: &str) -> Result<UserId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let user: Option<Uuid> = sqlx::query_scalar(
             "DELETE FROM password_resets WHERE token_hash = $1 RETURNING CASE WHEN expires_at > now() THEN user_id END",
         )
@@ -156,7 +156,7 @@ impl AccountStore for Postgres {
         sqlx::query("UPDATE users SET name = $1 WHERE id = $2")
             .bind(name)
             .bind(user.0)
-            .execute(&self.0)
+            .execute(self.everywhere())
             .await
             .map_err(error)?;
         Ok(())
@@ -183,14 +183,14 @@ impl AccountStore for Postgres {
         .bind(password_hash)
         .bind(expires_at)
         .bind(language)
-        .execute(&self.0)
+        .execute(self.everywhere())
         .await
         .map_err(error)?;
         Ok(kept.rows_affected() > 0)
     }
 
     async fn confirm_sign_up(&self, token_hash: &str) -> Result<UserId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let (email, name, password_hash, language): (String, String, String, Option<String>) = sqlx::query_as(
             "DELETE FROM sign_ups WHERE token_hash = $1 AND expires_at > now()
              RETURNING email, name, password_hash, language",
@@ -232,14 +232,14 @@ impl AccountStore for Postgres {
     async fn purge_sign_ups(&self, before: DateTime<Utc>) -> Result<u64> {
         let delete = "DELETE FROM sign_ups WHERE token_hash IN
              (SELECT token_hash FROM sign_ups WHERE expires_at < $1 LIMIT $2)";
-        crate::purge(&self.0, delete, before).await
+        crate::purge(self.everywhere(), delete, before).await
     }
 
     async fn set_email_notifications(&self, user: UserId, choice: EmailNotifications) -> Result<()> {
         sqlx::query("UPDATE users SET email_notifications = $1 WHERE id = $2")
             .bind(choice.as_str())
             .bind(user.0)
-            .execute(&self.0)
+            .execute(self.everywhere())
             .await
             .map_err(error)?;
         Ok(())
@@ -249,7 +249,7 @@ impl AccountStore for Postgres {
         sqlx::query("UPDATE users SET language = $1 WHERE id = $2")
             .bind(language)
             .bind(user.0)
-            .execute(&self.0)
+            .execute(self.everywhere())
             .await
             .map_err(error)?;
         Ok(())
@@ -258,7 +258,7 @@ impl AccountStore for Postgres {
     async fn unsubscribe(&self, token: &str) -> Result<()> {
         let done = sqlx::query("UPDATE users SET email_notifications = 'none' WHERE unsubscribe_token = $1")
             .bind(token)
-            .execute(&self.0)
+            .execute(self.everywhere())
             .await
             .map_err(error)?;
         if done.rows_affected() == 0 {
@@ -275,7 +275,7 @@ impl AccountStore for Postgres {
         .bind(image.map(|i| &i.key))
         .bind(image.map(|i| &i.content_type))
         .bind(user.0)
-        .fetch_one(&self.0)
+        .fetch_one(self.everywhere())
         .await
         .map_err(error)
     }
@@ -291,7 +291,7 @@ impl AccountStore for Postgres {
         )
         .bind(user.0)
         .bind(viewer.0)
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)?;
         Ok(row.map(|(key, content_type)| StoredImage { key, content_type }))
@@ -300,7 +300,7 @@ impl AccountStore for Postgres {
     async fn purge_sessions(&self, before: DateTime<Utc>) -> Result<u64> {
         let delete = "DELETE FROM sessions WHERE token_hash IN
              (SELECT token_hash FROM sessions WHERE expires_at < $1 LIMIT $2)";
-        crate::purge(&self.0, delete, before).await
+        crate::purge(self.everywhere(), delete, before).await
     }
 }
 

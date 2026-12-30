@@ -78,6 +78,7 @@ pub(crate) async fn insert(
 #[async_trait]
 impl ApiKeyStore for Postgres {
     async fn keys(&self, workspace: WorkspaceId, of: Option<MemberId>) -> Result<Vec<ApiKey>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<KeyRow> = sqlx::query_as(
             "SELECT k.id, k.name, m.id, COALESCE(u.name, m.name), 'write' = ANY(k.scopes), k.created_at, k.expires_at,
                     k.last_used_at, k.team_id, k.project_id
@@ -87,7 +88,7 @@ impl ApiKeyStore for Postgres {
         )
         .bind(workspace.0)
         .bind(of.map(|member| member.0))
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         let key =
@@ -108,14 +109,14 @@ impl ApiKeyStore for Postgres {
     }
 
     async fn add_key(&self, workspace: WorkspaceId, by: MemberId, key: &NewApiKey) -> Result<ApiKeyId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let id = insert(&mut tx, workspace, by, by, key, None).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
     }
 
     async fn revoke_key(&self, workspace: WorkspaceId, by: MemberId, key: ApiKeyId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let (name, member): (String, Uuid) = sqlx::query_as(
             "UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND id = $2 AND revoked_at IS NULL
              RETURNING name, member_id",
@@ -146,7 +147,7 @@ impl ApiKeyStore for Postgres {
              FROM k LEFT JOIN users u ON u.id = k.user_id",
         )
         .bind(token_hash)
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)?;
         // Whatever its row says: a key lives in files for months, and only reads or writes (ADR-0009).
@@ -160,7 +161,7 @@ impl ApiKeyStore for Postgres {
         key: &NewApiKey,
         to: ErrorTarget,
     ) -> Result<ApiKeyId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let id = insert(&mut tx, workspace, by, by, key, Some(to)).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
@@ -174,14 +175,14 @@ impl ApiKeyStore for Postgres {
                AND (k.expires_at IS NULL OR k.expires_at > now()) AND m.deactivated_at IS NULL",
         )
         .bind(token_hash)
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)?;
         Ok(id.map(ApiKeyId))
     }
 
     async fn report_error(&self, key: ApiKeyId, title: &str, description: &str) -> Result<ReportedError> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         // It holds the key until the end: an error sent twice at once makes one issue.
         let (workspace, member, team, project, name): (Uuid, Uuid, Uuid, Uuid, String) = sqlx::query_as(
             "UPDATE api_keys SET last_used_at = now() WHERE id = $1 AND 'errors' = ANY(scopes) AND revoked_at IS NULL

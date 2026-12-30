@@ -31,10 +31,14 @@ pub async fn insert(tx: &mut PgConnection, workspace: WorkspaceId, markdown: &st
 #[async_trait]
 impl DocumentStore for Postgres {
     async fn create(&self, workspace: WorkspaceId, markdown: &str) -> Result<DocumentId> {
-        insert(&mut *self.0.acquire().await.map_err(error)?, workspace, markdown).await
+        let mut tx = self.tenant(workspace).await?;
+        let id = insert(&mut tx, workspace, markdown).await?;
+        tx.commit().await.map_err(error)?;
+        Ok(id)
     }
 
     async fn updates(&self, workspace: WorkspaceId, id: DocumentId, after: i64) -> Result<(Vec<Vec<u8>>, i64)> {
+        let mut tx = self.tenant(workspace).await?;
         // One statement, so a compaction cannot fall between the state and its updates.
         let (state, updates, last): (Option<Vec<u8>>, Vec<Vec<u8>>, i64) = sqlx::query_as(
             "SELECT CASE WHEN d.compacted_seq > $3 THEN d.state END,
@@ -45,17 +49,18 @@ impl DocumentStore for Postgres {
         .bind(workspace.0)
         .bind(id.0)
         .bind(after)
-        .fetch_one(&self.0)
+        .fetch_one(&mut *tx)
         .await
         .map_err(error)?;
         Ok((state.into_iter().chain(updates).collect(), last))
     }
 
     async fn markdown(&self, workspace: WorkspaceId, id: DocumentId) -> Result<String> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_scalar("SELECT markdown FROM documents WHERE workspace_id = $1 AND id = $2")
             .bind(workspace.0)
             .bind(id.0)
-            .fetch_one(&self.0)
+            .fetch_one(&mut *tx)
             .await
             .map_err(error)
     }

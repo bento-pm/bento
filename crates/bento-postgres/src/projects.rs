@@ -348,6 +348,7 @@ async fn touch(tx: &mut PgConnection, workspace: WorkspaceId, id: ProjectId, whe
 #[async_trait]
 impl ProjectStore for Postgres {
     async fn projects(&self, workspace: WorkspaceId, teams: &[TeamId]) -> Result<Vec<Project>> {
+        let mut tx = self.tenant(workspace).await?;
         let teams: Vec<Uuid> = teams.iter().map(|team| team.0).collect();
         sqlx::query_as::<_, Row>(select!(
             "WHERE p.workspace_id = $1 AND p.deleted_at IS NULL
@@ -356,7 +357,7 @@ impl ProjectStore for Postgres {
         ))
         .bind(workspace.0)
         .bind(&teams)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?
         .into_iter()
@@ -365,7 +366,7 @@ impl ProjectStore for Postgres {
     }
 
     async fn project(&self, workspace: WorkspaceId, id: ProjectId) -> Result<(Project, Description, Vec<Milestone>)> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let row = sqlx::query_as::<_, Row>(select!("WHERE p.workspace_id = $1 AND p.id = $2 AND p.deleted_at IS NULL"))
             .bind(workspace.0)
             .bind(id.0)
@@ -392,7 +393,7 @@ impl ProjectStore for Postgres {
         details: &ProjectDetails,
         description: &str,
     ) -> Result<ProjectId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let mut details = details.clone();
         details.teams.sort_by_key(|team| team.0);
         details.teams.dedup();
@@ -444,7 +445,7 @@ impl ProjectStore for Postgres {
         id: ProjectId,
         change: &ProjectChange,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = lock(&mut tx, workspace, id).await?;
         let new = old.details.changed(change);
         let rewritten = match &change.description {
@@ -526,7 +527,7 @@ impl ProjectStore for Postgres {
     }
 
     async fn delete_project(&self, workspace: WorkspaceId, by: MemberId, id: ProjectId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = lock(&mut tx, workspace, id).await?;
         // Locked as any change of an issue locks it, so that none is put in the project meanwhile.
         let held: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM issues WHERE project_id = $1 ORDER BY id FOR UPDATE")
@@ -570,7 +571,7 @@ impl ProjectStore for Postgres {
         name: &str,
         target_date: Option<NaiveDate>,
     ) -> Result<MilestoneId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let locked = lock(&mut tx, workspace, project).await?;
         let id = MilestoneId::new();
         sqlx::query(
@@ -598,7 +599,7 @@ impl ProjectStore for Postgres {
         id: MilestoneId,
         change: &MilestoneChange,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let project = lock_of(&mut tx, workspace, id).await?;
         let old =
             milestones(&mut tx, project.id).await?.into_iter().find(|m| m.id == id).ok_or(StoreError::NotFound)?;
@@ -634,7 +635,7 @@ impl ProjectStore for Postgres {
         id: MilestoneId,
         move_to: Option<MilestoneId>,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let project = lock_of(&mut tx, workspace, id).await?;
         let all = milestones(&mut tx, project.id).await?;
         let old = all.iter().find(|m| m.id == id).ok_or(StoreError::NotFound)?;
@@ -668,21 +669,22 @@ impl ProjectStore for Postgres {
     }
 
     async fn project_of(&self, workspace: WorkspaceId, milestone: MilestoneId) -> Result<ProjectId> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_scalar("SELECT project_id FROM project_milestones WHERE workspace_id = $1 AND id = $2")
             .bind(workspace.0)
             .bind(milestone.0)
-            .fetch_one(&self.0)
+            .fetch_one(&mut *tx)
             .await
             .map(ProjectId)
             .map_err(error)
     }
 
     async fn document(&self, workspace: WorkspaceId, id: ProjectId) -> Result<DocumentId> {
-        document(&mut *self.0.acquire().await.map_err(error)?, workspace, id).await
+        document(&mut *self.tenant(workspace).await?, workspace, id).await
     }
 
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: ProjectId, update: &[u8]) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock(&mut tx, workspace, id).await?;
         let document = document(&mut tx, workspace, id).await?;
         if !documents::edit(&mut tx, workspace, document, update).await? {
@@ -708,7 +710,7 @@ impl ProjectStore for Postgres {
     }
 
     async fn settle(&self, workspace: WorkspaceId, id: ProjectId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         touch(&mut tx, workspace, id, "p.updated_at < d.updated_at").await?;
         tx.commit().await.map_err(error)
     }

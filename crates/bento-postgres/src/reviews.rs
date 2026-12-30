@@ -50,6 +50,7 @@ async fn to_work(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId, is
 #[async_trait]
 impl ReviewStore for Postgres {
     async fn reviews(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Review>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT r.*, l.head IS DISTINCT FROM r.head AS outdated,
                     EXISTS (SELECT 1 FROM reviews n WHERE n.issue_id = r.issue_id AND n.url = r.url
@@ -59,7 +60,7 @@ impl ReviewStore for Postgres {
         )
         .bind(workspace.0)
         .bind(issue.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
@@ -68,7 +69,7 @@ impl ReviewStore for Postgres {
              WHERE review_id = ANY($1) ORDER BY review_id, position",
         )
         .bind(&ids)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter()
@@ -102,7 +103,7 @@ impl ReviewStore for Postgres {
     }
 
     async fn review(&self, workspace: WorkspaceId, by: MemberId, new: &NewReview) -> Result<SentBack> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         // Whoever writes a link holds its issue too: the commit cannot move before this is kept.
         let issue = issues::lock_open(&mut tx, workspace, new.issue).await?;
         let link = links::one(&mut tx, new.issue, &new.url).await?;

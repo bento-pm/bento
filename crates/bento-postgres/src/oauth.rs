@@ -90,7 +90,7 @@ impl OAuthStore for Postgres {
             .bind(&client.name)
             .bind(&client.site)
             .bind(&client.redirect_uris)
-            .execute(&self.0)
+            .execute(self.everywhere())
             .await
             .map_err(error)?;
         Ok(())
@@ -100,7 +100,7 @@ impl OAuthStore for Postgres {
         let row: Option<(String, String, Option<String>, Vec<String>)> =
             sqlx::query_as("SELECT id, name, site, redirect_uris FROM oauth_clients WHERE id = $1")
                 .bind(id)
-                .fetch_optional(&self.0)
+                .fetch_optional(self.everywhere())
                 .await
                 .map_err(error)?;
         Ok(row.map(|(id, name, site, redirect_uris)| OAuthClient { id, name, site, redirect_uris }))
@@ -122,7 +122,7 @@ impl OAuthStore for Postgres {
         .bind(&asked.state)
         .bind(asked.scopes.names())
         .bind(expires_at)
-        .execute(&self.0)
+        .execute(self.everywhere())
         .await
         .map_err(error)?;
         Ok(())
@@ -133,7 +133,7 @@ impl OAuthStore for Postgres {
             "SELECT {REQUEST} FROM oauth_requests WHERE token_hash = $1 AND expires_at > now() AND code_hash IS NULL"
         )))
         .bind(token_hash)
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)?;
         Ok(row.map(request))
@@ -155,7 +155,7 @@ impl OAuthStore for Postgres {
         .bind(allowed.members.iter().map(|member| member.0).collect::<Vec<_>>())
         .bind(allowed.scopes.names())
         .bind(expires_at)
-        .execute(&self.0)
+        .execute(self.everywhere())
         .await
         .map_err(error)?;
         if done.rows_affected() == 0 { Err(StoreError::NotFound) } else { Ok(()) }
@@ -167,7 +167,7 @@ impl OAuthStore for Postgres {
              RETURNING {REQUEST}"
         )))
         .bind(token_hash)
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)?;
         row.map(request).ok_or(StoreError::NotFound)
@@ -179,7 +179,7 @@ impl OAuthStore for Postgres {
              RETURNING {REQUEST}, member_ids, scopes"
         )))
         .bind(code_hash)
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)?;
         Ok(row.map(|(client_id, client_name, client_site, redirect_uri, challenge, state, asked, members, scopes)| {
@@ -192,7 +192,7 @@ impl OAuthStore for Postgres {
     }
 
     async fn open_grant(&self, allowed: &Allowed, tokens: &NewTokens) -> Result<OAuthGrantId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let asked = &allowed.request;
         let id = OAuthGrantId::new().0;
         sqlx::query(
@@ -226,7 +226,7 @@ impl OAuthStore for Postgres {
     }
 
     async fn refresh(&self, client_id: &str, refresh_hash: &str, tokens: &NewTokens) -> Result<Scopes> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         // Locked: of two trades at once, the second finds it used.
         let found: Option<(Uuid, bool, Vec<String>)> = sqlx::query_as(
             "SELECT g.id, t.used_at IS NOT NULL, g.scopes
@@ -287,7 +287,7 @@ impl OAuthStore for Postgres {
              FROM g LEFT JOIN users u ON u.id = g.user_id ORDER BY g.workspace_id",
         )
         .bind(access_hash)
-        .fetch_all(&self.0)
+        .fetch_all(self.everywhere())
         .await
         .map_err(error)?;
         // A row per workspace, the same but for it and its member.
@@ -298,6 +298,8 @@ impl OAuthStore for Postgres {
     }
 
     async fn grants(&self, workspace: WorkspaceId, member: MemberId) -> Result<Vec<OAuthGrant>> {
+        // Everywhere: a grant tells the other workspaces it covers.
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let rows: Vec<GrantRow> = sqlx::query_as(
             "SELECT g.id, g.client_name, g.client_site,
                     ARRAY(SELECT w.name FROM oauth_grant_members a JOIN workspaces w ON w.id = a.workspace_id
@@ -308,7 +310,7 @@ impl OAuthStore for Postgres {
         )
         .bind(workspace.0)
         .bind(member.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         let grant = |(id, client_name, client_site, others, scopes, created_at, last_used_at): GrantRow| OAuthGrant {
@@ -324,7 +326,8 @@ impl OAuthStore for Postgres {
     }
 
     async fn revoke_grant(&self, workspace: WorkspaceId, member: MemberId, grant: OAuthGrantId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        // Everywhere: a grant ends in all the workspaces it covers.
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let name: String = sqlx::query_scalar(
             "UPDATE oauth_grants SET revoked_at = now()
              WHERE id = $3 AND revoked_at IS NULL AND EXISTS (
@@ -537,7 +540,8 @@ mod tests {
         migrations.run_to(51, &pool).await.unwrap();
         let pg = Postgres(pool);
         let workspace = first_workspace(&pg).await;
-        let ann = pg.members(workspace).await.unwrap().remove(0).id;
+        // Straight on the pool: the role of a workspace only comes with a later migration.
+        let ann = sqlx::query_scalar("SELECT id FROM workspace_members").fetch_one(&pg.0).await.map(MemberId).unwrap();
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "INSERT INTO oauth_grants (id, workspace_id, member_id, client_id, client_name, scopes)
                  VALUES ('{id}', '{ws}', '{ann}', 'c', 'App', '{{read,write}}');
