@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use bento_domain::ports::{MemberStore, Result, StoreError};
 use bento_domain::{
@@ -94,7 +96,7 @@ pub async fn enter(
     let joined: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)
          ON CONFLICT (workspace_id, user_id) DO UPDATE
-             SET role = excluded.role, deactivated_at = NULL, joined_at = now()
+             SET role = excluded.role, role_from = NULL, role_before = NULL, deactivated_at = NULL, joined_at = now()
              WHERE workspace_members.deactivated_at IS NOT NULL
          RETURNING id",
     )
@@ -129,6 +131,168 @@ pub async fn enter(
         .await
         .map_err(error)?;
     Ok(())
+}
+
+/// `from`: the issuer whose groups give it; `None`: by hand.
+async fn change_role(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    member: MemberId,
+    (old, new): (Role, Role),
+    from: Option<&str>,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE workspace_members SET role = $3, role_from = $4,
+                role_before = CASE WHEN $4 IS NULL THEN NULL WHEN role_from IS NULL THEN role ELSE role_before END
+         WHERE workspace_id = $1 AND id = $2",
+    )
+    .bind(workspace.0)
+    .bind(member.0)
+    .bind(new.as_str())
+    .bind(from)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    let payload = match from {
+        Some(issuer) => json!({ "role": new.as_str(), "before": old.as_str(), "issuer": issuer }),
+        None => json!({ "role": new.as_str(), "before": old.as_str() }),
+    };
+    log::event(tx, workspace, by, "member.role_changed", ("member", member.0), &payload).await?;
+    let payload = json!({ "role": new.as_str() });
+    log::change(tx, workspace, ("member", member.0), ChangeOp::Upsert, &payload).await
+}
+
+/// Takes someone out of a workspace. `lock` it first, on a connection of the owner: it changes the account too, and
+/// grants that may cover other workspaces.
+async fn leave(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId, member: MemberId) -> Result<()> {
+    let old = role_of(tx, workspace, member).await?;
+    if old == Role::Owner && other_owners(tx, workspace, member).await? == 0 {
+        return Err(StoreError::Invalid(LAST_OWNER.into()));
+    }
+    // What they wrote keeps their name: the membership stays, closed.
+    let user: Uuid = sqlx::query_scalar(
+        "UPDATE workspace_members SET deactivated_at = now(), role_from = NULL, role_before = NULL WHERE workspace_id = $1 AND id = $2 RETURNING user_id",
+    )
+    .bind(workspace.0)
+    .bind(member.0)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(error)?;
+    sqlx::query("DELETE FROM team_members WHERE workspace_id = $1 AND member_id = $2")
+        .bind(workspace.0)
+        .bind(member.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    crate::recurring_tasks::member_left(tx, workspace, member).await?;
+    crate::agents::owner_left(tx, workspace, by, member).await?;
+    sqlx::query("UPDATE users SET current_workspace_id = NULL WHERE id = $1 AND current_workspace_id = $2")
+        .bind(user)
+        .bind(workspace.0)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    // Or they would work again, should this person come back.
+    sqlx::query(
+        "UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND member_id = $2 AND revoked_at IS NULL",
+    )
+    .bind(workspace.0)
+    .bind(member.0)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    crate::oauth::leave(tx, workspace, Some(member), None).await?;
+    let payload = json!({ "role": old.as_str() });
+    log::event(tx, workspace, by, "member.removed", ("member", member.0), &payload).await?;
+    log::change(tx, workspace, ("member", member.0), ChangeOp::Delete, &json!({})).await
+}
+
+/// Gives someone the roles of their groups at `issuer`, and takes back those that came from groups they left. What was
+/// given by hand is raised, never lowered, and comes back after. Owners are left alone.
+pub async fn follow_groups(
+    tx: &mut PgConnection,
+    user: UserId,
+    issuer: &str,
+    roles: &BTreeMap<String, Role>,
+) -> Result<()> {
+    let keys: Vec<&str> = roles.keys().map(String::as_str).collect();
+    // In one order, so that two sign-ins never wait for each other.
+    let known: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT w.id, w.url_key FROM workspaces w
+         WHERE w.url_key = ANY($1) OR EXISTS (
+             SELECT 1 FROM workspace_members m WHERE m.workspace_id = w.id AND m.user_id = $2 AND m.role_from = $3
+                                                 AND m.deactivated_at IS NULL)
+         ORDER BY w.id FOR UPDATE OF w",
+    )
+    .bind(&keys)
+    .bind(user.0)
+    .bind(issuer)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(error)?;
+    for key in keys.iter().filter(|key| !known.iter().any(|(_, known)| known == *key)) {
+        tracing::warn!(workspace = key, issuer, "a group gives a role in a workspace that does not exist");
+    }
+    let current: Option<Uuid> = sqlx::query_scalar("SELECT current_workspace_id FROM users WHERE id = $1")
+        .bind(user.0)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+    for (id, key) in known {
+        let workspace = WorkspaceId(id);
+        let found: Option<(Uuid, String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT id, role, role_from, role_before FROM workspace_members
+             WHERE workspace_id = $1 AND user_id = $2 AND deactivated_at IS NULL",
+        )
+        .bind(id)
+        .bind(user.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error)?;
+        let given = roles.get(&key).copied();
+        let Some((member, text, from, before)) = found else {
+            let Some(given) = given else { continue };
+            enter(tx, workspace, user, given.as_str(), &[], json!({ "role": given.as_str(), "issuer": issuer }))
+                .await?;
+            sqlx::query("UPDATE workspace_members SET role_from = $3 WHERE workspace_id = $1 AND user_id = $2")
+                .bind(id)
+                .bind(user.0)
+                .bind(issuer)
+                .execute(&mut *tx)
+                .await
+                .map_err(error)?;
+            continue;
+        };
+        let (member, now) = (MemberId(member), role(&text)?);
+        let ours = from.as_deref() == Some(issuer);
+        let before = before.as_deref().map(role).transpose()?;
+        if now == Role::Owner || !ours && from.is_some() {
+            continue;
+        }
+        // Without a higher role from a group, what was given by hand stands.
+        let by_hand = if ours { before } else { Some(now) };
+        match given.filter(|given| by_hand.is_none_or(|by_hand| *given > by_hand)) {
+            Some(given) if !ours || given != now => {
+                change_role(tx, workspace, member, member, (now, given), Some(issuer)).await?;
+            }
+            Some(_) => {}
+            None if !ours => {}
+            None => match by_hand {
+                Some(by_hand) => change_role(tx, workspace, member, member, (now, by_hand), None).await?,
+                None => leave(tx, workspace, member, member).await?,
+            },
+        }
+    }
+    // `enter` opens the workspace it is given: they stay where they were.
+    sqlx::query("UPDATE users SET current_workspace_id = $2 WHERE id = $1 AND $2 IS NOT NULL AND EXISTS (
+                     SELECT 1 FROM workspace_members WHERE user_id = $1 AND workspace_id = $2 AND deactivated_at IS NULL)")
+        .bind(user.0)
+        .bind(current)
+        .execute(&mut *tx)
+        .await
+        .map(drop)
+        .map_err(error)
 }
 
 #[async_trait]
@@ -171,17 +335,7 @@ impl MemberStore for Postgres {
         if old == Role::Owner && other_owners(&mut tx, workspace, member).await? == 0 {
             return Err(StoreError::Invalid(LAST_OWNER.into()));
         }
-        sqlx::query("UPDATE workspace_members SET role = $3 WHERE workspace_id = $1 AND id = $2")
-            .bind(workspace.0)
-            .bind(member.0)
-            .bind(new.as_str())
-            .execute(&mut *tx)
-            .await
-            .map_err(error)?;
-        let payload = json!({ "role": new.as_str(), "before": old.as_str() });
-        log::event(&mut tx, workspace, by, "member.role_changed", ("member", member.0), &payload).await?;
-        let payload = json!({ "role": new.as_str() });
-        log::change(&mut tx, workspace, ("member", member.0), ChangeOp::Upsert, &payload).await?;
+        change_role(&mut tx, workspace, by, member, (old, new), None).await?;
         tx.commit().await.map_err(error)
     }
 
@@ -210,46 +364,7 @@ impl MemberStore for Postgres {
         // Everywhere: it changes the account too, and grants that may cover other workspaces.
         let mut tx = self.everywhere().begin().await.map_err(error)?;
         lock(&mut tx, workspace).await?;
-        let old = role_of(&mut tx, workspace, member).await?;
-        if old == Role::Owner && other_owners(&mut tx, workspace, member).await? == 0 {
-            return Err(StoreError::Invalid(LAST_OWNER.into()));
-        }
-        // What they wrote keeps their name: the membership stays, closed.
-        let user: Uuid = sqlx::query_scalar(
-            "UPDATE workspace_members SET deactivated_at = now() WHERE workspace_id = $1 AND id = $2 RETURNING user_id",
-        )
-        .bind(workspace.0)
-        .bind(member.0)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(error)?;
-        sqlx::query("DELETE FROM team_members WHERE workspace_id = $1 AND member_id = $2")
-            .bind(workspace.0)
-            .bind(member.0)
-            .execute(&mut *tx)
-            .await
-            .map_err(error)?;
-        crate::recurring_tasks::member_left(&mut tx, workspace, member).await?;
-        crate::agents::owner_left(&mut tx, workspace, by, member).await?;
-        sqlx::query("UPDATE users SET current_workspace_id = NULL WHERE id = $1 AND current_workspace_id = $2")
-            .bind(user)
-            .bind(workspace.0)
-            .execute(&mut *tx)
-            .await
-            .map_err(error)?;
-        // Or they would work again, should this person come back.
-        sqlx::query(
-            "UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND member_id = $2 AND revoked_at IS NULL",
-        )
-        .bind(workspace.0)
-        .bind(member.0)
-        .execute(&mut *tx)
-        .await
-        .map_err(error)?;
-        crate::oauth::leave(&mut tx, workspace, Some(member), None).await?;
-        let payload = json!({ "role": old.as_str() });
-        log::event(&mut tx, workspace, by, "member.removed", ("member", member.0), &payload).await?;
-        log::change(&mut tx, workspace, ("member", member.0), ChangeOp::Delete, &json!({})).await?;
+        leave(&mut tx, workspace, by, member).await?;
         tx.commit().await.map_err(error)
     }
 

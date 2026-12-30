@@ -6,6 +6,8 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD as URL_SAFE_NO_PAD;
 use bento_domain::ports::{OpenIdClient, Result, StoreError};
 use bento_domain::{ExternalIdentity, IdentityProviderDetails, SignInAttempt};
 use openidconnect::core::{
@@ -17,6 +19,7 @@ use openidconnect::{
     RedirectUrl, Scope, TokenResponse,
 };
 use reqwest::redirect::Policy;
+use serde_json::Value;
 
 type Client =
     CoreClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointMaybeSet, EndpointMaybeSet>;
@@ -65,6 +68,19 @@ impl<'c> AsyncHttpClient<'c> for OpenId {
     }
 }
 
+/// The groups an ID token lists in a claim: its name, or the way to it with dots. None when it is missing, as providers
+/// leave an empty list out.
+fn listed(token: &str, claim: &str) -> Vec<String> {
+    let body = token.split('.').nth(1).and_then(|body| URL_SAFE_NO_PAD.decode(body).ok());
+    let claims: Value = body.and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or_default();
+    let found = claims.get(claim).or_else(|| claim.split('.').try_fold(&claims, |at, part| at.get(part)));
+    match found {
+        Some(Value::Array(groups)) => groups.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        Some(Value::String(group)) => vec![group.clone()],
+        _ => Vec::new(),
+    }
+}
+
 /// What went wrong, with its causes, on one line.
 fn explain(e: &StoreError) -> String {
     let mut words = Vec::new();
@@ -106,6 +122,7 @@ impl OpenIdClient for OpenId {
         redirect_uri: &str,
         code: &str,
         attempt: &SignInAttempt,
+        groups: Option<&str>,
     ) -> Result<ExternalIdentity> {
         let client = self.client(provider, redirect_uri).await?;
         let tokens = client
@@ -139,6 +156,8 @@ impl OpenIdClient for OpenId {
             subject: subject.as_str().to_owned(),
             email: email.filter(|_| verified == Some(true)),
             name: name.unwrap_or_default(),
+            // Its signature is checked above.
+            groups: groups.map(|claim| listed(&id_token.to_string(), claim)).unwrap_or_default(),
         })
     }
 }

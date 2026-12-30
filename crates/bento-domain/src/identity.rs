@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::{IdentityProviderId, Role, UserId, WorkspaceId};
 
 /// Where people may sign in with an account they have elsewhere, over OpenID Connect.
@@ -47,6 +49,47 @@ pub struct ExternalIdentity {
     /// Only when the provider verified it.
     pub email: Option<String>,
     pub name: String,
+    /// Those it says they are in, when the configuration reads them.
+    pub groups: Vec<String>,
+}
+
+/// What the groups of a provider give, from the configuration file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupRules {
+    pub issuer: String,
+    /// The claim of the ID token that lists them, such as `groups` or `realm_access.roles`.
+    pub claim: String,
+    /// Those whose people administer the instance.
+    pub admins: Vec<String>,
+    pub roles: Vec<GroupRole>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupRole {
+    pub group: String,
+    /// The key of the workspace in its URL.
+    pub workspace: String,
+    /// Never `Owner`.
+    pub role: Role,
+}
+
+/// What someone's groups give them. The default gives nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Granted {
+    pub admin: bool,
+    /// The highest role in each workspace, by its key.
+    pub roles: BTreeMap<String, Role>,
+}
+
+impl GroupRules {
+    pub fn granted(&self, groups: &[String]) -> Granted {
+        let mut roles = BTreeMap::new();
+        for rule in self.roles.iter().filter(|rule| groups.contains(&rule.group)) {
+            let role = roles.entry(rule.workspace.clone()).or_insert(rule.role);
+            *role = rule.role.max(*role);
+        }
+        Granted { admin: self.admins.iter().any(|group| groups.contains(group)), roles }
+    }
 }
 
 /// What someone new to a provider must give before it opens the account that has their email.
@@ -100,4 +143,33 @@ pub struct SignInAttempt {
     pub nonce: String,
     /// What proves that who brings the code back is who asked for it (PKCE).
     pub verifier: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_highest_role_of_their_groups_counts() {
+        let rule =
+            |group: &str, workspace: &str, role| GroupRole { group: group.into(), workspace: workspace.into(), role };
+        let rules = GroupRules {
+            issuer: "https://id.b.c".into(),
+            claim: "groups".into(),
+            admins: vec!["root".into()],
+            roles: vec![
+                rule("dev", "umami", Role::Member),
+                rule("leads", "umami", Role::Admin),
+                rule("all", "umami", Role::Guest),
+                rule("dev", "lab", Role::Guest),
+            ],
+        };
+        let granted = |groups: &[&str]| rules.granted(&groups.iter().map(|g| (*g).to_owned()).collect::<Vec<_>>());
+        let roles = granted(&["dev", "leads", "all"]).roles;
+        assert_eq!(roles, [("umami".into(), Role::Admin), ("lab".into(), Role::Guest)].into());
+        assert!(granted(&["root"]).admin && granted(&["root"]).roles.is_empty());
+        // To the letter, and nothing without a group.
+        assert_eq!(granted(&["Root", "DEV"]), Granted::default());
+        assert_eq!(granted(&[]), Granted::default());
+    }
 }

@@ -17,13 +17,14 @@ use bento_domain::ports::{
 };
 use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
-    CycleSettings, Description, DocumentId, Event, EventId, EventSubject, ExternalIdentity, IdentityProvider,
-    IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
-    IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks,
-    MemberId, Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange,
-    ProjectDetails, ProjectId, PurgedIssues, Relation, Role, SavedView, SavedViewDetails, SavedViewId, Scopes, Sign,
-    SignInAttempt, SignedIn, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId,
-    WebhookId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId, attachment_key, preview_key,
+    CycleSettings, Description, DocumentId, Event, EventId, EventSubject, ExternalIdentity, Granted, GroupRole,
+    GroupRules, IdentityProvider, IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId,
+    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
+    LabelGroupId, LabelId, LinkAsks, MemberId, Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence,
+    Progress, Project, ProjectChange, ProjectDetails, ProjectId, PurgedIssues, Relation, Role, SavedView,
+    SavedViewDetails, SavedViewId, Scopes, Sign, SignInAttempt, SignedIn, StateCategory, StoredImage, Team,
+    TeamDetails, TeamId, TeamPerson, User, UserId, WebhookId, WorkflowState, WorkflowStateId, Workspace,
+    WorkspaceDetails, WorkspaceId, attachment_key, preview_key,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -102,6 +103,8 @@ struct Rows {
     codes: Vec<(String, UserId, String)>,
     /// Accounts nobody proved the email of.
     unproven: Vec<UserId>,
+    /// By the last sign-in with a provider.
+    granted: Granted,
     pending_links: HashMap<String, bento_domain::PendingLink>,
     keys: Vec<(WorkspaceId, bento_domain::ApiKey, String)>,
     /// A person's membership has the id of their account, but in the workspaces a test names here.
@@ -1849,6 +1852,12 @@ impl Mailer for Outbox {
 }
 
 /// A server that sends no email, or that sends it to `$mail`.
+/// What the configuration file says of the provider of the tests.
+fn group_rules() -> Vec<GroupRules> {
+    let dev = GroupRole { group: "dev".into(), workspace: "umami".into(), role: bento_domain::Role::Member };
+    vec![GroupRules { issuer: "https://id.b.c".into(), claim: "groups".into(), admins: Vec::new(), roles: vec![dev] }]
+}
+
 macro_rules! app {
     ($stores:expr, $files:expr) => {
         app!($stores, $files, crate::mail::Mail::with(None))
@@ -1865,6 +1874,7 @@ macro_rules! app {
                 .app_data($files.clone())
                 .app_data(Data::new($mail))
                 .app_data(Data::new(crate::limits::Limiter::default()))
+                .app_data(Data::new(group_rules()))
                 .app_data(Data::new(live::Live::new()))
                 .app_data(Data::new(Some(crate::webhooks::Seal::new(TEST_KEY).unwrap())))
                 .app_data(Data::new(crate::webhooks::Allowed::default()))
@@ -4781,8 +4791,10 @@ impl IdentityStore for Memory {
         provider: IdentityProviderId,
         who: &ExternalIdentity,
         given: Option<LinkAsks>,
+        granted: &Granted,
     ) -> Result<SignedIn> {
         let mut data = self.data();
+        data.granted = granted.clone();
         let details = data.providers.iter().find(|p| p.id == provider).ok_or(StoreError::NotFound)?.details.clone();
         if let Some(link) = data.links.iter().find(|l| l.0 == details.issuer && l.1 == who.subject) {
             return Ok(SignedIn::As(link.2));
@@ -4845,6 +4857,7 @@ impl OpenIdClient for Memory {
         _: &str,
         code: &str,
         attempt: &SignInAttempt,
+        _: Option<&str>,
     ) -> Result<ExternalIdentity> {
         assert_eq!((attempt.nonce.as_str(), attempt.verifier.as_str()), ("n", "v"));
         self.data().coming.clone().filter(|_| code == "good").ok_or_else(|| StoreError::backend("a bad code"))
@@ -4935,7 +4948,12 @@ async fn a_provider_signs_in_who_started_in_this_browser() {
     assert_eq!(open(&format!("/auth/start/{}", IdentityProviderId::new()), None).await.0, "/login?problem=failed");
 
     let who = |email: Option<&str>| {
-        Some(ExternalIdentity { subject: "1".into(), email: email.map(Into::into), name: String::new() })
+        Some(ExternalIdentity {
+            subject: "1".into(),
+            email: email.map(Into::into),
+            name: String::new(),
+            groups: vec!["dev".into()],
+        })
     };
     memory.data().coming = who(Some("BOB@b.c "));
     let good = "/auth/callback?code=good&state=s";
@@ -4999,8 +5017,12 @@ async fn a_provider_signs_in_back_to_the_page_of_this_site_it_started_from() {
         let (_, cookies) = open(&format!("{start}?next={next}"), None).await;
         let attempt = cookies[0].clone();
         let refused = open("/auth/callback?state=s&error=access_denied", Some(&attempt)).await.0;
-        memory.data().coming =
-            Some(ExternalIdentity { subject: "1".into(), email: Some("bob@b.c".into()), name: String::new() });
+        memory.data().coming = Some(ExternalIdentity {
+            subject: "1".into(),
+            email: Some("bob@b.c".into()),
+            name: String::new(),
+            groups: vec!["dev".into()],
+        });
         let (to, cookies) = open("/auth/callback?code=good&state=s", Some(&attempt)).await;
         assert!(cookies.iter().any(|c| c.name() == "bento_session"), "{next}");
         (refused, to)
@@ -5058,8 +5080,12 @@ async fn a_provider_signs_in_the_desktop_app_through_the_browser() {
     assert_eq!(refused, format!("http://127.0.0.1:4000/?problem=cancelled&state={challenge}"));
 
     let come_back = async || {
-        memory.data().coming =
-            Some(ExternalIdentity { subject: "1".into(), email: Some("bob@b.c".into()), name: String::new() });
+        memory.data().coming = Some(ExternalIdentity {
+            subject: "1".into(),
+            email: Some("bob@b.c".into()),
+            name: String::new(),
+            groups: vec!["dev".into()],
+        });
         let (to, cookies) = open("/auth/callback?code=good&state=s", Some(&attempt)).await;
         assert!(cookies.iter().all(|c| c.name() != "bento_session"), "the browser is not signed in");
         let code = to.strip_prefix("http://127.0.0.1:4000/?code=").unwrap().split_once('&').unwrap();
@@ -5110,7 +5136,12 @@ async fn a_provider_asks_before_it_takes_an_account() {
     let come_back = async |query: &str, email: &str| {
         let attempt = send(TestRequest::with_uri(&format!("{start}?{query}")), None).await.2[0].clone();
         let subject = email.to_owned();
-        memory.data().coming = Some(ExternalIdentity { subject, email: Some(email.into()), name: String::new() });
+        memory.data().coming = Some(ExternalIdentity {
+            subject,
+            email: Some(email.into()),
+            name: String::new(),
+            groups: vec!["dev".into()],
+        });
         let (_, to, cookies, _) = send(TestRequest::with_uri("/auth/callback?code=good&state=s"), Some(&attempt)).await;
         assert_eq!(to, "/link-account");
         assert!(cookies.iter().all(|c| c.name() != "bento_session"), "not signed in yet");
@@ -5136,6 +5167,8 @@ async fn a_provider_asks_before_it_takes_an_account() {
     let link = come_back("next=%2Finbox", "bob@b.c").await;
     let (status, _, cookies, done) = send(answer(json!({})), Some(&link)).await;
     assert_eq!((status, &done["url"], signed_in(&cookies)), (200, &json!("/inbox"), true));
+    let member = Granted { admin: false, roles: [("umami".to_owned(), bento_domain::Role::Member)].into() };
+    assert_eq!(memory.data().granted, member, "the groups wait with the sign-in");
     assert_eq!(memory.data().links.len(), 1);
 
     // An instance admin gives their password, in the desktop app too.

@@ -4,16 +4,25 @@ use std::sync::{Arc, Mutex};
 
 use actix_web::web::{Data, Form, Json, get, post};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer};
-use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bento_domain::Role;
-use openidconnect::core::{CoreEdDsaPrivateSigningKey, CoreIdToken, CoreIdTokenClaims, CoreJwsSigningAlgorithm};
-use openidconnect::{
-    Audience, EmptyAdditionalClaims, EndUserEmail, JsonWebKeyId, PrivateSigningKey, StandardClaims, SubjectIdentifier,
+use openidconnect::core::{
+    CoreEdDsaPrivateSigningKey, CoreGenderClaim, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm,
 };
-use serde_json::{Value, json};
+use openidconnect::{
+    AdditionalClaims, Audience, EndUserEmail, IdToken, IdTokenClaims, JsonWebKeyId, PrivateSigningKey, StandardClaims,
+    SubjectIdentifier,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use super::*;
+
+/// Claims of its own.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct More(serde_json::Map<String, Value>);
+
+impl AdditionalClaims for More {}
 
 /// What the provider puts in its tokens, and what it was sent.
 #[derive(Clone, Default)]
@@ -24,6 +33,7 @@ struct Says {
     /// `None`: it is only told at the user info endpoint.
     email: Option<(String, bool)>,
     expired: bool,
+    more: More,
     /// Signs with a key it does not publish.
     forged: bool,
     form: Vec<(String, String)>,
@@ -70,17 +80,24 @@ async fn token(req: HttpRequest, says: Shared, form: Form<Vec<(String, String)>>
     let now = std::time::SystemTime::now();
     let hour = Duration::from_secs(3600);
     let ends = if says.expired { now.checked_sub(hour) } else { now.checked_add(hour) };
-    let claims = CoreIdTokenClaims::new(
+    let claims = IdTokenClaims::<More, CoreGenderClaim>::new(
         IssuerUrl::new(says.issuer.clone()).unwrap(),
         vec![Audience::new(says.audience.clone())],
         ends.unwrap().into(),
         now.into(),
         who,
-        EmptyAdditionalClaims {},
+        says.more.clone(),
     )
     .set_nonce(Some(Nonce::new(says.nonce.clone())));
     let signer = key(if says.forged { 2 } else { 1 });
-    let id_token = CoreIdToken::new(claims, &signer, CoreJwsSigningAlgorithm::EdDsa, None, None).unwrap();
+    let id_token = IdToken::<More, CoreGenderClaim, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm>::new(
+        claims,
+        &signer,
+        CoreJwsSigningAlgorithm::EdDsa,
+        None,
+        None,
+    )
+    .unwrap();
     Json(json!({ "access_token": "access", "token_type": "Bearer", "id_token": id_token }))
 }
 
@@ -148,7 +165,7 @@ async fn a_code_becomes_who_they_are() {
     assert!(!attempt.url.contains(&attempt.verifier) && !attempt.url.contains("hush"));
 
     says.lock().unwrap().nonce = attempt.nonce.clone();
-    let who = openid.finish(&provider, BACK, "the-code", &attempt).await.unwrap();
+    let who = openid.finish(&provider, BACK, "the-code", &attempt, None).await.unwrap();
     assert_eq!((who.subject.as_str(), who.email.as_deref()), ("42", Some("ann@b.c")));
     let sent = says.lock().unwrap().clone();
     let field = |name: &str| sent.form.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
@@ -157,9 +174,9 @@ async fn a_code_becomes_who_they_are() {
 
     // An email nobody verified is not an email.
     says.lock().unwrap().email = Some(("ann@b.c".into(), false));
-    assert_eq!(openid.finish(&provider, BACK, "c", &attempt).await.unwrap().email, None);
+    assert_eq!(openid.finish(&provider, BACK, "c", &attempt, None).await.unwrap().email, None);
     says.lock().unwrap().email = None;
-    let who = openid.finish(&provider, BACK, "c", &attempt).await.unwrap();
+    let who = openid.finish(&provider, BACK, "c", &attempt, None).await.unwrap();
     assert_eq!((who.email.as_deref(), who.name.as_str()), (Some("apart@b.c"), "Ann Apart"));
 }
 
@@ -181,10 +198,10 @@ async fn a_token_that_is_not_for_this_attempt_is_refused() {
         let mut now = good.clone();
         wrong(&mut now);
         *says.lock().unwrap() = now;
-        assert!(openid.finish(&provider, BACK, "c", &attempt).await.is_err(), "wrong {what}");
+        assert!(openid.finish(&provider, BACK, "c", &attempt, None).await.is_err(), "wrong {what}");
     }
     *says.lock().unwrap() = good;
-    assert!(openid.finish(&provider, BACK, "c", &attempt).await.is_ok());
+    assert!(openid.finish(&provider, BACK, "c", &attempt, None).await.is_ok());
 }
 
 #[actix_web::test]
@@ -199,4 +216,25 @@ async fn an_issuer_is_checked_and_redirects_are_not_followed() {
     let real = provider.issuer.clone();
     says.lock().unwrap().issuer = "https://someone.else".into();
     assert!(openid.check(&real).await.is_err(), "it says it is another one");
+}
+
+#[actix_web::test]
+async fn groups_are_read_from_the_claim_named() {
+    let (says, provider) = provide();
+    let openid = OpenId::new().unwrap();
+    let attempt = openid.begin(&provider, BACK).await.unwrap();
+    says.lock().unwrap().nonce = attempt.nonce.clone();
+    let more =
+        json!({ "groups": ["dev", 3, "leads"], "realm_access": { "roles": ["root"] }, "https://b.c/team": "one" });
+    says.lock().unwrap().more = More(more.as_object().unwrap().clone());
+    for (claim, groups) in [
+        (Some("groups"), vec!["dev", "leads"]),
+        (Some("realm_access.roles"), vec!["root"]),
+        (Some("https://b.c/team"), vec!["one"]),
+        (Some("missing"), vec![]),
+        (Some("realm_access"), vec![]),
+        (None, vec![]),
+    ] {
+        assert_eq!(openid.finish(&provider, BACK, "c", &attempt, claim).await.unwrap().groups, groups, "{claim:?}");
+    }
 }

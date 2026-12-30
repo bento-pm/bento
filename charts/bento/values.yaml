@@ -35,6 +35,9 @@ storage:
 
 # Any other setting, as environment variables: BENTO__SECTION__NAME (see bento.example.toml), ADMIN_EMAIL, SMTP_*…
 env: {}
+# The text of bento.toml (see bento.example.toml), for what has no variable, such as the roles of the groups of a
+# provider. Keep secrets in `envFrom`: this goes to a ConfigMap.
+config: ""
 # Settings from Secrets or ConfigMaps, such as one with BENTO__SERVER__INSTANCE_KEY and SMTP_PASSWORD.
 envFrom: []
 

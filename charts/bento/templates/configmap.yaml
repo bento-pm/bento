@@ -1,0 +1,10 @@
+{{- with .Values.config }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "bento.name" $ }}
+  labels: {{- include "bento.labels" $ | nindent 4 }}
+data:
+  bento.toml: |
+    {{- . | nindent 4 }}
+{{- end }}

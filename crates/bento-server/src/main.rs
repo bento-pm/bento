@@ -31,6 +31,7 @@ use actix_web::http::header::{CACHE_CONTROL, HeaderValue};
 use actix_web::middleware::{Compress, DefaultHeaders};
 use actix_web::web::{Data, get, scope};
 use actix_web::{App, HttpServer, Responder};
+use bento_domain::GroupRules;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocStore, DocumentStore, EventStore, ExportStore, ExtensionStore, IdentityStore, InboxStore, InitiativeStore,
@@ -185,6 +186,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tokio::spawn(export::run(stores.clone(), files.clone(), exports.clone()));
     let seal = config.server.instance_key.as_deref().map(webhooks::Seal::new).transpose()?;
     let allowed = webhooks::Allowed::new(&config.server.webhook_private_networks);
+    let groups: Data<Vec<GroupRules>> = Data::new(config.provider.into_iter().map(Into::into).collect());
     let live = Data::new(Live::new());
     match &seal {
         Some(seal) => {
@@ -232,6 +234,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(reference.clone())
             .app_data(seal.clone())
             .app_data(allowed.clone())
+            .app_data(groups.clone())
             .app_data(exports.clone())
             .configure(reference::routes)
             .app_data(metrics_token.clone())

@@ -45,3 +45,4 @@
 | [0044](0044-the-browsers-linux-is-unkernels-debian-built-by-its-own-scripts.md) | The browser's Linux is unkernel's Debian, built by its own scripts | 2026-12-29 |
 | [0045](0045-a-session-in-the-browser-lives-in-one-tab-its-files-in-the-browser.md) | A session in the browser lives in one tab, its files in the browser | 2026-12-29 |
 | [0046](0046-the-database-refuses-the-rows-of-another-workspace.md) | The database refuses the rows of another workspace, through a role taken by each transaction | 2026-12-30 |
+| [0047](0047-the-groups-of-a-provider-give-roles-from-the-configuration-file.md) | The groups of a provider give roles, from the configuration file | 2026-12-30 |
