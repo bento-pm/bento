@@ -1,15 +1,17 @@
 //! What people type, and what each form sends.
 
 use bento_api::{
-    Account, Credentials, DeleteWorkspace, Email, EmailChange, EmailNotifications, NewPassword, NewSignUp,
-    PasswordReset, PasswordResetRequest, Preferences, Profile, Storage, StorageChange, StorageSaved, Workspace,
-    WorkspaceDetails, rules,
+    Account, Credentials, DeleteWorkspace, Email, EmailChange, EmailNotifications, GoTo, LinkAnswer, NewPassword,
+    NewSignUp, PasswordReset, PasswordResetRequest, PendingLink, Preferences, Profile, Storage, StorageChange,
+    StorageSaved, Workspace, WorkspaceDetails, rules,
 };
 use rune::{FileDialogOptions, FileHandleResult, Image, SecretInput, TextEdit, Tx};
 
 use crate::client::{Body, Failure, Reply, Request};
 use crate::route::Route;
 use crate::state::{State, request};
+
+const LINK: &str = "/api/v1/session/link";
 
 #[derive(Default)]
 pub struct LoginForm {
@@ -29,6 +31,8 @@ pub struct LoginForm {
     /// `/reset-password/{token}`: the email of the account, or why the link does not work. `None` until the server
     /// answers. The new password is typed in `password`.
     pub reset: Option<Result<String, String>>,
+    /// `/link-account`: what the sign-in asks, or why there is none. `None` until the server answers.
+    pub link: Option<Result<PendingLink, String>>,
     /// A path of this site to open once signed in, from `/login?next=`.
     pub next: Option<String>,
 }
@@ -337,6 +341,50 @@ impl State {
     pub fn submit_confirm(&mut self, tx: &mut Tx) {
         let Route::ConfirmSignUp(token) = &self.route else { return };
         self.choose_password(&format!("/api/v1/sign-ups/{token}"), tx);
+    }
+
+    pub fn load_link(&mut self) {
+        self.login.link = None;
+        self.login.error = None;
+        self.login.invalid = None;
+        self.login.password.clear();
+        self.get(LINK, |s, found: Result<PendingLink, Failure>, tx| {
+            if s.route == Route::LinkAccount {
+                if found.as_ref().is_ok_and(|link| link.asks_password) {
+                    tx.focus_when_shown("password", false);
+                }
+                s.login.link = Some(found.map_err(|failure| failure.message));
+            }
+        });
+    }
+
+    /// Links the account, and signs in.
+    pub fn accept_link(&mut self, _: &mut Tx) {
+        let Some(Ok(link)) = &self.login.link else { return };
+        let password = link.asks_password.then(|| self.login.password.expose_secret(str::to_owned));
+        self.answer_link("POST", Body::json(&LinkAnswer { password }));
+    }
+
+    pub fn refuse_link(&mut self, _: &mut Tx) {
+        self.answer_link("DELETE", Body::None);
+    }
+
+    fn answer_link(&mut self, method: &'static str, body: Body) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.login.error = None;
+        // Not `change`: nobody is signed in yet, and a 401 is a wrong password.
+        self.client.call(request(method, LINK, body), |s, there: Result<GoTo, Failure>, tx| {
+            s.busy = false;
+            // The page is left, for the app to start with the new session or for the desktop app that waits.
+            let left = there.map_err(|e| e.message).and_then(|to| crate::preference::leave(&to.url, tx));
+            if let Err(problem) = left {
+                s.login.password.clear();
+                s.login.error = Some(problem);
+            }
+        });
     }
 
     fn reset_token(&self) -> Option<String> {

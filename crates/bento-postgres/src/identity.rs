@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{IdentityStore, Result, StoreError};
 use bento_domain::{
-    ExternalIdentity, IdentityProvider, IdentityProviderDetails, IdentityProviderId, UserId, WorkspaceId,
+    ExternalIdentity, IdentityProvider, IdentityProviderDetails, IdentityProviderId, LinkAsks, PendingLink, SignedIn,
+    UserId, WorkspaceId,
 };
 use serde_json::json;
 use sqlx::PgConnection;
@@ -71,6 +72,18 @@ struct ProviderRow {
     workspace_name: Option<String>,
     role: String,
     password_off: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct PendingRow {
+    provider_id: Uuid,
+    subject: String,
+    email: String,
+    name: String,
+    asks: String,
+    port: Option<i32>,
+    challenge: Option<String>,
+    next: Option<String>,
 }
 
 #[async_trait]
@@ -179,7 +192,12 @@ impl IdentityStore for Postgres {
         tx.commit().await.map_err(error)
     }
 
-    async fn sign_in_with(&self, provider: IdentityProviderId, who: &ExternalIdentity) -> Result<UserId> {
+    async fn sign_in_with(
+        &self,
+        provider: IdentityProviderId,
+        who: &ExternalIdentity,
+        given: Option<LinkAsks>,
+    ) -> Result<SignedIn> {
         let mut tx = self.everywhere().begin().await.map_err(error)?;
         let (issuer, link, create, workspace, role): (String, bool, bool, Option<Uuid>, String) = sqlx::query_as(
             "SELECT issuer, link_by_email, create_accounts, workspace_id, role FROM identity_providers WHERE id = $1",
@@ -200,13 +218,23 @@ impl IdentityStore for Postgres {
             Some(user) => user,
             None => {
                 let email = who.email.as_ref().ok_or_else(|| StoreError::Invalid("email".into()))?;
-                let theirs: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
-                    .bind(email)
-                    .fetch_optional(&mut *tx)
-                    .await
-                    .map_err(error)?;
+                let found: Option<(Uuid, bool, bool)> =
+                    sqlx::query_as("SELECT id, is_admin, email_confirmed FROM users WHERE email = $1 FOR UPDATE")
+                        .bind(email)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(error)?;
+                let theirs = found.map(|(user, ..)| user);
+                let asks = found.and_then(|(_, admin, confirmed)| match (admin, confirmed) {
+                    (true, _) => Some(LinkAsks::Password),
+                    (false, false) => Some(LinkAsks::Agreement),
+                    (false, true) => None,
+                });
                 let user: Uuid = match theirs {
                     Some(user) if link => {
+                        if let Some(asks) = asks.filter(|asks| given != Some(*asks)) {
+                            return Ok(SignedIn::Asks(asks));
+                        }
                         shut_out(&mut tx, user).await?;
                         user
                     }
@@ -240,7 +268,61 @@ impl IdentityStore for Postgres {
         };
         log::event(&mut tx, None::<WorkspaceId>, None, "account.signed_in", ("user", user), &payload).await?;
         tx.commit().await.map_err(error)?;
-        Ok(UserId(user))
+        Ok(SignedIn::As(UserId(user)))
+    }
+
+    async fn keep_link(&self, token_hash: &str, link: &PendingLink) -> Result<()> {
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
+        sqlx::query("DELETE FROM pending_links WHERE expires_at < now()").execute(&mut *tx).await.map_err(error)?;
+        let (port, challenge) = link.desktop.as_ref().map(|(port, challenge)| (i32::from(*port), challenge)).unzip();
+        sqlx::query(
+            "INSERT INTO pending_links (token_hash, provider_id, subject, email, name, asks, port, challenge, next, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + interval '10 minutes')",
+        )
+        .bind(token_hash)
+        .bind(link.provider.0)
+        .bind(&link.who.subject)
+        .bind(&link.who.email)
+        .bind(&link.who.name)
+        .bind(link.asks.as_str())
+        .bind(port)
+        .bind(challenge)
+        .bind(&link.next)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn pending_link(&self, token_hash: &str) -> Result<Option<PendingLink>> {
+        let row: Option<PendingRow> = sqlx::query_as(
+            "SELECT provider_id, subject, email, name, asks, port, challenge, next
+             FROM pending_links WHERE token_hash = $1 AND expires_at > now()",
+        )
+        .bind(token_hash)
+        .fetch_optional(self.everywhere())
+        .await
+        .map_err(error)?;
+        row.map(|row| {
+            let port = row.port.map(u16::try_from).transpose().map_err(StoreError::backend)?;
+            Ok(PendingLink {
+                provider: IdentityProviderId(row.provider_id),
+                who: ExternalIdentity { subject: row.subject, email: Some(row.email), name: row.name },
+                asks: LinkAsks::parse(&row.asks).ok_or_else(|| StoreError::backend("unknown question"))?,
+                desktop: port.zip(row.challenge),
+                next: row.next,
+            })
+        })
+        .transpose()
+    }
+
+    async fn drop_link(&self, token_hash: &str) -> Result<()> {
+        sqlx::query("DELETE FROM pending_links WHERE token_hash = $1")
+            .bind(token_hash)
+            .execute(self.everywhere())
+            .await
+            .map(drop)
+            .map_err(error)
     }
 
     async fn keep_code(&self, code_hash: &str, user: UserId, challenge: &str) -> Result<()> {
@@ -302,6 +384,49 @@ mod tests {
         ExternalIdentity { subject: subject.into(), email: email.map(Into::into), name: "Ann".into() }
     }
 
+    async fn given(
+        pg: &Postgres,
+        id: IdentityProviderId,
+        who: &ExternalIdentity,
+        given: impl Into<Option<LinkAsks>>,
+    ) -> Result<UserId> {
+        match pg.sign_in_with(id, who, given.into()).await? {
+            SignedIn::As(user) => Ok(user),
+            SignedIn::Asks(asks) => panic!("it asks {asks:?}"),
+        }
+    }
+
+    async fn enter(pg: &Postgres, id: IdentityProviderId, who: &ExternalIdentity) -> Result<UserId> {
+        given(pg, id, who, None).await
+    }
+
+    #[sqlx::test]
+    async fn a_sign_in_that_asks_waits_ten_minutes(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ann = new_user(&pg, "ann@b.c").await;
+        let provider = pg.add_provider(ann, &details()).await.unwrap();
+        let web = PendingLink {
+            provider,
+            who: who("1", Some("ann@b.c")),
+            asks: LinkAsks::Agreement,
+            desktop: None,
+            next: Some("/inbox".into()),
+        };
+        let app =
+            PendingLink { asks: LinkAsks::Password, desktop: Some((65535, "c".into())), next: None, ..web.clone() };
+        for (token, link) in [("web", &web), ("app", &app)] {
+            pg.keep_link(token, link).await.unwrap();
+            assert_eq!(pg.pending_link(token).await.unwrap().as_ref(), Some(link));
+        }
+        pg.drop_link("web").await.unwrap();
+        assert_eq!(pg.pending_link("web").await.unwrap(), None);
+        sqlx::query("UPDATE pending_links SET expires_at = now()").execute(&pg.0).await.unwrap();
+        assert_eq!(pg.pending_link("app").await.unwrap(), None, "too old");
+        pg.keep_link("web", &web).await.unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM pending_links").fetch_one(&pg.0).await.unwrap();
+        assert_eq!(left, 1, "the old ones are removed");
+    }
+
     async fn events(pg: &Postgres) -> Vec<String> {
         sqlx::query_scalar("SELECT name FROM events WHERE workspace_id IS NULL ORDER BY id")
             .fetch_all(&pg.0)
@@ -315,19 +440,19 @@ mod tests {
         let ann = new_user(&pg, "ann@b.c").await;
         let id = pg.add_provider(ann, &details()).await.unwrap();
         let first = who("1", Some("ann@b.c"));
-        assert!(matches!(pg.sign_in_with(id, &first).await, Err(StoreError::Conflict(_))));
-        assert!(matches!(pg.sign_in_with(id, &who("2", Some("new@b.c"))).await, Err(StoreError::NotFound)));
+        assert!(matches!(enter(&pg, id, &first).await, Err(StoreError::Conflict(_))));
+        assert!(matches!(enter(&pg, id, &who("2", Some("new@b.c"))).await, Err(StoreError::NotFound)));
 
         let linking = IdentityProviderDetails { link_by_email: true, ..details() };
         pg.change_provider(ann, id, &linking).await.unwrap();
-        assert!(matches!(pg.sign_in_with(id, &who("1", None)).await, Err(StoreError::Invalid(_))), "not verified");
-        assert_eq!(pg.sign_in_with(id, &first).await.unwrap(), ann);
+        assert!(matches!(enter(&pg, id, &who("1", None)).await, Err(StoreError::Invalid(_))), "not verified");
+        assert_eq!(enter(&pg, id, &first).await.unwrap(), ann);
         // From here the subject decides, whatever the email becomes and whatever the settings are.
         pg.change_provider(ann, id, &details()).await.unwrap();
-        assert_eq!(pg.sign_in_with(id, &who("1", None)).await.unwrap(), ann);
+        assert_eq!(enter(&pg, id, &who("1", None)).await.unwrap(), ann);
         // Their email given to someone else at the provider opens nothing.
         pg.change_provider(ann, id, &linking).await.unwrap();
-        assert!(matches!(pg.sign_in_with(id, &who("3", Some("ann@b.c"))).await, Err(StoreError::Conflict(_))));
+        assert!(matches!(enter(&pg, id, &who("3", Some("ann@b.c"))).await, Err(StoreError::Conflict(_))));
         // Refused sign-ins left nothing behind.
         let names = events(&pg).await;
         assert_eq!(names.iter().filter(|n| *n == "account.signed_in").count(), 2, "{names:?}");
@@ -336,12 +461,12 @@ mod tests {
         // Another issuer does not know them, even with the same subject.
         let other = IdentityProviderDetails { issuer: "https://else.b.c".into(), ..details() };
         let other = pg.add_provider(ann, &other).await.unwrap();
-        assert!(matches!(pg.sign_in_with(other, &who("1", None)).await, Err(StoreError::Invalid(_))));
+        assert!(matches!(enter(&pg, other, &who("1", None)).await, Err(StoreError::Invalid(_))));
         // The link outlives the provider.
         pg.remove_provider(ann, id).await.unwrap();
         assert!(matches!(pg.remove_provider(ann, id).await, Err(StoreError::NotFound)));
         let back = pg.add_provider(ann, &details()).await.unwrap();
-        assert_eq!(pg.sign_in_with(back, &who("1", None)).await.unwrap(), ann);
+        assert_eq!(enter(&pg, back, &who("1", None)).await.unwrap(), ann);
     }
 
     /// Who invites is given the link, and may make the account of anyone with it.
@@ -378,7 +503,12 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(pg.sign_in_with(id, &who("1", Some("ceo@b.c"))).await.unwrap(), made);
+        let ceo = who("1", Some("ceo@b.c"));
+        for wrong in [None, Some(LinkAsks::Password)] {
+            assert_eq!(pg.sign_in_with(id, &ceo, wrong).await.unwrap(), SignedIn::Asks(LinkAsks::Agreement));
+        }
+        assert!(pg.session_user("squat").await.unwrap().is_some(), "nothing goes before they agree");
+        assert_eq!(given(&pg, id, &ceo, LinkAsks::Agreement).await.unwrap(), made);
         assert!(pg.credentials("ceo@b.c").await.unwrap().is_none(), "the password is gone");
         assert!(pg.session_user("squat").await.unwrap().is_none(), "and the session");
         for left in ["api_keys", "oauth_grants"] {
@@ -387,9 +517,13 @@ mod tests {
             assert_eq!(left, 0);
         }
 
-        // One whose email is known to be theirs keeps everything.
+        // An instance admin is asked their password, whatever the provider says, and keeps everything.
         pg.open_session("mine", admin, soon).await.unwrap();
-        assert_eq!(pg.sign_in_with(id, &who("2", Some("a@b.c"))).await.unwrap(), admin);
+        for wrong in [None, Some(LinkAsks::Agreement)] {
+            let asked = pg.sign_in_with(id, &who("2", Some("a@b.c")), wrong).await.unwrap();
+            assert_eq!(asked, SignedIn::Asks(LinkAsks::Password));
+        }
+        assert_eq!(given(&pg, id, &who("2", Some("a@b.c")), LinkAsks::Password).await.unwrap(), admin);
         assert!(pg.session_user("mine").await.unwrap().is_some() && pg.credentials("a@b.c").await.unwrap().is_some());
     }
 
@@ -402,7 +536,7 @@ mod tests {
         let id = pg.add_provider(admin, &creating).await.unwrap();
         assert_eq!(pg.providers().await.unwrap()[0].details, creating);
         assert!(pg.providers().await.unwrap()[0].workspace_name.is_some());
-        let user = pg.sign_in_with(id, &who("1", Some("new@b.c"))).await.unwrap();
+        let user = enter(&pg, id, &who("1", Some("new@b.c"))).await.unwrap();
         let list = pg.of(user).await.unwrap();
         assert_eq!((list.len(), list[0].id, list[0].role), (1, ws, Role::Member));
         let teams: i64 = sqlx::query_scalar(
@@ -416,7 +550,7 @@ mod tests {
         assert!(pg.credentials("new@b.c").await.unwrap().is_none(), "no password");
         // Signing in again does not put them back in a workspace they were taken out of.
         pg.remove(ws, pg.of(admin).await.unwrap()[0].member, list[0].member).await.unwrap();
-        assert_eq!(pg.sign_in_with(id, &who("1", Some("new@b.c"))).await.unwrap(), user);
+        assert_eq!(enter(&pg, id, &who("1", Some("new@b.c"))).await.unwrap(), user);
         assert!(pg.of(user).await.unwrap().is_empty());
         assert!(events(&pg).await.contains(&"account.created".to_owned()));
     }
@@ -430,8 +564,8 @@ mod tests {
         let strict = IdentityProviderDetails { link_by_email: true, password_off: true, ..details() };
         let id = pg.add_provider(admin, &strict).await.unwrap();
         assert!(pg.credentials("ann@b.c").await.unwrap().is_some(), "not linked yet");
-        pg.sign_in_with(id, &who("1", Some("ann@b.c"))).await.unwrap();
-        pg.sign_in_with(id, &who("2", Some("a@b.c"))).await.unwrap();
+        enter(&pg, id, &who("1", Some("ann@b.c"))).await.unwrap();
+        given(&pg, id, &who("2", Some("a@b.c")), LinkAsks::Password).await.unwrap();
         assert!(pg.credentials("ann@b.c").await.unwrap().is_none());
         assert_eq!(pg.ask_reset("ann@b.c", "link").await.unwrap(), None, "no password to reset either");
         assert!(pg.credentials("bob@b.c").await.unwrap().is_some());

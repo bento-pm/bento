@@ -295,6 +295,11 @@ impl Page<'_> {
                     *option = !*option;
                 }
             }));
+            if key == "provider-link" && on {
+                let warning = label(t!("providers.link-accounts-warning"), UI, t.danger_text).wrap();
+                choices
+                    .push(col().w_full().py(12.0).px(16.0).key("provider-link-warning").role("status").child(warning));
+            }
             if key == "provider-create" && on {
                 choices.push(self.provider_workspace());
                 choices.push(self.provider_role());

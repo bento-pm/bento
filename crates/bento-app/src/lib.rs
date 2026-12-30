@@ -105,6 +105,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         (_, Route::ResetPassword(_)) => login::reset_view(s, t).key("reset"),
         (Session::Out, Route::ForgotPassword) => login::forgot_view(s, t).key("forgot"),
         (_, Route::ConfirmSignUp(_)) => login::confirm_view(s, t).key("confirm-sign-up"),
+        (_, Route::LinkAccount) => login::link_view(s, t).key("link-account"),
         (Session::Out, Route::SignUp) => login::sign_up_view(s, t).key("sign-up"),
         (Session::Out, _) => login::view(s, t).key("login"),
         (Session::In(_), Route::Consent(_)) => consent::view(s, t).key("consent"),

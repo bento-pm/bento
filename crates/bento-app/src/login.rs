@@ -286,6 +286,44 @@ pub fn confirm_view(s: &State, t: &Theme) -> El {
     screen(s, t, t!("login.confirm-your-account"), [words(t, t!("login.confirm-help")), form, back])
 }
 
+/// `/link-account`: what a sign-in with a provider asks before it takes the account that has the email.
+pub fn link_view(s: &State, t: &Theme) -> El {
+    let link = match &s.login.link {
+        None => {
+            return screen(s, t, t!("login.link-your-account"), [words(t, t!("login.opening-link")).role("status")]);
+        }
+        Some(Err(problem)) => {
+            let back = text_link(t, "back-to-login", t!("login.back-to-log-in"), Route::Login);
+            return screen(s, t, t!("login.link-your-account"), [words(t, problem.clone()).role("alert"), back]);
+        }
+        Some(Ok(link)) => link,
+    };
+    let cancel = button_box(t, Tone::Secondary, !s.busy).key("link-cancel").h(44.0).w_full().radius(radius::PILL);
+    let cancel = cancel.label(t!("common.cancel")).child(label(t!("common.cancel"), UI_MEDIUM, t.text));
+    let cancel = if s.busy { cancel } else { cancel.on_press(State::refuse_link) };
+    let mut form = col().w_full().gap(16.0).role("form").label(t!("login.link-your-account"));
+    let help = if link.asks_password {
+        // For password managers to find the password of this account.
+        let account =
+            locked_field(t, "email", t!("common.email"), &link.email).w_full().h(44.0).px(18.0).radius(radius::PILL);
+        let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
+        let password = pill_field(t, password, "password", t!("common.password"), t!("common.password"))
+            .autofill(Autofill::CurrentPassword)
+            .on_submit(State::accept_link);
+        form = form.child(labelled(t, t!("common.email"), account)).child(labelled(t, t!("common.password"), password));
+        words(t, t!("login.link-admin", provider = link.provider))
+    } else {
+        form = form.child(label(t!("login.link-loses"), UI, t.danger_text).wrap().align(Align::Center).key("loses"));
+        words(t, t!("login.link-unproven", email = link.email, provider = link.provider))
+    };
+    let go = if link.asks_password { t!("login.link-and-log-in") } else { t!("login.link-anyway") };
+    let form = form
+        .children(alert(t, s.login.error.as_ref()))
+        .child(primary(s, t, "link-accept", go, State::accept_link))
+        .child(cancel);
+    screen(s, t, t!("login.link-your-account"), [help, form])
+}
+
 /// A button for each provider of the server.
 fn providers(s: &State, t: &Theme) -> Vec<El> {
     #[cfg(not(target_arch = "wasm32"))]

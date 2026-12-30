@@ -2790,6 +2790,35 @@ fn a_sign_up_sends_a_link_and_the_link_signs_in() {
 }
 
 #[test]
+fn a_sign_in_that_takes_an_account_says_what_is_lost_first() {
+    let open = |asks_password: bool| {
+        let mut app = App::open(Route::LinkAccount);
+        app.0.update(|s, tx| s.sign_out(tx));
+        app.frame();
+        assert_eq!(app.route(), &Route::LinkAccount, "it opens signed out");
+        let link =
+            bento_api::PendingLink { provider: "Keycloak".into(), email: "ada@bento.local".into(), asks_password };
+        app.answer("GET /api/v1/session/link", Ok(&json(&link)));
+        app
+    };
+    let mut app = open(false);
+    assert!(app.0.find("loses").is_some() && app.0.find("password").is_none());
+    app.click("link-cancel");
+    assert_eq!(app.answer("DELETE /api/v1/session/link", Err(404)), "");
+    assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 404"));
+    app.click("link-accept");
+    assert_eq!(app.answer("POST /api/v1/session/link", Err(500)), "{}");
+
+    let mut app = open(true);
+    assert!(app.0.find("loses").is_none(), "an instance admin loses nothing");
+    app.0.update(|s, _| s.login.password = rune::SecretInput::new("hers"));
+    app.frame();
+    app.click("link-accept");
+    assert_eq!(app.answer("POST /api/v1/session/link", Err(401)), r#"{"password":"hers"}"#);
+    assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 401"));
+}
+
+#[test]
 fn a_reset_link_sets_a_new_password_and_signs_in() {
     let open = |answer: Result<&str, u16>| {
         let mut app = App::open(Route::ResetPassword("tok".into()));

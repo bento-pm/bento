@@ -18,16 +18,16 @@ use crate::{
     ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, Grantee, Held, IdentityProvider,
     IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId,
     Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label,
-    LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkCommits, Mailing, Manifest, Member, MemberId, MergeCandidate,
-    MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange, MilestoneId,
-    NewAgent, NewApiKey, NewInvitation, NewIssue, NewReview, NewTokens, NewWebhook, Notice, Notification,
-    NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, Presence, Project, ProjectChange, ProjectDetails,
-    ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation,
-    ReportedError, Review, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId,
-    Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, Step,
-    StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User,
-    UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, Workspace, WorkspaceAi,
-    WorkspaceDetails, WorkspaceId,
+    LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest, Member, MemberId,
+    MergeCandidate, MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange,
+    MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewReview, NewTokens, NewWebhook, Notice, Notification,
+    NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, PendingLink, Presence, Project, ProjectChange,
+    ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId,
+    RegisteredRunner, Relation, ReportedError, Review, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView,
+    SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport,
+    SessionStatus, SignInAttempt, SignedIn, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails,
+    TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked,
+    WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -526,7 +526,17 @@ pub trait IdentityStore: Send + Sync {
     /// The account of someone the provider vouches for, linked or created if the provider's settings allow it.
     /// `Invalid`: they are new, and their email is not verified. `Conflict`: an account has their email, and may not
     /// be linked. `NotFound`: they have no account.
-    async fn sign_in_with(&self, provider: IdentityProviderId, who: &ExternalIdentity) -> Result<UserId>;
+    /// `given`: what they gave of what it asked before.
+    async fn sign_in_with(
+        &self,
+        provider: IdentityProviderId,
+        who: &ExternalIdentity,
+        given: Option<LinkAsks>,
+    ) -> Result<SignedIn>;
+    /// Keeps, for ten minutes, a sign-in that asks something.
+    async fn keep_link(&self, token_hash: &str, link: &PendingLink) -> Result<()>;
+    async fn pending_link(&self, token_hash: &str) -> Result<Option<PendingLink>>;
+    async fn drop_link(&self, token_hash: &str) -> Result<()>;
     /// Keeps, for a minute, the code that takes a sign-in from the browser to the desktop app.
     async fn keep_code(&self, code_hash: &str, user: UserId, challenge: &str) -> Result<()>;
     /// Whose code it is. It works once, right `challenge` or not. `NotFound`: unknown, used, too old, or not theirs.

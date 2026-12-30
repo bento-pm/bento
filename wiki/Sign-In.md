@@ -10,7 +10,7 @@ account joins no workspace, unless a workspace lists its domain under **Email do
 
 ## OpenID Connect
 
-An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…) in **Settings → Sign-in**. Register Bento at the provider with the redirect URI shown there, `<PUBLIC_URL>/auth/callback`: `PUBLIC_URL` must be the address people type. By default a provider only signs in accounts it already knows; linking by verified email and creating accounts are turned on there. Linking an account whose email was never confirmed (one made from an invitation, or before Bento kept track of it) removes its password and closes its sessions, API keys and connected apps: whoever made it may not be the owner of the email. The desktop app does the same through the system's browser.
+An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…) in **Settings → Sign-in**. Register Bento at the provider with the redirect URI shown there, `<PUBLIC_URL>/auth/callback`: `PUBLIC_URL` must be the address people type. By default a provider only signs in accounts it already knows; linking by verified email and creating accounts are turned on there. Linking an account whose email was never confirmed (one made from an invitation, or before Bento kept track of it) removes its password and closes its sessions, API keys and connected apps: whoever made it may not be the owner of the email. They are warned first, and may cancel. The account of an instance admin is only linked with its Bento password, and loses nothing. The desktop app does the same through the system's browser.
 
 ## Passwords
 

@@ -127,14 +127,17 @@ static DUMMY_HASH: std::sync::LazyLock<String> =
 
 /// Opens a session, and returns the cookie that carries it.
 pub async fn sign_in(stores: &Stores, email: &str, password: &str) -> Result<(User, Cookie<'static>), SignInError> {
+    let user = check_password(stores, email, password).await?;
+    start_session(stores, user).await
+}
+
+/// Whose email and password these are.
+pub async fn check_password(stores: &Stores, email: &str, password: &str) -> Result<UserId, SignInError> {
     let found = stores.accounts.credentials(&email.trim().to_lowercase()).await
         .inspect_err(|e| tracing::error!(error = ?e, "cannot read the account")).unwrap_or(None);
 
     let ok = verify_password(password, found.as_ref().map_or(DUMMY_HASH.as_str(), |c| &c.password_hash));
-    let Some(user) = found.filter(|_| ok).map(|c| c.user) else {
-        return Err(SignInError::Refused);
-    };
-    start_session(stores, user).await
+    found.filter(|_| ok).map(|c| c.user).ok_or(SignInError::Refused)
 }
 
 /// Opens a session for someone known, and returns the cookie that carries it.

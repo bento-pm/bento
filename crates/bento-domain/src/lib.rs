@@ -55,7 +55,9 @@ pub use extensions::{Extension, Manifest, extension_version};
 pub use flow::{
     AiMode, DueSuggestion, SLA_MINUTES_MAX, Suggestion, SuggestionAnswer, SuggestionStatus, TeamFlow, WorkspaceAi,
 };
-pub use identity::{ExternalIdentity, IdentityProvider, IdentityProviderDetails, SignInAttempt};
+pub use identity::{
+    ExternalIdentity, IdentityProvider, IdentityProviderDetails, LinkAsks, PendingLink, SignInAttempt, SignedIn,
+};
 pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CriterionId, CycleId, DocId, DocumentId, EventId, ExportId,
     ExtensionId, IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MergeRuleId,

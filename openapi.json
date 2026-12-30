@@ -1509,6 +1509,136 @@
         ]
       }
     },
+    "/api/v1/session/link": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Read what a sign-in with a provider asks",
+        "description": "For the browser that came back from the provider, for ten minutes.",
+        "operationId": "read_link",
+        "responses": {
+          "200": {
+            "description": "What it asks before it links the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingLink"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No sign-in waits in this browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Link the account, and sign in",
+        "description": "An account whose email nobody proved loses its password, sessions, API keys and connected apps. The account of an\ninstance admin loses nothing, and asks its password: wrong ones are limited as at sign-in.",
+        "operationId": "accept_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Linked. A browser has its session, as an HttpOnly cookie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoTo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No sign-in waits in this browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords: the message says how long to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Leave the account as it is",
+        "operationId": "refuse_link",
+        "responses": {
+          "200": {
+            "description": "Nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoTo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No sign-in waits in this browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/sign-ups": {
       "post": {
         "tags": [
@@ -16125,7 +16255,7 @@
           "account"
         ],
         "summary": "Come back from a provider",
-        "description": "Opens the session of a password sign-in, as the same HttpOnly cookie. For the desktop app, the browser gets no\nsession: it takes a code to the app.",
+        "description": "Opens the session of a password sign-in, as the same HttpOnly cookie. For the desktop app, the browser gets no\nsession: it takes a code to the app. When an account already has the email, and linking it asks something, the\nbrowser goes to `/link-account`.",
         "operationId": "come_back",
         "parameters": [
           {
@@ -18862,6 +18992,18 @@
           }
         }
       },
+      "GoTo": {
+        "type": "object",
+        "description": "Where the browser goes next.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "IdentityProvider": {
         "type": "object",
         "description": "An OpenID Connect provider. Its secret is never sent back.",
@@ -19876,6 +20018,19 @@
           "headless",
           "interactive"
         ]
+      },
+      "LinkAnswer": {
+        "type": "object",
+        "description": "What agrees to link an account.",
+        "properties": {
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The password of the account, when it is asked."
+          }
+        }
       },
       "LinkKind": {
         "type": "string",
@@ -21754,6 +21909,28 @@
         "properties": {
           "email": {
             "type": "string"
+          }
+        }
+      },
+      "PendingLink": {
+        "type": "object",
+        "description": "A first sign-in with a provider that waits, as an account already has this email.",
+        "required": [
+          "provider",
+          "email",
+          "asks_password"
+        ],
+        "properties": {
+          "asks_password": {
+            "type": "boolean",
+            "description": "`true`: an instance admin's account, which only its password links. `false`: nobody proved the email of the\naccount, so linking it removes its password and closes its sessions, API keys and connected apps."
+          },
+          "email": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "description": "The name of the provider."
           }
         }
       },

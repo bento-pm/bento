@@ -258,6 +258,34 @@ pub async fn readiness(stores: Data<Stores>, files: Data<Storage>) -> HttpRespon
     HttpResponse::build(status).json(body)
 }
 
+/// Checks a password, a few times only for an account and for an address.
+async fn with_tries<T>(
+    req: &HttpRequest,
+    limiter: &Limiter,
+    email: &str,
+    check: impl Future<Output = Result<T, SignInError>>,
+) -> Result<T, Refusal> {
+    let tries = [
+        (format!("sign-in:{}", email.trim().to_lowercase()), limits::SIGN_IN_ACCOUNT),
+        (format!("sign-in@{}", limits::address(req)), limits::SIGN_IN_ADDRESS),
+    ];
+    // Counted before the password is checked, so tries sent all at once count too; a right one is given back.
+    for (key, limit) in &tries {
+        limiter.hit(key, *limit).map_err(too_many)?;
+    }
+    let right = check.await.map_err(|e| {
+        let status = match e {
+            SignInError::Refused => StatusCode::UNAUTHORIZED,
+            SignInError::Failed => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Refusal::new(status, e.to_string())
+    })?;
+    for (key, _) in &tries {
+        limiter.forgive(key);
+    }
+    Ok(right)
+}
+
 /// Sign in
 ///
 /// The session comes back as an HttpOnly cookie, never in the body: a script in the page cannot read it. Wrong
@@ -274,24 +302,8 @@ pub async fn sign_in(
     limiter: Data<Limiter>,
     body: Json<Credentials>,
 ) -> Result<HttpResponse, Refusal> {
-    let tries = [
-        (format!("sign-in:{}", body.email.trim().to_lowercase()), limits::SIGN_IN_ACCOUNT),
-        (format!("sign-in@{}", limits::address(&req)), limits::SIGN_IN_ADDRESS),
-    ];
-    // Counted before the password is checked, so tries sent all at once count too; a right one is given back.
-    for (key, limit) in &tries {
-        limiter.hit(key, *limit).map_err(too_many)?;
-    }
-    let (user, cookie) = auth::sign_in(&stores, &body.email, &body.password).await.map_err(|e| {
-        let status = match e {
-            SignInError::Refused => StatusCode::UNAUTHORIZED,
-            SignInError::Failed => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        Refusal::new(status, e.to_string())
-    })?;
-    for (key, _) in &tries {
-        limiter.forgive(key);
-    }
+    let (user, cookie) =
+        with_tries(&req, &limiter, &body.email, auth::sign_in(&stores, &body.email, &body.password)).await?;
     let Json(account) = account_body(&user, &stores).await?;
     Ok(HttpResponse::Ok().cookie_0_18(cookie).json(account))
 }
