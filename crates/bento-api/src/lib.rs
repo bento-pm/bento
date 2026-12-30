@@ -136,6 +136,34 @@ pub struct NewPassword {
     pub password: String,
 }
 
+/// A first sign-in with a provider that waits, as an account already has this email.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PendingLink {
+    /// The name of the provider.
+    pub provider: String,
+    pub email: String,
+    /// `true`: an instance admin's account, which only its password links. `false`: nobody proved the email of the
+    /// account, so linking it removes its password and closes its sessions, API keys and connected apps.
+    pub asks_password: bool,
+}
+
+/// What agrees to link an account.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LinkAnswer {
+    /// The password of the account, when it is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+/// Where the browser goes next.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GoTo {
+    pub url: String,
+}
+
 /// What the desktop app opens its session with, once the browser is back from a provider.
 #[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -332,15 +360,13 @@ pub struct SignUpSettings {
     pub domains: Vec<String>,
 }
 
-/// What someone asks an account with. It works once they open the link sent to the email.
+/// What someone asks an account with. They choose its password once they open the link sent to the email.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct NewSignUp {
     /// 1 to 64 characters.
     pub name: String,
     pub email: String,
-    /// 8 to 256 characters.
-    pub password: String,
     /// The language the emails, and then the account, speak, by id. English when left out or unknown.
     #[serde(default)]
     pub language: Option<String>,

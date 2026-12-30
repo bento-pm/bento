@@ -330,7 +330,7 @@ async fn changed(tx: &mut PgConnection, workspace: WorkspaceId, session: Uuid, m
 }
 
 /// A session that suggests about the issue (#67), of the agent the team or workspace chose for it: who asks need not
-/// be granted the agent (ADR-0016), since an admin or the team picked it for this.
+/// be granted the agent (ADR-0016), since an admin, or someone of the team who is granted it, picked it for this.
 pub(crate) async fn open_suggestion(
     tx: &mut PgConnection,
     workspace: WorkspaceId,

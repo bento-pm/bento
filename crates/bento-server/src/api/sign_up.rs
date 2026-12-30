@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
 use actix_web::{HttpRequest, HttpResponse, get, post, put};
-use bento_api::{Account, NewSignUp, Problem, SignUpMode, SignUpSettings, rules};
+use bento_api::{Account, NewPassword, NewSignUp, Problem, SignUpMode, SignUpSettings, rules};
 use bento_domain::ports::{InstanceStore, StoreError};
 use chrono::{TimeDelta, Utc};
 
@@ -82,7 +82,7 @@ pub async fn change_settings(
 
 /// Ask for an account
 ///
-/// Sends a link to the email, which makes the account when opened, within 24 hours. The answer is the same whether
+/// Sends a link to the email, to choose a password and make the account with, within 24 hours. The answer is the same whether
 /// the email has an account or not, and comes before the email is sent.
 #[utoipa::path(tag = "account", responses(
     (status = 202, description = "A link is on its way"),
@@ -109,25 +109,18 @@ pub async fn ask(
     if !rules::valid_email(&email) {
         return Err(Refusal::invalid(rules::EMAIL_INVALID));
     }
-    if !rules::valid_password(&typed.password) {
-        return Err(Refusal::invalid(rules::PASSWORD_INVALID));
-    }
     let domain = email.rsplit_once('@').map(|(_, domain)| domain).unwrap_or_default();
     if open.mode == SignUpMode::Domains && !open.domains.iter().any(|d| d == domain) {
         return Err(Refusal::new(StatusCode::FORBIDDEN, rules::DOMAIN_REFUSED));
     }
     limiter.hit(&format!("sign-up@{}", limits::address(&req)), limits::SIGN_UP_ADDRESS).map_err(too_many)?;
     limiter.hit(&format!("sign-up:{email}"), limits::SIGN_UP_ACCOUNT).map_err(too_many)?;
-    let hash = auth::hash_password(&typed.password).map_err(|e| {
-        tracing::error!("cannot hash a password: {e}");
-        Refusal::failed(&StoreError::backend("hash"))
-    })?;
     let token = auth::random_token();
     let expires_at = Utc::now().checked_add_signed(TimeDelta::hours(HOURS)).unwrap_or_else(Utc::now);
     let language = words::known(typed.language.as_deref());
     actix_web::rt::spawn(async move {
         let token_hash = auth::sha256(&token);
-        let kept = stores.accounts.ask_sign_up(&email, &name, &hash, &token_hash, expires_at, language);
+        let kept = stores.accounts.ask_sign_up(&email, &name, &token_hash, expires_at, language);
         let (subject, text) = match kept.await {
             Ok(true) => ("sign-up.subject", confirm_message(language, &name, &link(&token))),
             Ok(false) => ("sign-up.taken-subject", taken_message(language, &name)),
@@ -142,15 +135,28 @@ pub async fn ask(
 
 /// Confirm an account with the link sent to its email
 ///
-/// Makes the account, which joins the workspaces that let in its email's domain, and signs it in, as the same
+/// Makes the account with this password, which joins the workspaces that let in its email's domain, and signs it in, as the same
 /// HttpOnly cookie as a sign-in. The link then works no more.
 #[utoipa::path(tag = "account", params(("token" = String, Path, description = "What the link ends with")), responses(
     (status = 200, description = "Made and signed in", body = Account),
     (status = 404, description = "The link was used, is too old, or the email has an account by now", body = Problem),
+    (status = 422, description = "The password is too short or too long", body = Problem),
 ), security(()))]
 #[put("/api/v1/sign-ups/{token}")]
-pub async fn confirm(stores: Data<Stores>, token: Path<String>) -> Result<HttpResponse, Refusal> {
-    let user = stores.accounts.confirm_sign_up(&auth::sha256(&token)).await.map_err(|e| match e {
+pub async fn confirm(
+    stores: Data<Stores>,
+    token: Path<String>,
+    typed: Json<NewPassword>,
+) -> Result<HttpResponse, Refusal> {
+    // Not at the request: whoever types an email there may not be the one who reads it.
+    if !rules::valid_password(&typed.password) {
+        return Err(Refusal::invalid(rules::PASSWORD_INVALID));
+    }
+    let hash = auth::hash_password(&typed.password).map_err(|e| {
+        tracing::error!("cannot hash a password: {e}");
+        Refusal::failed(&StoreError::backend("hash"))
+    })?;
+    let user = stores.accounts.confirm_sign_up(&auth::sha256(&token), &hash).await.map_err(|e| match e {
         StoreError::NotFound => Refusal::new(StatusCode::NOT_FOUND, LINK_GONE),
         e => Refusal::failed(&e),
     })?;

@@ -1,4 +1,4 @@
-use crate::{IdentityProviderId, Role, WorkspaceId};
+use crate::{IdentityProviderId, Role, UserId, WorkspaceId};
 
 /// Where people may sign in with an account they have elsewhere, over OpenID Connect.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +47,48 @@ pub struct ExternalIdentity {
     /// Only when the provider verified it.
     pub email: Option<String>,
     pub name: String,
+}
+
+/// What someone new to a provider must give before it opens the account that has their email.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkAsks {
+    /// Nobody proved the email of this account: they must know that its password, sessions and keys go.
+    Agreement,
+    /// An instance admin's: a provider's word is not enough.
+    Password,
+}
+
+impl LinkAsks {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Agreement => "agreement",
+            Self::Password => "password",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Agreement, Self::Password].into_iter().find(|asks| asks.as_str() == text)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignedIn {
+    As(UserId),
+    /// Nothing changed yet.
+    Asks(LinkAsks),
+}
+
+/// A sign-in that waits for what `asks` says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingLink {
+    pub provider: IdentityProviderId,
+    /// With an email.
+    pub who: ExternalIdentity,
+    pub asks: LinkAsks,
+    /// The port and the challenge of the desktop app that waits.
+    pub desktop: Option<(u16, String)>,
+    /// The page of this site to open after.
+    pub next: Option<String>,
 }
 
 /// A sign-in that went to a provider. The browser keeps the last three until it comes back.

@@ -165,7 +165,17 @@ impl Mirror {
     }
 
     fn ours(&self, external: &ExternalRef) -> bool {
-        external.provider == self.provider && external.repository.eq_ignore_ascii_case(&self.repository)
+        // To the letter, as `find` looks it up: Bento keeps `Acme/r#1` and `acme/r#1` as two references.
+        external.provider == self.provider && external.repository == self.repository
+    }
+
+    /// Anyone may write a reference on an issue of theirs: only those of the project reach the repository.
+    fn synced(&self, issue: &Issue) -> bool {
+        let synced = issue.project.as_deref() == Some(self.project.as_str());
+        if !synced {
+            tracing::warn!(repository = %self.repository, issue = %issue.identifier, "not synced: it is not in the project");
+        }
+        synced
     }
 
     fn login_of(&self, member: Option<&str>) -> Option<String> {
@@ -445,6 +455,7 @@ impl Mirror {
         let _one_at_a_time = self.syncing.lock().await;
         let forge = self.forge.issue(number).await?;
         let issue = match self.bento.find(&self.external(number)).await? {
+            Some(issue) if !self.synced(&issue) => return Ok(()),
             Some(issue) => {
                 self.pair(&forge, &issue, Some(Side::Forge), fields).await?;
                 issue
@@ -462,7 +473,7 @@ impl Mirror {
             return Ok(());
         };
         let number = match self.bento.external_ref(&issue.id).await? {
-            Some(external) if self.ours(&external) => {
+            Some(external) if self.ours(&external) && self.synced(&issue) => {
                 let number = i64::try_from(external.number).unwrap_or_default();
                 self.pair(&self.forge.issue(number).await?, &issue, Some(Side::Bento), fields).await?;
                 number
@@ -503,6 +514,7 @@ impl Mirror {
                     let synced = async {
                         let _one_at_a_time = self.syncing.lock().await;
                         let issue = match self.bento.find(&self.external(forge.number)).await? {
+                            Some(issue) if !self.synced(&issue) => return Ok(()),
                             Some(issue) => {
                                 // Read again: a webhook may have synced it since the list.
                                 let forge = self.forge.issue(forge.number).await?;
@@ -1101,6 +1113,26 @@ pub mod tests {
         both.bento.lock().unwrap()[0].0.title = "Three".into();
         sync.forge_changed(1, &[Field::Title]).await.unwrap();
         assert_eq!((both.issue("eng-1").title, both.forge_issue(1).title), ("Three".into(), "Three".into()));
+    }
+
+    #[tokio::test]
+    async fn a_reference_written_on_an_issue_out_of_the_project_reaches_nothing() {
+        let both = Both::default();
+        both.forge.lock().unwrap().push(forge_issue(1, "Secret", true, "2026-12-25T10:00:00Z"));
+        let outside = Issue { project: None, ..issue("ops-1", "Mine now", "done", "2026-12-25T11:00:00Z") };
+        both.bento.lock().unwrap().push((outside.clone(), Some(1)));
+        let url = "https://git.example.org/acme/r/issues/1#issuecomment-9";
+        let theirs = ForgeComment { id: 9, url: url.into(), author: "ann".into(), body: "Secret too".into() };
+        both.forge_comments.lock().unwrap().push((1, theirs));
+        both.bento_comments.lock().unwrap().push(comment("k1", "ops-1", "m-cy", "Hello"));
+        let (sync, before) = (both.sync(Vec::new()), both.forge_issue(1));
+        sync.bento_changed("ops-1", &Field::ALL).await.unwrap();
+        sync.forge_changed(1, &Field::ALL).await.unwrap();
+        // The fake lists every issue as the project's, which Bento does not: only the forge's half is read here.
+        both.failing_reads.lock().unwrap().push("ops-1".into());
+        sync.reconcile().await;
+        assert_eq!((both.forge_issue(1), both.issue("ops-1")), (before, outside));
+        assert_eq!((both.forge_comments.lock().unwrap().len(), both.bento_comments.lock().unwrap().len()), (1, 1));
     }
 
     #[tokio::test]

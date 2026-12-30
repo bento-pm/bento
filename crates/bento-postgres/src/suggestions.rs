@@ -407,6 +407,13 @@ mod tests {
         assert!(matches!(pg.set_ai(ws, root, &WorkspaceAi { agent: Some(ann), ..ai.clone() }).await,
             Err(StoreError::Invalid(what)) if what == "agent"));
 
+        // Naming an agent for a team lets everyone ask it: it takes the grant, unless it is named already.
+        let named = TeamFlow { ai: Some(AiMode::Agent), ai_agent: Some(agent), ..TeamFlow::default() };
+        assert!(matches!(pg.set_flow(ws, ann, team, &named).await,
+            Err(StoreError::Invalid(what)) if what == "granted"));
+        pg.set_flow(ws, root, team, &named).await.unwrap();
+        pg.set_flow(ws, ann, team, &TeamFlow { triage: true, ..named }).await.unwrap();
+
         // Ann is outside the team: her issue comes in triage, and the agent is asked at once.
         pg.set_flow(ws, root, team, &TeamFlow { triage: true, ..TeamFlow::default() }).await.unwrap();
         let asked = IssueStore::create(&pg, ws, ann, team, &new("Crash on save")).await.unwrap();

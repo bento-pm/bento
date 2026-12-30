@@ -319,8 +319,8 @@ async fn main() -> Result<(), StartError> {
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(60))
         .build()?;
-    let sdk = Sdk { client, workspace };
-    let me = me(&sdk).await?;
+    let me = me(&client, &workspace).await?;
+    let sdk = Sdk { client, workspace, me: me.clone() };
     let marks = match &config.database {
         Some(database) => {
             let options = database.url.expose().parse().map_err(marks::MarksError::Database)?;
@@ -407,9 +407,9 @@ fn adapter(repo: &config::Repository, http: &reqwest::Client) -> (Box<dyn Forge>
 }
 
 /// The membership of the key: an agent's account is its membership, a person's key acts as their membership.
-async fn me(sdk: &Sdk) -> Result<String, StartError> {
-    let account = sdk.client.read_account().await?;
-    let members = sdk.client.read_members(&sdk.workspace).await?;
+async fn me(client: &bento_sdk::Client, workspace: &str) -> Result<String, StartError> {
+    let account = client.read_account().await?;
+    let members = client.read_members(workspace).await?;
     let me = members.into_iter().find(|member| member.user == account.id || member.id == account.id);
     Ok(me.map_or(account.id, |member| member.id))
 }

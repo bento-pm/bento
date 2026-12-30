@@ -237,7 +237,7 @@ pub fn reset_view(s: &State, t: &Theme) -> El {
     screen(s, t, t!("login.choose-new-password"), [help, form])
 }
 
-/// `/sign-up`: a name, an email and a password. The account is made once the link sent to the email is opened.
+/// `/sign-up`: a name and an email. The account is made from the link sent to the email.
 pub fn sign_up_view(s: &State, t: &Theme) -> El {
     let back = text_link(t, "back-to-login", t!("login.back-to-log-in"), Route::Login);
     if let Some(email) = &s.login.sent {
@@ -256,9 +256,6 @@ pub fn sign_up_view(s: &State, t: &Theme) -> El {
     let email = checked(s, "email", pill_field(t, email, "email", t!("common.email"), t!("login.email-placeholder")))
         .input_mode(InputMode::Email)
         .autofill(Autofill::Email);
-    let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
-    let password = pill_field(t, password, "new-password", t!("common.password"), t!("login.password-placeholder"));
-    let password = checked(s, "new-password", password).autofill(Autofill::NewPassword);
     let form = col()
         .w_full()
         .gap(16.0)
@@ -267,21 +264,64 @@ pub fn sign_up_view(s: &State, t: &Theme) -> El {
         .children(alert(t, s.login.error.as_ref()))
         .child(labelled(t, t!("login.full-name"), name.on_submit(State::submit_sign_up)))
         .child(labelled(t, t!("common.email"), email.on_submit(State::submit_sign_up)))
-        .child(labelled(t, t!("common.password"), password.on_submit(State::submit_sign_up)))
         .child(primary(s, t, "create-account", t!("login.create-account"), State::submit_sign_up));
     let help = words(t, t!("login.sign-up-help"));
     screen(s, t, t!("login.create-your-account"), [help, form, back])
 }
 
-/// `/sign-up/{token}`: the link sent to confirm a sign-up, which signs in.
+/// `/sign-up/{token}`: the link sent to confirm a sign-up. Who opens it chooses the password, which signs in.
 pub fn confirm_view(s: &State, t: &Theme) -> El {
-    match &s.login.error {
-        None => screen(s, t, t!("login.confirm-your-account"), [words(t, t!("login.opening-link")).role("status")]),
-        Some(problem) => {
-            let back = text_link(t, "back-to-login", t!("login.back-to-log-in"), Route::Login);
-            screen(s, t, t!("login.link-does-not-work"), [words(t, problem.clone()).role("alert"), back])
+    let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
+    let password = pill_field(t, password, "new-password", t!("common.password"), t!("login.password-placeholder"));
+    let password = checked(s, "new-password", password).autofill(Autofill::NewPassword);
+    let form = col()
+        .w_full()
+        .gap(16.0)
+        .role("form")
+        .label(t!("login.confirm-your-account"))
+        .children(alert(t, s.login.error.as_ref()))
+        .child(labelled(t, t!("common.password"), password.on_submit(State::submit_confirm)))
+        .child(primary(s, t, "create-account", t!("login.create-account"), State::submit_confirm));
+    let back = text_link(t, "back-to-login", t!("login.back-to-log-in"), Route::Login);
+    screen(s, t, t!("login.confirm-your-account"), [words(t, t!("login.confirm-help")), form, back])
+}
+
+/// `/link-account`: what a sign-in with a provider asks before it takes the account that has the email.
+pub fn link_view(s: &State, t: &Theme) -> El {
+    let link = match &s.login.link {
+        None => {
+            return screen(s, t, t!("login.link-your-account"), [words(t, t!("login.opening-link")).role("status")]);
         }
-    }
+        Some(Err(problem)) => {
+            let back = text_link(t, "back-to-login", t!("login.back-to-log-in"), Route::Login);
+            return screen(s, t, t!("login.link-your-account"), [words(t, problem.clone()).role("alert"), back]);
+        }
+        Some(Ok(link)) => link,
+    };
+    let cancel = button_box(t, Tone::Secondary, !s.busy).key("link-cancel").h(44.0).w_full().radius(radius::PILL);
+    let cancel = cancel.label(t!("common.cancel")).child(label(t!("common.cancel"), UI_MEDIUM, t.text));
+    let cancel = if s.busy { cancel } else { cancel.on_press(State::refuse_link) };
+    let mut form = col().w_full().gap(16.0).role("form").label(t!("login.link-your-account"));
+    let help = if link.asks_password {
+        // For password managers to find the password of this account.
+        let account =
+            locked_field(t, "email", t!("common.email"), &link.email).w_full().h(44.0).px(18.0).radius(radius::PILL);
+        let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
+        let password = pill_field(t, password, "password", t!("common.password"), t!("common.password"))
+            .autofill(Autofill::CurrentPassword)
+            .on_submit(State::accept_link);
+        form = form.child(labelled(t, t!("common.email"), account)).child(labelled(t, t!("common.password"), password));
+        words(t, t!("login.link-admin", provider = link.provider))
+    } else {
+        form = form.child(label(t!("login.link-loses"), UI, t.danger_text).wrap().align(Align::Center).key("loses"));
+        words(t, t!("login.link-unproven", email = link.email, provider = link.provider))
+    };
+    let go = if link.asks_password { t!("login.link-and-log-in") } else { t!("login.link-anyway") };
+    let form = form
+        .children(alert(t, s.login.error.as_ref()))
+        .child(primary(s, t, "link-accept", go, State::accept_link))
+        .child(cancel);
+    screen(s, t, t!("login.link-your-account"), [help, form])
 }
 
 /// A button for each provider of the server.

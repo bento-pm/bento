@@ -1,15 +1,17 @@
 //! What people type, and what each form sends.
 
 use bento_api::{
-    Account, Credentials, DeleteWorkspace, Email, EmailChange, EmailNotifications, NewPassword, NewSignUp,
-    PasswordReset, PasswordResetRequest, Preferences, Profile, Storage, StorageChange, StorageSaved, Workspace,
-    WorkspaceDetails, rules,
+    Account, Credentials, DeleteWorkspace, Email, EmailChange, EmailNotifications, GoTo, LinkAnswer, NewPassword,
+    NewSignUp, PasswordReset, PasswordResetRequest, PendingLink, Preferences, Profile, Storage, StorageChange,
+    StorageSaved, Workspace, WorkspaceDetails, rules,
 };
 use rune::{FileDialogOptions, FileHandleResult, Image, SecretInput, TextEdit, Tx};
 
 use crate::client::{Body, Failure, Reply, Request};
 use crate::route::Route;
 use crate::state::{State, request};
+
+const LINK: &str = "/api/v1/session/link";
 
 #[derive(Default)]
 pub struct LoginForm {
@@ -29,6 +31,8 @@ pub struct LoginForm {
     /// `/reset-password/{token}`: the email of the account, or why the link does not work. `None` until the server
     /// answers. The new password is typed in `password`.
     pub reset: Option<Result<String, String>>,
+    /// `/link-account`: what the sign-in asks, or why there is none. `None` until the server answers.
+    pub link: Option<Result<PendingLink, String>>,
     /// A path of this site to open once signed in, from `/login?next=`.
     pub next: Option<String>,
 }
@@ -313,48 +317,72 @@ impl State {
         }
         let name = self.login.name.text.trim().to_owned();
         let email = self.login.email.text.trim().to_lowercase();
-        let password = self.login.password.expose_secret(str::to_owned);
         if !rules::valid_name(&name) {
             return self.refuse_login("name", rules::NAME_INVALID, tx);
         }
         if !rules::valid_email(&email) {
             return self.refuse_login("email", rules::EMAIL_INVALID, tx);
         }
-        if !rules::valid_password(&password) {
-            return self.refuse_login("new-password", rules::PASSWORD_INVALID, tx);
-        }
         self.busy = true;
         self.login.error = None;
         self.login.invalid = None;
         let language = Some(crate::i18n::current().to_owned());
-        let body = Body::json(&NewSignUp { name, email: email.clone(), password, language });
+        let body = Body::json(&NewSignUp { name, email: email.clone(), language });
         self.client.send(request("POST", "/api/v1/sign-ups", body), move |s, sent: Reply, _| {
             s.busy = false;
             match sent {
-                Ok(_) => {
-                    s.login.password.clear();
-                    s.login.sent = Some(email);
-                }
+                Ok(_) => s.login.sent = Some(email),
                 Err(failure) => s.login.error = Some(failure.message),
             }
         });
     }
 
-    /// Opening the link makes the account and signs in.
-    pub fn confirm_sign_up(&mut self, token: &str) {
+    /// Makes the account of the link with the password chosen, which signs in.
+    pub fn submit_confirm(&mut self, tx: &mut Tx) {
+        let Route::ConfirmSignUp(token) = &self.route else { return };
+        self.choose_password(&format!("/api/v1/sign-ups/{token}"), tx);
+    }
+
+    pub fn load_link(&mut self) {
+        self.login.link = None;
         self.login.error = None;
-        let path = format!("/api/v1/sign-ups/{token}");
-        self.client.sign_in(request("PUT", &path, Body::None), |s, reply: Reply, tx| {
-            let account = reply.and_then(|body| {
-                serde_json::from_slice::<Account>(&body)
-                    .map_err(|_| Failure { status: 0, message: t!("forms.something-wrong").to_owned() })
-            });
-            match account {
-                Ok(account) => {
-                    s.set_account(account);
-                    s.go(Route::Issues, tx);
+        self.login.invalid = None;
+        self.login.password.clear();
+        self.get(LINK, |s, found: Result<PendingLink, Failure>, tx| {
+            if s.route == Route::LinkAccount {
+                if found.as_ref().is_ok_and(|link| link.asks_password) {
+                    tx.focus_when_shown("password", false);
                 }
-                Err(failure) => s.login.error = Some(failure.message),
+                s.login.link = Some(found.map_err(|failure| failure.message));
+            }
+        });
+    }
+
+    /// Links the account, and signs in.
+    pub fn accept_link(&mut self, _: &mut Tx) {
+        let Some(Ok(link)) = &self.login.link else { return };
+        let password = link.asks_password.then(|| self.login.password.expose_secret(str::to_owned));
+        self.answer_link("POST", Body::json(&LinkAnswer { password }));
+    }
+
+    pub fn refuse_link(&mut self, _: &mut Tx) {
+        self.answer_link("DELETE", Body::None);
+    }
+
+    fn answer_link(&mut self, method: &'static str, body: Body) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.login.error = None;
+        // Not `change`: nobody is signed in yet, and a 401 is a wrong password.
+        self.client.call(request(method, LINK, body), |s, there: Result<GoTo, Failure>, tx| {
+            s.busy = false;
+            // The page is left, for the app to start with the new session or for the desktop app that waits.
+            let left = there.map_err(|e| e.message).and_then(|to| crate::preference::leave(&to.url, tx));
+            if let Err(problem) = left {
+                s.login.password.clear();
+                s.login.error = Some(problem);
             }
         });
     }
@@ -382,7 +410,15 @@ impl State {
 
     /// Sets the new password, which signs in.
     pub fn submit_reset(&mut self, tx: &mut Tx) {
-        let Some(token) = self.reset_token().filter(|_| !self.busy) else { return };
+        let Some(token) = self.reset_token() else { return };
+        self.choose_password(&format!("/api/v1/password-resets/{token}"), tx);
+    }
+
+    /// Sends the password typed to what a link of an email opened, which signs in.
+    fn choose_password(&mut self, path: &str, tx: &mut Tx) {
+        if self.busy {
+            return;
+        }
         let password = self.login.password.expose_secret(str::to_owned);
         if !rules::valid_password(&password) {
             return self.refuse_login("new-password", rules::PASSWORD_INVALID, tx);
@@ -391,8 +427,7 @@ impl State {
         self.login.error = None;
         self.login.invalid = None;
         let body = Body::json(&NewPassword { password });
-        let path = format!("/api/v1/password-resets/{token}");
-        self.client.sign_in(request("PUT", &path, body), |s, reply: Reply, tx| {
+        self.client.sign_in(request("PUT", path, body), |s, reply: Reply, tx| {
             s.busy = false;
             let account = reply.and_then(|body| {
                 serde_json::from_slice::<Account>(&body)

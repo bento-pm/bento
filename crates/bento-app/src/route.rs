@@ -11,6 +11,8 @@ pub enum Route {
     SignUp,
     /// The link sent to confirm the email of a sign-up, with its token.
     ConfirmSignUp(String),
+    /// A sign-in with a provider that asks before it takes an account.
+    LinkAccount,
     /// What the signed-in person is told about, in the current workspace.
     Inbox,
     /// What needs them (#307).
@@ -162,6 +164,7 @@ impl Route {
             ["reset-password", token] => Self::ResetPassword((*token).to_owned()),
             ["sign-up"] => Self::SignUp,
             ["sign-up", token] => Self::ConfirmSignUp((*token).to_owned()),
+            ["link-account"] => Self::LinkAccount,
             ["inbox"] => Self::Inbox,
             ["needs-you"] => Self::Attention,
             ["first-steps"] => Self::FirstSteps,
@@ -302,6 +305,7 @@ impl Route {
             Self::ResetPassword(token) => return format!("/reset-password/{token}"),
             Self::SignUp => "/sign-up",
             Self::ConfirmSignUp(token) => return format!("/sign-up/{token}"),
+            Self::LinkAccount => "/link-account",
             Self::Inbox => "/inbox",
             Self::Attention => "/needs-you",
             Self::FirstSteps => "/first-steps",
@@ -369,6 +373,7 @@ impl Route {
             Self::ResetPassword(_) => t!("route.choose-a-new-password"),
             Self::SignUp => t!("route.create-your-account"),
             Self::ConfirmSignUp(_) => t!("route.confirm-your-account"),
+            Self::LinkAccount => t!("route.link-your-account"),
             Self::Inbox => t!("route.inbox"),
             Self::Attention => t!("route.attention"),
             Self::FirstSteps => t!("route.first-steps"),
@@ -427,6 +432,7 @@ impl Route {
             | Self::ResetPassword(_)
             | Self::SignUp
             | Self::ConfirmSignUp(_)
+            | Self::LinkAccount
             | Self::Inbox
             | Self::Attention
             | Self::FirstSteps
@@ -491,6 +497,7 @@ mod tests {
             Route::ResetPassword("abc123".into()),
             Route::SignUp,
             Route::ConfirmSignUp("abc123".into()),
+            Route::LinkAccount,
             Route::Inbox,
             Route::Attention,
             Route::Projects,

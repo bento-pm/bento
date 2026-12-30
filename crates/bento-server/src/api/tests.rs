@@ -19,11 +19,11 @@ use bento_domain::{
     ApiKeyId, Attachment, AttachmentId, Change, ChangeOp, Changes, Comment, CommentId, Credentials, Cycle, CycleId,
     CycleSettings, Description, DocumentId, Event, EventId, EventSubject, ExternalIdentity, IdentityProvider,
     IdentityProviderDetails, IdentityProviderId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange,
-    IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, MemberId,
-    Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange,
+    IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks,
+    MemberId, Milestone, MilestoneChange, MilestoneId, NewIssue, Notice, Presence, Progress, Project, ProjectChange,
     ProjectDetails, ProjectId, PurgedIssues, Relation, Role, SavedView, SavedViewDetails, SavedViewId, Scopes, Sign,
-    SignInAttempt, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId, WebhookId,
-    WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId, attachment_key, preview_key,
+    SignInAttempt, SignedIn, StateCategory, StoredImage, Team, TeamDetails, TeamId, TeamPerson, User, UserId,
+    WebhookId, WorkflowState, WorkflowStateId, Workspace, WorkspaceDetails, WorkspaceId, attachment_key, preview_key,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -100,6 +100,9 @@ struct Rows {
     /// Who signs in at the provider: the issuer and subject, once they are linked to an account.
     links: Vec<(String, String, UserId)>,
     codes: Vec<(String, UserId, String)>,
+    /// Accounts nobody proved the email of.
+    unproven: Vec<UserId>,
+    pending_links: HashMap<String, bento_domain::PendingLink>,
     keys: Vec<(WorkspaceId, bento_domain::ApiKey, String)>,
     /// A person's membership has the id of their account, but in the workspaces a test names here.
     seats: Vec<(WorkspaceId, UserId, MemberId)>,
@@ -134,7 +137,7 @@ struct Rows {
     /// The links to choose a new password, by the hash of their token.
     resets: Vec<(String, UserId)>,
     /// By the hash of their token: the email, name and password hash.
-    sign_ups: Vec<(String, String, String, String)>,
+    sign_ups: Vec<(String, String, String)>,
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
     flows: HashMap<TeamId, bento_domain::TeamFlow>,
@@ -237,7 +240,6 @@ impl AccountStore for Memory {
         &self,
         email: &str,
         name: &str,
-        hash: &str,
         token: &str,
         _: DateTime<Utc>,
         _: Option<&str>,
@@ -246,14 +248,14 @@ impl AccountStore for Memory {
         if data.users.iter().any(|(u, _)| u.email == email) {
             return Ok(false);
         }
-        data.sign_ups.retain(|(_, e, _, _)| e != email);
-        data.sign_ups.push((token.into(), email.into(), name.into(), hash.into()));
+        data.sign_ups.retain(|(_, e, _)| e != email);
+        data.sign_ups.push((token.into(), email.into(), name.into()));
         Ok(true)
     }
-    async fn confirm_sign_up(&self, token: &str) -> Result<UserId> {
+    async fn confirm_sign_up(&self, token: &str, hash: &str) -> Result<UserId> {
         let mut data = self.data();
         let at = data.sign_ups.iter().position(|(t, ..)| t == token).ok_or(StoreError::NotFound)?;
-        let (_, email, name, hash) = data.sign_ups.remove(at);
+        let (_, email, name) = data.sign_ups.remove(at);
         if data.users.iter().any(|(u, _)| u.email == email) {
             return Err(StoreError::NotFound);
         }
@@ -273,7 +275,7 @@ impl AccountStore for Memory {
             email_notifications: bento_domain::EmailNotifications::default(),
             language: None,
         };
-        data.users.push((user, hash));
+        data.users.push((user, hash.into()));
         Ok(id)
     }
     async fn purge_sign_ups(&self, _: DateTime<Utc>) -> Result<u64> {
@@ -2081,7 +2083,7 @@ async fn sign_up_opens_to_some_domains_and_says_nothing_of_who_has_an_account() 
     let app = app!(stores, files, crate::mail::Mail::with(Some(outbox.clone())));
     let nobody = Client { app: &app, cookie: Cookie::new("none", "") };
     let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
-    let ask = |email: &str| json!({ "name": "Cy", "email": email, "password": "long enough" });
+    let ask = |email: &str| json!({ "name": "Cy", "email": email });
     let (status, problem) = nobody.json(Method::POST, "/api/v1/sign-ups", ask("cy@acme.test")).await;
     assert_eq!((status, &problem["message"]), (403, &json!("Accounts are made by invitation on this server.")));
     assert_eq!(nobody.send(TestRequest::with_uri("/api/v1/instance")).await.1["sign_up"], json!(false));
@@ -2113,8 +2115,6 @@ async fn sign_up_opens_to_some_domains_and_says_nothing_of_who_has_an_account() 
 
     let (status, problem) = nobody.json(Method::POST, "/api/v1/sign-ups", ask("cy@else.test")).await;
     assert_eq!((status, &problem["message"]), (403, &json!(rules::DOMAIN_REFUSED)));
-    let bad = json!({ "name": "Cy", "email": "cy@acme.test", "password": "short" });
-    assert_eq!(nobody.json(Method::POST, "/api/v1/sign-ups", bad).await.0, 422);
     assert_eq!(nobody.json(Method::POST, "/api/v1/sign-ups", ask(" CY@acme.test")).await, (202, Value::Null));
     let sent = async || {
         for _ in 0..100 {
@@ -2136,13 +2136,15 @@ async fn sign_up_opens_to_some_domains_and_says_nothing_of_who_has_an_account() 
     assert!(to == "bob@b.c" && text.contains("you already have one"), "{text}");
 
     let path = format!("/api/v1/sign-ups/{token}");
-    let response = app.call(TestRequest::put().uri(&path).to_request()).await.unwrap();
+    assert_eq!(nobody.json(Method::PUT, &path, json!({ "password": "short" })).await.0, 422, "the link still works");
+    let chosen = json!({ "password": "long enough" });
+    let response = app.call(TestRequest::put().uri(&path).set_json(&chosen).to_request()).await.unwrap();
     assert_eq!(response.status(), 200);
     let cookie = response.response().cookies_0_18().next().unwrap().into_owned();
     let cy = Client { app: &app, cookie };
     let me = cy.send(TestRequest::with_uri("/api/v1/me")).await.1;
     assert_eq!((&me["email"], &me["workspaces"][0]["id"]), (&json!("cy@acme.test"), &json!(ws)), "joined");
-    assert_eq!(nobody.json(Method::PUT, &path, json!({})).await.0, 404, "once");
+    assert_eq!(nobody.json(Method::PUT, &path, chosen).await.0, 404, "once");
 }
 
 #[actix_web::test]
@@ -4774,19 +4776,43 @@ impl IdentityStore for Memory {
         Ok(())
     }
     /// Links by email, or refuses: the other rules are tested with the database.
-    async fn sign_in_with(&self, provider: IdentityProviderId, who: &ExternalIdentity) -> Result<UserId> {
+    async fn sign_in_with(
+        &self,
+        provider: IdentityProviderId,
+        who: &ExternalIdentity,
+        given: Option<LinkAsks>,
+    ) -> Result<SignedIn> {
         let mut data = self.data();
         let details = data.providers.iter().find(|p| p.id == provider).ok_or(StoreError::NotFound)?.details.clone();
         if let Some(link) = data.links.iter().find(|l| l.0 == details.issuer && l.1 == who.subject) {
-            return Ok(link.2);
+            return Ok(SignedIn::As(link.2));
         }
         let email = who.email.clone().ok_or_else(|| StoreError::Invalid("email".into()))?;
-        let user = data.users.iter().find(|(u, _)| u.email == email).map(|(u, _)| u.id).ok_or(StoreError::NotFound)?;
+        let found = data.users.iter().find(|(u, _)| u.email == email).map(|(u, _)| (u.id, u.is_admin));
+        let (user, admin) = found.ok_or(StoreError::NotFound)?;
         if !details.link_by_email {
             return Err(StoreError::Conflict("email".into()));
         }
+        let asks = match admin {
+            true => Some(LinkAsks::Password),
+            false => data.unproven.contains(&user).then_some(LinkAsks::Agreement),
+        };
+        if let Some(asks) = asks.filter(|asks| given != Some(*asks)) {
+            return Ok(SignedIn::Asks(asks));
+        }
         data.links.push((details.issuer, who.subject.clone(), user));
-        Ok(user)
+        Ok(SignedIn::As(user))
+    }
+    async fn keep_link(&self, token_hash: &str, link: &bento_domain::PendingLink) -> Result<()> {
+        self.data().pending_links.insert(token_hash.into(), link.clone());
+        Ok(())
+    }
+    async fn pending_link(&self, token_hash: &str) -> Result<Option<bento_domain::PendingLink>> {
+        Ok(self.data().pending_links.get(token_hash).cloned())
+    }
+    async fn drop_link(&self, token_hash: &str) -> Result<()> {
+        self.data().pending_links.remove(token_hash);
+        Ok(())
     }
     async fn keep_code(&self, code_hash: &str, user: UserId, challenge: &str) -> Result<()> {
         self.data().codes.push((code_hash.into(), user, challenge.into()));
@@ -5054,6 +5080,76 @@ async fn a_provider_signs_in_the_desktop_app_through_the_browser() {
     let bob = Client { app: &app, cookie: session };
     assert_eq!(bob.send(TestRequest::with_uri("/api/v1/me")).await.1["email"], "bob@b.c");
     assert_eq!(trade(&code, "mine").await.status(), 401, "used");
+}
+
+#[actix_web::test]
+async fn a_provider_asks_before_it_takes_an_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, files) = fixture(dir.path()).await;
+    let app = app!(stores, files);
+    let ann = sign_in_as(&app, "ann@b.c").await;
+    let typed = json!({
+        "name": "K", "issuer": "https://id.b.c", "client_id": "b", "client_secret": "h", "role": "member",
+        "link_by_email": true,
+    });
+    let made = ann.json(Method::POST, "/api/v1/admin/identity-providers", typed).await.1;
+    let start = format!("/auth/start/{}", made["providers"][0]["id"].as_str().unwrap());
+    let bob = memory.data().users.iter().find(|(u, _)| u.email == "bob@b.c").unwrap().0.id;
+    memory.data().unproven.push(bob);
+
+    let send = async |request: TestRequest, cookie: Option<&Cookie<'static>>| {
+        let request = cookie.into_iter().fold(request, |request, cookie| request.cookie_0_18(cookie.clone()));
+        let response = app.call(request.to_request()).await.unwrap();
+        let status = response.status().as_u16();
+        let to = response.headers().get("location").map(|to| to.to_str().unwrap().to_owned()).unwrap_or_default();
+        let cookies: Vec<Cookie<'static>> = response.response().cookies_0_18().map(|c| c.into_owned()).collect();
+        let body: Value = serde_json::from_slice(&read_body(response).await).unwrap_or(Value::Null);
+        (status, to, cookies, body)
+    };
+    // Comes back from the provider, and gives the cookie of what waits.
+    let come_back = async |query: &str, email: &str| {
+        let attempt = send(TestRequest::with_uri(&format!("{start}?{query}")), None).await.2[0].clone();
+        let subject = email.to_owned();
+        memory.data().coming = Some(ExternalIdentity { subject, email: Some(email.into()), name: String::new() });
+        let (_, to, cookies, _) = send(TestRequest::with_uri("/auth/callback?code=good&state=s"), Some(&attempt)).await;
+        assert_eq!(to, "/link-account");
+        assert!(cookies.iter().all(|c| c.name() != "bento_session"), "not signed in yet");
+        let link = cookies.into_iter().find(|c| c.name() == "bento_link").unwrap();
+        assert!(link.http_only().unwrap() && link.same_site() == Some(actix_web::cookie_0_18::SameSite::Strict));
+        link
+    };
+    let path = "/api/v1/session/link";
+    let answer = |body: Value| TestRequest::post().uri(path).set_json(body);
+    let signed_in = |cookies: &[Cookie<'static>]| cookies.iter().any(|c| c.name() == "bento_session");
+
+    // Without the cookie of the browser that came back, there is nothing to agree to.
+    let link = come_back("next=%2Finbox", "bob@b.c").await;
+    assert_eq!(send(TestRequest::with_uri(path), None).await.0, 404);
+    assert_eq!(send(answer(json!({})), None).await.0, 404);
+    let asked = send(TestRequest::with_uri(path), Some(&link)).await.3;
+    assert_eq!(asked, json!({ "provider": "K", "email": "bob@b.c", "asks_password": false }));
+    let (status, _, cookies, left) = send(TestRequest::delete().uri(path), Some(&link)).await;
+    assert_eq!((status, &left["url"]), (200, &json!("/login?problem=cancelled&next=%2Finbox")));
+    assert!(!signed_in(&cookies) && memory.data().links.is_empty(), "nothing changed");
+    assert_eq!(send(answer(json!({})), Some(&link)).await.0, 404, "it is over");
+
+    let link = come_back("next=%2Finbox", "bob@b.c").await;
+    let (status, _, cookies, done) = send(answer(json!({})), Some(&link)).await;
+    assert_eq!((status, &done["url"], signed_in(&cookies)), (200, &json!("/inbox"), true));
+    assert_eq!(memory.data().links.len(), 1);
+
+    // An instance admin gives their password, in the desktop app too.
+    let challenge = crate::auth::sha256("mine");
+    let link = come_back(&format!("port=4000&challenge={challenge}"), "ann@b.c").await;
+    assert_eq!(send(TestRequest::with_uri(path), Some(&link)).await.3["asks_password"], true);
+    for wrong in [json!({}), json!({ "password": "wrong" })] {
+        assert_eq!(send(answer(wrong), Some(&link)).await.0, 401);
+    }
+    assert_eq!(memory.data().links.len(), 1);
+    let (status, _, cookies, done) = send(answer(json!({ "password": "right" })), Some(&link)).await;
+    assert_eq!((status, signed_in(&cookies)), (200, false), "the session is the app's");
+    assert!(done["url"].as_str().unwrap().starts_with("http://127.0.0.1:4000/?code="));
+    assert_eq!(memory.data().links.len(), 2);
 }
 
 /// The status and what is said, for a request with this key.

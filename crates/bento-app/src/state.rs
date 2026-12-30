@@ -265,7 +265,7 @@ impl State {
 
     /// Where this person may go, and where they land otherwise.
     fn allowed(&self, route: Route) -> Route {
-        if matches!(route, Route::Invite(_) | Route::ResetPassword(_) | Route::ConfirmSignUp(_)) {
+        if matches!(route, Route::Invite(_) | Route::ResetPassword(_) | Route::ConfirmSignUp(_) | Route::LinkAccount) {
             return route;
         }
         let Some(account) = self.account() else {
@@ -361,10 +361,13 @@ impl State {
                 self.login.error = None;
                 tx.focus_when_shown("name", false);
             }
-            Route::ConfirmSignUp(token) => {
-                let token = token.clone();
-                self.confirm_sign_up(&token);
+            Route::ConfirmSignUp(_) => {
+                self.login.error = None;
+                self.login.invalid = None;
+                self.login.password.clear();
+                tx.focus_when_shown("new-password", false);
             }
+            Route::LinkAccount => self.load_link(),
             Route::Email => {
                 self.email = crate::forms::EmailForm::default();
                 self.load_email();
@@ -512,6 +515,7 @@ impl State {
                 | Route::ForgotPassword
                 | Route::SignUp
                 | Route::ConfirmSignUp(_)
+                | Route::LinkAccount
         );
         let route = if keep { self.route.clone() } else { Route::Login };
         self.show(route, tx);

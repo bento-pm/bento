@@ -924,7 +924,11 @@ mod tests {
         // It writes the link itself, green, with a diff of its own.
         let own = w.attach(w.agent, w.issue, 0).await;
         let lie = w.link(w.issue, 0, CiStatus::Success, Some(own));
-        let (saved, _) = w.pg.upsert(w.ws, w.agent, &lie, None).await.unwrap();
+        assert!(matches!(w.pg.upsert(w.ws, w.agent, &lie, None).await, Err(StoreError::Invalid(why)) if why == "diff"));
+        // Unless it did before an admin named the forge's account.
+        let (saved, _) = w.pg.upsert(w.ws, w.agent, &ExternalLink { attachment: None, ..lie }, None).await.unwrap();
+        let before = "UPDATE external_links SET attachment_id = $1 WHERE issue_id = $2";
+        sqlx::query(before).bind(own.0).bind(w.issue.0).execute(&w.pg.0).await.unwrap();
         let candidate = MergeCandidate { by: w.agent, ..w.candidate(saved, w.session, DOCS) };
         w.pg.judge(w.ws, &candidate).await.unwrap();
         nothing("only the forge's account is believed").await;

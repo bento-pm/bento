@@ -33,7 +33,7 @@ pub trait Bento: Send + Sync {
     async fn brought(&self, commit: &str) -> Result<Vec<String>, bento_sdk::Error>;
     async fn states(&self, team: &str) -> Result<Vec<WorkflowState>, bento_sdk::Error>;
     async fn move_to(&self, issue: &str, state: &str) -> Result<(), bento_sdk::Error>;
-    /// The name of the file the link at this URL holds, if any.
+    /// The name of the file the link at this URL holds, if `bento-git` attached it: anyone can name one as it does.
     async fn snapshot(&self, issue: &str, url: &str) -> Result<Option<String>, bento_sdk::Error>;
     /// Attaches a file to the issue: its id.
     async fn attach(&self, issue: &str, name: &str, body: Vec<u8>) -> Result<String, bento_sdk::Error>;
@@ -44,6 +44,8 @@ pub trait Bento: Send + Sync {
 pub struct Sdk {
     pub client: bento_sdk::Client,
     pub workspace: String,
+    /// The membership it acts as.
+    pub me: String,
 }
 
 #[async_trait]
@@ -89,7 +91,7 @@ impl Bento for Sdk {
             return Ok(None);
         };
         let files = self.client.read_attachments(&self.workspace, issue).await?;
-        Ok(files.into_iter().find(|file| file.id == held).map(|file| file.file_name))
+        Ok(files.into_iter().find(|file| file.id == held && file.uploaded_by == self.me).map(|file| file.file_name))
     }
 
     async fn attach(&self, issue: &str, name: &str, body: Vec<u8>) -> Result<String, bento_sdk::Error> {
@@ -285,7 +287,7 @@ async fn write(
         let Some(issue) = bento.issue(&key).await? else { continue };
         let sessions = bento.sessions(&issue.id).await?;
         let session = sessions.into_iter().find(|s| s.branch.as_deref() == Some(mr.branch.as_str())).map(|s| s.id);
-        let mut attachment = None;
+        let (mut attachment, mut unread) = (None, false);
         if bento.snapshot(&issue.id, &mr.url).await?.as_deref() != Some(name.as_str()) {
             if diff.is_none() {
                 diff = Some(match forge.diff(mr).await {
@@ -299,6 +301,7 @@ async fn write(
             if let Some(Some(body)) = &diff {
                 attachment = Some(bento.attach(&issue.id, &name, body.clone()).await?);
             }
+            unread = attachment.is_none();
         }
         if mr.state == LinkState::Merged && commits.is_none() {
             commits = Some(forge.merged_commits(mr.number).await.unwrap_or_else(|e| {
@@ -323,7 +326,8 @@ async fn write(
             mergeable: Some(mergeable),
             undone: undone.then_some(true),
         };
-        let asked = bento.link(&issue.id, &link).await?;
+        // Without the forge's diff, what was approved may be someone else's: the next pass tells.
+        let asked = bento.link(&issue.id, &link).await?.filter(|_| !unread);
         linked.push(Linked { key, issue, asked, ci: ci.status });
     }
     Ok(linked)
@@ -641,7 +645,7 @@ pub mod tests {
             Ok(Ci { status: ci, sure: ci == CiStatus::Success && !self.skipped, url: None })
         }
         async fn diff(&self, _: &MergeRequest) -> Result<String, ForgeError> {
-            Ok(self.diff.clone())
+            if self.diff == "down" { Err(ForgeError::Status(502)) } else { Ok(self.diff.clone()) }
         }
         async fn lands(&self, _: &MergeRequest) -> Result<Option<String>, ForgeError> {
             Ok(self.lands.clone())
@@ -686,6 +690,11 @@ pub mod tests {
         let last = bento.links.lock().unwrap().last().unwrap().1.clone();
         assert_eq!((last.state, last.mergeable), (Some(LinkState::Merged), Some(true)));
         assert_eq!(bento.moved.lock().unwrap().len(), 1);
+
+        // Its diff cannot be read, so whose Bento shows is unknown: it waits.
+        let (bento, git) = (asked(), Merging { diff: "down".into(), ..forge(CiStatus::Success, vec![Ok(())]) });
+        track(&bento, &git, &open(), squash).await.unwrap();
+        assert_eq!((count(&git), bento.refused.lock().unwrap().len()), (0, 0));
 
         // A refusal is told, and not tried again.
         let (bento, git) = (asked(), forge(CiStatus::None, vec![refused("There is a conflict.")]));

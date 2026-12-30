@@ -2759,8 +2759,20 @@ fn a_sign_up_sends_a_link_and_the_link_signs_in() {
     app.0.update(|s, _| {
         s.login.name = rune::TextEdit::new(" Ada ");
         s.login.email = rune::TextEdit::new("Ada@Bento.local");
-        s.login.password = rune::SecretInput::new("short");
     });
+    app.frame();
+    assert!(app.0.find("new-password").is_none(), "chosen by who opens the link");
+    app.click("create-account");
+    let sent = app.answer("POST /api/v1/sign-ups", Ok(""));
+    assert_eq!(sent, r#"{"name":"Ada","email":"ada@bento.local","language":"en"}"#);
+    assert!(app.0.find("sent").is_some() && app.0.find("email").is_none());
+
+    let mut app = App::open(Route::ConfirmSignUp("tok".into()));
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.frame();
+    assert_eq!(app.route(), &Route::ConfirmSignUp("tok".into()), "it opens signed out");
+    assert!(app.0.state.client.sent.is_empty(), "opening the link makes nothing yet");
+    app.0.update(|s, _| s.login.password = rune::SecretInput::new("short"));
     app.frame();
     app.click("create-account");
     assert!(app.0.state.client.sent.is_empty(), "refused before it is sent");
@@ -2768,17 +2780,42 @@ fn a_sign_up_sends_a_link_and_the_link_signs_in() {
     app.0.update(|s, _| s.login.password = rune::SecretInput::new("long enough"));
     app.frame();
     app.click("create-account");
-    let sent = app.answer("POST /api/v1/sign-ups", Ok(""));
-    assert_eq!(sent, r#"{"name":"Ada","email":"ada@bento.local","password":"long enough","language":"en"}"#);
-    assert!(app.0.find("sent").is_some() && app.0.find("email").is_none());
-
-    let mut app = App::open(Route::ConfirmSignUp("tok".into()));
-    app.0.update(|s, tx| s.sign_out(tx));
-    app.frame();
-    assert_eq!(app.route(), &Route::ConfirmSignUp("tok".into()), "it opens signed out");
-    app.answer("PUT /api/v1/sign-ups/tok", Ok(&json(&account(false))));
+    app.answer("PUT /api/v1/sign-ups/tok", Err(404));
+    assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 404"));
+    app.click("create-account");
+    let sent = app.answer("PUT /api/v1/sign-ups/tok", Ok(&json(&account(false))));
+    assert_eq!(sent, r#"{"password":"long enough"}"#);
     assert_eq!(app.route(), &Route::Issues);
     assert!(app.0.state.account().is_some());
+}
+
+#[test]
+fn a_sign_in_that_takes_an_account_says_what_is_lost_first() {
+    let open = |asks_password: bool| {
+        let mut app = App::open(Route::LinkAccount);
+        app.0.update(|s, tx| s.sign_out(tx));
+        app.frame();
+        assert_eq!(app.route(), &Route::LinkAccount, "it opens signed out");
+        let link =
+            bento_api::PendingLink { provider: "Keycloak".into(), email: "ada@bento.local".into(), asks_password };
+        app.answer("GET /api/v1/session/link", Ok(&json(&link)));
+        app
+    };
+    let mut app = open(false);
+    assert!(app.0.find("loses").is_some() && app.0.find("password").is_none());
+    app.click("link-cancel");
+    assert_eq!(app.answer("DELETE /api/v1/session/link", Err(404)), "");
+    assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 404"));
+    app.click("link-accept");
+    assert_eq!(app.answer("POST /api/v1/session/link", Err(500)), "{}");
+
+    let mut app = open(true);
+    assert!(app.0.find("loses").is_none(), "an instance admin loses nothing");
+    app.0.update(|s, _| s.login.password = rune::SecretInput::new("hers"));
+    app.frame();
+    app.click("link-accept");
+    assert_eq!(app.answer("POST /api/v1/session/link", Err(401)), r#"{"password":"hers"}"#);
+    assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 401"));
 }
 
 #[test]

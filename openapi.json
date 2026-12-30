@@ -1509,13 +1509,143 @@
         ]
       }
     },
+    "/api/v1/session/link": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Read what a sign-in with a provider asks",
+        "description": "For the browser that came back from the provider, for ten minutes.",
+        "operationId": "read_link",
+        "responses": {
+          "200": {
+            "description": "What it asks before it links the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingLink"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No sign-in waits in this browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Link the account, and sign in",
+        "description": "An account whose email nobody proved loses its password, sessions, API keys and connected apps. The account of an\ninstance admin loses nothing, and asks its password: wrong ones are limited as at sign-in.",
+        "operationId": "accept_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Linked. A browser has its session, as an HttpOnly cookie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoTo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No sign-in waits in this browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords: the message says how long to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Leave the account as it is",
+        "operationId": "refuse_link",
+        "responses": {
+          "200": {
+            "description": "Nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoTo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No sign-in waits in this browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/sign-ups": {
       "post": {
         "tags": [
           "account"
         ],
         "summary": "Ask for an account",
-        "description": "Sends a link to the email, which makes the account when opened, within 24 hours. The answer is the same whether\nthe email has an account or not, and comes before the email is sent.",
+        "description": "Sends a link to the email, to choose a password and make the account with, within 24 hours. The answer is the same whether\nthe email has an account or not, and comes before the email is sent.",
         "operationId": "ask",
         "requestBody": {
           "content": {
@@ -1573,7 +1703,7 @@
           "account"
         ],
         "summary": "Confirm an account with the link sent to its email",
-        "description": "Makes the account, which joins the workspaces that let in its email's domain, and signs it in, as the same\nHttpOnly cookie as a sign-in. The link then works no more.",
+        "description": "Makes the account with this password, which joins the workspaces that let in its email's domain, and signs it in, as the same\nHttpOnly cookie as a sign-in. The link then works no more.",
         "operationId": "confirm",
         "parameters": [
           {
@@ -1586,6 +1716,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPassword"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Made and signed in",
@@ -1599,6 +1739,16 @@
           },
           "404": {
             "description": "The link was used, is too old, or the email has an account by now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The password is too short or too long",
             "content": {
               "application/json": {
                 "schema": {
@@ -8475,7 +8625,7 @@
             }
           },
           "403": {
-            "description": "Not a member of this team, or the issue is in the trash",
+            "description": "Not a member of this team, the issue is in the trash, or a diff that is not from the agent named for the forge",
             "content": {
               "application/json": {
                 "schema": {
@@ -8654,7 +8804,7 @@
             }
           },
           "409": {
-            "description": "Not open, at another commit, not approved, its CI has not passed, or Bento may not merge there",
+            "description": "Not open, at another commit or with another diff than the one approved, not approved, its CI has not passed, or Bento may not merge there",
             "content": {
               "application/json": {
                 "schema": {
@@ -13752,7 +13902,7 @@
             }
           },
           "403": {
-            "description": "Not a member of this team nor an admin",
+            "description": "Not a member of this team nor an admin, or may not start the agent",
             "content": {
               "application/json": {
                 "schema": {
@@ -16105,7 +16255,7 @@
           "account"
         ],
         "summary": "Come back from a provider",
-        "description": "Opens the session of a password sign-in, as the same HttpOnly cookie. For the desktop app, the browser gets no\nsession: it takes a code to the app.",
+        "description": "Opens the session of a password sign-in, as the same HttpOnly cookie. For the desktop app, the browser gets no\nsession: it takes a code to the app. When an account already has the email, and linking it asks something, the\nbrowser goes to `/link-account`.",
         "operationId": "come_back",
         "parameters": [
           {
@@ -18842,6 +18992,18 @@
           }
         }
       },
+      "GoTo": {
+        "type": "object",
+        "description": "Where the browser goes next.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "IdentityProvider": {
         "type": "object",
         "description": "An OpenID Connect provider. Its secret is never sent back.",
@@ -19856,6 +20018,19 @@
           "headless",
           "interactive"
         ]
+      },
+      "LinkAnswer": {
+        "type": "object",
+        "description": "What agrees to link an account.",
+        "properties": {
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The password of the account, when it is asked."
+          }
+        }
       },
       "LinkKind": {
         "type": "string",
@@ -21313,11 +21488,10 @@
       },
       "NewSignUp": {
         "type": "object",
-        "description": "What someone asks an account with. It works once they open the link sent to the email.",
+        "description": "What someone asks an account with. They choose its password once they open the link sent to the email.",
         "required": [
           "name",
-          "email",
-          "password"
+          "email"
         ],
         "properties": {
           "email": {
@@ -21333,10 +21507,6 @@
           "name": {
             "type": "string",
             "description": "1 to 64 characters."
-          },
-          "password": {
-            "type": "string",
-            "description": "8 to 256 characters."
           }
         }
       },
@@ -21739,6 +21909,28 @@
         "properties": {
           "email": {
             "type": "string"
+          }
+        }
+      },
+      "PendingLink": {
+        "type": "object",
+        "description": "A first sign-in with a provider that waits, as an account already has this email.",
+        "required": [
+          "provider",
+          "email",
+          "asks_password"
+        ],
+        "properties": {
+          "asks_password": {
+            "type": "boolean",
+            "description": "`true`: an instance admin's account, which only its password links. `false`: nobody proved the email of the\naccount, so linking it removes its password and closes its sessions, API keys and connected apps."
+          },
+          "email": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "description": "The name of the provider."
           }
         }
       },

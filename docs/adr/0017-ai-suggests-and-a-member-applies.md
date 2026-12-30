@@ -19,7 +19,8 @@ directly, with no runner. Each workspace and each team chooses.
   criteria have a button of their own: agents are judged by them (ADR-0040 counts them as the member's).
 - **How it runs** is `off`, `agent` or `llm`. The workspace sets it in `workspace_ai`, and a team may override it in
   `teams.ai_mode`. In `agent` mode, the suggestion opens an agent session with `purpose = 'suggest'`. Its runner answers
-  with `PUT …/suggestion`. The grant check of ADR-0016 is skipped: the admin who named the agent chose it for everyone.
+  with `PUT …/suggestion`. Who asks needs no grant of ADR-0016: who named the agent chose it for
+  everyone. An admin names it for the workspace; for a team, a member may too, if they may start that agent.
   In `llm` mode, a server loop calls a model with the issue, the team's labels and people, and the titles of its open
   issues. Before saving, it keeps only the ids it was shown.
 - **The URL says the format** (#370): Anthropic's Messages API when it ends in `/messages`, OpenAI-compatible chat

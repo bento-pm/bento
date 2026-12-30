@@ -28,6 +28,8 @@ const NOT_LINKED: &str = "This merge request is not linked to the issue.";
 const NOT_OPEN: &str = "This merge request is not open.";
 const HEAD_MOVED: &str = "This merge request is at another commit now: review it again.";
 const NOT_MERGEABLE: &str = "Bento may not merge in this repository.";
+const DIFF_MOVED: &str = "The diff of this merge request is not the one that was approved: review it again.";
+const DIFF_NOT_THEIRS: &str = "Only the agent named for the forge attaches the diff of a merge request.";
 const NOT_APPROVED: &str = "This commit is not approved.";
 const CI_NOT_PASSED: &str = "The CI of this commit has not passed.";
 
@@ -37,6 +39,7 @@ fn merge_refusal(e: StoreError) -> Refusal {
         StoreError::Invalid(what) if what == "link" => Refusal::invalid(NOT_LINKED),
         StoreError::Invalid(what) if what == "closed" => conflict(NOT_OPEN),
         StoreError::Invalid(what) if what == "head" => conflict(HEAD_MOVED),
+        StoreError::Invalid(what) if what == "diff" => conflict(DIFF_MOVED),
         StoreError::Invalid(what) if what == "mergeable" => conflict(NOT_MERGEABLE),
         StoreError::Invalid(what) if what == "review" => conflict(NOT_APPROVED),
         StoreError::Invalid(what) if what == "ci" => conflict(CI_NOT_PASSED),
@@ -48,6 +51,7 @@ fn refusal(e: StoreError) -> Refusal {
     match e {
         StoreError::NotFound => Refusal::new(StatusCode::FORBIDDEN, TRASHED),
         StoreError::Invalid(what) if what == "attachment" => Refusal::invalid(ATTACHMENT_INVALID),
+        StoreError::Invalid(what) if what == "diff" => Refusal::new(StatusCode::FORBIDDEN, DIFF_NOT_THEIRS),
         StoreError::Invalid(what) if what == "session" => Refusal::invalid(SESSION_INVALID),
         StoreError::Invalid(_) => Refusal::invalid(rules::LINK_INVALID),
         e => Refusal::failed(&e),
@@ -142,7 +146,7 @@ pub async fn read_external_links(
     ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
 ), request_body = LinkUpsert, responses(
     (status = 200, description = "What it is now", body = ExternalLink),
-    (status = 403, description = "Not a member of this team, or the issue is in the trash", body = Problem),
+    (status = 403, description = "Not a member of this team, the issue is in the trash, or a diff that is not from the agent named for the forge", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
     (status = 422, description = "Not valid, or an attachment or a session of another issue", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
@@ -306,7 +310,7 @@ pub async fn delete_external_link(
     (status = 200, description = "Asked", body = ExternalLink),
     (status = 403, description = "Not a member of this team, the issue is in the trash, or a key without the scope `review`", body = Problem),
     (status = 404, description = "No such issue", body = Problem),
-    (status = 409, description = "Not open, at another commit, not approved, its CI has not passed, or Bento may not merge there", body = Problem),
+    (status = 409, description = "Not open, at another commit or with another diff than the one approved, not approved, its CI has not passed, or Bento may not merge there", body = Problem),
     (status = 422, description = "No such merge request on this issue", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/issues/{issue}/external_links/merge")]

@@ -34,6 +34,9 @@ fn refusal(e: &StoreError) -> Refusal {
     match e {
         StoreError::NotFound => not_found(),
         StoreError::Invalid(what) if what == "agent" => Refusal::invalid(AGENT_INVALID),
+        StoreError::Invalid(what) if what == "granted" => {
+            Refusal::new(StatusCode::FORBIDDEN, super::agent_sessions::NOT_GRANTED)
+        }
         StoreError::Invalid(what) if what == "off" => Refusal::new(StatusCode::CONFLICT, OFF),
         StoreError::Invalid(what) if what == "duplicates" => {
             Refusal::invalid("A duplicate is not an issue of the workspace out of the trash, or it is this one.")
@@ -119,7 +122,7 @@ pub async fn read_flow(req: HttpRequest, stores: Data<Stores>, path: Path<(Works
     ("team" = String, Path, description = "Id of the team"),
 ), responses(
     (status = 200, description = "Saved", body = TeamFlow),
-    (status = 403, description = "Not a member of this team nor an admin", body = Problem),
+    (status = 403, description = "Not a member of this team nor an admin, or may not start the agent", body = Problem),
     (status = 404, description = "No such team", body = Problem),
     (status = 422, description = "A deadline or the agent is not valid", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]

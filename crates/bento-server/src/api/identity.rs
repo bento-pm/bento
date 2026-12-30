@@ -8,20 +8,29 @@ use actix_web::{HttpRequest, HttpResponse, delete, get, post, put};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bento_api::{
-    Account, IdentityProvider, IdentityProviderDetails, IdentityProviders, Problem, Role, SignInCode, rules,
+    Account, GoTo, IdentityProvider, IdentityProviderDetails, IdentityProviders, LinkAnswer, PendingLink, Problem,
+    Role, SignInCode, rules,
 };
 use bento_domain::ports::StoreError;
-use bento_domain::{ExternalIdentity, IdentityProviderId, SignInAttempt, User, UserId, WorkspaceId};
+use bento_domain::{
+    ExternalIdentity, IdentityProviderId, LinkAsks, SignInAttempt, SignedIn, User, UserId, WorkspaceId,
+};
 use serde::Deserialize;
 
 use super::members::{domain_role, role};
 use super::teams::not_found;
-use super::{Answer, Refusal, account_body, instance_admin};
+use super::{Answer, Refusal, account_body, instance_admin, with_tries};
+use crate::limits::Limiter;
 use crate::{Stores, auth, workspace};
 
 /// What the browser keeps while it is at the provider: it ties the way back to who started.
 const ATTEMPT: &str = "bento_sign_in";
 const ATTEMPT_MINUTES: i64 = 10;
+/// What the browser keeps while a sign-in asks something. In a cookie and not in the address: a link sent by someone
+/// else would make people agree to a sign-in that is not theirs.
+const LINK: &str = "bento_link";
+const LINK_PATH: &str = "/api/v1/session/link";
+const LINK_GONE: &str = "This sign-in took too long, or was started in another browser. Start again.";
 
 fn redirect_uri() -> String {
     format!("{}/auth/callback", workspace::public_url().trim_end_matches('/'))
@@ -201,6 +210,16 @@ fn attempt_cookie(value: String, max_age: Duration) -> Cookie<'static> {
         .build()
 }
 
+fn link_cookie(value: String, max_age: Duration) -> Cookie<'static> {
+    Cookie::build((LINK, value))
+        .path(LINK_PATH)
+        .http_only(true)
+        .secure(workspace::public_url().starts_with("https://"))
+        .same_site(SameSite::Strict)
+        .max_age(max_age)
+        .build()
+}
+
 fn redirect(to: &str, cookies: impl IntoIterator<Item = Cookie<'static>>) -> HttpResponse {
     let mut answer = HttpResponse::SeeOther();
     answer.insert_header((LOCATION, to)).insert_header((CACHE_CONTROL, "no-store"));
@@ -224,15 +243,17 @@ impl Desktop {
     }
 }
 
-/// Back to the login screen, which says why, and still knows where to go after. `problem` is one of
-/// `rules::SIGN_IN_PROBLEMS`.
-fn refused(problem: &str, desktop: Option<&Desktop>, next: Option<&str>) -> HttpResponse {
+/// The login screen, which says why, and still knows where to go after. `problem` is one of `rules::SIGN_IN_PROBLEMS`.
+fn refusal(problem: &str, desktop: Option<&Desktop>, next: Option<&str>) -> String {
     let web = || {
         let next = next.map(|next| url::form_urlencoded::byte_serialize(next.as_bytes()).collect::<String>());
         format!("/login?problem={problem}{}", next.map(|next| format!("&next={next}")).unwrap_or_default())
     };
-    let to = desktop.map_or_else(web, |app| app.address("problem", problem));
-    redirect(&to, [attempt_cookie(String::new(), Duration::ZERO)])
+    desktop.map_or_else(web, |app| app.address("problem", problem))
+}
+
+fn refused(problem: &str, desktop: Option<&Desktop>, next: Option<&str>) -> HttpResponse {
+    redirect(&refusal(problem, desktop, next), [attempt_cookie(String::new(), Duration::ZERO)])
 }
 
 /// Where the desktop app waits. A browser that signs in for itself gives none.
@@ -340,7 +361,7 @@ async fn who_came_back(
     id: IdentityProviderId,
     attempt: &SignInAttempt,
     query: &Return,
-) -> Result<UserId, &'static str> {
+) -> Result<(ExternalIdentity, SignedIn), &'static str> {
     // Hashed, so the time it takes says nothing of the state.
     if query.state.as_deref().map(auth::sha256) != Some(auth::sha256(&attempt.state)) {
         return Err("expired");
@@ -359,13 +380,44 @@ async fn who_came_back(
         return Err("failed");
     }
     let code = query.code.as_deref().ok_or("failed")?;
-    let who = stores.openid.finish(&provider, &redirect_uri(), code, attempt).await.map_err(failed)?;
-    stores.identities.sign_in_with(id, &tidy(who)).await.map_err(|e| match e {
+    let who = tidy(stores.openid.finish(&provider, &redirect_uri(), code, attempt).await.map_err(failed)?);
+    let signed = stores.identities.sign_in_with(id, &who, None).await.map_err(|e| problem(id, &e))?;
+    Ok((who, signed))
+}
+
+fn problem(id: IdentityProviderId, e: &StoreError) -> &'static str {
+    match e {
         StoreError::Invalid(_) => "unverified",
         StoreError::Conflict(_) => "taken",
         StoreError::NotFound => "no_account",
-        e => failed(e),
-    })
+        e => {
+            tracing::error!(error = ?e, provider = %id, "a sign-in with a provider failed");
+            "failed"
+        }
+    }
+}
+
+/// Where the browser goes once someone is signed in, and its session. The desktop app opens its own, with a code.
+async fn arrive(
+    stores: &Stores,
+    user: UserId,
+    desktop: Option<&Desktop>,
+    next: Option<&str>,
+) -> Result<(String, Option<Cookie<'static>>), String> {
+    if let Some(app) = desktop {
+        let code = auth::random_token();
+        return match stores.identities.keep_code(&auth::sha256(&code), user, &app.challenge).await {
+            Ok(()) => Ok((app.address("code", &code), None)),
+            Err(e) => {
+                tracing::error!(error = ?e, "cannot keep the code of a sign-in");
+                Err(refusal("failed", desktop, None))
+            }
+        };
+    }
+    match auth::start_session(stores, user).await {
+        Ok((_, session)) => Ok((next.unwrap_or("/").to_owned(), Some(session))),
+        Err(_) => Err(refusal("failed", None, next)),
+    }
 }
 
 /// In the form accounts are kept: the email in lower case, and a name for everyone.
@@ -382,7 +434,8 @@ fn tidy(who: ExternalIdentity) -> ExternalIdentity {
 /// Come back from a provider
 ///
 /// Opens the session of a password sign-in, as the same HttpOnly cookie. For the desktop app, the browser gets no
-/// session: it takes a code to the app.
+/// session: it takes a code to the app. When an account already has the email, and linking it asks something, the
+/// browser goes to `/link-account`.
 #[utoipa::path(tag = "account", params(
     ("code" = Option<String>, Query, description = "What the provider gives for who they are"),
     ("state" = Option<String>, Query, description = "What the attempt started with"),
@@ -394,26 +447,116 @@ fn tidy(who: ExternalIdentity) -> ExternalIdentity {
 #[get("/auth/callback")]
 pub async fn come_back(req: HttpRequest, stores: Data<Stores>, query: Query<Return>) -> HttpResponse {
     let Some(Started { id, attempt, desktop, next }) = attempt(&req) else { return refused("expired", None, None) };
-    let user = match who_came_back(&stores, id, &attempt, &query).await {
-        Ok(user) => user,
+    let used = attempt_cookie(String::new(), Duration::ZERO);
+    let (who, signed) = match who_came_back(&stores, id, &attempt, &query).await {
+        Ok(back) => back,
         Err(problem) => return refused(problem, desktop.as_ref(), next.as_deref()),
     };
-    if let Some(app) = desktop {
-        let code = auth::random_token();
-        return match stores.identities.keep_code(&auth::sha256(&code), user, &app.challenge).await {
-            Ok(()) => redirect(&app.address("code", &code), [attempt_cookie(String::new(), Duration::ZERO)]),
-            Err(e) => {
-                tracing::error!(error = ?e, "cannot keep the code of a sign-in");
-                refused("failed", Some(&app), None)
-            }
-        };
-    }
-    match auth::start_session(&stores, user).await {
-        Ok((_, session)) => {
-            redirect(next.as_deref().unwrap_or("/"), [session, attempt_cookie(String::new(), Duration::ZERO)])
+    match signed {
+        SignedIn::As(user) => {
+            let (to, session) = match arrive(&stores, user, desktop.as_ref(), next.as_deref()).await {
+                Ok(there) => there,
+                Err(to) => (to, None),
+            };
+            redirect(&to, session.into_iter().chain([used]))
         }
-        Err(_) => refused("failed", None, next.as_deref()),
+        SignedIn::Asks(asks) => {
+            let token = auth::random_token();
+            let waiting = desktop.as_ref().map(|app| (app.port, app.challenge.clone()));
+            let link = bento_domain::PendingLink { provider: id, who, asks, desktop: waiting, next: next.clone() };
+            match stores.identities.keep_link(&auth::sha256(&token), &link).await {
+                Ok(()) => redirect("/link-account", [link_cookie(token, Duration::minutes(ATTEMPT_MINUTES)), used]),
+                Err(e) => refused(problem(id, &e), desktop.as_ref(), next.as_deref()),
+            }
+        }
     }
+}
+
+/// The sign-in this browser left waiting, and the hash it is kept under.
+async fn waiting(req: &HttpRequest, stores: &Stores) -> Result<(String, bento_domain::PendingLink), Refusal> {
+    let gone = || Refusal::new(StatusCode::NOT_FOUND, LINK_GONE);
+    let hash = req.cookie_0_18(LINK).map(|cookie| auth::sha256(cookie.value())).ok_or_else(gone)?;
+    let link = stores.identities.pending_link(&hash).await.map_err(|e| Refusal::failed(&e))?.ok_or_else(gone)?;
+    Ok((hash, link))
+}
+
+fn app_of(link: &bento_domain::PendingLink) -> Option<Desktop> {
+    link.desktop.clone().map(|(port, challenge)| Desktop { port, challenge })
+}
+
+fn go_to(url: String, cookies: impl IntoIterator<Item = Cookie<'static>>) -> HttpResponse {
+    let mut answer = HttpResponse::Ok();
+    answer.insert_header((CACHE_CONTROL, "no-store")).cookie_0_18(link_cookie(String::new(), Duration::ZERO));
+    cookies.into_iter().for_each(|cookie| {
+        answer.cookie_0_18(cookie);
+    });
+    answer.json(GoTo { url })
+}
+
+/// Read what a sign-in with a provider asks
+///
+/// For the browser that came back from the provider, for ten minutes.
+#[utoipa::path(tag = "account", responses(
+    (status = 200, description = "What it asks before it links the account", body = PendingLink),
+    (status = 404, description = "No sign-in waits in this browser", body = Problem),
+), security(()))]
+#[get("/api/v1/session/link")]
+pub async fn read_link(req: HttpRequest, stores: Data<Stores>) -> Answer<PendingLink> {
+    let (_, link) = waiting(&req, &stores).await?;
+    let provider = provider(&stores, link.provider).await.map_err(|e| failed(&e))?;
+    Ok(Json(PendingLink {
+        provider: provider.name,
+        email: link.who.email.unwrap_or_default(),
+        asks_password: link.asks == LinkAsks::Password,
+    }))
+}
+
+/// Link the account, and sign in
+///
+/// An account whose email nobody proved loses its password, sessions, API keys and connected apps. The account of an
+/// instance admin loses nothing, and asks its password: wrong ones are limited as at sign-in.
+#[utoipa::path(tag = "account", responses(
+    (status = 200, description = "Linked. A browser has its session, as an HttpOnly cookie", body = GoTo),
+    (status = 401, description = "Wrong password", body = Problem),
+    (status = 404, description = "No sign-in waits in this browser", body = Problem),
+    (status = 429, description = "Too many wrong passwords: the message says how long to wait", body = Problem),
+), security(()))]
+#[post("/api/v1/session/link")]
+pub async fn accept_link(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    limiter: Data<Limiter>,
+    body: Json<LinkAnswer>,
+) -> Result<HttpResponse, Refusal> {
+    let (hash, link) = waiting(&req, &stores).await?;
+    if link.asks == LinkAsks::Password {
+        let email = link.who.email.as_deref().unwrap_or_default();
+        let password = body.password.as_deref().unwrap_or_default();
+        with_tries(&req, &limiter, email, auth::check_password(&stores, email, password)).await?;
+    }
+    let signed = stores.identities.sign_in_with(link.provider, &link.who, Some(link.asks)).await;
+    stores.identities.drop_link(&hash).await.map_err(|e| Refusal::failed(&e))?;
+    let (desktop, next) = (app_of(&link), link.next.as_deref());
+    let there = match signed {
+        Ok(SignedIn::As(user)) => arrive(&stores, user, desktop.as_ref(), next).await,
+        // The account changed meanwhile, such as one made an admin.
+        Ok(SignedIn::Asks(_)) => Err(refusal("expired", desktop.as_ref(), next)),
+        Err(e) => Err(refusal(problem(link.provider, &e), desktop.as_ref(), next)),
+    };
+    let (url, session) = there.unwrap_or_else(|url| (url, None));
+    Ok(go_to(url, session))
+}
+
+/// Leave the account as it is
+#[utoipa::path(tag = "account", responses(
+    (status = 200, description = "Nothing changed", body = GoTo),
+    (status = 404, description = "No sign-in waits in this browser", body = Problem),
+), security(()))]
+#[delete("/api/v1/session/link")]
+pub async fn refuse_link(req: HttpRequest, stores: Data<Stores>) -> Result<HttpResponse, Refusal> {
+    let (hash, link) = waiting(&req, &stores).await?;
+    stores.identities.drop_link(&hash).await.map_err(|e| Refusal::failed(&e))?;
+    Ok(go_to(refusal("cancelled", app_of(&link).as_ref(), link.next.as_deref()), None))
 }
 
 /// Sign in with a code
