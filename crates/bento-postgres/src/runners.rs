@@ -80,7 +80,8 @@ async fn assign(tx: &mut PgConnection, workspace: WorkspaceId, id: RunnerId, age
 impl Postgres {
     /// As it is now: an admin may have changed or removed it while its claim waited.
     async fn runner_now(&self, id: RunnerId) -> Result<RegisteredRunner> {
-        let row: Row = sqlx::query_as(select!("WHERE r.id = $1")).bind(id.0).fetch_one(&self.0).await.map_err(error)?;
+        let row: Row =
+            sqlx::query_as(select!("WHERE r.id = $1")).bind(id.0).fetch_one(self.everywhere()).await.map_err(error)?;
         Ok(runner(row))
     }
 }
@@ -88,9 +89,10 @@ impl Postgres {
 #[async_trait]
 impl RunnerStore for Postgres {
     async fn registered(&self, workspace: WorkspaceId) -> Result<Vec<RegisteredRunner>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as(select!("WHERE r.workspace_id = $1 ORDER BY r.name"))
             .bind(workspace.0)
-            .fetch_all(&self.0)
+            .fetch_all(&mut *tx)
             .await
             .map_err(error)?;
         Ok(rows.into_iter().map(runner).collect())
@@ -103,7 +105,7 @@ impl RunnerStore for Postgres {
         details: &RunnerDetails,
         token_hash: &str,
     ) -> Result<RunnerId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let id = RunnerId::new();
         sqlx::query("INSERT INTO runners (id, workspace_id, name, labels, token_hash) VALUES ($1, $2, $3, $4, $5)")
             .bind(id.0)
@@ -127,7 +129,7 @@ impl RunnerStore for Postgres {
         id: RunnerId,
         details: &RunnerDetails,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let _: Uuid = sqlx::query_scalar(
             "UPDATE runners SET name = $3, labels = $4 WHERE workspace_id = $1 AND id = $2 RETURNING id",
         )
@@ -144,7 +146,7 @@ impl RunnerStore for Postgres {
     }
 
     async fn remove_runner(&self, workspace: WorkspaceId, by: MemberId, id: RunnerId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let name: String = sqlx::query_scalar("DELETE FROM runners WHERE workspace_id = $1 AND id = $2 RETURNING name")
             .bind(workspace.0)
             .bind(id.0)
@@ -162,12 +164,12 @@ impl RunnerStore for Postgres {
              WHERE token_hash = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - interval '15 seconds')",
         )
         .bind(token_hash)
-        .execute(&self.0)
+        .execute(self.everywhere())
         .await
         .map_err(error)?;
         let row: Option<Row> = sqlx::query_as(select!("WHERE r.token_hash = $1"))
             .bind(token_hash)
-            .fetch_optional(&self.0)
+            .fetch_optional(self.everywhere())
             .await
             .map_err(error)?;
         Ok(row.map(runner))
@@ -175,7 +177,7 @@ impl RunnerStore for Postgres {
 
     async fn runner_sessions(&self, id: RunnerId) -> Result<Vec<AgentSession>> {
         let runner = self.runner_now(id).await?;
-        sessions_for(&self.0, &Taker::registered(&runner)).await
+        sessions_for(&mut *self.tenant(runner.workspace).await?, &Taker::registered(&runner)).await
     }
 
     async fn claim_as(
@@ -185,7 +187,7 @@ impl RunnerStore for Postgres {
         lease: u16,
     ) -> Result<Option<(AgentSession, Uuid)>> {
         let runner = self.runner_now(id).await?;
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(runner.workspace).await?;
         let taken = take(&mut tx, &Taker::registered(&runner), only, lease).await?;
         tx.commit().await.map_err(error)?;
         Ok(taken)
@@ -199,7 +201,7 @@ impl RunnerStore for Postgres {
         )
         .bind(id.0)
         .bind(session.0)
-        .fetch_one(&self.0)
+        .fetch_one(self.everywhere())
         .await
         .map_err(error)?;
         Ok((MemberId(agent), IssueId(issue)))

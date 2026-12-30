@@ -8,7 +8,7 @@ use bento_domain::{
     WorkspaceId,
 };
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error;
@@ -31,7 +31,7 @@ struct RunRow {
 
 /// The time a session waited is read from its events, while they are kept: from each `waiting` to the next status.
 pub(crate) async fn worked(
-    pool: &PgPool,
+    tx: &mut PgConnection,
     workspace: WorkspaceId,
     team: TeamId,
     since: DateTime<Utc>,
@@ -46,7 +46,7 @@ pub(crate) async fn worked(
     .bind(workspace.0)
     .bind(team.0)
     .bind(since)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(error)?;
     let ids: Vec<Uuid> = issues.iter().map(|(id, _)| *id).collect();
@@ -63,7 +63,7 @@ pub(crate) async fn worked(
     )
     .bind(workspace.0)
     .bind(&ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(error)?;
     type RequestRow = (Uuid, String, Option<Uuid>, Option<String>, bool);
@@ -73,7 +73,7 @@ pub(crate) async fn worked(
     )
     .bind(workspace.0)
     .bind(&ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(error)?;
     let reviews: Vec<(Uuid, String, String, DateTime<Utc>)> = sqlx::query_as(
@@ -87,7 +87,7 @@ pub(crate) async fn worked(
     )
     .bind(workspace.0)
     .bind(&ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(error)?;
 
@@ -138,6 +138,7 @@ mod tests {
         agent_results,
     };
     use chrono::TimeDelta;
+    use sqlx::PgPool;
 
     use super::*;
     use crate::{Postgres, schema_tests::first_workspace};

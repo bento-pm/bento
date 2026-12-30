@@ -45,6 +45,17 @@ async fn two_tenants(pool: PgPool) -> (Postgres, WorkspaceId, WorkspaceId) {
     (pg, ws, other)
 }
 
+/// A query straight on the pool is held by no policy: it says so, with `everywhere`.
+#[test]
+fn each_query_goes_through_one_of_the_two_doors() {
+    let sources = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap();
+    for path in sources.map(|file| file.unwrap().path()).filter(|path| !path.ends_with("lib.rs")) {
+        let source = std::fs::read_to_string(&path).unwrap();
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        assert!(!code.contains("self.0"), "{}: use tenant or everywhere", path.display());
+    }
+}
+
 #[sqlx::test]
 async fn a_query_without_its_filter_sees_one_workspace(pool: PgPool) {
     let (pg, ws, other) = two_tenants(pool).await;

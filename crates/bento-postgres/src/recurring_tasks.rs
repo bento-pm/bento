@@ -269,10 +269,11 @@ pub(crate) async fn left_team(tx: &mut PgConnection, team: TeamId, member: Membe
 #[async_trait]
 impl RecurringTaskStore for Postgres {
     async fn recurring_tasks(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<RecurringTask>> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_as::<_, Row>(select!("WHERE r.workspace_id = $1 AND r.team_id = $2 ORDER BY r.name, r.id"))
             .bind(workspace.0)
             .bind(team.0)
-            .fetch_all(&self.0)
+            .fetch_all(&mut *tx)
             .await
             .map_err(error)?
             .into_iter()
@@ -281,10 +282,11 @@ impl RecurringTaskStore for Postgres {
     }
 
     async fn recurring_task(&self, workspace: WorkspaceId, id: RecurringTaskId) -> Result<RecurringTask> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_as::<_, Row>(select!("WHERE r.workspace_id = $1 AND r.id = $2"))
             .bind(workspace.0)
             .bind(id.0)
-            .fetch_one(&self.0)
+            .fetch_one(&mut *tx)
             .await
             .map_err(error)?
             .try_into()
@@ -296,13 +298,14 @@ impl RecurringTaskStore for Postgres {
         member: MemberId,
         id: RecurringTaskId,
     ) -> Result<Option<bool>> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_scalar(
             "SELECT occurrences FROM recurring_task_subscribers WHERE workspace_id = $1 AND task_id = $2 AND member_id = $3",
         )
         .bind(workspace.0)
         .bind(id.0)
         .bind(member.0)
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(error)
     }
@@ -314,6 +317,7 @@ impl RecurringTaskStore for Postgres {
         id: RecurringTaskId,
         occurrences: Option<bool>,
     ) -> Result<()> {
+        let mut tx = self.tenant(workspace).await?;
         let query = match occurrences {
             Some(occurrences) => sqlx::query(
                 "INSERT INTO recurring_task_subscribers (workspace_id, task_id, member_id, occurrences)
@@ -330,8 +334,8 @@ impl RecurringTaskStore for Postgres {
             .bind(id.0)
             .bind(member.0),
         };
-        query.execute(&self.0).await.map_err(error)?;
-        Ok(())
+        query.execute(&mut *tx).await.map_err(error)?;
+        tx.commit().await.map_err(error)
     }
 
     async fn create_recurring_task(
@@ -343,7 +347,7 @@ impl RecurringTaskStore for Postgres {
         now: DateTime<Utc>,
     ) -> Result<RecurringTaskId> {
         let next_run_at = next_run(details, now)?;
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         check(&mut tx, workspace, team, details).await?;
         let id = RecurringTaskId::new();
         let template = &details.template;
@@ -386,7 +390,7 @@ impl RecurringTaskStore for Postgres {
         details: &RecurringTaskDetails,
         now: DateTime<Utc>,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = lock(&mut tx, workspace, id).await?;
         check(&mut tx, workspace, old.team, details).await?;
         let moved = details.paused != old.details.paused || details.schedule != old.details.schedule;
@@ -421,7 +425,7 @@ impl RecurringTaskStore for Postgres {
     }
 
     async fn delete_recurring_task(&self, workspace: WorkspaceId, by: MemberId, id: RecurringTaskId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let (team, name): (Uuid, String) =
             sqlx::query_as("DELETE FROM recurring_tasks WHERE workspace_id = $1 AND id = $2 RETURNING team_id, name")
                 .bind(workspace.0)
@@ -447,7 +451,7 @@ impl RecurringTaskStore for Postgres {
         ))
         .bind(i64::from(limit))
         .bind(f64::from(lease))
-        .fetch_all(&self.0)
+        .fetch_all(self.everywhere())
         .await
         .map_err(error)?
         .into_iter()
@@ -462,7 +466,7 @@ impl RecurringTaskStore for Postgres {
         id: RecurringTaskId,
         trigger: Trigger,
     ) -> Result<Fired> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let task = lock(&mut tx, workspace, id).await?;
         if let Trigger::Schedule(_) = trigger {
             let due: bool =

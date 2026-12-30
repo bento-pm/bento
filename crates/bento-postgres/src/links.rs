@@ -360,10 +360,11 @@ fn ref_body(external_ref: Option<&ExternalRef>) -> Value {
 #[async_trait]
 impl LinkStore for Postgres {
     async fn list(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<ExternalLink>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as(select!("WHERE l.workspace_id = $1 AND l.issue_id = $2 ORDER BY l.id"))
             .bind(workspace.0)
             .bind(issue.0)
-            .fetch_all(&self.0)
+            .fetch_all(&mut *tx)
             .await
             .map_err(error)?;
         rows.into_iter().map(link).collect()
@@ -376,7 +377,7 @@ impl LinkStore for Postgres {
         link: &ExternalLink,
         commits: Option<&LinkCommits>,
     ) -> Result<(ExternalLink, Vec<AttachmentId>)> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock_open(&mut tx, workspace, link.issue).await?;
         let written = write(&mut tx, workspace, by, link).await?;
         if let Some(commits) = commits {
@@ -394,7 +395,7 @@ impl LinkStore for Postgres {
         (message, via): (&str, Option<&str>),
     ) -> Result<ExternalLink> {
         let refused = |why: &str| Err(StoreError::Invalid(why.into()));
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         // Reviews and links are written while it is held: what is checked here is still so once it is asked.
         lock_open(&mut tx, workspace, issue).await?;
         let Some(link) = one(&mut tx, issue, url).await?.filter(|link| link.kind == LinkKind::MergeRequest) else {
@@ -473,7 +474,7 @@ impl LinkStore for Postgres {
         (issue, url, head): (IssueId, &str, &str),
         why: &str,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock_open(&mut tx, workspace, issue).await?;
         let link = one(&mut tx, issue, url).await?.ok_or(StoreError::NotFound)?;
         let Some(merge) = link.merge.filter(|merge| merge.state == MergeState::Asked && merge.head == head) else {
@@ -498,12 +499,13 @@ impl LinkStore for Postgres {
     }
 
     async fn links_of_commit(&self, workspace: WorkspaceId, sha: &str) -> Result<Vec<(ExternalLink, bool)>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as(select!(
             "JOIN link_commits c ON c.link_id = l.id WHERE c.workspace_id = $1 AND c.sha = $2 ORDER BY l.id"
         ))
         .bind(workspace.0)
         .bind(sha)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         let partly = |row: Row| {
@@ -520,7 +522,7 @@ impl LinkStore for Postgres {
         issue: IssueId,
         url: &str,
     ) -> Result<Vec<AttachmentId>> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock_open(&mut tx, workspace, issue).await?;
         let old = one(&mut tx, issue, url).await?.ok_or(StoreError::NotFound)?;
         sqlx::query("DELETE FROM external_links WHERE issue_id = $1 AND url = $2")
@@ -536,12 +538,13 @@ impl LinkStore for Postgres {
     }
 
     async fn external_ref(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Option<ExternalRef>> {
+        let mut tx = self.tenant(workspace).await?;
         let row: Option<(String, String, i64)> = sqlx::query_as(
             "SELECT provider, repository, number FROM issue_external_refs WHERE workspace_id = $1 AND issue_id = $2",
         )
         .bind(workspace.0)
         .bind(issue.0)
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
         row.map(|(provider, repository, number)| {
@@ -559,7 +562,7 @@ impl LinkStore for Postgres {
         external_ref: Option<&ExternalRef>,
     ) -> Result<()> {
         let before = self.external_ref(workspace, issue).await?;
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock_open(&mut tx, workspace, issue).await?;
         sqlx::query("DELETE FROM issue_external_refs WHERE issue_id = $1")
             .bind(issue.0)
@@ -591,6 +594,7 @@ impl LinkStore for Postgres {
     }
 
     async fn find_external_ref(&self, workspace: WorkspaceId, external_ref: &ExternalRef) -> Result<IssueId> {
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query_scalar(
             "SELECT issue_id FROM issue_external_refs
              WHERE workspace_id = $1 AND provider = $2 AND repository = $3 AND number = $4",
@@ -599,7 +603,7 @@ impl LinkStore for Postgres {
         .bind(external_ref.provider.as_str())
         .bind(&external_ref.repository)
         .bind(external_ref.number)
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(error)?
         .map(IssueId)
@@ -607,11 +611,11 @@ impl LinkStore for Postgres {
     }
 
     async fn forges(&self, workspace: WorkspaceId) -> Result<Vec<Forge>> {
-        forges(&mut *self.0.acquire().await.map_err(error)?, workspace).await
+        forges(&mut *self.tenant(workspace).await?, workspace).await
     }
 
     async fn set_forges(&self, workspace: WorkspaceId, by: MemberId, list: &[Forge]) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query("DELETE FROM workspace_forges WHERE workspace_id = $1")
             .bind(workspace.0)
             .execute(&mut *tx)

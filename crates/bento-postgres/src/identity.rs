@@ -54,7 +54,7 @@ impl IdentityStore for Postgres {
              FROM identity_providers p LEFT JOIN workspaces w ON w.id = p.workspace_id
              ORDER BY p.created_at, p.id",
         )
-        .fetch_all(&self.0)
+        .fetch_all(self.everywhere())
         .await
         .map_err(error)?;
         rows.into_iter()
@@ -80,7 +80,7 @@ impl IdentityStore for Postgres {
 
     async fn add_provider(&self, by: UserId, details: &IdentityProviderDetails) -> Result<IdentityProviderId> {
         let id = IdentityProviderId::new();
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         sqlx::query(
             "INSERT INTO identity_providers (id, name, issuer, client_id, client_secret, link_by_email,
                                              create_accounts, workspace_id, role, password_off)
@@ -110,7 +110,7 @@ impl IdentityStore for Postgres {
         id: IdentityProviderId,
         details: &IdentityProviderDetails,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let changed = sqlx::query(
             "UPDATE identity_providers
              SET name = $2, issuer = $3, client_id = $4, client_secret = $5, link_by_email = $6, create_accounts = $7,
@@ -138,7 +138,7 @@ impl IdentityStore for Postgres {
     }
 
     async fn remove_provider(&self, by: UserId, id: IdentityProviderId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let (name, issuer): (String, String) =
             sqlx::query_as("DELETE FROM identity_providers WHERE id = $1 RETURNING name, issuer")
                 .bind(id.0)
@@ -152,7 +152,7 @@ impl IdentityStore for Postgres {
     }
 
     async fn sign_in_with(&self, provider: IdentityProviderId, who: &ExternalIdentity) -> Result<UserId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let (issuer, link, create, workspace, role): (String, bool, bool, Option<Uuid>, String) = sqlx::query_as(
             "SELECT issuer, link_by_email, create_accounts, workspace_id, role FROM identity_providers WHERE id = $1",
         )
@@ -213,7 +213,10 @@ impl IdentityStore for Postgres {
     }
 
     async fn keep_code(&self, code_hash: &str, user: UserId, challenge: &str) -> Result<()> {
-        sqlx::query("DELETE FROM sign_in_codes WHERE expires_at < now()").execute(&self.0).await.map_err(error)?;
+        sqlx::query("DELETE FROM sign_in_codes WHERE expires_at < now()")
+            .execute(self.everywhere())
+            .await
+            .map_err(error)?;
         sqlx::query(
             "INSERT INTO sign_in_codes (code_hash, user_id, challenge, expires_at) \
              VALUES ($1, $2, $3, now() + interval '1 minute')",
@@ -221,7 +224,7 @@ impl IdentityStore for Postgres {
         .bind(code_hash)
         .bind(user.0)
         .bind(challenge)
-        .execute(&self.0)
+        .execute(self.everywhere())
         .await
         .map_err(error)?;
         Ok(())
@@ -233,7 +236,7 @@ impl IdentityStore for Postgres {
         )
         .bind(code_hash)
         .bind(challenge)
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)?;
         taken.filter(|(_, good)| *good).map(|(user, _)| UserId(user)).ok_or(StoreError::NotFound)

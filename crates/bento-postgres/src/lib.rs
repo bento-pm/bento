@@ -68,6 +68,12 @@ impl Postgres {
         options.connect(url).await.map(Self).map_err(StoreError::backend)
     }
 
+    /// For what belongs to no workspace, or to several: signing in, finding whose token this is, the jobs, the purges.
+    /// No policy holds it: each of its queries is one to read twice. Anything else goes through `tenant`.
+    const fn everywhere(&self) -> &PgPool {
+        &self.0
+    }
+
     /// A transaction that sees the rows of this workspace only, whatever its queries forget (ADR-0046). The tables
     /// without a policy yet show everything. Dropped, it is rolled back, which is all that a read needs.
     async fn tenant(&self, workspace: WorkspaceId) -> Result<Transaction<'static, sqlx::Postgres>> {

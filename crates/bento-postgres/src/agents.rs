@@ -202,6 +202,7 @@ pub(crate) async fn owner_left(
 #[async_trait]
 impl AgentStore for Postgres {
     async fn agents(&self, workspace: WorkspaceId, viewer: MemberId) -> Result<Vec<Agent>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT m.id, m.name, a.mode, a.settings, a.owner_id, a.on_owner_leave, a.created_at,
                     (SELECT coalesce(jsonb_agg(jsonb_build_array(g.member_id, g.team_id)
@@ -215,7 +216,7 @@ impl AgentStore for Postgres {
         ))
         .bind(workspace.0)
         .bind(viewer.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter().map(agent).collect()
@@ -223,7 +224,7 @@ impl AgentStore for Postgres {
 
     async fn add_agent(&self, workspace: WorkspaceId, by: MemberId, new: &NewAgent) -> Result<MemberId> {
         let details = &new.details;
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let id: Uuid = sqlx::query_scalar(
             "INSERT INTO workspace_members (workspace_id, kind, name, role) VALUES ($1, 'agent', $2, 'member')
              RETURNING id",
@@ -262,7 +263,7 @@ impl AgentStore for Postgres {
         agent: MemberId,
         details: &AgentDetails,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         active(&mut tx, workspace, agent).await?;
         sqlx::query("UPDATE workspace_members SET name = $2 WHERE id = $1")
             .bind(agent.0)
@@ -285,7 +286,7 @@ impl AgentStore for Postgres {
     }
 
     async fn deactivate_agent(&self, workspace: WorkspaceId, by: MemberId, agent: MemberId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         active(&mut tx, workspace, agent).await?;
         deactivate(&mut tx, workspace, by, agent, json!({})).await?;
         tx.commit().await.map_err(error)
@@ -299,7 +300,7 @@ impl AgentStore for Postgres {
         to: Grantee,
         on: bool,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         active(&mut tx, workspace, agent).await?;
         let (member, team) = match to {
             Grantee::Workspace => (None, None),
@@ -334,7 +335,7 @@ impl AgentStore for Postgres {
         agent: MemberId,
         key: &NewApiKey,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         active(&mut tx, workspace, agent).await?;
         revoke_keys(&mut tx, workspace, by, agent).await?;
         api_keys::insert(&mut tx, workspace, by, agent, key, None).await?;

@@ -8,8 +8,10 @@ use crate::{Postgres, error};
 #[async_trait]
 impl InstanceStore for Postgres {
     async fn settings(&self) -> Result<HashMap<String, String>> {
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT key, value FROM instance_settings").fetch_all(&self.0).await.map_err(error)?;
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM instance_settings")
+            .fetch_all(self.everywhere())
+            .await
+            .map_err(error)?;
         Ok(rows.into_iter().collect())
     }
 
@@ -22,7 +24,7 @@ impl InstanceStore for Postgres {
         )
         .bind(keys)
         .bind(values)
-        .execute(&self.0)
+        .execute(self.everywhere())
         .await
         .map_err(error)?;
         Ok(())
@@ -34,13 +36,13 @@ impl InstanceStore for Postgres {
              UNION ALL SELECT icon_key FROM workspaces WHERE icon_key IS NOT NULL
              UNION ALL SELECT concat('workspaces/', workspace_id, '/attachments/', id) FROM attachments",
         )
-        .fetch_all(&self.0)
+        .fetch_all(self.everywhere())
         .await
         .map_err(error)
     }
     async fn ready(&self) -> Result<()> {
         let applied: Option<i64> = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
-            .fetch_one(&self.0)
+            .fetch_one(self.everywhere())
             .await
             .map_err(error)?;
         let expected = sqlx::migrate!().iter().map(|m| m.version).max();
@@ -57,12 +59,12 @@ impl InstanceStore for Postgres {
             "SELECT 'webhook', status, count(*) FROM webhook_deliveries GROUP BY status
              UNION ALL SELECT 'session', status, count(*) FROM agent_sessions GROUP BY status",
         )
-        .fetch_all(&self.0)
+        .fetch_all(self.everywhere())
         .await
         .map_err(error)?;
         let mut gauges = DatabaseGauges {
-            connections: self.0.size(),
-            idle_connections: u32::try_from(self.0.num_idle()).unwrap_or(u32::MAX),
+            connections: self.everywhere().size(),
+            idle_connections: u32::try_from(self.everywhere().num_idle()).unwrap_or(u32::MAX),
             ..DatabaseGauges::default()
         };
         for (table, status, count) in rows {

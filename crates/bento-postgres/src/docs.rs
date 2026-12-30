@@ -162,18 +162,19 @@ pub(crate) async fn delete_of_project(
 #[async_trait]
 impl DocStore for Postgres {
     async fn docs(&self, workspace: WorkspaceId) -> Result<Vec<Doc>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
             "{SELECT} WHERE d.workspace_id = $1 AND d.deleted_at IS NULL ORDER BY d.updated_at DESC, d.id"
         )))
         .bind(workspace.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         Ok(rows.into_iter().map(doc).collect())
     }
 
     async fn doc(&self, workspace: WorkspaceId, id: DocId) -> Result<(Doc, Description)> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let row = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
             "{SELECT} WHERE d.workspace_id = $1 AND d.id = $2 AND d.deleted_at IS NULL"
         )))
@@ -202,7 +203,7 @@ impl DocStore for Postgres {
         parent: DocParent,
         content: &str,
     ) -> Result<DocId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         check(&mut tx, workspace, parent).await?;
         let document = documents::insert(&mut tx, workspace, content).await?;
         let id = DocId::new();
@@ -229,7 +230,7 @@ impl DocStore for Postgres {
     }
 
     async fn change_doc(&self, workspace: WorkspaceId, by: MemberId, id: DocId, change: &DocChange) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = lock(&mut tx, workspace, id).await?;
         let title = change.title.clone().unwrap_or_else(|| old.title.clone());
         let parent = change.parent.unwrap_or(old.parent);
@@ -271,7 +272,7 @@ impl DocStore for Postgres {
     }
 
     async fn delete_doc(&self, workspace: WorkspaceId, by: MemberId, id: DocId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = lock(&mut tx, workspace, id).await?;
         sqlx::query("UPDATE docs SET deleted_at = now(), updated_at = clock_timestamp() WHERE id = $1")
             .bind(id.0)
@@ -285,11 +286,11 @@ impl DocStore for Postgres {
     }
 
     async fn document(&self, workspace: WorkspaceId, id: DocId) -> Result<DocumentId> {
-        document(&mut *self.0.acquire().await.map_err(error)?, workspace, id).await
+        document(&mut *self.tenant(workspace).await?, workspace, id).await
     }
 
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: DocId, update: &[u8]) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock(&mut tx, workspace, id).await?;
         let document = document(&mut tx, workspace, id).await?;
         if !documents::edit(&mut tx, workspace, document, update).await? {
@@ -301,7 +302,7 @@ impl DocStore for Postgres {
     }
 
     async fn settle(&self, workspace: WorkspaceId, id: DocId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         touch(&mut tx, workspace, id, "p.updated_at < d.updated_at").await?;
         tx.commit().await.map_err(error)
     }

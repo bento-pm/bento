@@ -203,7 +203,7 @@ fn query(file: &str) -> Option<String> {
 impl ExportStore for Postgres {
     async fn request_export(&self, workspace: WorkspaceId, by: MemberId) -> Result<Export> {
         let id = ExportId::new();
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let row: ExportRow = sqlx::query_as(concat!(
             "INSERT INTO workspace_exports (id, workspace_id, requested_by) VALUES ($1, $2, $3) RETURNING ",
             columns!(),
@@ -221,6 +221,7 @@ impl ExportStore for Postgres {
     }
 
     async fn exports(&self, workspace: WorkspaceId) -> Result<Vec<Export>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<ExportRow> = sqlx::query_as(concat!(
             "SELECT ",
             columns!(),
@@ -228,13 +229,14 @@ impl ExportStore for Postgres {
              WHERE workspace_id = $1 AND (expires_at IS NULL OR expires_at > now()) ORDER BY created_at DESC"
         ))
         .bind(workspace.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter().map(export).collect()
     }
 
     async fn export(&self, workspace: WorkspaceId, id: ExportId) -> Result<Export> {
+        let mut tx = self.tenant(workspace).await?;
         let row: ExportRow = sqlx::query_as(concat!(
             "SELECT ",
             columns!(),
@@ -243,7 +245,7 @@ impl ExportStore for Postgres {
         ))
         .bind(workspace.0)
         .bind(id.0)
-        .fetch_one(&self.0)
+        .fetch_one(&mut *tx)
         .await
         .map_err(error)?;
         export(row)
@@ -258,7 +260,7 @@ impl ExportStore for Postgres {
              RETURNING ", columns!(), ""
         ))
         .bind(f64::from(lease))
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)?;
         row.map(export).transpose()
@@ -283,7 +285,7 @@ impl ExportStore for Postgres {
         .bind(size)
         .bind(error_text)
         .bind(expires_at)
-        .execute(&self.0)
+        .execute(self.everywhere())
         .await
         .map_err(error)?;
         Ok(())
@@ -293,7 +295,7 @@ impl ExportStore for Postgres {
         let rows: Vec<(Uuid, Uuid, String)> =
             sqlx::query_as("DELETE FROM workspace_exports WHERE expires_at <= $1 RETURNING workspace_id, id, status")
                 .bind(now)
-                .fetch_all(&self.0)
+                .fetch_all(self.everywhere())
                 .await
                 .map_err(error)?;
         Ok(rows
@@ -304,9 +306,10 @@ impl ExportStore for Postgres {
     }
 
     async fn dump(&self, workspace: WorkspaceId, file: &str) -> Result<Value> {
+        let mut tx = self.tenant(workspace).await?;
         // Built from the constants of `query` only: `file` picks one, it is never in the text.
         let query = query(file).ok_or_else(|| StoreError::Invalid(format!("no export file {file}")))?;
-        sqlx::query_scalar(sqlx::AssertSqlSafe(query)).bind(workspace.0).fetch_one(&self.0).await.map_err(error)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(query)).bind(workspace.0).fetch_one(&mut *tx).await.map_err(error)
     }
 }
 

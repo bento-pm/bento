@@ -30,11 +30,12 @@ fn small(n: Option<i16>) -> Option<u16> {
 #[async_trait]
 impl WebhookStore for Postgres {
     async fn webhooks(&self, workspace: WorkspaceId) -> Result<Vec<Webhook>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<(Uuid, String, Vec<String>, DateTime<Utc>)> = sqlx::query_as(
             "SELECT id, url, event_names, created_at FROM webhooks WHERE workspace_id = $1 ORDER BY id DESC",
         )
         .bind(workspace.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         Ok(rows
@@ -45,7 +46,7 @@ impl WebhookStore for Postgres {
 
     async fn add_webhook(&self, workspace: WorkspaceId, by: MemberId, hook: &NewWebhook) -> Result<WebhookId> {
         let id = WebhookId::new();
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         sqlx::query(
             "INSERT INTO webhooks (id, workspace_id, url, sealed_secret, event_names) VALUES ($1, $2, $3, $4, $5)",
         )
@@ -65,7 +66,7 @@ impl WebhookStore for Postgres {
     }
 
     async fn delete_webhook(&self, workspace: WorkspaceId, by: MemberId, hook: WebhookId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let url: String = sqlx::query_scalar("DELETE FROM webhooks WHERE workspace_id = $1 AND id = $2 RETURNING url")
             .bind(workspace.0)
             .bind(hook.0)
@@ -77,6 +78,7 @@ impl WebhookStore for Postgres {
     }
 
     async fn deliveries(&self, workspace: WorkspaceId, hook: WebhookId, limit: u16) -> Result<Vec<Delivery>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<DeliveryRow> = sqlx::query_as(
             "SELECT d.id, d.event_id, d.event_name, d.status, d.attempts, d.created_at, d.last_attempt_at,
                         d.next_attempt_at, d.response_status, d.error
@@ -86,7 +88,7 @@ impl WebhookStore for Postgres {
         .bind(workspace.0)
         .bind(hook.0)
         .bind(i64::from(limit))
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter().map(delivery).collect()
@@ -103,7 +105,7 @@ impl WebhookStore for Postgres {
         )
         .bind(i64::from(limit))
         .bind(f64::from(lease))
-        .fetch_all(&self.0)
+        .fetch_all(self.everywhere())
         .await
         .map_err(error)?;
         Ok(rows
@@ -130,7 +132,7 @@ impl WebhookStore for Postgres {
         .bind(outcome.response_status.and_then(|s| i16::try_from(s).ok()))
         .bind(&outcome.error)
         .bind(outcome.retry_at)
-        .execute(&self.0)
+        .execute(self.everywhere())
         .await
         .map_err(error)?;
         Ok(())
@@ -138,7 +140,7 @@ impl WebhookStore for Postgres {
 
     async fn next_due(&self) -> Result<Option<DateTime<Utc>>> {
         sqlx::query_scalar("SELECT min(next_attempt_at) FROM webhook_deliveries WHERE status = 'pending'")
-            .fetch_one(&self.0)
+            .fetch_one(self.everywhere())
             .await
             .map_err(error)
     }
@@ -146,7 +148,7 @@ impl WebhookStore for Postgres {
     async fn purge_deliveries_before(&self, before: DateTime<Utc>) -> Result<u64> {
         sqlx::query("DELETE FROM webhook_deliveries WHERE status <> 'pending' AND created_at < $1")
             .bind(before)
-            .execute(&self.0)
+            .execute(self.everywhere())
             .await
             .map(|done| done.rows_affected())
             .map_err(error)

@@ -134,6 +134,7 @@ pub async fn enter(
 #[async_trait]
 impl MemberStore for Postgres {
     async fn members(&self, workspace: WorkspaceId) -> Result<Vec<Member>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<MemberRow> = sqlx::query_as(
             "SELECT m.id, u.id, u.name, u.email, u.avatar_key, m.role, m.create_agents, m.joined_at
              FROM workspace_members m JOIN users u ON u.id = m.user_id
@@ -141,7 +142,7 @@ impl MemberStore for Postgres {
              ORDER BY lower(u.name), u.email",
         )
         .bind(workspace.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter()
@@ -161,7 +162,7 @@ impl MemberStore for Postgres {
     }
 
     async fn set_role(&self, workspace: WorkspaceId, by: MemberId, member: MemberId, new: Role) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock(&mut tx, workspace).await?;
         let old = role_of(&mut tx, workspace, member).await?;
         if old == new {
@@ -185,7 +186,7 @@ impl MemberStore for Postgres {
     }
 
     async fn set_create_agents(&self, workspace: WorkspaceId, by: MemberId, member: MemberId, on: bool) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let changed: Option<bool> = sqlx::query_scalar(
             "UPDATE workspace_members n SET create_agents = $3 FROM workspace_members o
              WHERE n.id = o.id AND n.workspace_id = $1 AND n.id = $2 AND n.kind = 'user' AND n.deactivated_at IS NULL
@@ -206,7 +207,8 @@ impl MemberStore for Postgres {
     }
 
     async fn remove(&self, workspace: WorkspaceId, by: MemberId, member: MemberId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        // Everywhere: it changes the account too, and grants that may cover other workspaces.
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         lock(&mut tx, workspace).await?;
         let old = role_of(&mut tx, workspace, member).await?;
         if old == Role::Owner && other_owners(&mut tx, workspace, member).await? == 0 {
@@ -252,6 +254,7 @@ impl MemberStore for Postgres {
     }
 
     async fn invitations(&self, workspace: WorkspaceId) -> Result<Vec<Invitation>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows: Vec<InvitationRow> = sqlx::query_as(
             "SELECT i.id, i.email, i.role, i.team_ids, u.name, i.created_at, i.expires_at
              FROM invitations i
@@ -261,7 +264,7 @@ impl MemberStore for Postgres {
              ORDER BY i.created_at DESC, i.id DESC",
         )
         .bind(workspace.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         rows.into_iter()
@@ -286,7 +289,7 @@ impl MemberStore for Postgres {
         let mut teams: Vec<Uuid> = new.teams.iter().map(|team| team.0).collect();
         teams.sort_unstable();
         teams.dedup();
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         lock(&mut tx, workspace).await?;
         let inside: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM workspace_members m JOIN users u ON u.id = m.user_id
@@ -342,7 +345,7 @@ impl MemberStore for Postgres {
     }
 
     async fn revoke(&self, workspace: WorkspaceId, by: MemberId, invitation: InvitationId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let email: String =
             sqlx::query_scalar("DELETE FROM invitations WHERE workspace_id = $1 AND id = $2 RETURNING email")
                 .bind(workspace.0)
@@ -366,7 +369,7 @@ impl MemberStore for Postgres {
              WHERE i.token_hash = $1 AND i.expires_at > now()",
         )
         .bind(token_hash)
-        .fetch_optional(&self.0)
+        .fetch_optional(self.everywhere())
         .await
         .map_err(error)?;
         row.map(|(workspace, workspace_name, email, text, invited_by, has_account)| {
@@ -383,14 +386,14 @@ impl MemberStore for Postgres {
     }
 
     async fn accept(&self, token_hash: &str, user: UserId) -> Result<WorkspaceId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let workspace = join(&mut tx, token_hash, user).await?;
         tx.commit().await.map_err(error)?;
         Ok(workspace)
     }
 
     async fn sign_up(&self, token_hash: &str, name: &str, password_hash: &str) -> Result<UserId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
         let email: String =
             sqlx::query_scalar("SELECT email FROM invitations WHERE token_hash = $1 AND expires_at > now()")
                 .bind(token_hash)
@@ -412,7 +415,7 @@ impl MemberStore for Postgres {
 
     async fn purge_invitations(&self, before: DateTime<Utc>) -> Result<u64> {
         let delete = "DELETE FROM invitations WHERE id IN (SELECT id FROM invitations WHERE expires_at < $1 LIMIT $2)";
-        crate::purge(&self.0, delete, before).await
+        crate::purge(self.everywhere(), delete, before).await
     }
 }
 

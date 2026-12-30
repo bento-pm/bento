@@ -142,12 +142,16 @@ fn item(kind: AttentionKind, row: Row) -> Result<AttentionItem> {
 
 // shortcut: all of one person's items are read and sorted here, then cut into pages; sort in the database if someone
 // ever has thousands waiting.
-pub(crate) async fn list(pool: &sqlx::PgPool, workspace: WorkspaceId, member: MemberId) -> Result<Vec<AttentionItem>> {
+pub(crate) async fn list(
+    tx: &mut sqlx::PgConnection,
+    workspace: WorkspaceId,
+    member: MemberId,
+) -> Result<Vec<AttentionItem>> {
     let kinds = [(AttentionKind::Answer, ANSWERS), (AttentionKind::Review, REVIEWS), (AttentionKind::Failed, FAILURES)];
     let mut items = Vec::new();
     for (kind, query) in kinds {
         let rows: Vec<Row> =
-            sqlx::query_as(query).bind(workspace.0).bind(member.0).fetch_all(pool).await.map_err(error)?;
+            sqlx::query_as(query).bind(workspace.0).bind(member.0).fetch_all(&mut *tx).await.map_err(error)?;
         for row in rows {
             items.push(item(kind, row)?);
         }

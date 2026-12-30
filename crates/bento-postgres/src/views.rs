@@ -53,6 +53,7 @@ async fn logged(
 #[async_trait]
 impl SavedViewStore for Postgres {
     async fn views(&self, workspace: WorkspaceId, owner: MemberId, teams: &[TeamId]) -> Result<Vec<SavedView>> {
+        let mut tx = self.tenant(workspace).await?;
         let teams: Vec<Uuid> = teams.iter().map(|team| team.0).collect();
         let rows = sqlx::query_as(
             "SELECT id, team_id, owner_id, name, shared, filter, created_at, updated_at FROM saved_views
@@ -61,14 +62,14 @@ impl SavedViewStore for Postgres {
         .bind(workspace.0)
         .bind(owner.0)
         .bind(&teams)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         Ok(rows.into_iter().map(view).collect())
     }
 
     async fn view(&self, workspace: WorkspaceId, id: SavedViewId) -> Result<SavedView> {
-        one(&mut *self.0.acquire().await.map_err(error)?, workspace, id).await
+        one(&mut *self.tenant(workspace).await?, workspace, id).await
     }
 
     async fn create_view(
@@ -78,7 +79,7 @@ impl SavedViewStore for Postgres {
         team: TeamId,
         details: &SavedViewDetails,
     ) -> Result<SavedViewId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let id = SavedViewId::new();
         sqlx::query(
             "INSERT INTO saved_views (id, workspace_id, team_id, owner_id, name, shared, filter)
@@ -107,7 +108,7 @@ impl SavedViewStore for Postgres {
         id: SavedViewId,
         details: &SavedViewDetails,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = one(&mut tx, workspace, id).await?;
         if old.details == *details {
             return Ok(());
@@ -130,7 +131,7 @@ impl SavedViewStore for Postgres {
     }
 
     async fn delete_view(&self, workspace: WorkspaceId, by: MemberId, id: SavedViewId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = one(&mut tx, workspace, id).await?;
         sqlx::query("DELETE FROM saved_views WHERE workspace_id = $1 AND id = $2")
             .bind(workspace.0)
