@@ -313,50 +313,30 @@ impl State {
         }
         let name = self.login.name.text.trim().to_owned();
         let email = self.login.email.text.trim().to_lowercase();
-        let password = self.login.password.expose_secret(str::to_owned);
         if !rules::valid_name(&name) {
             return self.refuse_login("name", rules::NAME_INVALID, tx);
         }
         if !rules::valid_email(&email) {
             return self.refuse_login("email", rules::EMAIL_INVALID, tx);
         }
-        if !rules::valid_password(&password) {
-            return self.refuse_login("new-password", rules::PASSWORD_INVALID, tx);
-        }
         self.busy = true;
         self.login.error = None;
         self.login.invalid = None;
         let language = Some(crate::i18n::current().to_owned());
-        let body = Body::json(&NewSignUp { name, email: email.clone(), password, language });
+        let body = Body::json(&NewSignUp { name, email: email.clone(), language });
         self.client.send(request("POST", "/api/v1/sign-ups", body), move |s, sent: Reply, _| {
             s.busy = false;
             match sent {
-                Ok(_) => {
-                    s.login.password.clear();
-                    s.login.sent = Some(email);
-                }
+                Ok(_) => s.login.sent = Some(email),
                 Err(failure) => s.login.error = Some(failure.message),
             }
         });
     }
 
-    /// Opening the link makes the account and signs in.
-    pub fn confirm_sign_up(&mut self, token: &str) {
-        self.login.error = None;
-        let path = format!("/api/v1/sign-ups/{token}");
-        self.client.sign_in(request("PUT", &path, Body::None), |s, reply: Reply, tx| {
-            let account = reply.and_then(|body| {
-                serde_json::from_slice::<Account>(&body)
-                    .map_err(|_| Failure { status: 0, message: t!("forms.something-wrong").to_owned() })
-            });
-            match account {
-                Ok(account) => {
-                    s.set_account(account);
-                    s.go(Route::Issues, tx);
-                }
-                Err(failure) => s.login.error = Some(failure.message),
-            }
-        });
+    /// Makes the account of the link with the password chosen, which signs in.
+    pub fn submit_confirm(&mut self, tx: &mut Tx) {
+        let Route::ConfirmSignUp(token) = &self.route else { return };
+        self.choose_password(&format!("/api/v1/sign-ups/{token}"), tx);
     }
 
     fn reset_token(&self) -> Option<String> {
@@ -382,7 +362,15 @@ impl State {
 
     /// Sets the new password, which signs in.
     pub fn submit_reset(&mut self, tx: &mut Tx) {
-        let Some(token) = self.reset_token().filter(|_| !self.busy) else { return };
+        let Some(token) = self.reset_token() else { return };
+        self.choose_password(&format!("/api/v1/password-resets/{token}"), tx);
+    }
+
+    /// Sends the password typed to what a link of an email opened, which signs in.
+    fn choose_password(&mut self, path: &str, tx: &mut Tx) {
+        if self.busy {
+            return;
+        }
         let password = self.login.password.expose_secret(str::to_owned);
         if !rules::valid_password(&password) {
             return self.refuse_login("new-password", rules::PASSWORD_INVALID, tx);
@@ -391,8 +379,7 @@ impl State {
         self.login.error = None;
         self.login.invalid = None;
         let body = Body::json(&NewPassword { password });
-        let path = format!("/api/v1/password-resets/{token}");
-        self.client.sign_in(request("PUT", &path, body), |s, reply: Reply, tx| {
+        self.client.sign_in(request("PUT", path, body), |s, reply: Reply, tx| {
             s.busy = false;
             let account = reply.and_then(|body| {
                 serde_json::from_slice::<Account>(&body)

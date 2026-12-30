@@ -237,7 +237,7 @@ pub fn reset_view(s: &State, t: &Theme) -> El {
     screen(s, t, t!("login.choose-new-password"), [help, form])
 }
 
-/// `/sign-up`: a name, an email and a password. The account is made once the link sent to the email is opened.
+/// `/sign-up`: a name and an email. The account is made from the link sent to the email.
 pub fn sign_up_view(s: &State, t: &Theme) -> El {
     let back = text_link(t, "back-to-login", t!("login.back-to-log-in"), Route::Login);
     if let Some(email) = &s.login.sent {
@@ -256,9 +256,6 @@ pub fn sign_up_view(s: &State, t: &Theme) -> El {
     let email = checked(s, "email", pill_field(t, email, "email", t!("common.email"), t!("login.email-placeholder")))
         .input_mode(InputMode::Email)
         .autofill(Autofill::Email);
-    let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
-    let password = pill_field(t, password, "new-password", t!("common.password"), t!("login.password-placeholder"));
-    let password = checked(s, "new-password", password).autofill(Autofill::NewPassword);
     let form = col()
         .w_full()
         .gap(16.0)
@@ -267,21 +264,26 @@ pub fn sign_up_view(s: &State, t: &Theme) -> El {
         .children(alert(t, s.login.error.as_ref()))
         .child(labelled(t, t!("login.full-name"), name.on_submit(State::submit_sign_up)))
         .child(labelled(t, t!("common.email"), email.on_submit(State::submit_sign_up)))
-        .child(labelled(t, t!("common.password"), password.on_submit(State::submit_sign_up)))
         .child(primary(s, t, "create-account", t!("login.create-account"), State::submit_sign_up));
     let help = words(t, t!("login.sign-up-help"));
     screen(s, t, t!("login.create-your-account"), [help, form, back])
 }
 
-/// `/sign-up/{token}`: the link sent to confirm a sign-up, which signs in.
+/// `/sign-up/{token}`: the link sent to confirm a sign-up. Who opens it chooses the password, which signs in.
 pub fn confirm_view(s: &State, t: &Theme) -> El {
-    match &s.login.error {
-        None => screen(s, t, t!("login.confirm-your-account"), [words(t, t!("login.opening-link")).role("status")]),
-        Some(problem) => {
-            let back = text_link(t, "back-to-login", t!("login.back-to-log-in"), Route::Login);
-            screen(s, t, t!("login.link-does-not-work"), [words(t, problem.clone()).role("alert"), back])
-        }
-    }
+    let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
+    let password = pill_field(t, password, "new-password", t!("common.password"), t!("login.password-placeholder"));
+    let password = checked(s, "new-password", password).autofill(Autofill::NewPassword);
+    let form = col()
+        .w_full()
+        .gap(16.0)
+        .role("form")
+        .label(t!("login.confirm-your-account"))
+        .children(alert(t, s.login.error.as_ref()))
+        .child(labelled(t, t!("common.password"), password.on_submit(State::submit_confirm)))
+        .child(primary(s, t, "create-account", t!("login.create-account"), State::submit_confirm));
+    let back = text_link(t, "back-to-login", t!("login.back-to-log-in"), Route::Login);
+    screen(s, t, t!("login.confirm-your-account"), [words(t, t!("login.confirm-help")), form, back])
 }
 
 /// A button for each provider of the server.

@@ -17,6 +17,11 @@ Taking an account over that way would open everything it can see.
 may find the account or name a new one: when the provider says it is verified, and an instance admin turned that on for
 this provider. One account has one identity per issuer, so an address given to someone else opens nothing.
 
+The account found must be proven too. An invitation's link is also given to who invites, so its account may have been made
+by someone else than the owner of the email. `users.email_confirmed` says whether a link sent to the email, or a
+provider, showed it. Linking an account that is not confirmed removes its password, and closes its sessions, API keys
+and applications, in the same transaction. Instance admins keep theirs: who runs the server made them.
+
 The code flow with PKCE is done by the `openidconnect` crate behind the `OpenIdClient` port, in `bento-oidc`. State,
 nonce and PKCE verifier wait in an HttpOnly cookie of the browser that started, for ten minutes.
 
@@ -37,6 +42,8 @@ stay in the browser's history. `sign_in_codes` only gets a row once a provider v
 
 ## Consequences
 
+Someone invited, who had a password and links a provider, signs in with the provider from then on and makes their API keys
+again. So does, once, an account made before `email_confirmed` was kept: nothing tells how its email was shown.
 A provider that does not say an email is verified only signs in accounts already linked to it: Entra ID, by default.
 When a provider turns passwords off, instance admins keep theirs, so a provider that breaks locks nobody out for good.
 A provider sees one redirect URI, the same for the browser and the desktop app.

@@ -75,14 +75,13 @@ pub trait AccountStore: Send + Sync {
         &self,
         email: &str,
         name: &str,
-        password_hash: &str,
         token_hash: &str,
         expires_at: DateTime<Utc>,
         language: Option<&str>,
     ) -> Result<bool>;
-    /// Makes the account of a sign-up, which then works no more, and puts it in the workspaces that let in the domain
+    /// Makes the account of a sign-up with this password, which then works no more, and puts it in the workspaces that let in the domain
     /// of its email. `NotFound`: unknown, used, too old, or an account has the email by now.
-    async fn confirm_sign_up(&self, token_hash: &str) -> Result<UserId>;
+    async fn confirm_sign_up(&self, token_hash: &str, password_hash: &str) -> Result<UserId>;
     /// Those that expired before `before`. Returns how many were deleted.
     async fn purge_sign_ups(&self, before: DateTime<Utc>) -> Result<u64>;
     async fn set_email_notifications(&self, user: UserId, choice: EmailNotifications) -> Result<()>;

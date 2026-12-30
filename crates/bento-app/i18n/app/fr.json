@@ -865,6 +865,7 @@
   "login.back-to-log-in": "Retour à la connexion",
   "login.check-your-email": "Consultez vos e-mails",
   "login.choose-new-password": "Choisir un nouveau mot de passe",
+  "login.confirm-help": "Choisissez un mot de passe pour terminer la création de votre compte.",
   "login.confirm-your-account": "Confirmer votre compte",
   "login.continue-with": "Continuer avec {{name}}",
   "login.continue-with-email": "Continuer avec l’e-mail",

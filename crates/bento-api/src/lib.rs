@@ -332,15 +332,13 @@ pub struct SignUpSettings {
     pub domains: Vec<String>,
 }
 
-/// What someone asks an account with. It works once they open the link sent to the email.
+/// What someone asks an account with. They choose its password once they open the link sent to the email.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct NewSignUp {
     /// 1 to 64 characters.
     pub name: String,
     pub email: String,
-    /// 8 to 256 characters.
-    pub password: String,
     /// The language the emails, and then the account, speak, by id. English when left out or unknown.
     #[serde(default)]
     pub language: Option<String>,

@@ -361,9 +361,11 @@ impl State {
                 self.login.error = None;
                 tx.focus_when_shown("name", false);
             }
-            Route::ConfirmSignUp(token) => {
-                let token = token.clone();
-                self.confirm_sign_up(&token);
+            Route::ConfirmSignUp(_) => {
+                self.login.error = None;
+                self.login.invalid = None;
+                self.login.password.clear();
+                tx.focus_when_shown("new-password", false);
             }
             Route::Email => {
                 self.email = crate::forms::EmailForm::default();

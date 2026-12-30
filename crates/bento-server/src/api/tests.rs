@@ -134,7 +134,7 @@ struct Rows {
     /// The links to choose a new password, by the hash of their token.
     resets: Vec<(String, UserId)>,
     /// By the hash of their token: the email, name and password hash.
-    sign_ups: Vec<(String, String, String, String)>,
+    sign_ups: Vec<(String, String, String)>,
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
     flows: HashMap<TeamId, bento_domain::TeamFlow>,
@@ -237,7 +237,6 @@ impl AccountStore for Memory {
         &self,
         email: &str,
         name: &str,
-        hash: &str,
         token: &str,
         _: DateTime<Utc>,
         _: Option<&str>,
@@ -246,14 +245,14 @@ impl AccountStore for Memory {
         if data.users.iter().any(|(u, _)| u.email == email) {
             return Ok(false);
         }
-        data.sign_ups.retain(|(_, e, _, _)| e != email);
-        data.sign_ups.push((token.into(), email.into(), name.into(), hash.into()));
+        data.sign_ups.retain(|(_, e, _)| e != email);
+        data.sign_ups.push((token.into(), email.into(), name.into()));
         Ok(true)
     }
-    async fn confirm_sign_up(&self, token: &str) -> Result<UserId> {
+    async fn confirm_sign_up(&self, token: &str, hash: &str) -> Result<UserId> {
         let mut data = self.data();
         let at = data.sign_ups.iter().position(|(t, ..)| t == token).ok_or(StoreError::NotFound)?;
-        let (_, email, name, hash) = data.sign_ups.remove(at);
+        let (_, email, name) = data.sign_ups.remove(at);
         if data.users.iter().any(|(u, _)| u.email == email) {
             return Err(StoreError::NotFound);
         }
@@ -273,7 +272,7 @@ impl AccountStore for Memory {
             email_notifications: bento_domain::EmailNotifications::default(),
             language: None,
         };
-        data.users.push((user, hash));
+        data.users.push((user, hash.into()));
         Ok(id)
     }
     async fn purge_sign_ups(&self, _: DateTime<Utc>) -> Result<u64> {
@@ -2081,7 +2080,7 @@ async fn sign_up_opens_to_some_domains_and_says_nothing_of_who_has_an_account() 
     let app = app!(stores, files, crate::mail::Mail::with(Some(outbox.clone())));
     let nobody = Client { app: &app, cookie: Cookie::new("none", "") };
     let [ann, bob] = [sign_in_as(&app, "ann@b.c").await, sign_in_as(&app, "bob@b.c").await];
-    let ask = |email: &str| json!({ "name": "Cy", "email": email, "password": "long enough" });
+    let ask = |email: &str| json!({ "name": "Cy", "email": email });
     let (status, problem) = nobody.json(Method::POST, "/api/v1/sign-ups", ask("cy@acme.test")).await;
     assert_eq!((status, &problem["message"]), (403, &json!("Accounts are made by invitation on this server.")));
     assert_eq!(nobody.send(TestRequest::with_uri("/api/v1/instance")).await.1["sign_up"], json!(false));
@@ -2113,8 +2112,6 @@ async fn sign_up_opens_to_some_domains_and_says_nothing_of_who_has_an_account() 
 
     let (status, problem) = nobody.json(Method::POST, "/api/v1/sign-ups", ask("cy@else.test")).await;
     assert_eq!((status, &problem["message"]), (403, &json!(rules::DOMAIN_REFUSED)));
-    let bad = json!({ "name": "Cy", "email": "cy@acme.test", "password": "short" });
-    assert_eq!(nobody.json(Method::POST, "/api/v1/sign-ups", bad).await.0, 422);
     assert_eq!(nobody.json(Method::POST, "/api/v1/sign-ups", ask(" CY@acme.test")).await, (202, Value::Null));
     let sent = async || {
         for _ in 0..100 {
@@ -2136,13 +2133,15 @@ async fn sign_up_opens_to_some_domains_and_says_nothing_of_who_has_an_account() 
     assert!(to == "bob@b.c" && text.contains("you already have one"), "{text}");
 
     let path = format!("/api/v1/sign-ups/{token}");
-    let response = app.call(TestRequest::put().uri(&path).to_request()).await.unwrap();
+    assert_eq!(nobody.json(Method::PUT, &path, json!({ "password": "short" })).await.0, 422, "the link still works");
+    let chosen = json!({ "password": "long enough" });
+    let response = app.call(TestRequest::put().uri(&path).set_json(&chosen).to_request()).await.unwrap();
     assert_eq!(response.status(), 200);
     let cookie = response.response().cookies_0_18().next().unwrap().into_owned();
     let cy = Client { app: &app, cookie };
     let me = cy.send(TestRequest::with_uri("/api/v1/me")).await.1;
     assert_eq!((&me["email"], &me["workspaces"][0]["id"]), (&json!("cy@acme.test"), &json!(ws)), "joined");
-    assert_eq!(nobody.json(Method::PUT, &path, json!({})).await.0, 404, "once");
+    assert_eq!(nobody.json(Method::PUT, &path, chosen).await.0, 404, "once");
 }
 
 #[actix_web::test]

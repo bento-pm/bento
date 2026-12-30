@@ -2759,8 +2759,20 @@ fn a_sign_up_sends_a_link_and_the_link_signs_in() {
     app.0.update(|s, _| {
         s.login.name = rune::TextEdit::new(" Ada ");
         s.login.email = rune::TextEdit::new("Ada@Bento.local");
-        s.login.password = rune::SecretInput::new("short");
     });
+    app.frame();
+    assert!(app.0.find("new-password").is_none(), "chosen by who opens the link");
+    app.click("create-account");
+    let sent = app.answer("POST /api/v1/sign-ups", Ok(""));
+    assert_eq!(sent, r#"{"name":"Ada","email":"ada@bento.local","language":"en"}"#);
+    assert!(app.0.find("sent").is_some() && app.0.find("email").is_none());
+
+    let mut app = App::open(Route::ConfirmSignUp("tok".into()));
+    app.0.update(|s, tx| s.sign_out(tx));
+    app.frame();
+    assert_eq!(app.route(), &Route::ConfirmSignUp("tok".into()), "it opens signed out");
+    assert!(app.0.state.client.sent.is_empty(), "opening the link makes nothing yet");
+    app.0.update(|s, _| s.login.password = rune::SecretInput::new("short"));
     app.frame();
     app.click("create-account");
     assert!(app.0.state.client.sent.is_empty(), "refused before it is sent");
@@ -2768,15 +2780,11 @@ fn a_sign_up_sends_a_link_and_the_link_signs_in() {
     app.0.update(|s, _| s.login.password = rune::SecretInput::new("long enough"));
     app.frame();
     app.click("create-account");
-    let sent = app.answer("POST /api/v1/sign-ups", Ok(""));
-    assert_eq!(sent, r#"{"name":"Ada","email":"ada@bento.local","password":"long enough","language":"en"}"#);
-    assert!(app.0.find("sent").is_some() && app.0.find("email").is_none());
-
-    let mut app = App::open(Route::ConfirmSignUp("tok".into()));
-    app.0.update(|s, tx| s.sign_out(tx));
-    app.frame();
-    assert_eq!(app.route(), &Route::ConfirmSignUp("tok".into()), "it opens signed out");
-    app.answer("PUT /api/v1/sign-ups/tok", Ok(&json(&account(false))));
+    app.answer("PUT /api/v1/sign-ups/tok", Err(404));
+    assert_eq!(app.0.state.login.error.as_deref(), Some("refused with 404"));
+    app.click("create-account");
+    let sent = app.answer("PUT /api/v1/sign-ups/tok", Ok(&json(&account(false))));
+    assert_eq!(sent, r#"{"password":"long enough"}"#);
     assert_eq!(app.route(), &Route::Issues);
     assert!(app.0.state.account().is_some());
 }

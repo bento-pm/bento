@@ -865,6 +865,7 @@
   "login.back-to-log-in": "Back to log in",
   "login.check-your-email": "Check your email",
   "login.choose-new-password": "Choose a new password",
+  "login.confirm-help": "Choose a password to finish making your account.",
   "login.confirm-your-account": "Confirm your account",
   "login.continue-with": "Continue with {{name}}",
   "login.continue-with-email": "Continue with email",

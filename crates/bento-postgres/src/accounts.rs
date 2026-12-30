@@ -141,7 +141,7 @@ impl AccountStore for Postgres {
             tx.commit().await.map_err(error)?;
             return Err(StoreError::NotFound);
         };
-        sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
+        sqlx::query("UPDATE users SET password_hash = $1, email_confirmed = TRUE WHERE id = $2")
             .bind(password_hash)
             .bind(user)
             .execute(&mut *tx)
@@ -166,21 +166,19 @@ impl AccountStore for Postgres {
         &self,
         email: &str,
         name: &str,
-        password_hash: &str,
         token_hash: &str,
         expires_at: DateTime<Utc>,
         language: Option<&str>,
     ) -> Result<bool> {
         let kept = sqlx::query(
-            "INSERT INTO sign_ups (token_hash, email, name, password_hash, expires_at, language)
-             SELECT $1, $2, $3, $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = $2)
+            "INSERT INTO sign_ups (token_hash, email, name, expires_at, language)
+             SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = $2)
              ON CONFLICT (email) DO UPDATE SET token_hash = excluded.token_hash, name = excluded.name,
-                 password_hash = excluded.password_hash, expires_at = excluded.expires_at, language = excluded.language",
+                 expires_at = excluded.expires_at, language = excluded.language",
         )
         .bind(token_hash)
         .bind(email)
         .bind(name)
-        .bind(password_hash)
         .bind(expires_at)
         .bind(language)
         .execute(self.everywhere())
@@ -189,11 +187,11 @@ impl AccountStore for Postgres {
         Ok(kept.rows_affected() > 0)
     }
 
-    async fn confirm_sign_up(&self, token_hash: &str) -> Result<UserId> {
+    async fn confirm_sign_up(&self, token_hash: &str, password_hash: &str) -> Result<UserId> {
         let mut tx = self.everywhere().begin().await.map_err(error)?;
-        let (email, name, password_hash, language): (String, String, String, Option<String>) = sqlx::query_as(
+        let (email, name, language): (String, String, Option<String>) = sqlx::query_as(
             "DELETE FROM sign_ups WHERE token_hash = $1 AND expires_at > now()
-             RETURNING email, name, password_hash, language",
+             RETURNING email, name, language",
         )
         .bind(token_hash)
         .fetch_optional(&mut *tx)
@@ -201,7 +199,7 @@ impl AccountStore for Postgres {
         .map_err(error)?
         .ok_or(StoreError::NotFound)?;
         let user: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO users (email, name, password_hash, language) VALUES ($1, $2, $3, $4)
+            "INSERT INTO users (email, name, password_hash, language, email_confirmed) VALUES ($1, $2, $3, $4, TRUE)
              ON CONFLICT (email) DO NOTHING RETURNING id",
         )
         .bind(&email)
@@ -424,12 +422,12 @@ mod tests {
         let acme = WorkspaceStore::create(&pg, &open, &first_team(), owner).await.unwrap();
         let soon = Utc::now().checked_add_signed(TimeDelta::days(1)).unwrap();
 
-        assert!(!pg.ask_sign_up("a@b.c", "Ann", "h", "t0", soon, None).await.unwrap(), "an account has it");
-        assert!(pg.ask_sign_up("bo@acme.test", "Bo", "h1", "t1", soon, None).await.unwrap());
-        assert!(pg.ask_sign_up("bo@acme.test", "Bo Li", "h2", "t2", soon, Some("fr")).await.unwrap(), "asked again");
-        assert!(matches!(pg.confirm_sign_up("t1").await, Err(StoreError::NotFound)), "replaced");
-        let bo = pg.confirm_sign_up("t2").await.unwrap();
-        assert!(matches!(pg.confirm_sign_up("t2").await, Err(StoreError::NotFound)), "once");
+        assert!(!pg.ask_sign_up("a@b.c", "Ann", "t0", soon, None).await.unwrap(), "an account has it");
+        assert!(pg.ask_sign_up("bo@acme.test", "Bo", "t1", soon, None).await.unwrap());
+        assert!(pg.ask_sign_up("bo@acme.test", "Bo Li", "t2", soon, Some("fr")).await.unwrap(), "asked again");
+        assert!(matches!(pg.confirm_sign_up("t1", "h1").await, Err(StoreError::NotFound)), "replaced");
+        let bo = pg.confirm_sign_up("t2", "h2").await.unwrap();
+        assert!(matches!(pg.confirm_sign_up("t2", "h3").await, Err(StoreError::NotFound)), "once");
         let credentials = pg.credentials("bo@acme.test").await.unwrap().unwrap();
         assert_eq!((credentials.user, credentials.password_hash.as_str()), (bo, "h2"));
         let language: Option<String> =
@@ -439,8 +437,8 @@ mod tests {
         assert_eq!(theirs, [acme], "only the workspace of their domain, not {ws:?}");
 
         let past = Utc::now().checked_sub_signed(TimeDelta::minutes(1)).unwrap();
-        assert!(pg.ask_sign_up("cy@b.c", "Cy", "h", "t3", past, None).await.unwrap());
-        assert!(matches!(pg.confirm_sign_up("t3").await, Err(StoreError::NotFound)), "too old");
+        assert!(pg.ask_sign_up("cy@b.c", "Cy", "t3", past, None).await.unwrap());
+        assert!(matches!(pg.confirm_sign_up("t3", "h").await, Err(StoreError::NotFound)), "too old");
         assert_eq!(pg.purge_sign_ups(Utc::now()).await.unwrap(), 1);
     }
 }

@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::Postgres;
 
 pub async fn new_user(pg: &Postgres, email: &str) -> UserId {
-    sqlx::query_scalar("INSERT INTO users (email, name, password_hash) VALUES ($1, 'Someone', 'x') RETURNING id")
+    sqlx::query_scalar("INSERT INTO users (email, name, password_hash, email_confirmed) VALUES ($1, 'Someone', 'x', TRUE) RETURNING id")
         .bind(email)
         .fetch_one(&pg.0)
         .await

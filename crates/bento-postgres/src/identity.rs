@@ -30,6 +30,34 @@ async fn told(
     log::event(tx, None::<WorkspaceId>, None, name, ("identity_provider", id.0), &payload).await
 }
 
+/// Before a provider's word links this account: if nobody proved its email yet, whoever made it may not be the one the
+/// provider knows, so every way in they left is closed. An instance admin is made by who runs the server, and keeps theirs.
+async fn shut_out(tx: &mut PgConnection, user: Uuid) -> Result<()> {
+    let unproven = sqlx::query(
+        "UPDATE users SET password_hash = NULL, email_confirmed = TRUE WHERE id = $1 AND NOT email_confirmed AND NOT is_admin",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    if unproven.rows_affected() == 0 {
+        return Ok(());
+    }
+    for close in [
+        "DELETE FROM sessions WHERE user_id = $1",
+        "UPDATE api_keys SET revoked_at = now()
+         WHERE revoked_at IS NULL AND member_id IN (SELECT id FROM workspace_members WHERE user_id = $1)",
+        "DELETE FROM oauth_requests
+         WHERE member_ids && ARRAY(SELECT id FROM workspace_members WHERE user_id = $1)",
+        "UPDATE oauth_grants SET revoked_at = now()
+         WHERE revoked_at IS NULL AND id IN (SELECT o.grant_id FROM oauth_grant_members o
+                                             JOIN workspace_members m ON m.id = o.member_id WHERE m.user_id = $1)",
+    ] {
+        sqlx::query(close).bind(user).execute(&mut *tx).await.map_err(error)?;
+    }
+    Ok(())
+}
+
 #[derive(sqlx::FromRow)]
 struct ProviderRow {
     id: Uuid,
@@ -178,16 +206,19 @@ impl IdentityStore for Postgres {
                     .await
                     .map_err(error)?;
                 let user: Uuid = match theirs {
-                    Some(user) if link => user,
-                    Some(_) => return Err(StoreError::Conflict("email".into())),
-                    None if create => {
-                        sqlx::query_scalar("INSERT INTO users (email, name) VALUES ($1, $2) RETURNING id")
-                            .bind(email)
-                            .bind(&who.name)
-                            .fetch_one(&mut *tx)
-                            .await
-                            .map_err(error)?
+                    Some(user) if link => {
+                        shut_out(&mut tx, user).await?;
+                        user
                     }
+                    Some(_) => return Err(StoreError::Conflict("email".into())),
+                    None if create => sqlx::query_scalar(
+                        "INSERT INTO users (email, name, email_confirmed) VALUES ($1, $2, TRUE) RETURNING id",
+                    )
+                    .bind(email)
+                    .bind(&who.name)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(error)?,
                     None => return Err(StoreError::NotFound),
                 };
                 sqlx::query("INSERT INTO linked_identities (issuer, subject, user_id) VALUES ($1, $2, $3)")
@@ -245,8 +276,9 @@ impl IdentityStore for Postgres {
 
 #[cfg(test)]
 mod tests {
-    use bento_domain::Role;
-    use bento_domain::ports::{AccountStore, MemberStore, WorkspaceStore};
+    use bento_domain::ports::{AccountStore, ApiKeyStore, MemberStore, WorkspaceStore};
+    use bento_domain::{NewApiKey, NewInvitation, Role};
+    use chrono::{TimeDelta, Utc};
     use sqlx::PgPool;
 
     use super::*;
@@ -310,6 +342,55 @@ mod tests {
         assert!(matches!(pg.remove_provider(ann, id).await, Err(StoreError::NotFound)));
         let back = pg.add_provider(ann, &details()).await.unwrap();
         assert_eq!(pg.sign_in_with(back, &who("1", None)).await.unwrap(), ann);
+    }
+
+    /// Who invites is given the link, and may make the account of anyone with it.
+    #[sqlx::test]
+    async fn linking_an_account_nobody_proved_theirs_shuts_out_who_made_it(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.credentials("a@b.c").await.unwrap().unwrap().user;
+        let by = pg.of(admin).await.unwrap()[0].member;
+        let linking = IdentityProviderDetails { link_by_email: true, ..details() };
+        let id = pg.add_provider(admin, &linking).await.unwrap();
+        let soon = Utc::now().checked_add_signed(TimeDelta::days(1)).unwrap();
+        let invitation = NewInvitation {
+            email: "ceo@b.c".into(),
+            role: Role::Member,
+            teams: Vec::new(),
+            token_hash: "invited".into(),
+            expires_at: soon,
+        };
+        pg.invite(ws, by, &invitation).await.unwrap();
+        let made = pg.sign_up("invited", "Ceo", "chosen by who invited").await.unwrap();
+        pg.open_session("squat", made, soon).await.unwrap();
+        let member = pg.of(made).await.unwrap()[0].member;
+        let key = NewApiKey { name: "CI".into(), writes: true, token_hash: "key".into(), expires_at: None };
+        pg.add_key(ws, member, &key).await.unwrap();
+        sqlx::query(
+            "WITH g AS (INSERT INTO oauth_grants (id, client_id, client_name, scopes)
+                        VALUES (gen_random_uuid(), 'c', 'C', '{read}') RETURNING id)
+             INSERT INTO oauth_grant_members (grant_id, workspace_id, member_id) SELECT id, $1, $2 FROM g",
+        )
+        .bind(ws.0)
+        .bind(member.0)
+        .execute(&pg.0)
+        .await
+        .unwrap();
+
+        assert_eq!(pg.sign_in_with(id, &who("1", Some("ceo@b.c"))).await.unwrap(), made);
+        assert!(pg.credentials("ceo@b.c").await.unwrap().is_none(), "the password is gone");
+        assert!(pg.session_user("squat").await.unwrap().is_none(), "and the session");
+        for left in ["api_keys", "oauth_grants"] {
+            let left = format!("SELECT count(*) FROM {left} WHERE revoked_at IS NULL");
+            let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(left)).fetch_one(&pg.0).await.unwrap();
+            assert_eq!(left, 0);
+        }
+
+        // One whose email is known to be theirs keeps everything.
+        pg.open_session("mine", admin, soon).await.unwrap();
+        assert_eq!(pg.sign_in_with(id, &who("2", Some("a@b.c"))).await.unwrap(), admin);
+        assert!(pg.session_user("mine").await.unwrap().is_some() && pg.credentials("a@b.c").await.unwrap().is_some());
     }
 
     #[sqlx::test]
