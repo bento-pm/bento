@@ -74,7 +74,7 @@ project is set to, and `rebase` is refused at startup.
 At startup, `bento-git` checks the token. If it may not merge, the log says so and Bento does not offer it.
 
 - **Only the approved commit is merged.** Its last review must approve it and its CI must have passed, or the repository
-  must have none. A push, a request for changes or closing it in the meantime calls the merge off.
+  must have none. A push, another diff, a request for changes or closing it in the meantime calls the merge off.
 - **The forge has the last word.** If it refuses (a conflict, a protected branch, a missing review), its words show in
   Bento and whoever asked is told in their inbox. It is not tried again until someone asks again.
 - **Do not make its account an administrator** of the repository: GitHub lets one past the branch protection.
@@ -93,7 +93,8 @@ description, open or closed, labels, assignees (for the logins you map) and comm
 appears on the other; a comment edited or deleted on one side is edited or deleted on the other (GitLab sends no event
 for a deleted note: its copy goes at the next change to the issue). A copy names where its original is: edit that one, as a change made to a copy is undone. Changes made in Bento reach it through a Bento webhook to `http://<bento-git>:8090/bento`, with
 its secret in `[bento] webhook_secret`; for Bento to send there, list its network in `server.webhook_private_networks`.
-Removing the section stops the sync and keeps every issue. Give `bento-git` a forge account of its own (a bot user,
+Only the project's issues are synced: one moved out of it no longer is. `name` must be spelled as in the references Bento
+keeps, capitals included. Removing the section stops the sync and keeps every issue. Give `bento-git` a forge account of its own (a bot user,
 or a GitHub App's token): what that account writes is never read back, so with a person's token, their own
 comments and edits would not reach Bento.
 

@@ -144,4 +144,20 @@ until_ok both "one of the two changes was lost"
 sleep 6
 both || fail "the pass undid one of them"
 echo "  both kept"
+
+echo "An issue out of the project says it is one of the forge's…"
+OUTSIDE=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d '{"title":"Not theirs"}' | jq -r .identifier)
+SECRET=$(forge POST /repos/bento/billing/issues -d '{"title":"Before","state":"open"}' | jq -r .number)
+forge POST "/repos/bento/billing/issues/$SECRET/comments" -d '{"body":"Between us."}' >/dev/null
+# Its own spelling: the number is taken in the other as soon as it is synced.
+bento PUT "/workspaces/$WS/issues/$OUTSIDE/external_ref" -d "{\"provider\":\"forgejo\",\"repository\":\"Bento/Billing\",\"number\":$SECRET}" >/dev/null
+bento POST "/workspaces/$WS/issues/$OUTSIDE/comments" -d '{"body":"Let me in."}' >/dev/null
+bento PATCH "/workspaces/$WS/issues/$OUTSIDE" -d '{"title":"Taken over"}' >/dev/null
+sleep 6
+[ "$(forge GET "/repos/bento/billing/issues/$SECRET" | jq -r .title)" = Before ] || fail "it renamed the forge's issue"
+[ "$(forge GET "/repos/bento/billing/issues/$SECRET/comments" | jq '[.[] | select(.body | contains("Let me in"))] | length')" = 0 ] \
+    || fail "its comment reached the forge"
+[ "$(bento GET "/workspaces/$WS/issues/$OUTSIDE/comments" | jq '[.[] | select(.body | contains("Between us"))] | length')" = 0 ] \
+    || fail "it was given the forge's comments"
+echo "  nothing went either way"
 echo "OK"

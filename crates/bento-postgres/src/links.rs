@@ -194,6 +194,20 @@ pub(crate) async fn write(
     new: &ExternalLink,
 ) -> Result<(ExternalLink, Vec<AttachmentId>)> {
     let old = one(tx, new.issue, &new.url).await?;
+    if new.attachment.is_some() && new.attachment != old.as_ref().and_then(|old| old.attachment) {
+        // People review what a file named as a diff says: once an admin named who writes for the forge, it is theirs.
+        let forged: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM attachments a JOIN merge_rulings r ON r.workspace_id = a.workspace_id
+                            WHERE a.id = $1 AND a.file_name LIKE 'diff-%.diff' AND a.uploaded_by <> r.forge_id)",
+        )
+        .bind(new.attachment.map(|a| a.0))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+        if forged {
+            return Err(StoreError::Invalid("diff".into()));
+        }
+    }
     sqlx::query(
         "INSERT INTO external_links (id, workspace_id, issue_id, session_id, kind, provider, url, title, state,
                                      ci_status, ci_url, attachment_id, head, mergeable, undone)
@@ -207,6 +221,8 @@ pub(crate) async fn write(
              undone = coalesce($15, external_links.undone),
              merge_state = CASE WHEN external_links.merge_state = 'asked'
                                  AND (EXCLUDED.head IS DISTINCT FROM external_links.merge_head
+                                      OR EXCLUDED.attachment_id <> external_links.attachment_id
+                                      OR (EXCLUDED.attachment_id IS NOT NULL AND external_links.attachment_id IS NULL)
                                       OR EXCLUDED.state = 'closed')
                                 THEN 'outdated' ELSE external_links.merge_state END",
     )
@@ -410,9 +426,9 @@ impl LinkStore for Postgres {
         if link.mergeable != Some(true) {
             return refused("mergeable");
         }
-        let verdict: Option<String> = sqlx::query_scalar(
+        let said: Option<(String, Option<Uuid>)> = sqlx::query_as(
             // A rule's approval is good for that rule only, which `bento-git` checks again: a person who merges approves.
-            "SELECT verdict FROM reviews WHERE issue_id = $1 AND url = $2 AND head = $3 AND author_id IS NOT NULL
+            "SELECT verdict, attachment_id FROM reviews WHERE issue_id = $1 AND url = $2 AND head = $3 AND author_id IS NOT NULL
              ORDER BY seq DESC LIMIT 1",
         )
         .bind(issue.0)
@@ -421,8 +437,12 @@ impl LinkStore for Postgres {
         .fetch_optional(&mut *tx)
         .await
         .map_err(error)?;
-        if verdict.as_deref() != Some(Verdict::Approved.as_str()) {
+        let Some((_, read)) = said.filter(|(verdict, _)| verdict == Verdict::Approved.as_str()) else {
             return refused("review");
+        };
+        // Another diff than the one approved: whoever wrote it, nobody said yes to it.
+        if read != link.attachment.map(|a| a.0) {
+            return refused("diff");
         }
         // No CI yet is not no CI: another merge request of the repository tells whether it has one.
         let passed = match link.ci_status {
@@ -638,8 +658,10 @@ impl LinkStore for Postgres {
 
 #[cfg(test)]
 mod tests {
-    use bento_domain::ports::{IssueStore, MemberStore, ReviewStore, TeamStore};
-    use bento_domain::{NewIssue, NewReview};
+    use bento_domain::ports::{
+        AgentStore, AttachmentStore, IssueStore, MemberStore, MergeRuleStore, ReviewStore, TeamStore,
+    };
+    use bento_domain::{AgentDetails, Attachment, LaunchMode, MergeRuling, NewAgent, NewApiKey, NewIssue, NewReview};
     use sqlx::PgPool;
 
     use super::*;
@@ -733,6 +755,52 @@ mod tests {
         put(ExternalLink { state: Some(LinkState::Closed), ..link.clone() }).await;
         assert_eq!((state().await, ask("aaa").await.as_str()), (MergeState::Outdated, "closed"));
         put(link.clone()).await;
+
+        // Another diff is not the one approved, even at the same commit and even put back.
+        let agent = NewAgent {
+            details: AgentDetails {
+                name: "Git".into(),
+                mode: LaunchMode::Headless,
+                settings: Default::default(),
+                on_owner_leave: Default::default(),
+            },
+            key: NewApiKey { name: "Git".into(), writes: true, token_hash: "git".into(), expires_at: None },
+        };
+        let forge = pg.add_agent(ws, admin, &agent).await.unwrap();
+        let attach = async |by: MemberId| {
+            let diff = Attachment {
+                id: AttachmentId::new(),
+                issue,
+                comment: None,
+                file_name: "diff-aaa.diff".into(),
+                content_type: "text/plain".into(),
+                size: 1,
+                uploaded_by: by,
+                created_at: Utc::now(),
+            };
+            AttachmentStore::create(&pg, ws, by, &diff).await.unwrap();
+            ExternalLink { attachment: Some(diff.id), ..link.clone() }
+        };
+        assert_eq!(ask("aaa").await, "asked");
+        let real = attach(forge).await;
+        put(real.clone()).await;
+        assert_eq!((state().await, ask("aaa").await.as_str()), (MergeState::Outdated, "diff"));
+        review("aaa", Verdict::Approved).await;
+        assert_eq!(ask("aaa").await, "asked");
+        put(attach(admin).await).await;
+        assert_eq!((state().await, ask("aaa").await.as_str()), (MergeState::Outdated, "diff"));
+        review("aaa", Verdict::Approved).await;
+        put(real.clone()).await;
+        assert_eq!(ask("aaa").await, "diff", "the forged one was approved");
+        review("aaa", Verdict::Approved).await;
+
+        // Once an admin named who writes for the forge, nobody else gives a diff.
+        let ruling = MergeRuling { forge: Some(forge), ..MergeRuling::default() };
+        pg.set_merge_ruling(ws, admin, &ruling).await.unwrap();
+        let forged = attach(admin).await;
+        assert!(matches!(pg.upsert(ws, admin, &forged, None).await, Err(StoreError::Invalid(what)) if what == "diff"));
+        put(attach(forge).await).await;
+        review("aaa", Verdict::Approved).await;
 
         // Its CI has not started: another of the same repository says there is one.
         let other = |repo: &str| format!("https://g.example/o/{repo}/pulls/2");

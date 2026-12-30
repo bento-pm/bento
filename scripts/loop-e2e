@@ -136,6 +136,23 @@ if forge POST "/repos/bento/shop/pulls/${MR##*/}/merge" -d "{\"Do\":\"merge\",\"
     fail "the forge merged another commit than the one it was told"
 fi
 
+echo "The agent puts a diff of its own in place of the forge's…"
+git_down
+FORGED=$(curl -sf -X POST -H "Authorization: Bearer $CODER_KEY" -H 'content-type: text/plain' --data-binary 'diff --git a/ok.txt b/ok.txt' \
+    "$BENTO/api/v1/workspaces/$WS/issues/$KEY/attachments?name=diff-$THIRD.diff" | jq -r .id)
+agent PUT "/workspaces/$WS/issues/$KEY/external_links" -d "{\"url\":\"$MR\",\"kind\":\"merge_request\",\"state\":\"open\",
+    \"head\":\"$THIRD\",\"ci_status\":\"success\",\"attachment\":\"$FORGED\"}" >/dev/null
+is "shown" "$(link "$KEY" .attachment)" "$FORGED"
+is "approved" "$(review "$KEY" "$MR" "$THIRD" approved)" 200
+is "asked" "$(ask "$KEY" "$MR" "$THIRD")" 200
+git_up shop "merge = true"
+until_ok "[ \"\$(link $KEY .merge.state)\" = outdated ]" "the merge of a forged diff was not called off"
+[ "$(link "$KEY" .attachment)" != "$FORGED" ] || fail "the forged diff is still shown"
+is "approved on another diff" "$(ask "$KEY" "$MR" "$THIRD")" 409
+sleep 6
+is "main" "$(main_at)" "$BEFORE"
+echo "  the forge's is back, and what was approved on the other is not merged"
+
 echo "Read again, and merged…"
 is "approved" "$(review "$KEY" "$MR" "$THIRD" approved)" 200
 is "asked" "$(ask "$KEY" "$MR" "$THIRD")" 200

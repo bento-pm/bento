@@ -26,7 +26,9 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
   them runs in CI.
 - A merge request's diff is kept as a snapshot, the attachment of its link, taken again at each new head commit
   (#187): the app reads it without a forge token, and while the forge is down. Past 1 MiB or 300 files, only the
-  names of its files are kept.
+  names of its files are kept. Anyone who writes on the issue could attach a file of that name, so `bento-git` replaces
+  one it did not attach itself. Another diff calls off the merge asked for, and an approval is good for the diff it was
+  given on. Once an admin named the forge's agent (ADR-0040), the server refuses a diff from anyone else.
 - A link says the commit it is at, with the CI and the diff of that one, and once merged the commits that landed on
   the target branch (#304). Bento keeps them because nobody can ask the forge later: it holds no token. A rebase gives
   commits other ids, so they are found again by their message and author date. Past 250, only the merged one is kept,
@@ -44,7 +46,8 @@ binary and image (`<repository>-git`). It acts through the public Rust SDK as on
 - Two-way issue sync (#190) keeps only where its pass left off and a digest of what both sides last had in common of
   each issue, in its own schema (ADR-0033) or, without a database, in memory. The external reference of a Bento issue
   says which forge issue it is; a mirrored comment carries the forge comment's address, or a hidden mark of the Bento
-  one. What `bento-git` wrote itself, as its key or its forge account, is never read back, so nothing echoes.
+  one. Anyone may write a reference on their issue, so only the issues of the synced project are followed: one moved out of
+  it is no longer synced. What `bento-git` wrote itself, as its key or its forge account, is never read back, so nothing echoes.
 - The side that no longer has the value both last had in common is the one that changed a field, so two people
   changing two fields on two sides both keep theirs, whether a webhook or the pass sees it first (#282: the pass used
   to compare whole issues by their `updated_at`, and undid one of the two when it ran before their webhooks). A webhook
