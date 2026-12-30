@@ -51,6 +51,18 @@ To build it from the source instead, in a clone: `task up`, or
 Put it behind a TLS reverse proxy for anything outside localhost. The proxy must let WebSockets through
 (`/api/v1/workspaces/*/live`), and either keep the `Host` header or have `PUBLIC_URL` set to the address people type.
 
+## The database user
+
+Bento reads each workspace under a Postgres role of its own, `bento_tenant`, so that the database refuses the rows of the
+others ([ADR-0046](https://github.com/bento-pm/bento/blob/main/docs/adr/0046-the-database-refuses-the-rows-of-another-workspace.md)). It makes this role at its first start. A user without the right to make roles, as on some managed
+Postgres, gets a warning in the logs and Bento works without this guard. To turn it on, run this as an administrator,
+with the user of `DATABASE_URL`, then restart Bento:
+
+```sql
+CREATE ROLE bento_tenant NOLOGIN;
+GRANT bento_tenant TO bento;
+```
+
 ## On Kubernetes
 
 The Helm chart in [charts/bento](https://github.com/bento-pm/bento/tree/main/charts/bento) is published with each version, next to the image and signed the same

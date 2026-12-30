@@ -90,6 +90,7 @@ skip = [
     { name = "windows-link", version = "0.2" },      # chrono, hostname, parking_lot_core 0.9
     { name = "windows-link", version = "0.100" },    # jni
     { name = "windows-sys", version = "0.61" },      # mio, errno, etcetera, nu-ansi-term
+    { name = "zruntime", version = "0.2" },          # secret-service (keyring of bento-cli), zbus is on 0.3 for RUSTSEC-2026-0740
 ]
 # Workspace crates depend on each other via versionless `{ path = … }`, which
 # cargo-deny counts as wildcards. The security value is `deny`, not this.

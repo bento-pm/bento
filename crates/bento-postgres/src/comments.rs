@@ -89,6 +89,7 @@ pub(crate) async fn insert(
 #[async_trait]
 impl CommentStore for Postgres {
     async fn list(&self, workspace: WorkspaceId, issue: IssueId) -> Result<Vec<Comment>> {
+        let mut tx = self.tenant(workspace).await?;
         let rows = sqlx::query_as(
             "SELECT c.id, c.issue_id, c.parent_id, c.author_id, c.body, c.created_at, c.edited_at, c.deleted_at FROM comments c WHERE c.workspace_id = $1 AND c.issue_id = $2
              AND (c.deleted_at IS NULL OR EXISTS (SELECT 1 FROM comments r WHERE r.parent_id = c.id AND r.deleted_at IS NULL))
@@ -96,14 +97,14 @@ impl CommentStore for Postgres {
         )
         .bind(workspace.0)
         .bind(issue.0)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         Ok(rows.into_iter().map(comment).collect())
     }
 
     async fn read(&self, workspace: WorkspaceId, id: CommentId) -> Result<Comment> {
-        one(&mut *self.0.acquire().await.map_err(error)?, workspace, id).await
+        one(&mut *self.tenant(workspace).await?, workspace, id).await
     }
 
     async fn create(
@@ -114,7 +115,7 @@ impl CommentStore for Postgres {
         parent: Option<CommentId>,
         body: &str,
     ) -> Result<CommentId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         if let Some(parent) = parent {
             // Kept until the commit: a parent deleted meanwhile would leave a reply to nothing.
             let answerable: Option<bool> = sqlx::query_scalar(
@@ -139,7 +140,7 @@ impl CommentStore for Postgres {
     }
 
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: CommentId, body: &str) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let edited = sqlx::query(
             "UPDATE comments SET body = $3, edited_at = now() WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL",
         )
@@ -157,7 +158,7 @@ impl CommentStore for Postgres {
     }
 
     async fn delete(&self, workspace: WorkspaceId, by: MemberId, id: CommentId) -> Result<Vec<AttachmentId>> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let deleted = sqlx::query(
             "UPDATE comments SET body = '', deleted_at = now() WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL",
         )

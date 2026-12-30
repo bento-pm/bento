@@ -59,7 +59,7 @@ pg psql "$DATABASE_URL" -qc "DROP DATABASE bento_backup_e2e" -c "CREATE DATABASE
 rm -rf "$WORK/files"
 
 echo "Restore: the database, the files, then the change log moved forward…"
-pg pg_restore --no-owner -d "$DB_URL" <"$WORK/bento.dump"
+pg pg_restore --no-owner --no-privileges -d "$DB_URL" <"$WORK/bento.dump"
 mkdir "$WORK/files" && tar -C "$WORK/files" -xf "$WORK/uploads.tar"
 pg psql "$DB_URL" -qc "UPDATE workspaces SET change_seq = change_seq + 1000000"
 start

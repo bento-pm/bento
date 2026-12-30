@@ -35,10 +35,11 @@ mod views;
 mod webhooks;
 mod workspaces;
 
+use bento_domain::WorkspaceId;
 use bento_domain::ports::{Result, StoreError};
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{AssertSqlSafe, PgPool, Transaction};
 
 #[derive(Clone)]
 pub struct Postgres(PgPool);
@@ -48,7 +49,35 @@ impl Postgres {
     pub async fn connect(url: &str) -> Result<Self> {
         let pool = PgPoolOptions::new().max_connections(10).connect(url).await.map_err(StoreError::backend)?;
         sqlx::migrate!().run(&pool).await.map_err(StoreError::backend)?;
-        Ok(Self(pool))
+        if sqlx::query_scalar("SELECT bento_guard()").fetch_one(&pool).await.map_err(StoreError::backend)? {
+            return Ok(Self(pool));
+        }
+        tracing::warn!(
+            "Row-Level Security is off: this database user can neither make nor take the role bento_tenant. \
+             As an administrator: CREATE ROLE bento_tenant NOLOGIN; GRANT bento_tenant TO <this user>; then restart."
+        );
+        pool.close().await;
+        Self::unguarded(PgPoolOptions::new().max_connections(10), url).await
+    }
+
+    /// Transactions of a workspace keep the role of the connection, which no policy holds.
+    async fn unguarded(options: PgPoolOptions, url: &str) -> Result<Self> {
+        let options = options.after_connect(|connection, _| {
+            Box::pin(async move { sqlx::query("SET bento.role = 'none'").execute(connection).await.map(|_| ()) })
+        });
+        options.connect(url).await.map(Self).map_err(StoreError::backend)
+    }
+
+    /// A transaction that sees the rows of this workspace only, whatever its queries forget (ADR-0046). The tables
+    /// without a policy yet show everything. Dropped, it is rolled back, which is all that a read needs.
+    async fn tenant(&self, workspace: WorkspaceId) -> Result<Transaction<'static, sqlx::Postgres>> {
+        // In one message, so that it costs one round trip. The id is a UUID: nothing to escape.
+        let begin = format!(
+            "BEGIN; SET LOCAL bento.workspace = '{}';
+             SELECT set_config('role', coalesce(nullif(current_setting('bento.role', true), ''), 'bento_tenant'), true)",
+            workspace.0
+        );
+        self.0.begin_with(AssertSqlSafe(begin)).await.map_err(error)
     }
 }
 
@@ -84,3 +113,5 @@ async fn purge(pool: &PgPool, delete: &'static str, before: DateTime<Utc>) -> Re
 
 #[cfg(test)]
 mod schema_tests;
+#[cfg(test)]
+mod tenant_tests;

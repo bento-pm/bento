@@ -38,11 +38,14 @@ Stop the server, put the database back, then the files, then move the change log
 docker compose stop app
 docker compose exec -T db dropdb -U bento bento
 docker compose exec -T db createdb -U bento bento
-docker compose exec -T db pg_restore -U bento -d bento --no-owner < bento.dump
+docker compose exec -T db pg_restore -U bento -d bento --no-owner --no-privileges < bento.dump
 docker compose run --rm --no-deps -T app sh -c 'rm -rf /data/uploads/* && tar -C /data/uploads -xf -' < uploads.tar
 docker compose exec -T db psql -U bento -c "UPDATE workspaces SET change_seq = change_seq + 1000000"
 docker compose start app
 ```
+
+`--no-privileges`: the dump names the role `bento_tenant`, which another Postgres does not have. Bento makes it and gives
+it its rights at start.
 
 With S3, sync the copy back into the bucket instead of the `tar` (`aws s3 sync ./uploads s3://bento`).
 
