@@ -111,13 +111,14 @@ pub(crate) async fn shared(
 impl LabelStore for Postgres {
     async fn labels(&self, workspace: WorkspaceId, teams: &[TeamId]) -> Result<(Vec<LabelGroup>, Vec<Label>)> {
         let teams: Vec<Uuid> = teams.iter().map(|team| team.0).collect();
+        let mut tx = self.tenant(workspace).await?;
         let groups = sqlx::query_as(
             "SELECT id, team_id, name FROM label_groups
              WHERE workspace_id = $1 AND (team_id IS NULL OR team_id = ANY($2)) ORDER BY lower(name), id",
         )
         .bind(workspace.0)
         .bind(&teams)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         let labels = sqlx::query_as(
@@ -126,18 +127,18 @@ impl LabelStore for Postgres {
         )
         .bind(workspace.0)
         .bind(&teams)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .map_err(error)?;
         Ok((groups.into_iter().map(group).collect(), labels.into_iter().map(label).collect()))
     }
 
     async fn label(&self, workspace: WorkspaceId, id: LabelId) -> Result<Label> {
-        one_label(&mut *self.0.acquire().await.map_err(error)?, workspace, id).await
+        one_label(&mut *self.tenant(workspace).await?, workspace, id).await
     }
 
     async fn group(&self, workspace: WorkspaceId, id: LabelGroupId) -> Result<LabelGroup> {
-        one_group(&mut *self.0.acquire().await.map_err(error)?, workspace, id).await
+        one_group(&mut *self.tenant(workspace).await?, workspace, id).await
     }
 
     async fn create_label(
@@ -147,7 +148,7 @@ impl LabelStore for Postgres {
         team: Option<TeamId>,
         details: &LabelDetails,
     ) -> Result<LabelId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         check_group(&mut tx, workspace, team, details).await?;
         let id = LabelId::new();
         sqlx::query(
@@ -174,7 +175,7 @@ impl LabelStore for Postgres {
         id: LabelId,
         details: &LabelDetails,
     ) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = one_label(&mut tx, workspace, id).await?;
         if old.details == *details {
             return Ok(());
@@ -209,7 +210,7 @@ impl LabelStore for Postgres {
     }
 
     async fn delete_label(&self, workspace: WorkspaceId, by: MemberId, id: LabelId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = one_label(&mut tx, workspace, id).await?;
         // Locked as any change of an issue locks it, so that none is written meanwhile with the label.
         let held: Vec<Uuid> = sqlx::query_scalar(
@@ -242,7 +243,7 @@ impl LabelStore for Postgres {
         team: Option<TeamId>,
         name: &str,
     ) -> Result<LabelGroupId> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let id = LabelGroupId::new();
         sqlx::query("INSERT INTO label_groups (id, workspace_id, team_id, name) VALUES ($1, $2, $3, $4)")
             .bind(id.0)
@@ -258,7 +259,7 @@ impl LabelStore for Postgres {
     }
 
     async fn rename_group(&self, workspace: WorkspaceId, by: MemberId, id: LabelGroupId, name: &str) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = one_group(&mut tx, workspace, id).await?;
         if old.name == name {
             return Ok(());
@@ -276,7 +277,7 @@ impl LabelStore for Postgres {
     }
 
     async fn delete_group(&self, workspace: WorkspaceId, by: MemberId, id: LabelGroupId) -> Result<()> {
-        let mut tx = self.0.begin().await.map_err(error)?;
+        let mut tx = self.tenant(workspace).await?;
         let old = one_group(&mut tx, workspace, id).await?;
         sqlx::query("DELETE FROM label_groups WHERE workspace_id = $1 AND id = $2")
             .bind(workspace.0)

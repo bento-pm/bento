@@ -3,7 +3,7 @@
 - Date: 2026-12-20
 - Deciders: Max Batleforc
 - Replaces: —
-- Related: —
+- Related: ADR-0046
 
 ## Context
 
@@ -26,4 +26,4 @@ every port method that touches a tenant's data takes a `WorkspaceId`.
 ## Consequences
 
 - The database refuses a link between two tenants, whatever the code does.
-- It does not refuse a read without the filter: that rests on the ports, until Row-Level Security is added.
+- It does not refuse a read without the filter: that rests on the ports, until Row-Level Security is added. ADR-0046 adds it, a few tables at a time.
