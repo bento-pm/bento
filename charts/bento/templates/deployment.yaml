@@ -17,6 +17,9 @@ spec:
       labels: {{- include "bento.selector" . | nindent 8 }}
       annotations:
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.config }}
+        checksum/config: {{ sha256sum . }}
+        {{- end }}
         {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
     spec:
       securityContext:
@@ -53,6 +56,9 @@ spec:
               valueFrom:
                 secretKeyRef: { name: {{ include "bento.metricsSecret" . }}, key: {{ .Values.metrics.existingSecretKey }} }
             {{- end }}
+            {{- if .Values.config }}
+            - { name: BENTO_CONFIG, value: /etc/bento/bento.toml }
+            {{- end }}
             {{- range $name, $value := .Values.env }}
             - { name: {{ $name }}, value: {{ $value | quote }} }
             {{- end }}
@@ -77,15 +83,26 @@ spec:
             periodSeconds: 5
             failureThreshold: 60
           resources: {{- toYaml .Values.resources | nindent 12 }}
-          {{- if $fs }}
+          {{- if or $fs .Values.config }}
           volumeMounts:
+            {{- if $fs }}
             - { name: uploads, mountPath: /data/uploads }
+            {{- end }}
+            {{- if .Values.config }}
+            - { name: config, mountPath: /etc/bento, readOnly: true }
+            {{- end }}
           {{- end }}
-      {{- if $fs }}
+      {{- if or $fs .Values.config }}
       volumes:
+        {{- if .Values.config }}
+        - name: config
+          configMap: { name: {{ include "bento.name" . }} }
+        {{- end }}
+        {{- if $fs }}
         - name: uploads
           persistentVolumeClaim:
             claimName: {{ .Values.storage.persistence.existingClaim | default (include "bento.name" .) }}
+        {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}

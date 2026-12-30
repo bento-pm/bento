@@ -12,6 +12,37 @@ account joins no workspace, unless a workspace lists its domain under **Email do
 
 An instance admin adds OpenID Connect providers (Keycloak, Authentik, Google…) in **Settings → Sign-in**. Register Bento at the provider with the redirect URI shown there, `<PUBLIC_URL>/auth/callback`: `PUBLIC_URL` must be the address people type. By default a provider only signs in accounts it already knows; linking by verified email and creating accounts are turned on there. Linking an account whose email was never confirmed (one made from an invitation, or before Bento kept track of it) removes its password and closes its sessions, API keys and connected apps: whoever made it may not be the owner of the email. They are warned first, and may cancel. The account of an instance admin is only linked with its Bento password, and loses nothing. The desktop app does the same through the system's browser.
 
+## Roles from the groups of a provider
+
+`bento.toml` ties the groups of a provider to workspaces, with a role, and says which groups administer the instance:
+
+```toml
+[[provider]]
+issuer = "https://id.example.com/realms/acme"  # as typed in Settings → Sign-in
+groups_claim = "groups"                        # or "realm_access.roles" for the realm roles of Keycloak
+admin_groups = ["bento-admins"]
+
+[[provider.roles]]
+group = "dev"
+workspace = "umami"                            # the key of the workspace in its URL
+role = "member"                                # admin, member or guest
+```
+
+- **It is read at each sign-in with this provider**, from the ID token. Leaving a group counts at the next sign-in: a session
+  already open keeps what it had, for up to 30 days. Take someone out in **Settings → Members** when it cannot wait, and out
+  of the group too, or they come back.
+- **The highest role counts** when several groups give one in the same workspace.
+- **What was given by hand stays.** A group raises it, never lowers it, and it comes back when the group goes. Owners, and
+  instance admins made by hand, are never changed.
+- **What only came from a group goes with it**, and with its lines in the file: the membership is closed, with its API keys.
+- **Make the workspace first.** Anyone may take a free key, and the groups then join theirs. Until it exists, the log says so.
+- **It makes no account.** Turn on **Create accounts** for the provider, or invite people.
+- The names of groups are compared to the letter. A token without the claim is in no group.
+- Whoever manages these groups at the provider decides who administers Bento.
+
+With Docker, mount the file: `volumes: ["./bento.toml:/bento/bento.toml:ro"]`. With the Helm chart, put it in `config`. The
+server reads it when it starts.
+
 ## Passwords
 
 A forgotten password is reset by email, or by an instance admin on the server: see [Email](Storage-and-Email#email).

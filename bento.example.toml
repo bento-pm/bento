@@ -29,3 +29,18 @@ web_dir = "target/web"
 change_log_days = 30
 # Activity and audit.
 events_days = 365
+
+# What the groups of a provider of Settings > Sign-in give, read again at each sign-in with it. A role given here goes
+# with the group; one given by hand in the app stays. See wiki/Sign-In.md. Only in this file: it has no variable.
+#: [[provider]]
+#: # As typed in Settings > Sign-in.
+#: issuer = "https://id.example.com/realms/acme"
+#: # The claim of the ID token that lists them: its name, or the way to it, such as "realm_access.roles".
+#: groups_claim = "groups"
+#: # Who administers the instance.
+#: admin_groups = ["bento-admins"]
+#: # `workspace`: its key in the URL. `role`: admin, member or guest.
+#: [[provider.roles]]
+#: group = "dev"
+#: workspace = "umami"
+#: role = "member"

@@ -15,7 +15,7 @@ use crate::{
     AttentionItem, AuthRequest, Budget, BudgetUse, Changes, Comment, CommentId, Credentials, Criterion, CriterionId,
     Cycle, CycleId, CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery,
     DueSuggestion, EmailNotifications, ErrorTarget, Event, EventId, Export, ExportId, Extension, ExtensionId,
-    ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, Grantee, Held, IdentityProvider,
+    ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, Granted, Grantee, Held, IdentityProvider,
     IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId,
     Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label,
     LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest, Member, MemberId,
@@ -526,12 +526,14 @@ pub trait IdentityStore: Send + Sync {
     /// The account of someone the provider vouches for, linked or created if the provider's settings allow it.
     /// `Invalid`: they are new, and their email is not verified. `Conflict`: an account has their email, and may not
     /// be linked. `NotFound`: they have no account.
-    /// `given`: what they gave of what it asked before.
+    /// `given`: what they gave of what it asked before. `granted`: what their groups give, and take back since the last
+    /// time.
     async fn sign_in_with(
         &self,
         provider: IdentityProviderId,
         who: &ExternalIdentity,
         given: Option<LinkAsks>,
+        granted: &Granted,
     ) -> Result<SignedIn>;
     /// Keeps, for ten minutes, a sign-in that asks something.
     async fn keep_link(&self, token_hash: &str, link: &PendingLink) -> Result<()>;
@@ -550,12 +552,14 @@ pub trait OpenIdClient: Send + Sync {
     async fn check(&self, issuer: &str) -> Result<()>;
     async fn begin(&self, provider: &IdentityProviderDetails, redirect_uri: &str) -> Result<SignInAttempt>;
     /// Trades the code for who they are, after checking the answer is signed by the provider, for this attempt.
+    /// `groups`: the claim that lists their groups.
     async fn finish(
         &self,
         provider: &IdentityProviderDetails,
         redirect_uri: &str,
         code: &str,
         attempt: &SignInAttempt,
+        groups: Option<&str>,
     ) -> Result<ExternalIdentity>;
 }
 

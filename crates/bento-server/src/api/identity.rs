@@ -13,7 +13,7 @@ use bento_api::{
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
-    ExternalIdentity, IdentityProviderId, LinkAsks, SignInAttempt, SignedIn, User, UserId, WorkspaceId,
+    ExternalIdentity, GroupRules, IdentityProviderId, LinkAsks, SignInAttempt, SignedIn, User, UserId, WorkspaceId,
 };
 use serde::Deserialize;
 
@@ -355,9 +355,14 @@ fn attempt(req: &HttpRequest) -> Option<Started> {
     Some(Started { id, attempt, desktop, next })
 }
 
+fn rules_of<'a>(rules: &'a [GroupRules], issuer: &str) -> Option<&'a GroupRules> {
+    rules.iter().find(|rules| rules.issuer == issuer)
+}
+
 /// `Err` is one of `rules::SIGN_IN_PROBLEMS`.
 async fn who_came_back(
     stores: &Stores,
+    rules: &[GroupRules],
     id: IdentityProviderId,
     attempt: &SignInAttempt,
     query: &Return,
@@ -380,8 +385,11 @@ async fn who_came_back(
         return Err("failed");
     }
     let code = query.code.as_deref().ok_or("failed")?;
-    let who = tidy(stores.openid.finish(&provider, &redirect_uri(), code, attempt).await.map_err(failed)?);
-    let signed = stores.identities.sign_in_with(id, &who, None).await.map_err(|e| problem(id, &e))?;
+    let rules = rules_of(rules, &provider.issuer);
+    let claim = rules.map(|rules| rules.claim.as_str());
+    let who = tidy(stores.openid.finish(&provider, &redirect_uri(), code, attempt, claim).await.map_err(failed)?);
+    let granted = rules.map(|rules| rules.granted(&who.groups)).unwrap_or_default();
+    let signed = stores.identities.sign_in_with(id, &who, None, &granted).await.map_err(|e| problem(id, &e))?;
     Ok((who, signed))
 }
 
@@ -428,7 +436,7 @@ fn tidy(who: ExternalIdentity) -> ExternalIdentity {
     if name.is_empty() {
         name = short(email.as_deref().and_then(|email| email.split('@').next()).unwrap_or_default());
     }
-    ExternalIdentity { subject: who.subject, email, name }
+    ExternalIdentity { email, name, ..who }
 }
 
 /// Come back from a provider
@@ -445,10 +453,15 @@ fn tidy(who: ExternalIdentity) -> ExternalIdentity {
     (status = 303, description = "To the app, signed in, or to the login screen that says why not"),
 ), security(()))]
 #[get("/auth/callback")]
-pub async fn come_back(req: HttpRequest, stores: Data<Stores>, query: Query<Return>) -> HttpResponse {
+pub async fn come_back(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    rules: Data<Vec<GroupRules>>,
+    query: Query<Return>,
+) -> HttpResponse {
     let Some(Started { id, attempt, desktop, next }) = attempt(&req) else { return refused("expired", None, None) };
     let used = attempt_cookie(String::new(), Duration::ZERO);
-    let (who, signed) = match who_came_back(&stores, id, &attempt, &query).await {
+    let (who, signed) = match who_came_back(&stores, &rules, id, &attempt, &query).await {
         Ok(back) => back,
         Err(problem) => return refused(problem, desktop.as_ref(), next.as_deref()),
     };
@@ -526,6 +539,7 @@ pub async fn accept_link(
     req: HttpRequest,
     stores: Data<Stores>,
     limiter: Data<Limiter>,
+    rules: Data<Vec<GroupRules>>,
     body: Json<LinkAnswer>,
 ) -> Result<HttpResponse, Refusal> {
     let (hash, link) = waiting(&req, &stores).await?;
@@ -534,7 +548,9 @@ pub async fn accept_link(
         let password = body.password.as_deref().unwrap_or_default();
         with_tries(&req, &limiter, email, auth::check_password(&stores, email, password)).await?;
     }
-    let signed = stores.identities.sign_in_with(link.provider, &link.who, Some(link.asks)).await;
+    let issuer = provider(&stores, link.provider).await.map_err(|e| failed(&e))?.issuer;
+    let granted = rules_of(&rules, &issuer).map(|rules| rules.granted(&link.who.groups)).unwrap_or_default();
+    let signed = stores.identities.sign_in_with(link.provider, &link.who, Some(link.asks), &granted).await;
     stores.identities.drop_link(&hash).await.map_err(|e| Refusal::failed(&e))?;
     let (desktop, next) = (app_of(&link), link.next.as_deref());
     let there = match signed {

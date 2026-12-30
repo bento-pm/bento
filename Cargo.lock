@@ -634,6 +634,7 @@ dependencies = [
  "bento-domain",
  "openidconnect",
  "reqwest",
+ "serde",
  "serde_json",
 ]
 

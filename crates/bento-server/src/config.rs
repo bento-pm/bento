@@ -1,10 +1,11 @@
 //! Instance settings: defaults, then `bento.toml`, then the environment. See bento.example.toml.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use bento_domain::{GroupRole, GroupRules, Role};
 use serde::Deserialize;
 
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +24,54 @@ pub struct Config {
     pub server: Server,
     #[serde(default)]
     pub retention: Retention,
+    /// What the groups of the providers give (ADR-0047).
+    #[serde(default)]
+    pub provider: Vec<ProviderGroups>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderGroups {
+    /// As typed in Settings → Sign-in.
+    issuer: String,
+    #[serde(default = "groups_claim")]
+    groups_claim: String,
+    #[serde(default)]
+    admin_groups: Vec<String>,
+    #[serde(default)]
+    roles: Vec<ProviderRole>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProviderRole {
+    group: String,
+    workspace: String,
+    #[serde(deserialize_with = "given_role")]
+    role: Role,
+}
+
+fn groups_claim() -> String {
+    "groups".into()
+}
+
+fn given_role<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Role, D::Error> {
+    let text = String::deserialize(from)?;
+    Role::parse(&text)
+        .filter(|role| *role != Role::Owner)
+        .ok_or_else(|| serde::de::Error::custom(format!("{text} is not a role a group gives: admin, member or guest")))
+}
+
+impl From<ProviderGroups> for GroupRules {
+    fn from(of: ProviderGroups) -> Self {
+        let role = |r: ProviderRole| GroupRole { group: r.group, workspace: r.workspace, role: r.role };
+        Self {
+            issuer: of.issuer,
+            claim: of.groups_claim,
+            admins: of.admin_groups,
+            roles: of.roles.into_iter().map(role).collect(),
+        }
+    }
 }
 
 /// `server.public_url`, for the pages that have no access to the settings. Set once at start.
@@ -115,13 +164,20 @@ impl Config {
                 settings.entry(full.to_string()).or_insert(value);
             }
         }
-        Ok(config::Config::builder()
+        let config: Self = config::Config::builder()
             .add_source(config::File::from(file).format(config::FileFormat::Toml).required(false))
             .add_source(
                 config::Environment::with_prefix("BENTO").prefix_separator("__").separator("__").source(Some(settings)),
             )
             .build()?
-            .try_deserialize()?)
+            .try_deserialize()?;
+        // Only one would count, and it would not say which.
+        let mut issuers = HashSet::new();
+        if let Some(twice) = config.provider.iter().find(|p| !issuers.insert(p.issuer.as_str())) {
+            let why = format!("two [[provider]] have the issuer {}", twice.issuer);
+            return Err(config::ConfigError::Message(why).into());
+        }
+        Ok(config)
     }
 }
 
@@ -198,6 +254,21 @@ mod tests {
         assert_eq!(c.database.url, "postgres://secret");
         let missing = load("", &[("DATABASE_URL_FILE", "/nowhere")]).err().unwrap();
         assert!(missing.contains("DATABASE_URL_FILE"), "{missing}");
+    }
+
+    #[test]
+    fn groups_give_roles() {
+        let toml = "[database]\nurl = 'x'\n[[provider]]\nissuer = 'https://id.b.c'\nadmin_groups = ['root']\n\
+                    [[provider.roles]]\ngroup = 'dev'\nworkspace = 'umami'\nrole = 'member'";
+        let rules: Vec<GroupRules> = load(toml, &[]).unwrap().provider.into_iter().map(Into::into).collect();
+        let dev = GroupRole { group: "dev".into(), workspace: "umami".into(), role: Role::Member };
+        let (issuer, claim) = ("https://id.b.c".into(), "groups".into());
+        assert_eq!(rules, [GroupRules { issuer, claim, admins: vec!["root".into()], roles: vec![dev] }]);
+        let twice = format!("{toml}\n[[provider]]\nissuer = 'https://id.b.c'");
+        assert!(load(&twice, &[]).err().unwrap().contains("two [[provider]]"));
+        for wrong in ["owner", "boss"] {
+            assert!(load(&toml.replace("member", wrong), &[]).err().unwrap().contains(wrong));
+        }
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{IdentityStore, Result, StoreError};
 use bento_domain::{
-    ExternalIdentity, IdentityProvider, IdentityProviderDetails, IdentityProviderId, LinkAsks, PendingLink, SignedIn,
-    UserId, WorkspaceId,
+    ExternalIdentity, Granted, IdentityProvider, IdentityProviderDetails, IdentityProviderId, LinkAsks, PendingLink,
+    SignedIn, UserId, WorkspaceId,
 };
 use serde_json::json;
 use sqlx::PgConnection;
@@ -59,6 +59,26 @@ async fn shut_out(tx: &mut PgConnection, user: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Makes an instance admin of someone whose groups say so, and takes it back when they no longer do. One made by hand
+/// stays one.
+async fn follow_admin(tx: &mut PgConnection, user: Uuid, issuer: &str, admin: bool) -> Result<()> {
+    let changed = sqlx::query(
+        "UPDATE users SET is_admin = $3, admin_from = CASE WHEN $3 THEN $2 END
+         WHERE id = $1 AND is_admin <> $3 AND ($3 OR admin_from = $2)",
+    )
+    .bind(user)
+    .bind(issuer)
+    .bind(admin)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    if changed.rows_affected() == 0 {
+        return Ok(());
+    }
+    let payload = json!({ "is_admin": admin, "issuer": issuer });
+    log::event(tx, None::<WorkspaceId>, None, "account.admin_changed", ("user", user), &payload).await
+}
+
 #[derive(sqlx::FromRow)]
 struct ProviderRow {
     id: Uuid,
@@ -84,6 +104,7 @@ struct PendingRow {
     port: Option<i32>,
     challenge: Option<String>,
     next: Option<String>,
+    groups: Vec<String>,
 }
 
 #[async_trait]
@@ -197,6 +218,7 @@ impl IdentityStore for Postgres {
         provider: IdentityProviderId,
         who: &ExternalIdentity,
         given: Option<LinkAsks>,
+        granted: &Granted,
     ) -> Result<SignedIn> {
         let mut tx = self.everywhere().begin().await.map_err(error)?;
         let (issuer, link, create, workspace, role): (String, bool, bool, Option<Uuid>, String) = sqlx::query_as(
@@ -266,6 +288,8 @@ impl IdentityStore for Postgres {
                 user
             }
         };
+        members::follow_groups(&mut tx, UserId(user), &issuer, &granted.roles).await?;
+        follow_admin(&mut tx, user, &issuer, granted.admin).await?;
         log::event(&mut tx, None::<WorkspaceId>, None, "account.signed_in", ("user", user), &payload).await?;
         tx.commit().await.map_err(error)?;
         Ok(SignedIn::As(UserId(user)))
@@ -276,8 +300,9 @@ impl IdentityStore for Postgres {
         sqlx::query("DELETE FROM pending_links WHERE expires_at < now()").execute(&mut *tx).await.map_err(error)?;
         let (port, challenge) = link.desktop.as_ref().map(|(port, challenge)| (i32::from(*port), challenge)).unzip();
         sqlx::query(
-            "INSERT INTO pending_links (token_hash, provider_id, subject, email, name, asks, port, challenge, next, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + interval '10 minutes')",
+            "INSERT INTO pending_links (token_hash, provider_id, subject, email, name, asks, port, challenge, next, groups,
+                                        expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + interval '10 minutes')",
         )
         .bind(token_hash)
         .bind(link.provider.0)
@@ -288,6 +313,7 @@ impl IdentityStore for Postgres {
         .bind(port)
         .bind(challenge)
         .bind(&link.next)
+        .bind(&link.who.groups)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -296,7 +322,7 @@ impl IdentityStore for Postgres {
 
     async fn pending_link(&self, token_hash: &str) -> Result<Option<PendingLink>> {
         let row: Option<PendingRow> = sqlx::query_as(
-            "SELECT provider_id, subject, email, name, asks, port, challenge, next
+            "SELECT provider_id, subject, email, name, asks, port, challenge, next, groups
              FROM pending_links WHERE token_hash = $1 AND expires_at > now()",
         )
         .bind(token_hash)
@@ -307,7 +333,12 @@ impl IdentityStore for Postgres {
             let port = row.port.map(u16::try_from).transpose().map_err(StoreError::backend)?;
             Ok(PendingLink {
                 provider: IdentityProviderId(row.provider_id),
-                who: ExternalIdentity { subject: row.subject, email: Some(row.email), name: row.name },
+                who: ExternalIdentity {
+                    subject: row.subject,
+                    email: Some(row.email),
+                    name: row.name,
+                    groups: row.groups,
+                },
                 asks: LinkAsks::parse(&row.asks).ok_or_else(|| StoreError::backend("unknown question"))?,
                 desktop: port.zip(row.challenge),
                 next: row.next,
@@ -381,7 +412,12 @@ mod tests {
     }
 
     fn who(subject: &str, email: Option<&str>) -> ExternalIdentity {
-        ExternalIdentity { subject: subject.into(), email: email.map(Into::into), name: "Ann".into() }
+        ExternalIdentity {
+            subject: subject.into(),
+            email: email.map(Into::into),
+            name: "Ann".into(),
+            groups: vec!["dev".into()],
+        }
     }
 
     async fn given(
@@ -390,7 +426,7 @@ mod tests {
         who: &ExternalIdentity,
         given: impl Into<Option<LinkAsks>>,
     ) -> Result<UserId> {
-        match pg.sign_in_with(id, who, given.into()).await? {
+        match pg.sign_in_with(id, who, given.into(), &Granted::default()).await? {
             SignedIn::As(user) => Ok(user),
             SignedIn::Asks(asks) => panic!("it asks {asks:?}"),
         }
@@ -503,9 +539,10 @@ mod tests {
         .await
         .unwrap();
 
+        let nothing = Granted::default();
         let ceo = who("1", Some("ceo@b.c"));
         for wrong in [None, Some(LinkAsks::Password)] {
-            assert_eq!(pg.sign_in_with(id, &ceo, wrong).await.unwrap(), SignedIn::Asks(LinkAsks::Agreement));
+            assert_eq!(pg.sign_in_with(id, &ceo, wrong, &nothing).await.unwrap(), SignedIn::Asks(LinkAsks::Agreement));
         }
         assert!(pg.session_user("squat").await.unwrap().is_some(), "nothing goes before they agree");
         assert_eq!(given(&pg, id, &ceo, LinkAsks::Agreement).await.unwrap(), made);
@@ -520,7 +557,7 @@ mod tests {
         // An instance admin is asked their password, whatever the provider says, and keeps everything.
         pg.open_session("mine", admin, soon).await.unwrap();
         for wrong in [None, Some(LinkAsks::Agreement)] {
-            let asked = pg.sign_in_with(id, &who("2", Some("a@b.c")), wrong).await.unwrap();
+            let asked = pg.sign_in_with(id, &who("2", Some("a@b.c")), wrong, &nothing).await.unwrap();
             assert_eq!(asked, SignedIn::Asks(LinkAsks::Password));
         }
         assert_eq!(given(&pg, id, &who("2", Some("a@b.c")), LinkAsks::Password).await.unwrap(), admin);
@@ -593,5 +630,101 @@ mod tests {
         pg.keep_code("new", ann, "hers").await.unwrap();
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sign_in_codes").fetch_one(&pg.0).await.unwrap();
         assert_eq!(left, 1, "the old ones do not pile up");
+    }
+
+    #[sqlx::test]
+    async fn groups_give_roles_and_take_back_only_what_they_gave(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let admin = pg.credentials("a@b.c").await.unwrap().unwrap().user;
+        let owner = pg.of(admin).await.unwrap()[0].member;
+        let key = pg.of(admin).await.unwrap()[0].url_key.clone();
+        let creating = IdentityProviderDetails { create_accounts: true, ..details() };
+        let id = pg.add_provider(admin, &creating).await.unwrap();
+        let sign_in = async |subject: &str, role: Option<Role>, admin: bool| {
+            let mut granted = Granted { admin, ..Granted::default() };
+            granted.roles.extend(role.map(|role| (key.clone(), role)));
+            granted.roles.insert("nowhere".into(), Role::Admin);
+            let email = format!("{subject}@new.c");
+            match pg.sign_in_with(id, &who(subject, Some(&email)), None, &granted).await.unwrap() {
+                SignedIn::As(user) => user,
+                SignedIn::Asks(asks) => panic!("it asks {asks:?}"),
+            }
+        };
+        let role = async |user: UserId| pg.of(user).await.unwrap().first().map(|w| (w.role, w.member));
+        let is_admin = async |user: UserId| -> bool {
+            sqlx::query_scalar("SELECT is_admin FROM users WHERE id = $1").bind(user.0).fetch_one(&pg.0).await.unwrap()
+        };
+
+        // Only from the group: it comes, changes and goes with it.
+        let ann = sign_in("ann", Some(Role::Guest), false).await;
+        let (given, member) = role(ann).await.unwrap();
+        assert_eq!(given, Role::Guest);
+        sign_in("ann", Some(Role::Admin), true).await;
+        assert_eq!((role(ann).await.unwrap().0, is_admin(ann).await), (Role::Admin, true));
+        // Changed by hand, the file wins at the next sign-in.
+        pg.set_role(ws, owner, member, Role::Guest).await.unwrap();
+        sign_in("ann", Some(Role::Admin), false).await;
+        assert_eq!((role(ann).await.unwrap().0, is_admin(ann).await), (Role::Admin, false));
+        pg.set_role(ws, owner, member, Role::Guest).await.unwrap();
+        sign_in("ann", None, false).await;
+        assert_eq!(role(ann).await.unwrap().0, Role::Guest, "given by hand since: it stays");
+
+        // From the group alone, all of it goes.
+        let cy = sign_in("cy", Some(Role::Member), false).await;
+        sign_in("cy", Some(Role::Admin), false).await;
+        sign_in("cy", None, false).await;
+        assert!(role(cy).await.is_none());
+        sign_in("cy", Some(Role::Member), false).await;
+        assert_eq!(role(cy).await.unwrap().0, Role::Member, "and comes back");
+
+        // By hand first: raised, never lowered, and given back.
+        let bob = sign_in("bob", None, false).await;
+        sqlx::query("INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')")
+            .bind(ws.0)
+            .bind(bob.0)
+            .execute(&pg.0)
+            .await
+            .unwrap();
+        for (group, now) in [
+            (Some(Role::Guest), Role::Member),
+            (Some(Role::Admin), Role::Admin),
+            (Some(Role::Guest), Role::Member),
+            (Some(Role::Admin), Role::Admin),
+            (None, Role::Member),
+            (None, Role::Member),
+        ] {
+            sign_in("bob", group, false).await;
+            assert_eq!(role(bob).await.unwrap().0, now, "{group:?}");
+        }
+
+        // An owner and an instance admin made by hand are no group's to change.
+        pg.set_role(ws, owner, role(bob).await.unwrap().1, Role::Owner).await.unwrap();
+        sqlx::query("UPDATE users SET is_admin = TRUE WHERE id = $1").bind(bob.0).execute(&pg.0).await.unwrap();
+        for (group, admin) in [(Some(Role::Member), true), (None, false)] {
+            sign_in("bob", group, admin).await;
+            assert_eq!((role(bob).await.unwrap().0, is_admin(bob).await), (Role::Owner, true));
+        }
+        let names = events(&pg).await;
+        assert_eq!(names.iter().filter(|n| *n == "account.admin_changed").count(), 2, "{names:?}");
+    }
+
+    #[sqlx::test]
+    async fn another_provider_takes_nothing_back(pool: PgPool) {
+        let pg = Postgres(pool);
+        first_workspace(&pg).await;
+        let admin = pg.credentials("a@b.c").await.unwrap().unwrap().user;
+        let key = pg.of(admin).await.unwrap()[0].url_key.clone();
+        let one =
+            pg.add_provider(admin, &IdentityProviderDetails { create_accounts: true, ..details() }).await.unwrap();
+        let other = IdentityProviderDetails { issuer: "https://else.b.c".into(), link_by_email: true, ..details() };
+        let other = pg.add_provider(admin, &other).await.unwrap();
+        let granted = Granted { admin: false, roles: [(key, Role::Member)].into() };
+        let ann = who("1", Some("ann@new.c"));
+        let SignedIn::As(user) = pg.sign_in_with(one, &ann, None, &granted).await.unwrap() else { panic!("asked") };
+        assert_eq!(enter(&pg, other, &ann).await.unwrap(), user);
+        assert_eq!(pg.of(user).await.unwrap().len(), 1);
+        assert_eq!(enter(&pg, one, &ann).await.unwrap(), user);
+        assert!(pg.of(user).await.unwrap().is_empty());
     }
 }
