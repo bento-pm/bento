@@ -280,6 +280,18 @@ impl TeamStore for Postgres {
         let mut tx = self.tenant(workspace).await?;
         if let Some(agent) = flow.ai_agent {
             crate::suggestions::check_agent(&mut tx, workspace, agent).await?;
+            let named: Option<Uuid> =
+                sqlx::query_scalar("SELECT ai_agent_id FROM teams WHERE workspace_id = $1 AND id = $2 FOR UPDATE")
+                    .bind(workspace.0)
+                    .bind(team.0)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(error)?
+                    .flatten();
+            // Suggestions skip the grant: whoever names the agent for everyone must have it.
+            if named != Some(agent.0) && !crate::agents::may_start(&mut tx, Some(by), team, agent).await? {
+                return Err(StoreError::Invalid("granted".into()));
+            }
         }
         sqlx::query(
             "UPDATE teams SET triage = $3, ai_mode = $4, ai_agent_id = $5
