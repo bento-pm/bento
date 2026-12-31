@@ -995,7 +995,7 @@ impl Client {
 
     /// Answer the pending suggestion about an issue
     ///
-    /// What the agent of its session sends, or a member of the team. Once, with what it suggests or with an `error`.
+    /// What the agent of its session sends, or the registered runner that holds it, or a member of the team. Once, with what it suggests or with an `error`.
     ///
     /// - `id`: Id of the workspace
     /// - `issue`: Id or identifier of the issue, such as `ENG-123`

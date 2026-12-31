@@ -7,11 +7,12 @@ use actix_web::{HttpRequest, HttpResponse, delete, get, post, put};
 use bento_api::{AiMode, Problem, Slas, Suggestion, SuggestionAnswer, SuggestionStatus, TeamFlow, WorkspaceAi};
 use bento_api::{Priority, WorkspaceAiChange};
 use bento_domain::ports::StoreError;
-use bento_domain::{IssueId, LabelId, MemberId, SLA_MINUTES_MAX, TeamId, Workspace, WorkspaceId};
+use bento_domain::{IssueId, IssueRef, LabelId, MemberId, RunnerId, SLA_MINUTES_MAX, TeamId, Workspace, WorkspaceId};
 use uuid::Uuid;
 
 use super::issues::{criteria, date, find, members_only, priority, priority_body};
 use super::members::admin;
+use super::runners::{calling, holding};
 use super::teams::{may_change, not_found, own_workspace, seen};
 use super::{Answer, Refusal};
 use crate::Stores;
@@ -404,9 +405,21 @@ pub async fn ask_suggestion(
     Ok(Json(suggestion_body(asked)))
 }
 
+/// The workspace as the agent sees it, for the registered runner that holds its session on this issue.
+async fn suggesting(stores: &Stores, runner: RunnerId, id: WorkspaceId, name: &str) -> Result<Workspace, Refusal> {
+    let sessions = stores.runners.runner_sessions(runner).await.map_err(|e| refusal(&e))?;
+    for session in sessions.into_iter().filter(|s| s.suggest && s.status == bento_domain::SessionStatus::Running) {
+        let read = stores.issues.read(id, &IssueRef::Id(session.issue)).await;
+        if read.is_ok_and(|(issue, _)| issue.id.to_string() == name || issue.identifier() == name) {
+            return Ok(holding(stores, runner, session.id).await?.0);
+        }
+    }
+    Err(not_found())
+}
+
 /// Answer the pending suggestion about an issue
 ///
-/// What the agent of its session sends, or a member of the team. Once, with what it suggests or with an `error`.
+/// What the agent of its session sends, or the registered runner that holds it, or a member of the team. Once, with what it suggests or with an `error`.
 #[utoipa::path(tag = "issues", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
@@ -424,7 +437,10 @@ pub async fn answer_suggestion(
     body: Json<SuggestionAnswer>,
 ) -> Answer<Suggestion> {
     let (id, name) = path.into_inner();
-    let workspace = own_workspace(&req, &stores, id).await?;
+    let workspace = match calling(&req, &stores, id).await? {
+        Some(runner) => suggesting(&stores, runner.id, id, &name).await?,
+        None => own_workspace(&req, &stores, id).await?,
+    };
     let (issue, _, team) = find(&stores, &workspace, &name).await?;
     let pending = stores.suggestions.suggestion(workspace.id, issue.id).await.map_err(|e| refusal(&e))?;
     let Some(pending) = pending.filter(|s| s.status == bento_domain::SuggestionStatus::Pending) else {

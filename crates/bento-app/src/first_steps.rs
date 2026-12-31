@@ -241,6 +241,16 @@ fn criteria() -> [&'static str; 3] {
     [t!("steps.issue-criterion-1"), t!("steps.issue-criterion-2"), t!("steps.issue-criterion-3")]
 }
 
+/// How the runner of caffeine gets the key, which its service reads from there only, and starts.
+const CAFFEINE_START: &str = "\
+# macOS: it asks for the key, and keeps it in the keychain
+caffeine secret set BENTO_AGENT
+# Linux: instead, write BENTO_AGENT=<the key> in ~/.caffeine/runner.env, then
+# chmod 600 ~/.caffeine/runner.env
+
+caffeine-runner check
+caffeine-runner install";
+
 /// Where a machine's settings go, ready to paste. The key of the agent is not in caffeine's: it reads a variable.
 fn settings_of(with: With, url: &str, key: &str) -> String {
     match with {
@@ -287,7 +297,7 @@ fn block(t: &Theme, name: &str, text: &str) -> El {
                 .border(HAIRLINE, t.border)
                 .child(label(text, CODE, t.text).wrap().selectable(true)),
         )
-        .child(row().child(copy_button(t, "steps-copy", t!("steps.copy"), text.to_owned())))
+        .child(row().child(copy_button(t, &format!("steps-copy-{name}"), t!("steps.copy"), text.to_owned())))
 }
 
 impl Page<'_> {
@@ -425,18 +435,15 @@ impl Page<'_> {
         let help = |words: &str| label(words, UI, t.text).wrap();
         let waiting = label(t!("steps.waiting"), UI, t.text_secondary).wrap().role("status");
         if with == With::Caffeine {
-            body = body.child(help(t!("steps.caffeine-help"))).child(block(
-                t,
-                "~/.caffeine/runner.yaml",
-                &settings_of(with, &got.url, ""),
-            ));
+            let settings = settings_of(with, &got.url, "");
+            body = body.child(help(t!("steps.caffeine-help"))).child(block(t, "~/.caffeine/runner.yaml", &settings));
             body = body.child(match &s.steps.agent_key {
                 Some(key) => to_copy(t, "steps-copy-agent-key", "BENTO_AGENT", key),
                 None => {
                     link(small_button(t, t!("steps.new-agent-key"), Tone::Ghost).key("steps-agents"), Route::Agents)
                 }
             });
-            return body.child(waiting);
+            return body.child(block(t, t!("steps.caffeine-shell"), CAFFEINE_START)).child(waiting);
         }
         let Some(key) = &s.steps.machine_key else {
             if let Some(runner) = &got.runner {

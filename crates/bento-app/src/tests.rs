@@ -418,6 +418,26 @@ fn no_two_entries_of_the_settings_share_an_icon() {
 }
 
 #[test]
+fn what_runs_agents_has_its_own_section_in_the_settings() {
+    let section = |role, create_agents| {
+        let mut me = account(false);
+        me.workspaces = vec![Workspace { create_agents, ..workspace("a", role) }];
+        let app = App::signed_in(Route::Profile, me);
+        let tree = app.0.accessibility_tree();
+        let said = tree.nodes.iter().filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned));
+        let mut after: Vec<String> = said.skip_while(|name| name != "Automation").collect();
+        after.retain(|name| {
+            ["Automation", "Agents", "Runners", "Merge rules", "AI", "Webhooks", "Extensions"].contains(&name.as_str())
+        });
+        after.dedup();
+        after
+    };
+    assert_eq!(section(Role::Admin, false), ["Automation", "Agents", "Runners", "Merge rules", "AI"]);
+    assert_eq!(section(Role::Member, true), ["Automation", "Agents"], "a member let make agents");
+    assert!(section(Role::Member, false).is_empty(), "no title over nothing");
+}
+
+#[test]
 fn a_bad_name_is_refused_before_it_is_sent() {
     let mut app = App::signed_in(Route::Profile, account(false));
     app.0.update(|s, _| s.profile.name = rune::TextEdit::new("  "));

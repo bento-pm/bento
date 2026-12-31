@@ -9852,7 +9852,7 @@
           "issues"
         ],
         "summary": "Answer the pending suggestion about an issue",
-        "description": "What the agent of its session sends, or a member of the team. Once, with what it suggests or with an `error`.",
+        "description": "What the agent of its session sends, or the registered runner that holds it, or a member of the team. Once, with what it suggests or with an `error`.",
         "operationId": "answer_suggestion",
         "parameters": [
           {
@@ -17713,6 +17713,43 @@
           }
         }
       },
+      "ClaimedNames": {
+        "type": "object",
+        "description": "The names behind the ids of a claim.",
+        "properties": {
+          "agent": {
+            "type": "string",
+            "default": ""
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "In the order of the issue's `labels`.",
+            "default": []
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "started_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "url_key": {
+            "type": "string",
+            "description": "What the addresses of the workspace start with: `/{url_key}/issue/{identifier}`.",
+            "default": ""
+          }
+        }
+      },
       "ClaimedSession": {
         "type": "object",
         "description": "A session a runner took, and what it needs to run it.",
@@ -17755,12 +17792,23 @@
             "description": "Call again within this many seconds, or the session goes back to pending.",
             "minimum": 0
           },
+          "names": {
+            "$ref": "#/components/schemas/ClaimedNames",
+            "description": "The names behind the ids of the session and its issue: a registered runner's key reads none of them itself."
+          },
           "session": {
             "$ref": "#/components/schemas/AgentSession"
           },
           "settings": {
             "type": "object",
             "description": "The agent's settings, for the runner."
+          },
+          "suggest_from": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What a session that suggests may name, as `id` and `name` or `title`: `labels`, `people` and `open_issues` of the\nteam. None for any other session."
           }
         }
       },

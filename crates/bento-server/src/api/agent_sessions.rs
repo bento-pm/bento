@@ -9,9 +9,10 @@ use actix_web::http::StatusCode;
 use actix_web::web::{Data, Json, Path};
 use actix_web::{delete, get, patch, post, put};
 use bento_api::{
-    AgentSession, Claim, ClaimedSession, Decision, EarlierSession, Evidence, EvidenceKind, EvidenceResult,
-    NewAgentSession, Problem, Runner, RunnerPresence, SessionAnswer, SessionEnd, SessionEvidence, SessionInvite,
-    SessionLogEntry, SessionLogPage, SessionReport, SessionState, SessionStatus, SessionSteps, SessionWithIssue, rules,
+    AgentSession, Claim, ClaimedNames, ClaimedSession, Decision, EarlierSession, Evidence, EvidenceKind,
+    EvidenceResult, NewAgentSession, Problem, Runner, RunnerPresence, SessionAnswer, SessionEnd, SessionEvidence,
+    SessionInvite, SessionLogEntry, SessionLogPage, SessionReport, SessionState, SessionStatus, SessionSteps,
+    SessionWithIssue, rules,
 };
 use bento_domain::ports::StoreError;
 use bento_domain::{
@@ -877,6 +878,35 @@ enum Claimer {
     Registered(bento_domain::RunnerId),
 }
 
+/// The names a runner shows and picks its target by.
+async fn names(
+    stores: &Stores,
+    workspace: &Workspace,
+    agent: &str,
+    session: &bento_domain::AgentSession,
+    issue: &bento_domain::Issue,
+) -> Result<ClaimedNames, Refusal> {
+    let project = match issue.project {
+        // Deleted since: no name.
+        Some(project) => match stores.projects.project(workspace.id, project).await {
+            Err(StoreError::NotFound) => None,
+            read => Some(read.map_err(|e| refusal(&e))?.0.details.name),
+        },
+        None => None,
+    };
+    let (_, all) = stores.labels.labels(workspace.id, &[issue.team]).await.map_err(|e| refusal(&e))?;
+    let labels = issue.labels.iter().filter_map(|id| all.iter().find(|l| l.id == *id)).map(|l| l.details.name.clone());
+    let started_by = match session.started_by {
+        Some(member) => {
+            let members = stores.members.members(workspace.id).await.map_err(|e| refusal(&e))?;
+            members.into_iter().find(|m| m.id == member).map(|m| m.name)
+        }
+        None => None,
+    };
+    let (url_key, agent) = (workspace.url_key.clone(), agent.to_owned());
+    Ok(ClaimedNames { url_key, agent, project, labels: labels.collect(), started_by })
+}
+
 /// Take a session to run
 ///
 /// With the agent's key. Every later call about the session sends the `claim` of the answer: a runner that lost the
@@ -947,12 +977,25 @@ pub async fn claim_agent_session(
     let (issue, description, _) = find(&stores, &workspace, &claimed.issue.to_string()).await?;
     let Json(criteria) = criteria_of(&stores, &workspace, issue.id).await?;
     let follows = earlier(&stores, &workspace, &claimed).await?;
+    let names = names(&stores, &workspace, &agent.name, &claimed, &issue).await?;
+    let suggest_from = if claimed.suggest {
+        let context = crate::suggest::context(&stores, id, issue.id).await.map_err(|e| refusal(&e))?;
+        // The issue is in the claim already, whole.
+        context.and_then(|c| match c.prompt {
+            serde_json::Value::Object(mut from) => from.remove("issue").map(|_| from),
+            _ => None,
+        })
+    } else {
+        None
+    };
     let taken = ClaimedSession {
         claim: claim.to_string(),
         session: body(claimed),
         issue: full(issue, description),
         criteria,
         follows,
+        names,
+        suggest_from,
         settings: agent.settings,
         lease_seconds: LEASE_SECONDS,
     };

@@ -5812,6 +5812,9 @@ async fn a_registered_runner_runs_its_sessions_and_nothing_else() {
     assert_eq!((listed.as_array().unwrap().len(), &listed[0]["issue"]["title"]), (1, &json!("Fix it")));
     let (status, taken) = call(Method::POST, &claim, json!({ "wait": 0 })).await;
     assert_eq!((status, &taken["session"]["runner"]), (200, &json!("gpu-box")), "{taken}");
+    let names = &taken["names"];
+    assert_eq!((&names["agent"], &names["url_key"], &names["project"]), (&json!("R"), &json!("one"), &Value::Null));
+    assert!(names["started_by"].is_string() && taken["suggest_from"].is_null(), "{taken}");
 
     // It reports on it, reads its issue and comments on it, as the agent.
     let session = format!("{sessions}/{}", taken["session"]["id"].as_str().unwrap());
@@ -5830,6 +5833,23 @@ async fn a_registered_runner_runs_its_sessions_and_nothing_else() {
     assert_eq!(call(Method::POST, &format!("{session}/finish{held}"), end).await.0, 200);
     let late = call(Method::POST, &format!("{comments}{held}"), json!({ "body": "More" })).await;
     assert_eq!(late.0, 409, "ended: {}", late.1);
+
+    // A session that suggests: the names it may give come with the claim, and it answers with its own key.
+    let ai = json!({ "mode": "agent", "agent": agent });
+    assert_eq!(ann.json(Method::PUT, &format!("{ws}/ai"), ai).await.0, 200);
+    let suggestion = format!("{ws}/issues/{first}/suggestion");
+    let answer = json!({ "summary": "Fix it.", "priority": "low" });
+    assert_eq!(call(Method::PUT, &suggestion, answer.clone()).await.0, 404, "none asked");
+    assert_eq!(ann.bytes(Method::POST, &suggestion, b"").await.0, 200);
+    assert_eq!(call(Method::PUT, &suggestion, answer.clone()).await.0, 404, "not taken yet");
+    let (status, taken) = call(Method::POST, &claim, json!({ "wait": 0 })).await;
+    assert_eq!((status, &taken["session"]["suggest"]), (200, &json!(true)), "{taken}");
+    assert_eq!(taken["suggest_from"]["open_issues"][0]["title"], "Secret", "{taken}");
+    assert!(taken["suggest_from"]["people"].is_array() && taken["suggest_from"].get("issue").is_none());
+    let other = format!("{ws}/issues/{secret}/suggestion");
+    assert_eq!(call(Method::PUT, &other, answer.clone()).await.0, 404, "only the issue of its session");
+    let (status, ready) = call(Method::PUT, &suggestion, answer).await;
+    assert_eq!((status, &ready["status"], &ready["priority"]), (200, &json!("ready"), &json!("low")), "{ready}");
 
     // Removed, its key stops at once.
     assert_eq!(ann.bytes(Method::DELETE, &format!("{registered}/{id}"), b"").await.0, 200);

@@ -65,7 +65,8 @@ pub(crate) async fn take_turns(tx: &mut PgConnection, workspace: Uuid) -> Result
 }
 
 /// Whether a session of `agent` may open on the issue. `Invalid`: `budget` (the month's is spent), `unpriced` (its last
-/// session said no cost, and a budget wants one).
+/// session said no cost, and a budget wants one). One whose steps show that no model ran cost nothing indeed, as when a
+/// recurring task finds nothing to do: the one before it tells.
 pub(crate) async fn check(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
@@ -79,6 +80,13 @@ pub(crate) async fn check(
                 coalesce(bool_or(b.priced_only), FALSE) AND coalesce(
                     (SELECT l.cost_micros = 0 FROM agent_sessions l
                      WHERE l.workspace_id = $1 AND l.agent_id = $3 AND l.status = 'succeeded'
+                       AND (l.cost_micros > 0 OR l.input_tokens + l.output_tokens > 0
+                            OR NOT EXISTS (SELECT 1 FROM events e WHERE e.workspace_id = $1
+                                             AND e.subject_kind = 'agent_session' AND e.subject_id = l.id
+                                             AND e.name = 'agent_session.step')
+                            OR EXISTS (SELECT 1 FROM events e WHERE e.workspace_id = $1
+                                         AND e.subject_kind = 'agent_session' AND e.subject_id = l.id
+                                         AND e.name = 'agent_session.step' AND e.payload->>'kind' IN ('message', 'tool')))
                      ORDER BY l.ended_at DESC LIMIT 1), FALSE)
          FROM agent_budgets b JOIN issues i ON i.id = $2
          WHERE b.workspace_id = $1 AND (b.team_id IS NULL OR b.team_id = i.team_id)"
@@ -214,7 +222,7 @@ mod tests {
         AgentSessionStore as _, AgentStore as _, InboxStore as _, IssueStore, MemberStore as _, TeamStore,
     };
     use bento_domain::{
-        AgentDetails, LaunchMode, NewAgent, NewApiKey, NewIssue, RunnerSign, SessionEnd, SessionStatus, Usage,
+        AgentDetails, LaunchMode, NewAgent, NewApiKey, NewIssue, RunnerSign, SessionEnd, SessionStatus, Step, Usage,
     };
     use sqlx::PgPool;
 
@@ -301,6 +309,37 @@ mod tests {
         pg.finish(ws, agent, third.id, token, &end(0)).await.unwrap();
         assert_eq!(told().await, 1);
         assert!(refused(launch().await, "unpriced"), "its last session said no cost");
+
+        // One that ran no model cost nothing: it says nothing of the agent, for good or bad.
+        let priced = async |only: bool| {
+            sqlx::query("UPDATE agent_budgets SET priced_only = $1 WHERE team_id = $2")
+                .bind(only)
+                .bind(team.0)
+                .execute(&pg.0)
+                .await
+                .unwrap();
+        };
+        let ended = async |kind: &str| {
+            priced(false).await;
+            let (_, session) = launch().await.unwrap();
+            let (taken, token) = claim().await.unwrap();
+            assert_eq!(taken.id, session);
+            let step = Step { kind: kind.into(), text: None, tool: None, at: None };
+            pg.add_steps(ws, agent, session, token, &[step], cost(0)).await.unwrap();
+            pg.finish(ws, agent, session, token, &end(0)).await.unwrap();
+            priced(true).await;
+        };
+        ended("step").await;
+        assert!(refused(launch().await, "unpriced"), "the one before it still said none");
+        sqlx::query("UPDATE agent_sessions SET cost_micros = 1 WHERE id = $1")
+            .bind(third.id.0)
+            .execute(&pg.0)
+            .await
+            .unwrap();
+        let (_, session) = launch().await.unwrap();
+        pg.cancel(ws, admin, session).await.unwrap();
+        ended("message").await;
+        assert!(refused(launch().await, "unpriced"), "a model ran, and its cost is not said");
         let free = Budget { priced_only: false, ..raised };
         pg.set_budget(ws, admin, Some(team), &free).await.unwrap();
         launch().await.unwrap();

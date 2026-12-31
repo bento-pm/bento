@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use actix_web::web::Data;
 use bento_api::SuggestionAnswer;
-use bento_domain::{DueSuggestion, IssueFilter, IssueRef, Priority, StateCategory};
+use bento_domain::{DueSuggestion, IssueFilter, IssueId, IssueRef, Priority, StateCategory, WorkspaceId};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
@@ -89,25 +89,29 @@ pub fn reply(context: &Context, content: &str) -> Option<SuggestionAnswer> {
 }
 
 /// The issue, the labels and people of its team, and its other open issues. `None`: it is gone.
-pub async fn context(stores: &Stores, due: &DueSuggestion) -> bento_domain::ports::Result<Option<Context>> {
-    let (issue, description) = match stores.issues.read(due.workspace, &IssueRef::Id(due.issue)).await {
+pub async fn context(
+    stores: &Stores,
+    workspace: WorkspaceId,
+    issue: IssueId,
+) -> bento_domain::ports::Result<Option<Context>> {
+    let (issue, description) = match stores.issues.read(workspace, &IssueRef::Id(issue)).await {
         Ok(found) => found,
         Err(bento_domain::ports::StoreError::NotFound) => return Ok(None),
         Err(e) => return Err(e),
     };
-    let (_, labels) = stores.labels.labels(due.workspace, &[issue.team]).await?;
-    let people = stores.teams.people(due.workspace, issue.team).await?;
-    let states = stores.teams.states(due.workspace, issue.team).await?;
+    let (_, labels) = stores.labels.labels(workspace, &[issue.team]).await?;
+    let people = stores.teams.people(workspace, issue.team).await?;
+    let states = stores.teams.states(workspace, issue.team).await?;
     let open: Vec<_> = states
         .iter()
         .filter(|state| !matches!(state.category, StateCategory::Completed | StateCategory::Canceled))
         .map(|state| state.id)
         .collect();
     let filter = IssueFilter { teams: vec![issue.team], ..IssueFilter::default() };
-    let neighbours = stores.issues.list(due.workspace, &filter, None, NEIGHBOURS).await?;
+    let neighbours = stores.issues.list(workspace, &filter, None, NEIGHBOURS).await?;
     let neighbours: Vec<_> =
         neighbours.into_iter().filter(|other| other.id != issue.id && open.contains(&other.state)).collect();
-    let criteria = stores.issues.criteria(due.workspace, issue.id).await?;
+    let criteria = stores.issues.criteria(workspace, issue.id).await?;
     let people: Vec<_> = people.into_iter().filter(|person| person.joined && person.user.is_some()).collect();
     let priority = match issue.priority {
         Priority::None => "none",
@@ -284,7 +288,7 @@ async fn make(stores: &Stores, client: &Client, seal: Option<&Seal>, due: &DueSu
             None => return fail("The key of the model was sealed with another instance key.").await,
         },
     };
-    let context = match context(stores, due).await {
+    let context = match context(stores, due.workspace, due.issue).await {
         Ok(Some(context)) => context,
         Ok(None) => return,
         Err(e) => {
