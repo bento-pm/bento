@@ -8,6 +8,8 @@ Relevé le 2026-12-20 dans le navigateur, sans compte, sur trois sources publiqu
 
 Je ne me suis connecté à aucun compte. Ce qui n'est visible qu'une fois connecté (vraie liste d'issues, Cmd+K, menus contextuels) est reconstitué à partir des tokens et de la maquette. Ces valeurs sont marquées **~** (estimation). Toute valeur sans ~ a été mesurée.
 
+Complété le 2026-12-31 par le relevé des vidéos, du changelog et de la documentation : [§9](#9-complément-du-2026-12-31--vidéos-changelog-et-docs). Ce que Bento en fait, et son identité propre, sont dans [`bento-identity.md`](bento-identity.md).
+
 Les tokens de l'app sont dans [`theme.rs`](../../crates/bento-app/src/theme.rs), qui fait foi : certaines valeurs ont changé depuis le relevé. Celles du relevé sont en tête de [`menu-and-settings.html`](menu-and-settings.html).
 
 ---
@@ -461,7 +463,65 @@ Le nom, le logo et les icônes sont ceux de Bento. Rien ne vient des images ou d
 - **Ce qui n'existe pas encore** (« Vues » dans la sidebar, l'onglet « Suivis ») : à 50 % d'opacité, comme un bouton désactivé.
 - **Réglages :** la colonne de contenu fait 960px au plus, et non 640px. C'est un choix pour Bento.
 - **Cmd+K :** sans titres de groupe ni chip de contexte.
+- **Couleurs :** depuis le 2026-12-31 la palette n'est plus celle du relevé (§2). Les gris sont chauds, l'accent est choisi par chacun et le bouton principal est à l'encre : voir [`bento-identity.md`](bento-identity.md). La géométrie du relevé (§3 à §5) reste la référence.
 - **Chargement de la page web :** le symbole de Bento centré sur le fond de la page, en clair ou en dark selon le système, et `theme-color` à la couleur du chrome (`web/index.html`).
+
+## 9. Complément du 2026-12-31 : vidéos, changelog et docs
+
+Relevé dans le navigateur, toujours sans compte. Chaque constat donne sa source, et pour une vidéo l'instant regardé. Ce qui n'a pas pu être lu est dit en fin de section : rien n'en est déduit.
+
+### Sources
+
+| Id | Source | Ce qui a été regardé |
+|---|---|---|
+| V1 | Vidéo du billet « A calmer interface for a product in motion » (`linear.app/now/behind-the-latest-design-refresh`, 12 mars 2026), fichier `a8da43a8…c997.mp4`, 9,04 s, 3456×2234 | Images à 1,5 s, 4,5 s et 7,5 s : la page d'une initiative dans l'app de bureau |
+| V2 | Trois vidéos de la page `linear.app/changelog` : `9e1278d8…mp4` (29,7 s), `80f59b06…mp4` (28,5 s), `3922f252…mp4` (17,2 s) | Deux instants chacune (7,4 s et 20,8 s ; 8,5 s et 21,3 s ; 5,2 s et 12,9 s) |
+| B1 | Images du même billet : le schéma des en-têtes, la sidebar avant/après, les bordures avant/après, l'image d'ouverture | Toutes, à leur taille d'origine |
+| C1 | Changelog du 2026-03-12, « UI refresh » | Texte |
+| C2 | Changelog du 2026-09-03, « Priority inbox » | Image de l'Inbox |
+| D1 | `linear.app/docs/display-options` | Texte et capture du popover Display |
+| D2 | `linear.app/docs/board-layout` | Texte et illustration |
+| D3 | `linear.app/docs/filters` | Texte et capture de la barre de filtres |
+| D4 | `linear.app/docs/my-issues` | Capture |
+| D5 | `linear.app/docs/account-preferences`, `/docs/custom-views`, `/docs/favorites`, `/docs/timeline` | Texte |
+
+**Les vidéos se lisent toutes.** V1 montre la vraie app. Les trois de V2 sont du montage publicitaire (texte plein écran, cartes floutées et inclinées, logos) : on n'y voit presque pas d'interface, et rien n'en est tiré ici. Dans V1 la barre d'outils de développement porte un interrupteur « UI Facelift 2026 », mais les trois images sont identiques : la bascule elle-même n'a pas été vue.
+
+### La refonte de mars 2026 (C1, B1, V1)
+
+- **Intention :** une interface « plus calme ». Les en-têtes, la navigation et les contrôles de vue sont les mêmes partout ; les icônes sont redessinées plus petites ; la sidebar est plus sombre et plus discrète que le contenu (C1).
+- **Couleur :** le gris quitte le bleu froid pour un gris plus chaud et moins saturé. Les bordures sont plus douces, les coins arrondis, et il y a moins de séparateurs (C1, B1 « bordures avant/après »).
+- **Thèmes :** générés en LCH à partir de trois entrées, la base, l'accent et le contraste (C1). C'est ce que le réglage « contraste » expose à l'utilisateur.
+- **En-têtes en quatre couches** (B1, schéma) : 01 App, 02 barre de lieu (fil d'Ariane, étoile, cloche, `⋯`), 03 barre de vue (onglets, filtres, affichage), 04 contenu. Les boutons d'icône sont ronds, de 28 à 32px.
+- **Sidebar** (B1 avant/après, V1 à 1,5 s) : icônes plus fines, texte atténué pour ce qui n'est pas actif, plus d'air vertical, bouton de création rond, titres de section avec un petit triangle qui les replie (« Workspace ▾ », « Favorites ▸ », « Your teams ▸ »).
+- **Onglets** (B1, V1 à 4,5 s) : des pilules, pleines pour l'onglet actif, à la place de l'ancien contrôle segmenté rectangulaire. Les boutons texte « Filter » et « Display » deviennent des boutons d'icône.
+- **Page de détail** (V1, les trois instants) : colonne de contenu centrée (icône, titre d'environ 24px, sous-titre, lignes de propriétés), panneau droit d'environ 250px ~ fait de sections repliables (« Properties ▾ », « Progress ▾ »), contrôle segmenté dans le panneau, bouton d'aide `?` en bas à gauche.
+
+### Liste, filtres et tableau (D1 à D4)
+
+- **Barre de filtres** (D3, capture) : chaque filtre actif est une puce en trois parties, « Assignee | is any of | 3 assignees ✕ », sous l'en-tête ; à droite, « Match all filters ».
+- **En-têtes de groupe** (D3, D4) : sur toute la largeur, teintés, avec l'icône du statut, le nom et un compte (« 2 / 11 »).
+- **Lignes** (D3, D4) : priorité, identifiant, statut, titre ; à droite les puces de label et de projet, avec un point ou une icône de couleur.
+- **Popover Display** (D1, capture, environ 490px ~) : deux grandes tuiles List et Board avec icône ; « Grouping » et « Ordering » en listes déroulantes, avec un bouton de sens à côté de l'ordre ; interrupteurs « Order completed by recency », « Show sub-issues », « Show empty groups » ; puces « Display properties » (Priority, ID, Status, Labels, Project, Cycle, Due date, Created, Updated, Estimate, Links, Assignee), sans fond quand elles sont éteintes.
+- **Tableau** (D2) : bascule liste/tableau à deux icônes, colonnes avec `+` et `⋯`, cartes avec l'avatar en haut à droite et une puce de label.
+- **Inbox** (C2, image) : onglets en pilule avec un compte atténué (« Priority 4 », « Other 12 »), lignes sur deux lignes de texte, point bleu pour le non-lu, icône de statut et temps relatif à droite.
+
+### Les options de Linear (D1, D2, D3, D5)
+
+| Domaine | Ce que Linear propose |
+|---|---|
+| Regroupement | Statut, assigné, projet, priorité, cycle, label, issue parente, équipe, client, release, SLA, aucun ; sous-groupes (couloirs) |
+| Ordre | Statut, manuel, priorité, création, mise à jour, échéance, nombre de liens ; sens inversable |
+| Liste | Sous-issues, groupes vides, compte ou estimation par groupe, propriétés affichées, « Set as default », « Reset » |
+| Filtres | `F`, opérateurs, ET/OU, filtre en langage naturel, filtres dans l'URL |
+| Vues | Enregistrées (`Alt V`), favoris et dossiers de favoris, aperçu (`Espace`), abonnement à une vue |
+| Clavier | `⇧ V` ouvre Display, `⌘ B` bascule en tableau, `T` replie un groupe, `O` puis `V`/`F` |
+| Préférences | Page d'accueil, noms complets, premier jour de la semaine, émoticônes, Entrée ou `⌘ Entrée` pour envoyer, taille de police, curseur main, liens soulignés, thème clair et sombre choisis séparément, thèmes personnalisés |
+
+### Ce qui n'a pas pu être lu
+
+- `linear.app/docs/keyboard-shortcuts`, `/docs/themes`, `/docs/peek`, `/docs/issue-detail` et `/docs/editing-issues` répondent 404. Les raccourcis et les thèmes ci-dessus viennent des autres pages.
+- Sans compte : Cmd+K, les menus contextuels, la fenêtre de création et les états de chargement de l'app connectée n'ont pas été vus. Les valeurs **~** du §5 restent des estimations.
 
 ## Les 10 décisions de style les plus structurantes
 
