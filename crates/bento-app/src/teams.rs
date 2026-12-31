@@ -93,7 +93,7 @@ impl State {
             return;
         }
         self.teams = Teams { workspace: current, ..Teams::default() };
-        self.issues = Issues::default();
+        self.issues = Issues::kept();
         self.compose = Compose::default();
         self.inbox = crate::inbox::Inbox::default();
         self.attention = crate::attention::Attention::default();

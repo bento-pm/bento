@@ -19735,7 +19735,10 @@
           "priority",
           "assignee",
           "none",
-          "ci"
+          "ci",
+          "project",
+          "cycle",
+          "label"
         ]
       },
       "IssueLinks": {
@@ -24313,6 +24316,11 @@
             "description": "CI statuses of the issues' open merge requests; `none` for those without.",
             "default": []
           },
+          "empty_groups": {
+            "type": "boolean",
+            "description": "Grouped by state, those no issue is in show too.",
+            "default": false
+          },
           "group": {
             "$ref": "#/components/schemas/IssueGrouping",
             "default": "state"
@@ -24349,6 +24357,11 @@
             "description": "Id of a recurring task of the team: only the issues it made. `any`: those of any recurring task.",
             "default": null
           },
+          "reverse": {
+            "type": "boolean",
+            "description": "The order, upside down.",
+            "default": false
+          },
           "states": {
             "type": "array",
             "items": {
@@ -24356,6 +24369,18 @@
             },
             "description": "States of the team.",
             "default": []
+          },
+          "sub_group": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IssueGrouping",
+                "description": "What gathers the issues of each group again. `none` and the grouping itself are kept as `null`."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "tab": {
             "$ref": "#/components/schemas/IssueTab",

@@ -23,8 +23,8 @@ use crate::presence::{people, viewers};
 use crate::projects::Projects;
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, SECTION, TITLE, Theme, UI, UI_MEDIUM, radius};
-use crate::ui::{Tone, icon_button, label, link, notice, opens_on, small_button, small_photo, team_mark};
+use crate::theme::{GUTTER, MINI, MINI_MEDIUM, SECTION, TAG, TITLE, Theme, UI, UI_MEDIUM, radius};
+use crate::ui::{Tone, icon_button, label, link, notice, opens_on, small_button, small_photo, team_mark, tile};
 
 pub const PAGE: &str = "issue-page";
 const PADDING: f32 = 24.0;
@@ -419,7 +419,8 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         return col().child(body.key(PAGE).grow(1.0).center().gap(GAP).px(PADDING));
     };
     let wide = window.0 >= WIDE;
-    let room = crate::ui::main_width(window) - PADDING * 2.0 - if wide { ASIDE } else { 0.0 };
+    let aside = if s.folded[2] { 44.0 } else { ASIDE };
+    let room = crate::ui::main_width(window) - PADDING * 2.0 - if wide { aside + GUTTER } else { 0.0 };
     let editable = s.may_edit(issue);
     let mut properties = Some(properties(s, t, issue, editable, layer));
 
@@ -476,27 +477,45 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
             })
             .on_drop_hover_within(|s: &mut State, over: bool, _: &mut Tx| s.detail.attachments.dropping = over);
     }
-    let mut body = row().key("issue-body").grow(1.0).min_h(0.0).w_full().child(text);
+    // The page is a box: its head, its text and its properties are three compartments on the lacquer.
+    crate::ui::open_box();
+    let text = tile(t).grow(1.0).min_w(0.0).h_full().child(text);
+    let mut body = row().key("issue-body").grow(1.0).min_h(0.0).w_full().gap(GUTTER).child(text);
     if wide {
-        // The properties take the whole height on the right, behind a hairline, as in Linear.
-        let aside = col()
-            .key("properties")
-            .w(ASIDE)
-            .h_full()
-            .scroll(ScrollSpec { stick_bottom: false })
-            .px(12.0)
-            .pt(14.0)
-            .gap(2.0)
-            .role("group")
-            .label(t!("issue.properties"))
-            .child(label(t!("issue.properties"), MINI_MEDIUM, t.text_secondary).px(8.0).pb(6.0).a11y_hidden())
-            .children(properties.unwrap_or_default());
-        body = body.child(el().w(HAIRLINE).h_full().fill(t.border)).child(aside);
+        // The properties have a compartment of their own on the right, which folds to a strip.
+        let open = !s.folded[2];
+        let name = if open { t!("issue.hide-properties") } else { t!("issue.show-properties") };
+        let fold = icon_button(t, if open { &icons::CHEVRON_RIGHT } else { &icons::CHEVRON_LEFT }, name)
+            .key("fold-properties")
+            .expanded(open)
+            .help(name)
+            .hover_fill(t.tertiary_hover)
+            .on_press(|s: &mut State| s.fold(2));
+        let aside = if open {
+            let title = label(t!("issue.properties"), MINI_MEDIUM, t.text_secondary).grow(1.0).a11y_hidden();
+            col()
+                .key("properties")
+                .h_full()
+                .scroll(ScrollSpec { stick_bottom: false })
+                .px(12.0)
+                .pt(8.0)
+                .gap(2.0)
+                .role("group")
+                .label(t!("issue.properties"))
+                .child(row().pl(8.0).pb(4.0).center_y().child(title).child(fold))
+                .children(properties.unwrap_or_default())
+        } else {
+            col().items_center().pt(8.0).child(fold)
+        };
+        body = body.child(tile(t).w(if open { ASIDE } else { 44.0 }).h_full().child(aside));
     }
+    let edge = if crate::ui::compact() { GUTTER } else { 0.0 };
     col()
         .h_full()
-        .child(header(s, t, issue, narrow, editable, layer))
-        .child(el().key("header-line").h(HAIRLINE).fill(t.border))
+        .px(edge)
+        .pt(edge)
+        .gap(GUTTER)
+        .child(tile(t).child(header(s, t, issue, narrow, editable, layer)))
         .child(body)
 }
 
@@ -527,10 +546,10 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
             .child(label(team.name.clone(), UI_MEDIUM, t.text_secondary).truncate());
         header = header.child(link(name, to)).child(crate::ui::chevron(t));
     }
-    let name = label(issue.identifier.clone(), UI_MEDIUM, t.text).role("heading").level(1);
+    let name = label(issue.identifier.clone(), TAG, t.text).role("heading").level(1);
     let others = s.documents.get(&issue.id).map(viewers).unwrap_or_default();
     let others = people(s, t, "issue-viewers", &others, t!("issue.here-too"), !narrow);
-    header = header.child(name).child(el().grow(1.0)).children(others);
+    header = header.child(name).child(crate::ui::favorite_button(s, t)).child(el().grow(1.0)).children(others);
     let button =
         |glyph, name: &str, key: &str| icon_button(t, glyph, name).key(key.to_owned()).hover_fill(t.tertiary_hover);
     if let Some((at, of, before, after)) = s.issues.around(&issue.id) {

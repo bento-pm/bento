@@ -45,7 +45,7 @@ pub fn view(s: &State, t: &Theme) -> El {
         .w_full()
         .radius(radius::PILL)
         .label(t!("login.continue-with-email"))
-        .child(label(t!("login.continue-with-email"), UI_MEDIUM, t.accent_text));
+        .child(label(t!("login.continue-with-email"), UI_MEDIUM, t.primary_text));
     let submit = if s.busy { submit } else { submit.on_press(State::submit_login) };
     let email = checked(s, "email", pill_field(t, email, "email", t!("common.email"), t!("login.email-placeholder")));
     let password =
@@ -86,12 +86,11 @@ pub fn view(s: &State, t: &Theme) -> El {
     };
     let card = col()
         .w(288.0)
-        .mt(144.0)
         .child(logo)
         .child(label(t!("login.log-in-to-bento"), LARGE, t.text).role("heading").level(1).self_center().mt(32.0))
         .child(form)
         .child(foot);
-    col().w_full().h_full().items_center().pt(48.0).pb(88.0).fill(t.base).role("main").child(card)
+    boxed(t, card)
 }
 
 /// Whether the server sends email, so a forgotten password can be reset.
@@ -129,8 +128,13 @@ pub fn text_link(t: &Theme, key: &str, words: &str, to: Route) -> El {
 
 /// The logo, a heading and what goes under it, in the middle of the screen, as the login.
 fn screen(s: &State, t: &Theme, heading: &str, body: impl IntoIterator<Item = El>) -> El {
-    let card = card_of(s, t, heading, (288.0, 144.0), body);
-    col().w_full().h_full().items_center().pt(48.0).pb(88.0).fill(t.base).role("main").child(card)
+    boxed(t, card_of(s, t, heading, (288.0, 0.0), body))
+}
+
+/// The one compartment of a screen with nobody signed in, in the middle of the lacquer.
+fn boxed(t: &Theme, card: El) -> El {
+    let part = crate::ui::tile(t).w(352.0).px(32.0).py(40.0).items_center().child(card);
+    col().w_full().h_full().items_center().px(16.0).pt(96.0).pb(48.0).fill(t.chrome).role("main").child(part)
 }
 
 /// What `screen` holds, of this width and so far from the top.
@@ -172,7 +176,7 @@ fn primary(s: &State, t: &Theme, key: &str, name: &str, then: fn(&mut State, &mu
         .w_full()
         .radius(radius::PILL)
         .label(name)
-        .child(label(name, UI_MEDIUM, t.accent_text));
+        .child(label(name, UI_MEDIUM, t.primary_text));
     if s.busy { button } else { button.on_press(then) }
 }
 

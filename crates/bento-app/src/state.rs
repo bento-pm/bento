@@ -42,6 +42,17 @@ pub struct State {
     pub instance: Option<Instance>,
     pub route: Route,
     pub theme: ThemeChoice,
+    /// The accent and the contrast they chose, on this device.
+    pub look: crate::theme::Look,
+    pub density: crate::theme::Density,
+    /// The accent of the light theme, when it is not the one of the dark: `look.accent` is the dark's.
+    pub light_accent: crate::theme::Accent,
+    pub text_size: crate::theme::TextSize,
+    pub home: crate::theme::Home,
+    /// Addresses of the pages kept in the sidebar, on this device.
+    pub favorites: Vec<String>,
+    /// Nothing moves, whatever the system says.
+    pub still: bool,
     /// Whether the keys of one letter, such as C or G, are shortcuts. ⌘K stays one.
     pub single_keys: bool,
     pub notice: Option<Notice>,
@@ -56,6 +67,8 @@ pub struct State {
     pub shortcuts: bool,
     /// On a phone, the sidebar is open over the page.
     pub drawer: bool,
+    /// What is folded: the workspace's part of the sidebar, the teams', then the properties of an issue.
+    pub folded: [bool; 3],
     pub palette: crate::palette::Palette,
     /// The lists of the settings, by the key of their field.
     pub selects: HashMap<String, SelectState>,
@@ -115,14 +128,23 @@ impl Default for State {
             admin: crate::admin::Admin::default(),
             session: Session::Unknown,
             instance: None,
-            route: preference::current_route(),
+            route: preference::first_route(),
             theme: preference::theme(),
+            look: crate::theme::Look { accent: preference::accent(), contrast: preference::on("contrast", false) },
+            density: preference::density(),
+            light_accent: preference::get("accent-light")
+                .map_or_else(preference::accent, |id| crate::theme::Accent::parse(&id)),
+            text_size: crate::theme::TextSize::parse(&preference::get("text-size").unwrap_or_default()),
+            home: crate::theme::Home::parse(&preference::get("home").unwrap_or_default()),
+            favorites: preference::favorites(),
+            still: preference::on("reduce-motion", false),
             single_keys: preference::shortcuts(),
             notice: None,
             said: Vec::new(),
             busy: false,
             menu: MenuState::default(),
             go_to: false,
+            folded: ["fold-workspace", "fold-teams", "fold-properties"].map(|part| preference::on(part, false)),
             shortcuts: false,
             drawer: false,
             palette: crate::palette::Palette::default(),
@@ -135,7 +157,7 @@ impl Default for State {
             person: crate::people::Person::default(),
             live: Live::default(),
             documents: Documents::default(),
-            issues: Issues::default(),
+            issues: Issues::kept(),
             labels: LabelBook::default(),
             views: crate::views::Views::default(),
             detail: Detail::default(),
@@ -497,7 +519,7 @@ impl State {
         self.images.loaded.clear();
         self.teams = Teams::default();
         self.follow(None);
-        self.issues = Issues::default();
+        self.issues = Issues::kept();
         self.detail = Detail::default();
         self.compose = Compose::default();
         self.members = crate::members::Members::default();
@@ -563,6 +585,72 @@ impl State {
     pub fn set_single_keys(&mut self, on: bool) {
         self.single_keys = on;
         preference::set_shortcuts(on);
+    }
+
+    /// Folds a part of the sidebar, or unfolds it: 0 is the workspace's, 1 the teams'.
+    pub fn fold(&mut self, part: usize) {
+        if let Some(folded) = self.folded.get_mut(part) {
+            *folded = !*folded;
+            preference::set_on(
+                ["fold-workspace", "fold-teams", "fold-properties"].get(part).copied().unwrap_or_default(),
+                *folded,
+            );
+        }
+    }
+
+    /// Each theme has its accent: the one of the dark, or the one of the light.
+    pub fn set_accent(&mut self, accent: crate::theme::Accent, dark: bool) {
+        if dark {
+            self.look.accent = accent;
+            preference::set_accent(accent);
+        } else {
+            self.light_accent = accent;
+            preference::set("accent-light", accent.id());
+        }
+    }
+
+    /// The look of the theme on screen.
+    pub fn look_in(&self, dark: bool) -> crate::theme::Look {
+        crate::theme::Look { accent: if dark { self.look.accent } else { self.light_accent }, ..self.look }
+    }
+
+    pub fn set_text_size(&mut self, size: crate::theme::TextSize) {
+        self.text_size = size;
+        preference::set("text-size", size.id());
+    }
+
+    pub fn set_home(&mut self, home: crate::theme::Home) {
+        self.home = home;
+        preference::set("home", home.id());
+    }
+
+    /// Keeps the page on screen in the sidebar, or takes it out of it.
+    pub fn toggle_favorite(&mut self) {
+        let url = self.route.url();
+        match self.favorites.iter().position(|kept| *kept == url) {
+            Some(at) => drop(self.favorites.remove(at)),
+            // ponytail: a cookie holds them, so twenty at most; a table on the server once they must follow the account.
+            None if self.favorites.len() < 20 => self.favorites.push(url),
+            None => {}
+        }
+        preference::set("favorites", &self.favorites.join("|"));
+    }
+
+    pub fn set_contrast(&mut self, on: bool) {
+        self.look.contrast = on;
+        preference::set_on("contrast", on);
+    }
+
+    pub fn set_still(&mut self, on: bool) {
+        self.still = on;
+        preference::set_on("reduce-motion", on);
+    }
+
+    pub fn set_density(&mut self, density: crate::theme::Density) {
+        self.density = density;
+        preference::set_density(density);
+        // The heights of the lines changed.
+        self.issues.revision = self.issues.revision.wrapping_add(1);
     }
 
     pub fn set_theme(&mut self, theme: ThemeChoice, tx: &mut Tx) {

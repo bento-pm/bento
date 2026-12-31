@@ -8,7 +8,7 @@ use rune::{DragPayload, El, Key, KeyEvent, PayloadHover, PayloadHoverPhase, Poin
 use crate::issues::{GroupBy, Trait};
 use crate::list::{mark, priority_icon};
 use crate::state::State;
-use crate::theme::{MINI, Theme, UI, UI_MEDIUM, radius};
+use crate::theme::{GUTTER, HAIRLINE, TAG, Theme, UI_MEDIUM, UI_SEMIBOLD, radius};
 use crate::ui::{label, link};
 
 const COLUMN: f32 = 280.0;
@@ -23,6 +23,7 @@ pub fn columns(s: &State) -> Vec<(Option<Trait>, Vec<Rc<Issue>>)> {
     for row in &list.rows {
         match &row.content {
             crate::issues::Content::Group { of, .. } => columns.push((Some(of.clone()), Vec::new())),
+            crate::issues::Content::Sub { .. } => {}
             crate::issues::Content::Issue(at) => {
                 let Some(issue) = list.shared(*at) else { continue };
                 match columns.last_mut() {
@@ -74,7 +75,7 @@ impl State {
 fn card(s: &State, t: &Theme, issue: &Issue, column: &str) -> El {
     let list = &s.issues;
     let id = issue.id.clone();
-    let mut top = row().gap(8.0).center_y().child(label(issue.identifier.clone(), MINI, t.text_secondary).grow(1.0));
+    let mut top = row().gap(8.0).center_y().child(label(issue.identifier.clone(), TAG, t.text_secondary).grow(1.0));
     if let Some(member) = &issue.assignee {
         top = top.child(mark(t, list, &s.images, &Trait::Assignee(Some(member.clone()))));
     }
@@ -128,18 +129,17 @@ fn card(s: &State, t: &Theme, issue: &Issue, column: &str) -> El {
 
 pub fn view(s: &State, t: &Theme) -> El {
     let list = &s.issues;
-    let mut board =
-        row().key("board").grow(1.0).min_h(0.0).w_full().gap(12.0).px(12.0).py(12.0).items_start().scroll_x();
+    let mut board = row().key("board").grow(1.0).min_h(0.0).w_full().gap(GUTTER).items_start().scroll_x();
     for (of, cards) in columns(s) {
-        let name = of.as_ref().map_or_else(|| t!("board.all-issues").to_owned(), |of| list.name_of(of));
+        let name = of.as_ref().map_or_else(|| t!("board.all-issues").to_owned(), |of| crate::list::group_name(s, of));
         let key = of.as_ref().map_or_else(|| "all".to_owned(), Trait::key);
-        let mut head = row().h(32.0).px(4.0).gap(8.0).center_y();
+        let mut head = row().h(32.0).px(6.0).gap(8.0).center_y();
         if let Some(of) = &of {
             head = head.child(mark(t, list, &s.images, of));
         }
-        head = head.child(label(name.clone(), UI_MEDIUM, t.text)).child(label(
+        head = head.child(label(name.clone(), UI_SEMIBOLD, t.title)).child(label(
             cards.len().to_string(),
-            UI,
+            TAG,
             t.text_secondary,
         ));
         let lines = cards.iter().map(|issue| card(s, t, issue, &name));
@@ -151,10 +151,12 @@ pub fn view(s: &State, t: &Theme) -> El {
             .h_full()
             .min_h(0.0)
             .gap(4.0)
-            .px(4.0)
-            .py(4.0)
-            .radius(10.0)
-            .fill(if hovered { t.tertiary_hover } else { t.sub })
+            .px(6.0)
+            .py(6.0)
+            // A column is a compartment of the box, and its cards what is laid in it.
+            .radius(radius::CARD)
+            .fill(if hovered { t.sub } else { t.base })
+            .border(HAIRLINE, t.border)
             .role("list")
             .label(tn!("board.column", cards.len(), name = name))
             .child(head)
@@ -191,7 +193,7 @@ pub fn change(issue: &Issue, to: &Trait, state: Option<String>) -> Option<IssueC
             IssueChange { assignee: Some(member.clone()).filter(|m| *m != issue.assignee), ..Default::default() }
         }
         // The forge says it: dropping does not change it.
-        Trait::Ci(_) => return None,
+        Trait::Ci(_) | Trait::Project(_) | Trait::Cycle(_) | Trait::Label(_) => return None,
     };
     (change != IssueChange::default()).then_some(change)
 }

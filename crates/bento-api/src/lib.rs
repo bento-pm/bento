@@ -2184,6 +2184,25 @@ pub struct ViewFilter {
     /// CI statuses of the issues' open merge requests; `none` for those without.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ci: Vec<CiStatus>,
+    /// What gathers the issues of each group again. `none` and the grouping itself are kept as `null`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_group: Option<IssueGrouping>,
+    /// The order, upside down.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reverse: bool,
+    /// Grouped by state, those no issue is in show too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub empty_groups: bool,
+}
+
+impl ViewFilter {
+    /// Without a sub-grouping that gathers nothing.
+    #[must_use]
+    pub fn tidy(mut self) -> Self {
+        let group = self.group;
+        self.sub_group = self.sub_group.filter(|sub| *sub != IssueGrouping::None && *sub != group);
+        self
+    }
 }
 
 /// A workflow state by what people read: the issue lists group the states of two teams that share them.
@@ -2220,6 +2239,10 @@ pub enum IssueGrouping {
     None,
     /// The CI status of their open merge requests.
     Ci,
+    Project,
+    Cycle,
+    /// The first label they hold.
+    Label,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

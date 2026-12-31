@@ -2629,6 +2629,16 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     let (status, ours) = ann.json(Method::POST, &views, new("Urgent", team(0), true, urgent.clone())).await;
     assert_eq!((status, &ours["owner"], &ours["filter"]["states"]), (200, &me["id"], &urgent["states"]));
 
+    // How it shows the issues is kept too, but for a sub-grouping that gathers nothing.
+    for (sub, kept) in [("label", json!("label")), ("project", Value::Null), ("none", Value::Null)] {
+        let shown = json!({ "group": "project", "sub_group": sub, "reverse": true, "empty_groups": true });
+        let (status, view) = ann.json(Method::POST, &views, new("Shown", team(0), false, shown)).await;
+        let filter = &view["filter"];
+        assert_eq!((status, &filter["group"], &filter["sub_group"]), (200, &json!("project"), &kept), "{sub}");
+        assert_eq!((&filter["reverse"], &filter["empty_groups"]), (&json!(true), &json!(true)));
+        ann.bytes(Method::DELETE, &format!("{views}/{}", view["id"].as_str().unwrap()), b"").await;
+    }
+
     // Nothing in a filter is left out unseen.
     let label = memory.data().labels.len();
     for (wrong, status) in [

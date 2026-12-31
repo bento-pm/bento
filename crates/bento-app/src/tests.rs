@@ -745,7 +745,7 @@ fn a_link_opens_the_workspace_it_names() {
 fn the_menus_work_from_the_keyboard() {
     let mut app = App::with_issues(vec![issue("2", "eng-todo", Priority::High), issue("1", "eng-todo", Priority::Low)]);
     let open = |app: &mut App, trigger: &str| {
-        for _ in 0..20 {
+        for _ in 0..30 {
             if app.focused().contains(trigger) {
                 return app.press(Key::Enter);
             }
@@ -4385,6 +4385,58 @@ fn a_view_opens_from_its_link_and_its_owner_changes_renames_and_deletes_it() {
 }
 
 #[test]
+fn a_view_keeps_how_its_issues_are_shown_and_leaves_the_other_lists_alone() {
+    use crate::issues::GroupBy;
+    let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
+    app.answer(TEAM_ISSUES, Ok(&two_issues()));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    let filter = bento_api::ViewFilter {
+        group: bento_api::IssueGrouping::Cycle,
+        sub_group: Some(bento_api::IssueGrouping::Label),
+        reverse: true,
+        empty_groups: true,
+        ..Default::default()
+    };
+    app.0.update(|s, _| s.views.list = Some(vec![saved_view("v1", "Shown", false, filter.clone())]));
+    app.0.update(|s, tx| s.go(Route::View { workspace: "team-a".into(), id: "v1".into() }, tx));
+    app.frame();
+    let list = &app.0.state.issues;
+    assert_eq!(
+        (list.group, list.sub, list.reverse, list.empty_groups),
+        (GroupBy::Cycle, Some(GroupBy::Label), true, true)
+    );
+    assert_eq!(list.filter(), filter);
+    assert!(app.0.find("save-view-changes").is_none(), "as it was saved");
+    let cycles = "/api/v1/workspaces/a/teams/eng/cycles";
+    assert!(app.0.state.client.sent.iter().any(|(r, _)| r.path == cycles), "for the names of its groups");
+
+    app.0.update(|s, _| s.issues.toggle_reverse());
+    app.frame();
+    assert!(app.0.find("save-view-changes").is_some(), "a change of order is one to save");
+    app.0.update(|s, tx| s.go(team_issues("team-a", "ENG"), tx));
+    app.frame();
+    let list = &app.0.state.issues;
+    assert_eq!((list.sub, list.reverse, list.empty_groups), (None, false, false), "as this device shows lists");
+
+    // Grouped by project, from the menu too, the projects are read for their names.
+    let asks = |app: &App| app.0.state.client.sent.iter().any(|(r, _)| r.path == "/api/v1/workspaces/a/projects");
+    assert!(!asks(&app));
+    app.shortcut("V", true);
+    app.click("grouping");
+    app.click("group-by-project");
+    assert!(asks(&app));
+
+    // Each grouping comes back as it was saved.
+    for (by, _) in GroupBy::all() {
+        app.0.update(|s, _| s.issues.group_by(by));
+        let saved = app.0.state.issues.filter();
+        app.0.update(|s, _| s.issues.apply(&saved));
+        assert_eq!(app.0.state.issues.group, by);
+    }
+}
+
+#[test]
 fn someone_elses_shared_view_is_only_read_and_an_unknown_one_is_not_found() {
     let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
     app.answer(TEAM_ISSUES, Ok(&two_issues()));
@@ -5450,4 +5502,85 @@ fn the_menus_of_the_ai_settings_work_from_the_keyboard() {
     app.0.update(|s, tx| s.save_flow(tx));
     let sent = app.answer_last("PUT /api/v1/workspaces/a/teams/eng/flow", &json(&bento_api::TeamFlow::default()));
     assert!(sent.contains(r#""ai":"off""#), "{sent}");
+}
+
+#[test]
+fn a_list_turns_upside_down_and_shows_the_states_no_issue_is_in() {
+    let mut app =
+        App::with_issues(vec![issue("2", "eng-doing", Priority::Low), issue("1", "eng-doing", Priority::High)]);
+    let order = |app: &App| app.0.state.issues.order().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(order(&app), ["1", "2"], "by priority");
+    assert!(app.0.find("group-state-1-Todo").is_none());
+    // F and Shift+V open the menus of the list.
+    app.shortcut("V", true);
+    app.click("reverse-order");
+    assert_eq!(order(&app), ["2", "1"]);
+    app.click("empty-groups");
+    assert!(app.0.find("group-state-1-Todo").is_some(), "no issue is to do, and its group shows");
+    app.click("show-closed");
+    assert!(app.0.find("group-state-3-Done").is_none(), "closed states stay hidden with their issues");
+    app.press(Key::Escape);
+    app.shortcut("f", false);
+    assert!(app.focused().contains("filter-query"), "{}", app.focused());
+    // What is filtered by shows as a chip, whose cross lets it go.
+    app.press(Key::Escape);
+    let low = crate::issues::Trait::Priority(Priority::Low);
+    app.0.update(|s, _| s.issues.toggle(&low));
+    app.frame();
+    assert_eq!(order(&app), ["2"]);
+    app.click(&format!("unfilter-{}", low.key()));
+    assert!(app.0.find("filter-chips").is_none() && order(&app).len() == 2);
+}
+
+#[test]
+fn the_look_is_chosen_in_the_preferences_and_the_sidebar_folds() {
+    use crate::theme::{Accent, Density};
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    assert!(app.0.find("nav-projects").is_some());
+    app.click("fold-workspace");
+    assert!(app.0.find("nav-projects").is_none() && app.0.find("fold-teams").is_some());
+    app.click("fold-workspace");
+    assert!(app.0.find("nav-projects").is_some());
+    app.0.update(|s, tx| s.go(Route::Preferences, tx));
+    app.frame();
+    app.click("accent-matcha");
+    app.click("contrast");
+    assert_eq!((app.0.state.look.accent, app.0.state.look.contrast), (Accent::Matcha, true));
+    // Under the fold of the page: the keyboard brings it on screen, as Tab would.
+    app.0.update(|_, tx| tx.focus("reduce-motion", true));
+    app.frame();
+    app.press(Key::Text(" ".into()));
+    assert!(app.0.state.still && app.0.reduced_motion(), "nothing moves once they ask");
+    app.0.update(|s, _| s.set_density(Density::Compact));
+    app.0.update(|s, tx| s.go(Route::Issues, tx));
+    app.frame();
+    assert!((crate::ui::row_height() - 30.0).abs() < 0.5, "a compact line is 30px");
+}
+
+#[test]
+fn a_page_is_kept_as_a_favorite_and_an_issue_is_peeked_at() {
+    let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
+    app.click("favorite");
+    assert_eq!(app.0.state.favorites, [Route::Issues.url()]);
+    assert!(app.0.find("favorite-0").is_some(), "it is in the sidebar");
+    app.click("favorite");
+    assert!(app.0.find("favorites").is_none(), "and out of it again");
+    // Space shows the issue of the keyboard's line beside the list; Escape hides it.
+    // J brings the keyboard in the list, which then takes its own keys.
+    app.shortcut("j", false);
+    app.press(Key::Text(" ".into()));
+    assert!(app.0.find("peek").is_some());
+    app.press(Key::Escape);
+    assert!(app.0.find("peek").is_none());
+    // T folds the group the keyboard is in.
+    app.press(Key::Text("t".into()));
+    assert!(app.0.state.issues.order().next().is_none() && app.0.find("group-state-1-Todo").is_some());
+    // Each theme keeps its accent, and the whole interface is drawn larger.
+    app.0.update(|s, _| {
+        s.set_accent(crate::theme::Accent::Sky, false);
+        s.set_text_size(crate::theme::TextSize::Larger);
+    });
+    app.frame();
+    let s = &app.0.state;
+    assert_eq!((s.look_in(false).accent, s.look_in(true).accent), (crate::theme::Accent::Sky, s.look.accent));
 }

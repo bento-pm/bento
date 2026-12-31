@@ -12,9 +12,9 @@ use crate::issue;
 use crate::list;
 use crate::route::Route;
 use crate::state::State;
-use crate::theme::{HAIRLINE, MINI, NARROW, Theme, UI_MEDIUM, UI_SEMIBOLD, radius};
+use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, NARROW, Theme, UI_MEDIUM, UI_SEMIBOLD, radius};
 use crate::ui::{
-    LogoSize, avatar, frame, icon_button, label, link, nav_icon, nav_item, nav_section, opens_on, team_mark,
+    LogoSize, avatar, frame, icon_button, label, link, nav_fold, nav_icon, nav_item, opens_on, team_mark,
     workspace_logo,
 };
 
@@ -78,6 +78,11 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    // ⌘B: the list as a board, and back.
+    if event.edit_command() == Some('b') && listing(&s.route) && !s.palette.open && !s.compose.open {
+        s.issues.board = !s.issues.board;
+        return true;
+    }
     let Key::Text(text) = &event.key else { return false };
     if !s.single_keys {
         return false;
@@ -114,6 +119,15 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         "?" => {
             s.shortcuts = true;
             tx.focus_when_shown("shortcuts-close", true);
+        }
+        "f" if listing(&s.route) => {
+            s.issues.filter_query = rune::TextEdit::default();
+            s.issues.filter_menu.open();
+            tx.focus_when_shown("filter-query", true);
+        }
+        "V" if listing(&s.route) => {
+            s.issues.display_menu.open();
+            tx.focus_when_shown("grouping", true);
         }
         "s" | "p" | "a" | "l" => {
             if let Route::Issue { .. } = s.route {
@@ -166,6 +180,25 @@ fn step(s: &mut State, down: bool, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+/// The pages kept on this device, under a title of their own: none, and the sidebar says nothing of them.
+fn favorites(s: &State, t: &Theme) -> Option<El> {
+    let items = s.favorites.iter().enumerate().map(|(at, url)| {
+        let to = Route::parse(url);
+        // An issue is known by its identifier, a team by its name; any other page by what it is.
+        let name = match &to {
+            Route::Issue { identifier, .. } => identifier.to_uppercase(),
+            Route::TeamIssues { key, .. } => {
+                let team = s.teams.list.iter().flatten().find(|team| team.key.eq_ignore_ascii_case(key));
+                team.map_or_else(|| key.to_uppercase(), |team| team.name.clone())
+            }
+            _ => to.title().to_owned(),
+        };
+        link(nav_item(t, nav_icon(&icons::STAR), &name, s.route == to).key(format!("favorite-{at}")), to)
+    });
+    let title = label(t!("shell.favorites"), MINI_MEDIUM, t.text_secondary).px(8.0).mt(22.0).mb(6.0);
+    (!s.favorites.is_empty()).then(|| col().key("favorites").gap(1.0).child(title).children(items))
+}
+
 fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer: &mut Vec<El>) -> El {
     let nothing_yet =
         |glyph, name| nav_item(t, nav_icon(glyph), name, false).role("link").aria_disabled(true).layer_opacity(0.5);
@@ -198,35 +231,47 @@ fn sidebar(s: &State, t: &Theme, account: &Account, workspace: &Workspace, layer
             let item = nav_item(t, nav_icon(&icons::AGENT), t!("route.first-steps"), s.route == Route::FirstSteps);
             link(item.key("nav-first-steps"), Route::FirstSteps)
         }))
-        .child(nav_section(t, t!("shell.workspace")))
-        .child(link(
-            nav_item(
-                t,
-                nav_icon(&icons::PROJECTS),
-                t!("shell.projects"),
-                matches!(s.route, Route::Projects | Route::Project { .. }),
-            )
-            .key("nav-projects"),
-            Route::Projects,
-        ))
-        .child(link(
-            nav_item(
-                t,
-                nav_icon(&icons::INITIATIVE),
-                t!("shell.initiatives"),
-                matches!(s.route, Route::Initiatives | Route::Initiative { .. }),
-            )
-            .key("nav-initiatives"),
-            Route::Initiatives,
-        ))
-        .child(link(
-            nav_item(t, nav_icon(&icons::DOC), t!("shell.docs"), matches!(s.route, Route::Docs | Route::Doc { .. }))
-                .key("nav-docs"),
-            Route::Docs,
-        ))
-        .child(nothing_yet(&icons::VIEWS, t!("shell.views")))
-        .child(nav_section(t, t!("shell.your-teams")))
-        .children(teams)
+        .children(favorites(s, t))
+        .child(
+            nav_fold(t, t!("shell.workspace"), !s.folded[0]).key("fold-workspace").on_press(|s: &mut State| s.fold(0)),
+        )
+        .children((!s.folded[0]).then(|| {
+            col()
+                .gap(1.0)
+                .child(link(
+                    nav_item(
+                        t,
+                        nav_icon(&icons::PROJECTS),
+                        t!("shell.projects"),
+                        matches!(s.route, Route::Projects | Route::Project { .. }),
+                    )
+                    .key("nav-projects"),
+                    Route::Projects,
+                ))
+                .child(link(
+                    nav_item(
+                        t,
+                        nav_icon(&icons::INITIATIVE),
+                        t!("shell.initiatives"),
+                        matches!(s.route, Route::Initiatives | Route::Initiative { .. }),
+                    )
+                    .key("nav-initiatives"),
+                    Route::Initiatives,
+                ))
+                .child(link(
+                    nav_item(
+                        t,
+                        nav_icon(&icons::DOC),
+                        t!("shell.docs"),
+                        matches!(s.route, Route::Docs | Route::Doc { .. }),
+                    )
+                    .key("nav-docs"),
+                    Route::Docs,
+                ))
+                .child(nothing_yet(&icons::VIEWS, t!("shell.views")))
+        }))
+        .child(nav_fold(t, t!("shell.your-teams"), !s.folded[1]).key("fold-teams").on_press(|s: &mut State| s.fold(1)))
+        .children((!s.folded[1]).then(|| col().gap(1.0).children(teams)))
         .child(el().grow(1.0))
         .children(offline_card(s, t))
         .children(update_card(s, t))

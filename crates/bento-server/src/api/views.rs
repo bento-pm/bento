@@ -88,7 +88,7 @@ async fn filter(stores: &Stores, workspace: &Workspace, team: TeamId, filter: &V
 }
 
 fn stored(filter: &ViewFilter) -> Result<serde_json::Value, Refusal> {
-    serde_json::to_value(filter).map_err(|e| Refusal::failed(&StoreError::backend(e)))
+    serde_json::to_value(filter.clone().tidy()).map_err(|e| Refusal::failed(&StoreError::backend(e)))
 }
 
 /// A view they see: their own, or one shared in a team they see. Any other is a plain 404.
