@@ -26,4 +26,13 @@ Why it is built this way: [docs/adr](https://github.com/bento-pm/bento/blob/main
 [docs/design/linear-style.md](https://github.com/bento-pm/bento/blob/main/docs/design/linear-style.md), tokens in
 [theme.rs](https://github.com/bento-pm/bento/blob/main/crates/bento-app/src/theme.rs).
 
+**A new table with a `workspace_id`** gets its policy in its migration, and the role its rights
+([ADR-0046](https://github.com/bento-pm/bento/blob/main/docs/adr/0046-the-database-refuses-the-rows-of-another-workspace.md)). The tests refuse it without the policy:
+
+```sql
+ALTER TABLE things ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant ON things USING (workspace_id = bento_workspace());
+SELECT bento_guard();
+```
+
 To publish a version: [Releasing](Releasing).

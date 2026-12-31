@@ -63,6 +63,11 @@ CREATE ROLE bento_tenant NOLOGIN;
 GRANT bento_tenant TO bento;
 ```
 
+On Kubernetes, look for the warning with `kubectl logs deploy/bento | grep 'Row-Level Security is off'`.
+
+Another user you connect to the same database, for reports or [backups](Backup), reads no row and gets no error from a plain
+query: the policies hold everyone but the owner of the tables and superusers. Give it `BYPASSRLS` if it is meant to read every workspace.
+
 ## On Kubernetes
 
 The Helm chart in [charts/bento](https://github.com/bento-pm/bento/tree/main/charts/bento) is published with each version, next to the image and signed the same

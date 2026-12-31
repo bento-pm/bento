@@ -49,7 +49,9 @@ impl Postgres {
     pub async fn connect(url: &str) -> Result<Self> {
         let pool = PgPoolOptions::new().max_connections(10).connect(url).await.map_err(StoreError::backend)?;
         sqlx::migrate!().run(&pool).await.map_err(StoreError::backend)?;
-        if sqlx::query_scalar("SELECT bento_guard()").fetch_one(&pool).await.map_err(StoreError::backend)? {
+        // One server at a time: two that give the same rights at once refuse each other.
+        let guard = "SELECT bento_guard() FROM pg_advisory_xact_lock(46)";
+        if sqlx::query_scalar(guard).fetch_one(&pool).await.map_err(StoreError::backend)? {
             return Ok(Self(pool));
         }
         tracing::warn!(
@@ -74,8 +76,8 @@ impl Postgres {
         &self.0
     }
 
-    /// A transaction that sees the rows of this workspace only, whatever its queries forget (ADR-0046). The tables
-    /// without a policy yet show everything. Dropped, it is rolled back, which is all that a read needs.
+    /// A transaction that sees the rows of this workspace only, whatever its queries forget (ADR-0046). Dropped, it is
+    /// rolled back, which is all that a read needs.
     async fn tenant(&self, workspace: WorkspaceId) -> Result<Transaction<'static, sqlx::Postgres>> {
         // In one message, so that it costs one round trip. The id is a UUID: nothing to escape.
         let begin = format!(

@@ -10,7 +10,9 @@ replicaCount: 1
 # The address people type: Secure cookies with https, and the redirect URI of OpenID Connect providers.
 publicUrl: http://bento.localhost
 
-# Postgres runs outside the chart: give its URL, or a Secret that holds it.
+# Postgres runs outside the chart: give its URL, or a Secret that holds it. A user that may not make roles, as on some
+# managed Postgres, needs two lines run by an administrator, or workspaces are kept apart by Bento's queries alone:
+# "The database user" in wiki/Install.md. The logs say so at start.
 database:
   url: ""
   existingSecret: ""
