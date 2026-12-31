@@ -312,9 +312,10 @@ pub fn nav_item(t: &Theme, glyph: El, name: &str, active: bool) -> El {
     let ink = if active { t.text } else { t.text_secondary };
     let item = row().h(28.0).w_full().px(8.0).gap(8.0).center_y().radius(radius::CONTROL).hover_group().label(name);
     // The plum of the logo marks where one is, at the edge of the line. Its margins give back the room it takes.
-    let plum = active.then(|| el().w(3.0).h(14.0).radius(1.5).ml(-6.0).mr(-5.0).fill(t.accent).a11y_hidden());
+    // Every line has it, unseen: added to the active one alone, it would push the icon and the name, which slide.
+    let plum = t.accent.alpha(if active { 1.0 } else { 0.0 });
     let item = item
-        .children(plum)
+        .child(el().w(3.0).h(14.0).radius(1.5).ml(-6.0).mr(-5.0).fill(plum).a11y_hidden())
         .child(glyph.color(ink).group_color(t.text))
         .child(label(name, UI_MEDIUM, ink).group_color(t.text).truncate());
     if active { item.fill(t.translucent_strong).current(rune::Current::Page) } else { item.hover_fill(t.translucent) }
