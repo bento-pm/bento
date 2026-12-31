@@ -4385,6 +4385,50 @@ fn a_view_opens_from_its_link_and_its_owner_changes_renames_and_deletes_it() {
 }
 
 #[test]
+fn a_view_keeps_how_its_issues_are_shown_and_leaves_the_other_lists_alone() {
+    use crate::issues::GroupBy;
+    let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
+    app.answer(TEAM_ISSUES, Ok(&two_issues()));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    let filter = bento_api::ViewFilter {
+        group: bento_api::IssueGrouping::Cycle,
+        sub_group: Some(bento_api::IssueGrouping::Label),
+        reverse: true,
+        empty_groups: true,
+        ..Default::default()
+    };
+    app.0.update(|s, _| s.views.list = Some(vec![saved_view("v1", "Shown", false, filter.clone())]));
+    app.0.update(|s, tx| s.go(Route::View { workspace: "team-a".into(), id: "v1".into() }, tx));
+    app.frame();
+    let list = &app.0.state.issues;
+    assert_eq!(
+        (list.group, list.sub, list.reverse, list.empty_groups),
+        (GroupBy::Cycle, Some(GroupBy::Label), true, true)
+    );
+    assert_eq!(list.filter(), filter);
+    assert!(app.0.find("save-view-changes").is_none(), "as it was saved");
+    let cycles = "/api/v1/workspaces/a/teams/eng/cycles";
+    assert!(app.0.state.client.sent.iter().any(|(r, _)| r.path == cycles), "for the names of its groups");
+
+    app.0.update(|s, _| s.issues.toggle_reverse());
+    app.frame();
+    assert!(app.0.find("save-view-changes").is_some(), "a change of order is one to save");
+    app.0.update(|s, tx| s.go(team_issues("team-a", "ENG"), tx));
+    app.frame();
+    let list = &app.0.state.issues;
+    assert_eq!((list.sub, list.reverse, list.empty_groups), (None, false, false), "as this device shows lists");
+
+    // Each grouping comes back as it was saved.
+    for (by, _) in GroupBy::all() {
+        app.0.update(|s, _| s.issues.group_by(by));
+        let saved = app.0.state.issues.filter();
+        app.0.update(|s, _| s.issues.apply(&saved));
+        assert_eq!(app.0.state.issues.group, by);
+    }
+}
+
+#[test]
 fn someone_elses_shared_view_is_only_read_and_an_unknown_one_is_not_found() {
     let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
     app.answer(TEAM_ISSUES, Ok(&two_issues()));

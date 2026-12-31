@@ -95,7 +95,6 @@ Ce qui demande le serveur, et n'est donc pas fait :
 | Quoi | Ce qu'il faudrait |
 |---|---|
 | Filtres ET/OU et opérateurs (« n'est pas », « avant ») | Un arbre de conditions dans `ViewFilter` à la place des listes par propriété, et la même chose dans la requête des issues |
-| Une vue enregistrée qui garde l'ordre inversé, les groupes vides, les sous-groupes et le regroupement par projet, cycle ou label | Des champs de plus dans `ViewFilter` et trois valeurs de plus dans `IssueGrouping` ; aujourd'hui ces regroupements s'enregistrent comme « aucun » |
 | Des favoris qui suivent le compte d'un appareil à l'autre | Une table des favoris par membre et ses routes ; ils tiennent aujourd'hui dans une préférence de l'appareil, vingt au plus |
 | Le nom d'un favori qui pointe une vue ou un projet | Vient avec la table ci-dessus : l'appareil ne garde que l'adresse, et nomme l'issue par son identifiant, l'équipe par son nom, le reste par son type |
 
@@ -105,6 +104,7 @@ Côté client :
 - Le regroupement par cycle n'est pas offert en sous-groupe (les cycles ne sont lus que pour l'équipe affichée).
 - L'aperçu montre le début de la description en texte brut, sans rendu Markdown, et ne s'édite pas.
 - Le thème séparé clair/sombre porte sur l'accent ; le contraste et la densité valent pour les deux.
-- L'ordre inversé et les groupes vides sont gardés par appareil (voir le tableau).
+- L'ordre inversé, les groupes vides et les sous-groupes sont gardés par appareil dans les listes. Une vue enregistrée a les siens, avec son regroupement : la quitter rend ceux de l'appareil.
+- Une application installée avant ces champs ne lit plus aucune vue dès que l'une d'elles s'en sert : il faut la mettre à jour.
 - Les groupes vides ne valent que pour le regroupement par statut.
 - Le logo et les favicons n'ont pas changé : ils portaient déjà la prune.

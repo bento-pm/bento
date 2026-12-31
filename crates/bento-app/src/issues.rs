@@ -42,7 +42,6 @@ pub enum GroupBy {
     Nothing,
     /// Offered only once a forge integration gave issues a CI status.
     Ci,
-    /// These three are the client's own: a saved view does not keep them (`IssueGrouping` has no such value).
     Project,
     Cycle,
     /// By the first label an issue holds.
@@ -79,6 +78,33 @@ impl GroupBy {
 
     pub fn parse(id: &str) -> Option<Self> {
         Self::all().into_iter().map(|(by, _)| by).find(|by| by.id() == id)
+    }
+
+    /// As a saved view keeps it.
+    fn saved(self) -> IssueGrouping {
+        match self {
+            Self::State => IssueGrouping::State,
+            Self::Priority => IssueGrouping::Priority,
+            Self::Assignee => IssueGrouping::Assignee,
+            Self::Nothing => IssueGrouping::None,
+            Self::Ci => IssueGrouping::Ci,
+            Self::Project => IssueGrouping::Project,
+            Self::Cycle => IssueGrouping::Cycle,
+            Self::Label => IssueGrouping::Label,
+        }
+    }
+
+    fn of_saved(saved: IssueGrouping) -> Self {
+        match saved {
+            IssueGrouping::State => Self::State,
+            IssueGrouping::Priority => Self::Priority,
+            IssueGrouping::Assignee => Self::Assignee,
+            IssueGrouping::None => Self::Nothing,
+            IssueGrouping::Ci => Self::Ci,
+            IssueGrouping::Project => Self::Project,
+            IssueGrouping::Cycle => Self::Cycle,
+            IssueGrouping::Label => Self::Label,
+        }
     }
 }
 
@@ -345,11 +371,11 @@ pub struct Issues {
     pub display_menu: MenuState,
     /// Columns instead of lines.
     pub board: bool,
-    /// The order chosen, upside down. Kept on this device.
+    /// The order chosen, upside down. Kept on this device, as the next two, but in a saved view, which has its own.
     pub reverse: bool,
-    /// By status, the states no issue is in show too. Kept on this device.
+    /// By status, the states no issue is in show too.
     pub empty_groups: bool,
-    /// What the issues of a group are gathered by again. Kept on this device.
+    /// What the issues of a group are gathered by again.
     pub sub: Option<GroupBy>,
     /// The issue the keyboard is on shows beside the list, without leaving it.
     pub peek: bool,
@@ -364,12 +390,20 @@ pub struct Issues {
 impl Issues {
     /// With what this device keeps of how lists are shown.
     pub fn kept() -> Self {
-        Self {
-            reverse: crate::preference::on("list-reverse", false),
-            empty_groups: crate::preference::on("list-empty-groups", false),
-            sub: crate::preference::get("list-sub").and_then(|id| GroupBy::parse(&id)),
-            ..Self::default()
-        }
+        let mut list = Self::default();
+        list.take_kept();
+        list
+    }
+
+    fn take_kept(&mut self) {
+        self.reverse = crate::preference::on("list-reverse", false);
+        self.empty_groups = crate::preference::on("list-empty-groups", false);
+        self.sub = crate::preference::get("list-sub").and_then(|id| GroupBy::parse(&id));
+    }
+
+    /// What is changed in a saved view is saved in it, not on this device.
+    fn in_view(&self) -> bool {
+        matches!(self.scope, Some(Scope::View(..)))
     }
 
     pub fn issue(&self, at: usize) -> Option<&Issue> {
@@ -734,13 +768,10 @@ impl Issues {
                 View::Triage => IssueTab::Triage,
             },
             hide_closed: self.hide_closed,
-            group: match self.group {
-                GroupBy::State => IssueGrouping::State,
-                GroupBy::Priority => IssueGrouping::Priority,
-                GroupBy::Assignee => IssueGrouping::Assignee,
-                GroupBy::Ci => IssueGrouping::Ci,
-                GroupBy::Nothing | GroupBy::Project | GroupBy::Cycle | GroupBy::Label => IssueGrouping::None,
-            },
+            group: self.group.saved(),
+            sub_group: self.sub.map(GroupBy::saved),
+            reverse: self.reverse,
+            empty_groups: self.empty_groups,
             order: match self.sort {
                 SortBy::Priority => IssueOrdering::Priority,
                 SortBy::Created => IssueOrdering::Created,
@@ -762,7 +793,7 @@ impl Issues {
                 Trait::Project(_) | Trait::Cycle(_) | Trait::Label(_) => {}
             }
         }
-        filter
+        filter.tidy()
     }
 
     /// Puts the menus as a saved view has them.
@@ -789,13 +820,10 @@ impl Issues {
             IssueTab::Triage => View::Triage,
         };
         self.hide_closed = filter.hide_closed;
-        self.group = match filter.group {
-            IssueGrouping::State => GroupBy::State,
-            IssueGrouping::Priority => GroupBy::Priority,
-            IssueGrouping::Assignee => GroupBy::Assignee,
-            IssueGrouping::Ci => GroupBy::Ci,
-            IssueGrouping::None => GroupBy::Nothing,
-        };
+        self.group = GroupBy::of_saved(filter.group);
+        self.sub = filter.sub_group.map(GroupBy::of_saved);
+        self.reverse = filter.reverse;
+        self.empty_groups = filter.empty_groups;
         self.sort = match filter.order {
             IssueOrdering::Priority => SortBy::Priority,
             IssueOrdering::Created => SortBy::Created,
@@ -846,7 +874,9 @@ impl Issues {
     /// Gathers the issues of each group again, or no more (`None`).
     pub fn sub_group_by(&mut self, by: Option<GroupBy>) {
         self.sub = by;
-        crate::preference::set("list-sub", by.map_or("none", GroupBy::id));
+        if !self.in_view() {
+            crate::preference::set("list-sub", by.map_or("none", GroupBy::id));
+        }
         self.arrange();
     }
 
@@ -874,13 +904,17 @@ impl Issues {
 
     pub fn toggle_reverse(&mut self) {
         self.reverse = !self.reverse;
-        crate::preference::set_on("list-reverse", self.reverse);
+        if !self.in_view() {
+            crate::preference::set_on("list-reverse", self.reverse);
+        }
         self.arrange();
     }
 
     pub fn toggle_empty_groups(&mut self) {
         self.empty_groups = !self.empty_groups;
-        crate::preference::set_on("list-empty-groups", self.empty_groups);
+        if !self.in_view() {
+            crate::preference::set_on("list-empty-groups", self.empty_groups);
+        }
         self.arrange();
     }
 
@@ -1195,7 +1229,9 @@ impl State {
         list.me = me.unwrap_or_default();
         list.asked = list.asked.wrapping_add(1);
         list.error = None;
+        let mut cycles_of = None;
         if list.scope.as_ref() != Some(&scope) {
+            let left_view = list.in_view();
             list.scope = Some(scope.clone());
             list.mentioned.clear();
             list.wanted.clear();
@@ -1203,13 +1239,23 @@ impl State {
             list.view = View::All;
             list.checked.clear();
             list.selected = None;
-            if let Some(saved) = saved.filter(|_| matches!(scope, Scope::View(..))) {
-                list.apply(&saved);
+            match (&scope, saved) {
+                (Scope::View(_, team), Some(saved)) => {
+                    list.apply(&saved);
+                    // Their names are read with their team's cycles.
+                    let by_cycle = [Some(saved.group), saved.sub_group].contains(&Some(IssueGrouping::Cycle));
+                    cycles_of = by_cycle.then(|| team.clone());
+                }
+                _ if left_view => list.take_kept(),
+                _ => {}
             }
         }
         list.loading = !(self.live.on && list.whole.contains(&scope));
         list.seen.clear();
         self.refresh_issues();
+        if let Some(team) = cycles_of {
+            self.know_cycles(&team);
+        }
         if !self.issues.loading {
             return;
         }
