@@ -66,7 +66,7 @@ pub fn icon_small_button(t: &Theme, glyph: &'static Icon, name: &str, tone: Tone
 
 fn ink(t: &Theme, tone: Tone) -> Color {
     match tone {
-        Tone::Primary => t.accent_text,
+        Tone::Primary => t.primary_text,
         Tone::Secondary => t.text,
         Tone::Ghost => t.text_secondary,
         Tone::Danger => Color::WHITE,
@@ -76,7 +76,7 @@ fn ink(t: &Theme, tone: Tone) -> Color {
 pub fn button_box(t: &Theme, tone: Tone, on: bool) -> El {
     let el = row().center().gap(8.0).role("button");
     let el = match tone {
-        Tone::Primary => t.raise_low(el.fill(t.accent)),
+        Tone::Primary => t.raise_low(el.fill(t.primary)),
         Tone::Secondary => t.button_rim(el.fill(t.control)),
         Tone::Ghost => el,
         Tone::Danger => el.fill(t.danger),
@@ -85,7 +85,7 @@ pub fn button_box(t: &Theme, tone: Tone, on: bool) -> El {
         return el.disabled(true).layer_opacity(0.5);
     }
     el.hover_fill(match tone {
-        Tone::Primary => t.accent_hover,
+        Tone::Primary => t.primary_hover,
         Tone::Secondary => t.control_hover,
         Tone::Ghost => t.tertiary_hover,
         Tone::Danger => t.danger_hover,
@@ -310,18 +310,33 @@ pub fn notice(t: &Theme, notice: &Notice) -> El {
 /// One line of the sidebar. The caller adds where it goes.
 pub fn nav_item(t: &Theme, glyph: El, name: &str, active: bool) -> El {
     let ink = if active { t.text } else { t.text_secondary };
-    let item = row()
-        .h(28.0)
-        .w_full()
-        .px(8.0)
-        .gap(8.0)
-        .center_y()
-        .radius(radius::CONTROL)
-        .hover_group()
-        .label(name)
+    let item = row().h(28.0).w_full().px(8.0).gap(8.0).center_y().radius(radius::CONTROL).hover_group().label(name);
+    // The plum of the logo marks where one is, at the edge of the line. Its margins give back the room it takes.
+    let plum = active.then(|| el().w(3.0).h(14.0).radius(1.5).ml(-6.0).mr(-5.0).fill(t.accent).a11y_hidden());
+    let item = item
+        .children(plum)
         .child(glyph.color(ink).group_color(t.text))
         .child(label(name, UI_MEDIUM, ink).group_color(t.text).truncate());
     if active { item.fill(t.translucent_strong).current(rune::Current::Page) } else { item.hover_fill(t.translucent) }
+}
+
+/// The title of a part of the sidebar that folds: a press hides what is under it.
+pub fn nav_fold(t: &Theme, name: &str, open: bool) -> El {
+    let glyph = if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
+    row()
+        .h(28.0)
+        .mt(16.0)
+        .px(8.0)
+        .gap(2.0)
+        .center_y()
+        .radius(radius::CONTROL)
+        .role("button")
+        .expanded(open)
+        .label(name)
+        .hover_group()
+        .hover_fill(t.translucent)
+        .child(label(name, MINI_MEDIUM, t.text_secondary).group_color(t.text))
+        .child(icon(glyph, 14.0).color(t.text_tertiary).a11y_hidden())
 }
 
 pub fn nav_icon(glyph: &'static Icon) -> El {
@@ -340,15 +355,13 @@ pub fn frame(s: &State, t: &Theme, window: (f32, f32), sidebar: El, main: El, la
         return phone_frame(s, t, window, sidebar, main, layer);
     }
     let sidebar = sidebar.w(sidebar_width(narrow)).h_full();
-    let main = main
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .radius(radius::DIALOG)
-        .clip_rounded(radius::DIALOG)
-        .fill(t.base)
-        .border(HAIRLINE, t.border)
-        .role("main");
+    let main = main.grow(1.0).min_h(0.0).w_full().role("main");
+    // A page made of compartments draws each of them; any other is one compartment.
+    let main = if OPEN.get() {
+        main
+    } else {
+        main.radius(radius::DIALOG).clip_rounded(radius::DIALOG).fill(t.base).border(HAIRLINE, t.border)
+    };
     // Padding around the panel, not margins on it: a page as high as its parent would go over them.
     let main = col().grow(1.0).min_w(0.0).h_full().py(8.0).pr(8.0).child(main);
     row().w_full().h_full().items_stretch().child(sidebar).child(main)
@@ -381,7 +394,7 @@ fn phone_frame(s: &State, t: &Theme, window: (f32, f32), sidebar: El, main: El, 
         .offline()
         .then(|| label(t!("ui.offline"), MINI_MEDIUM, t.text_secondary).key("offline").role("status"));
     let bar = row().key("compact-bar").h(44.0).px(4.0).center_y().fill(t.chrome).child(open).children(offline);
-    let main = main.grow(1.0).min_h(0.0).w_full().fill(t.base).role("main");
+    let main = main.grow(1.0).min_h(0.0).w_full().fill(if OPEN.get() { t.chrome } else { t.base }).role("main");
     col().w_full().h_full().child(bar).child(el().w_full().h(HAIRLINE).fill(t.border).a11y_hidden()).child(main)
 }
 
@@ -394,11 +407,57 @@ thread_local! {
     /// Whether the screen is a phone's.
     #[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "as above"))]
     static COMPACT: Cell<bool> = const { Cell::new(false) };
+    /// How much room the lines of the frame being drawn take.
+    #[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "as above"))]
+    static DENSITY: Cell<crate::theme::Density> = const { Cell::new(crate::theme::Density::Comfortable) };
+    /// The page being drawn is made of compartments: the frame leaves the lacquer bare around them.
+    #[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "as above"))]
+    static OPEN: Cell<bool> = const { Cell::new(false) };
+    /// How wide the window being drawn is.
+    #[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "as above"))]
+    static WIDTH: Cell<f32> = const { Cell::new(0.0) };
 }
 
-pub fn set_screen(left: f32, top: f32, width: f32) {
+/// The width of the window, for what is laid over a page from its right edge.
+pub fn page_width() -> f32 {
+    WIDTH.get()
+}
+
+/// Said by a page that draws its own compartments, before the frame is made around it.
+pub fn open_box() {
+    OPEN.set(true);
+}
+
+/// Keeps the page on screen among the favorites of the sidebar, or takes it out.
+pub fn favorite_button(s: &State, t: &Theme) -> El {
+    let on = s.favorites.contains(&s.route.url());
+    let name = if on { t!("shell.remove-favorite") } else { t!("shell.add-favorite") };
+    let star = icon_button(t, if on { &icons::STAR_ON } else { &icons::STAR }, name).key("favorite").help(name);
+    let star = if on { star.color(t.accent) } else { star };
+    star.hover_fill(t.tertiary_hover).on_press(|s: &mut State| s.toggle_favorite())
+}
+
+/// A compartment of the box: what a page is made of, on the lacquer of the chrome.
+pub fn tile(t: &Theme) -> El {
+    col().w_full().radius(radius::CARD).clip_rounded(radius::CARD).fill(t.base).border(HAIRLINE, t.border)
+}
+
+/// Rounds each corner by itself, from the top left clockwise: a compartment made of several lines.
+pub fn corners(el: El, radii: [f32; 4]) -> El {
+    el.corners(radii)
+}
+
+pub fn set_screen(left: f32, top: f32, width: f32, density: crate::theme::Density) {
     ORIGIN.set((left, top));
     COMPACT.set(width <= crate::theme::COMPACT);
+    DENSITY.set(density);
+    OPEN.set(false);
+    WIDTH.set(width);
+}
+
+/// The height of a line of a list, as the person chose it.
+pub fn row_height() -> f32 {
+    DENSITY.get().row()
 }
 
 /// Where what covers the window starts: below the status bar of a phone, beside its notch.
@@ -446,18 +505,23 @@ pub fn team_mark(key: &str, size: f32) -> El {
 
 /// A tab of a header, a pill 28px high. `words` is what it shows, `name` what it is called.
 pub fn tab(t: &Theme, name: &str, words: &str, active: bool) -> El {
-    let ink = if active { t.title } else { t.text_secondary };
-    let tab = row().h(28.0).px(10.0).center_y().radius(14.0).label(name).child(label(words, MINI_MEDIUM, ink));
-    if active {
-        // The rim, and not the fill alone, tells the selected one: 3:1 with the page.
-        tab.fill(t.tertiary_selected).border(HAIRLINE, t.field_border)
-    } else {
-        tab.border(HAIRLINE, t.border).hover_fill(t.tertiary_hover)
-    }
+    let ink = if active { t.primary_text } else { t.text_secondary };
+    let tab =
+        row().h(26.0).px(10.0).center_y().radius(radius::CONTROL).label(name).child(label(words, MINI_MEDIUM, ink));
+    // The one chosen is inked, as a stamp on the lid: nothing else on the page is.
+    if active { tab.fill(t.primary) } else { tab.hover_fill(t.tertiary_hover) }
 }
 
 pub fn chevron(t: &Theme) -> El {
     icon(&icons::CHEVRON_RIGHT, 14.0).color(t.text_tertiary).a11y_hidden()
+}
+
+/// The box of the logo, empty: a large compartment with the icon where the plum goes, and two small ones.
+fn empty_box(t: &Theme, glyph: &'static Icon) -> El {
+    let part = || el().radius(radius::FLOATING).fill(t.translucent).border(HAIRLINE, t.border_solid);
+    let large = part().size(60.0, 76.0).center().child(icon(glyph, 28.0).color(t.text_tertiary));
+    let small = col().gap(4.0).child(part().size(28.0, 36.0)).child(part().size(28.0, 36.0));
+    row().gap(4.0).px(6.0).py(6.0).radius(radius::DIALOG).fill(t.sub).a11y_hidden().child(large).child(small)
 }
 
 /// The same empty state everywhere, as in Linear: a large thin icon, a title, a line, and what to do next.
@@ -467,7 +531,7 @@ pub fn empty_state(t: &Theme, glyph: &'static Icon, title: &str, words: &str, ac
         .w_full()
         .max_w(320.0)
         .items_center()
-        .child(icon(glyph, 48.0).color(t.text_tertiary).mb(20.0).a11y_hidden())
+        .child(empty_box(t, glyph).mb(20.0))
         .child(label(title, SECTION, t.title).role("heading").level(2).mb(4.0))
         .child(label(words, UI, t.text_secondary).wrap().w_full().align(rune::Align::Center))
         .children(action.map(|action| action.mt(16.0)));

@@ -9,7 +9,9 @@ use crate::icons;
 use crate::preference::ThemeChoice;
 use crate::route::Route;
 use crate::state::State;
-use crate::theme::{CODE, HAIRLINE, MINI, NARROW, TITLE, Theme, UI, UI_MEDIUM, radius, vivid};
+use crate::theme::{
+    Accent, CODE, Density, HAIRLINE, Home, Look, MINI, NARROW, TITLE, TextSize, Theme, UI, UI_MEDIUM, radius, vivid,
+};
 use crate::ui::{
     LogoSize, Tone, button, button_box, card, chevron, field, frame, label, link, locked_field, logo, name_and_help,
     nav_icon, nav_item, nav_section, notice, photo, pill, secret_field, section, select_look, setting, setting_with,
@@ -72,8 +74,8 @@ impl Page<'_> {
                 .h(28.0)
                 .px(12.0)
                 .radius(radius::CONTROL)
-                .child(icon(&icons::PLUS, 16.0).color(t.accent_text))
-                .child(label(name, UI_MEDIUM, t.accent_text))
+                .child(icon(&icons::PLUS, 16.0).color(t.primary_text))
+                .child(label(name, UI_MEDIUM, t.primary_text))
                 .label(name);
             head = head.child(link(create, to));
         }
@@ -226,11 +228,85 @@ impl Page<'_> {
         let keys = setting(self.t, t!("settings.keyboard-shortcuts"), help, keys, self.narrow());
         let email = self.email_notifications();
         let language = self.language();
+        let name = t!("settings.home");
+        let options = Home::ALL.map(|home| SelectOption::new(home.id(), home.label()));
+        let select = self
+            .select("home", name, &options, self.s.home.id(), false)
+            .on_choose(|s: &mut State, id, _| s.set_home(Home::parse(id)))
+            .build(&self.t.kit, self.layer);
+        let home = setting(self.t, name, t!("settings.home-help"), select_look(self.t, select), self.narrow());
+        let appearance = self.appearance(row);
         col()
             .child(section(self.t, t!("settings.interface"), true))
-            .child(card(self.t, [language, row, keys]))
+            .child(card(self.t, [language, home, keys]))
+            .child(section(self.t, t!("settings.appearance"), false))
+            .child(appearance)
             .child(section(self.t, t!("settings.notifications"), false))
             .child(card(self.t, [email]))
+    }
+
+    /// The theme, then what is Bento's own to choose: the accent, the contrast and the room lines take.
+    fn appearance(&mut self, theme: El) -> El {
+        let t = self.t;
+        let dark = t.dark;
+        let swatch = |accent: Accent| {
+            let on = self.s.look_in(t.dark).accent == accent;
+            let color = Theme::with(t.dark, Look { accent, contrast: false }).accent;
+            let dot = el().size(20.0, 20.0).radius(10.0).fill(color);
+            // The one chosen has a ring of its own color around it.
+            el().size(28.0, 28.0)
+                .center()
+                .radius(14.0)
+                .border(if on { 2.0 } else { 0.0 }, color)
+                .key(format!("accent-{}", accent.id()))
+                .role("radio")
+                .checked(on)
+                .label(accent.label())
+                .help(accent.label())
+                .focus_ring(2.0, 2.0, t.accent)
+                .child(dot)
+                .on_press(move |s: &mut State| s.set_accent(accent, dark))
+        };
+        let name = t!("settings.accent");
+        let swatches = row().gap(4.0).role("radiogroup").label(name).children(Accent::ALL.map(swatch));
+        let accent = setting(t, name, t!("settings.accent-help"), swatches, self.narrow());
+        let name = t!("settings.contrast");
+        let help = t!("settings.contrast-help");
+        let contrast = Switch::new(self.s.look.contrast)
+            .key("contrast")
+            .label(name)
+            .hide_label()
+            .on_toggle(|s: &mut State| s.set_contrast(!s.look.contrast))
+            .build(&t.kit)
+            .min_h(24.0)
+            .description(help);
+        let contrast = setting(t, name, help, contrast, self.narrow());
+        let name = t!("settings.density");
+        let options = Density::ALL.map(|density| SelectOption::new(density.id(), density.label()));
+        let select = self
+            .select("density", name, &options, self.s.density.id(), false)
+            .on_choose(|s: &mut State, id, _| s.set_density(Density::parse(id)))
+            .build(&t.kit, self.layer);
+        let density = setting(t, name, t!("settings.density-help"), select_look(t, select), self.narrow());
+        let name = t!("settings.reduce-motion");
+        let help = t!("settings.reduce-motion-help");
+        let still = Switch::new(self.s.still)
+            .key("reduce-motion")
+            .label(name)
+            .hide_label()
+            .on_toggle(|s: &mut State| s.set_still(!s.still))
+            .build(&t.kit)
+            .min_h(24.0)
+            .description(help);
+        let still = setting(t, name, help, still, self.narrow());
+        let name = t!("settings.text-size");
+        let options = TextSize::ALL.map(|size| SelectOption::new(size.id(), size.label()));
+        let select = self
+            .select("text-size", name, &options, self.s.text_size.id(), false)
+            .on_choose(|s: &mut State, id, _| s.set_text_size(TextSize::parse(id)))
+            .build(&t.kit, self.layer);
+        let size = setting(t, name, t!("settings.text-size-help"), select_look(t, select), self.narrow());
+        card(t, [theme, accent, contrast, density, size, still])
     }
 
     fn email_notifications(&mut self) -> El {

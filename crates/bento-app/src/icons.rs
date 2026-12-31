@@ -16,7 +16,10 @@ icons! {
     BACK = r#"<path d="M9.5 4 5.5 8l4 4"/>"#;
     CHEVRON_DOWN = r#"<path d="m5 6.5 3 3 3-3"/>"#;
     CHEVRON_RIGHT = r#"<path d="m6 4 4 4-4 4"/>"#;
+    CHEVRON_LEFT = r#"<path d="m10 4-4 4 4 4"/>"#;
     CRUMB = r#"<path d="M10 4 6 8l4 4"/>"#;
+    STAR = r#"<path d="m8 2.5 1.6 3.4 3.7.5-2.7 2.6.7 3.7L8 10.9l-3.3 1.8.7-3.7-2.7-2.6 3.7-.5z"/>"#;
+    STAR_ON = r#"<path d="m8 2.5 1.6 3.4 3.7.5-2.7 2.6.7 3.7L8 10.9l-3.3 1.8.7-3.7-2.7-2.6 3.7-.5z" fill="currentColor"/>"#;
     PLUS = r#"<path d="M8 3.5v9M3.5 8h9"/>"#;
     ATTACH = r#"<path d="m13 7.5-5.2 5.2a3 3 0 0 1-4.3-4.3l5.6-5.6a2 2 0 0 1 2.9 2.9L6.4 11.3a1 1 0 0 1-1.4-1.4L10 4.9"/>"#;
     SEARCH = r#"<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>"#;

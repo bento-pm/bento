@@ -1,5 +1,7 @@
 //! The design tokens: colors, type, radii, shadows and motion, in dark and light. A screen names one of these, and
-//! never writes a color itself. Every text keeps a contrast of 4.5:1 with the surfaces it is written on. Where they come from is in `docs/design/linear-style.md`.
+//! never writes a color itself. Every text keeps a contrast of 4.5:1 with the surfaces it is written on. The geometry
+//! comes from `docs/design/linear-style.md`; the colors and what one may choose (accent, contrast, density) are
+//! Bento's own, in `docs/design/bento-identity.md`.
 
 use rune::{Color, El, Shadow, TextStyle};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
@@ -24,6 +26,11 @@ pub const PROMPT: TextStyle = style(15.0, 450.0, 22.5, -0.011);
 pub const LARGE: TextStyle = style(18.0, 500.0, 27.0, -0.012);
 pub const TITLE: TextStyle = style(24.0, 500.0, 28.8, -0.012);
 pub const CODE: TextStyle = TextStyle::new(11.0, 450.0).lh(19.5).mono();
+/// Identifiers and counts: the figures of a label on a box, in the mono face.
+pub const TAG: TextStyle = TextStyle::new(11.5, 450.0).lh(18.0).mono();
+
+/// Between two compartments of the box.
+pub const GUTTER: f32 = 6.0;
 
 /// Under this width the sidebar narrows and the settings rows stack.
 pub const NARROW: f32 = 760.0;
@@ -66,6 +73,167 @@ pub mod hue {
     pub const SECOND: u32 = 0x26b5ce;
 }
 
+/// The one color of the interface, which each person chooses. The plum of the logo unless they say otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Accent {
+    #[default]
+    Umeboshi,
+    Indigo,
+    Matcha,
+    Sky,
+    Kabocha,
+    Sakura,
+    Nasu,
+    Graphite,
+}
+
+impl Accent {
+    pub const ALL: [Self; 8] = [
+        Self::Umeboshi,
+        Self::Indigo,
+        Self::Matcha,
+        Self::Sky,
+        Self::Kabocha,
+        Self::Sakura,
+        Self::Nasu,
+        Self::Graphite,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Umeboshi => "umeboshi",
+            Self::Indigo => "indigo",
+            Self::Matcha => "matcha",
+            Self::Sky => "sky",
+            Self::Kabocha => "kabocha",
+            Self::Sakura => "sakura",
+            Self::Nasu => "nasu",
+            Self::Graphite => "graphite",
+        }
+    }
+
+    pub fn parse(id: &str) -> Self {
+        Self::ALL.into_iter().find(|accent| accent.id() == id).unwrap_or_default()
+    }
+
+    /// As a fill: white letters read on each, and each shows as a line on both pages. Graphite is the ink of the page.
+    fn color(self, dark: bool) -> Color {
+        Color::srgb(match self {
+            Self::Umeboshi => 0xd5383e,
+            Self::Indigo => 0x5e69d1,
+            Self::Matcha => 0x2f8046,
+            Self::Sky => 0x2f73c9,
+            Self::Kabocha => 0xa06500,
+            Self::Sakura => 0xc4427f,
+            Self::Nasu => 0x8a55d0,
+            Self::Graphite if dark => 0xe6e4e0,
+            Self::Graphite => 0x302e2b,
+        })
+    }
+}
+
+/// How much room a line takes. Per thread, as tests draw several apps at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+impl Density {
+    pub const ALL: [Self; 2] = [Self::Comfortable, Self::Compact];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Comfortable => "comfortable",
+            Self::Compact => "compact",
+        }
+    }
+
+    pub fn parse(id: &str) -> Self {
+        Self::ALL.into_iter().find(|density| density.id() == id).unwrap_or_default()
+    }
+
+    /// The height of a line of a list.
+    pub fn row(self) -> f32 {
+        match self {
+            Self::Comfortable => 36.0,
+            Self::Compact => 30.0,
+        }
+    }
+}
+
+/// How large everything is drawn, as the zoom of a browser does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextSize {
+    Small,
+    #[default]
+    Regular,
+    Large,
+    Larger,
+}
+
+impl TextSize {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Regular, Self::Large, Self::Larger];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Regular => "regular",
+            Self::Large => "large",
+            Self::Larger => "larger",
+        }
+    }
+
+    pub fn parse(id: &str) -> Self {
+        Self::ALL.into_iter().find(|size| size.id() == id).unwrap_or_default()
+    }
+
+    pub fn zoom(self) -> f32 {
+        match self {
+            Self::Small => 0.9,
+            Self::Regular => 1.0,
+            Self::Large => 1.1,
+            Self::Larger => 1.2,
+        }
+    }
+}
+
+/// Where the app opens, when the address names no page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Home {
+    #[default]
+    MyIssues,
+    Inbox,
+    Attention,
+    Projects,
+}
+
+impl Home {
+    pub const ALL: [Self; 4] = [Self::MyIssues, Self::Inbox, Self::Attention, Self::Projects];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::MyIssues => "my-issues",
+            Self::Inbox => "inbox",
+            Self::Attention => "needs-you",
+            Self::Projects => "projects",
+        }
+    }
+
+    pub fn parse(id: &str) -> Self {
+        Self::ALL.into_iter().find(|home| home.id() == id).unwrap_or_default()
+    }
+}
+
+/// What a person chose for the look, besides dark or light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub accent: Accent,
+    /// Stronger borders and brighter secondary text.
+    pub contrast: bool,
+}
+
 pub struct Theme {
     pub dark: bool,
     pub chrome: Color,
@@ -95,6 +263,12 @@ pub struct Theme {
     pub accent: Color,
     pub accent_hover: Color,
     pub accent_text: Color,
+    /// A tint of the accent, under what is selected.
+    pub accent_tint: Color,
+    /// The main button of a screen: the ink of the page, so that red only ever means danger.
+    pub primary: Color,
+    pub primary_hover: Color,
+    pub primary_text: Color,
     pub danger: Color,
     pub danger_hover: Color,
     pub danger_text: Color,
@@ -140,37 +314,46 @@ const SYNTAX: [Syntax; 17] = {
 type Shadow2 = (f32, f32, f32, u32);
 
 impl Theme {
+    #[cfg(test)]
     pub fn new(dark: bool) -> Self {
+        Self::with(dark, Look::default())
+    }
+
+    pub fn with(dark: bool, look: Look) -> Self {
         let rgb = Color::srgb;
         let rgba = Color::srgba;
         let mut theme = if dark {
             Self {
                 dark,
-                chrome: rgb(0x09090a),
-                base: rgb(0x111212),
-                card: rgb(0x171719),
-                sub: rgb(0x191a1b),
-                raised: rgb(0x1d1e1f),
-                raised_hover: rgb(0x28292b),
+                chrome: rgb(0x0b0a09),
+                base: rgb(0x131211),
+                card: rgb(0x191817),
+                sub: rgb(0x1b1a19),
+                raised: rgb(0x201f1d),
+                raised_hover: rgb(0x2b2927),
                 translucent: rgba(0xffffff0b),
                 translucent_strong: rgba(0xffffff14),
                 overlay: rgba(0x00000066),
-                control: rgb(0x1b1b1c),
-                control_hover: rgb(0x242526),
-                tertiary_hover: rgb(0x232324),
-                tertiary_selected: rgb(0x28292a),
-                border: rgb(0x232325),
-                border_solid: rgb(0x2c2d2f),
-                border_solid_hover: rgb(0x303133),
-                field_border: rgb(0x6e6f71),
-                field_border_hover: rgb(0x7c7d80),
+                control: rgb(0x1d1c1a),
+                control_hover: rgb(0x272523),
+                tertiary_hover: rgb(0x252321),
+                tertiary_selected: rgb(0x2a2826),
+                border: rgb(0x252422),
+                border_solid: rgb(0x2e2c2a),
+                border_solid_hover: rgb(0x333130),
+                field_border: rgb(0x72706c),
+                field_border_hover: rgb(0x807e7a),
                 title: rgb(0xffffff),
-                text: rgb(0xe2e3e5),
-                text_secondary: rgb(0x949597),
-                text_tertiary: rgb(0x909193),
-                accent: rgb(0x5e69d1),
-                accent_hover: rgb(0x525dc4),
-                accent_text: rgb(0xfefeff),
+                text: rgb(0xe6e4e0),
+                text_secondary: rgb(0x9a9792),
+                text_tertiary: rgb(0x94918c),
+                accent: rgb(0),
+                accent_hover: rgb(0),
+                accent_text: rgb(0),
+                accent_tint: rgb(0),
+                primary: rgb(0xece9e4),
+                primary_hover: rgb(0xffffff),
+                primary_text: rgb(0x161514),
                 danger: rgb(0xcf3a40),
                 danger_hover: rgb(0xc62f39),
                 danger_text: rgb(0xff8583),
@@ -194,31 +377,35 @@ impl Theme {
         } else {
             Self {
                 dark,
-                chrome: rgb(0xf3f3f4),
-                base: rgb(0xfdfdfd),
+                chrome: rgb(0xf2f0ec),
+                base: rgb(0xfdfcfa),
                 card: rgb(0xffffff),
-                sub: rgb(0xeeeeef),
-                raised: rgb(0xfefeff),
-                raised_hover: rgb(0xf0f0f1),
+                sub: rgb(0xefede9),
+                raised: rgb(0xfffefd),
+                raised_hover: rgb(0xf1efeb),
                 translucent: rgba(0x00000007),
                 translucent_strong: rgba(0x00000016),
                 overlay: rgba(0x0000003f),
-                control: rgb(0xfefeff),
-                control_hover: rgb(0xf3f3f3),
-                tertiary_hover: rgb(0xf0f0f1),
-                tertiary_selected: rgb(0xececed),
-                border: rgb(0xdedede),
-                border_solid: rgb(0xe1e1e1),
-                border_solid_hover: rgb(0xd6d6d6),
-                field_border: rgb(0x808080),
-                field_border_hover: rgb(0x707070),
-                title: rgb(0x1b1b1b),
-                text: rgb(0x2f2f31),
-                text_secondary: rgb(0x5b5c5e),
-                text_tertiary: rgb(0x5d5e61),
-                accent: rgb(0x5e69d1),
-                accent_hover: rgb(0x525dc4),
-                accent_text: rgb(0xfefeff),
+                control: rgb(0xfffefd),
+                control_hover: rgb(0xf4f2ee),
+                tertiary_hover: rgb(0xf1efeb),
+                tertiary_selected: rgb(0xebe9e5),
+                border: rgb(0xe0ddd8),
+                border_solid: rgb(0xe3e0db),
+                border_solid_hover: rgb(0xd8d5d0),
+                field_border: rgb(0x827f7a),
+                field_border_hover: rgb(0x726f6a),
+                title: rgb(0x1c1b19),
+                text: rgb(0x302e2b),
+                text_secondary: rgb(0x5d5a56),
+                text_tertiary: rgb(0x5f5c58),
+                accent: rgb(0),
+                accent_hover: rgb(0),
+                accent_text: rgb(0),
+                accent_tint: rgb(0),
+                primary: rgb(0x24221f),
+                primary_hover: rgb(0x3a3734),
+                primary_text: rgb(0xfdfcfa),
                 danger: rgb(0xd9343f),
                 danger_hover: rgb(0xc62f39),
                 danger_text: rgb(0xb52832),
@@ -234,6 +421,24 @@ impl Theme {
                 syntax: SyntaxTheme::neutral(dark),
             }
         };
+        theme.accent = look.accent.color(dark);
+        // Under the pointer it goes towards the page: darker in dark, and in light too, where it is a fill.
+        theme.accent_hover = theme.accent.mix(Color::srgb(0x131211), 0.14);
+        theme.accent_text = letters_on(theme.accent);
+        // Graphite has no hue to tint with: what it selects takes the gray of a selected tab.
+        theme.accent_tint = match look.accent {
+            Accent::Graphite => theme.tertiary_selected,
+            _ => theme.base.mix(theme.accent, if dark { 0.05 } else { 0.1 }),
+        };
+        if look.contrast {
+            theme.text_secondary = theme.text_secondary.mix(theme.text, 0.55);
+            theme.text_tertiary = theme.text_tertiary.mix(theme.text, 0.45);
+            theme.border = theme.border.mix(theme.text, 0.14);
+            theme.border_solid = theme.border_solid.mix(theme.text, 0.2);
+            theme.border_solid_hover = theme.border_solid_hover.mix(theme.text, 0.26);
+            theme.field_border = theme.field_border.mix(theme.text, 0.35);
+            theme.field_border_hover = theme.field_border_hover.mix(theme.text, 0.45);
+        }
         theme.kit = theme.build_kit();
         theme.syntax = theme.build_syntax();
         theme
@@ -252,6 +457,8 @@ impl Theme {
         kit.c.icon_base = self.text_secondary;
         kit.c.knob = self.text_secondary;
         kit.c.knob_on = self.accent_text;
+        // Flat, as everything else here: the kit's own knob is shaded and rimmed like macOS's, which read as a smudge.
+        kit.metrics.switch_look = Some(rune_kit::SwitchLook::flat(&kit));
         for style in [&mut kit.ty.ui, &mut kit.ty.ui_medium, &mut kit.ty.ui_compact, &mut kit.ty.small] {
             *style = UI;
         }
@@ -361,6 +568,12 @@ mod tests {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
+    /// Dark and light, in every accent, with and without more contrast.
+    fn themes() -> Vec<Theme> {
+        let looks = Accent::ALL.into_iter().flat_map(|accent| [false, true].map(|contrast| Look { accent, contrast }));
+        looks.flat_map(|look| [Theme::with(true, look), Theme::with(false, look)]).collect()
+    }
+
     #[test]
     fn a_mark_shows_whatever_its_color() {
         for t in [Theme::new(true), Theme::new(false)] {
@@ -377,11 +590,15 @@ mod tests {
 
     #[test]
     fn every_text_reads_on_every_surface() {
-        for t in [Theme::new(true), Theme::new(false)] {
+        for t in themes() {
             let none = Color::srgba(0);
             let mut pairs = vec![
-                ("button", t.accent_text, t.accent, t.base),
-                ("button under the pointer", t.accent_text, t.accent_hover, t.base),
+                ("button", t.primary_text, t.primary, t.base),
+                ("button under the pointer", t.primary_text, t.primary_hover, t.base),
+                ("accent", t.accent_text, t.accent, t.base),
+                ("accent under the pointer", t.accent_text, t.accent_hover, t.base),
+                ("selected", t.text, t.accent_tint, t.base),
+                ("secondary on selected", t.text_secondary, t.accent_tint, t.base),
                 ("danger", Color::WHITE, t.danger, t.base),
                 ("danger under the pointer", Color::WHITE, t.danger_hover, t.base),
                 ("error", t.danger_text, t.danger_tint, t.base),
@@ -434,9 +651,11 @@ mod tests {
     /// WCAG 1.4.11: the frame of a field and the marks of a state keep 3:1 with what they are drawn on.
     #[test]
     fn every_field_and_mark_shows_on_its_surface() {
-        for t in [Theme::new(true), Theme::new(false)] {
+        for t in themes() {
             let none = Color::srgba(0);
-            let mut pairs = Vec::new();
+            // The accent as a line: the focus ring, a switch that is on, the dot of what is unread.
+            let mut pairs: Vec<_> =
+                [t.chrome, t.base, t.raised].map(|surface| ("accent", t.accent, none, surface)).into();
             for (name, ink) in [("field", t.field_border), ("field under the pointer", t.field_border_hover)] {
                 for surface in [t.base, t.raised, t.control] {
                     pairs.push((name, ink, none, surface));

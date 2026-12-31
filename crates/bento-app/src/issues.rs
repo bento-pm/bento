@@ -42,17 +42,43 @@ pub enum GroupBy {
     Nothing,
     /// Offered only once a forge integration gave issues a CI status.
     Ci,
+    /// These three are the client's own: a saved view does not keep them (`IssueGrouping` has no such value).
+    Project,
+    Cycle,
+    /// By the first label an issue holds.
+    Label,
 }
 
 impl GroupBy {
-    pub fn all() -> [(Self, &'static str); 5] {
+    pub fn all() -> [(Self, &'static str); 8] {
         [
             (Self::State, t!("common.status")),
             (Self::Priority, t!("common.priority")),
             (Self::Assignee, t!("common.assignee")),
+            (Self::Project, t!("common.project")),
+            (Self::Cycle, t!("issues.cycle")),
+            (Self::Label, t!("issues.label")),
             (Self::Ci, t!("issues.ci")),
             (Self::Nothing, t!("issues.no-grouping")),
         ]
+    }
+
+    /// As this device keeps it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::State => "state",
+            Self::Priority => "priority",
+            Self::Assignee => "assignee",
+            Self::Nothing => "none",
+            Self::Ci => "ci",
+            Self::Project => "project",
+            Self::Cycle => "cycle",
+            Self::Label => "label",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Self> {
+        Self::all().into_iter().map(|(by, _)| by).find(|by| by.id() == id)
     }
 }
 
@@ -145,6 +171,10 @@ pub enum Trait {
     /// Id of a membership.
     Assignee(Option<String>),
     Ci(bento_api::CiStatus),
+    /// Ids of a project, of a cycle and of a label: `None` for the issues that have none.
+    Project(Option<String>),
+    Cycle(Option<String>),
+    Label(Option<String>),
 }
 
 impl Trait {
@@ -155,6 +185,9 @@ impl Trait {
             Self::Priority(priority) => format!("priority-{}", priority_rank(*priority)),
             Self::Assignee(member) => format!("assignee-{}", member.as_deref().unwrap_or("none")),
             Self::Ci(status) => format!("ci-{}", ci_rank(*status)),
+            Self::Project(id) => format!("project-{}", id.as_deref().unwrap_or("none")),
+            Self::Cycle(id) => format!("cycle-{}", id.as_deref().unwrap_or("none")),
+            Self::Label(id) => format!("label-{}", id.as_deref().unwrap_or("none")),
         }
     }
 }
@@ -237,6 +270,11 @@ pub enum Content {
         of: Trait,
         count: usize,
     },
+    /// A group inside a group.
+    Sub {
+        of: Trait,
+        count: usize,
+    },
     /// Where the issue is in `Issues::all`.
     Issue(usize),
 }
@@ -307,11 +345,33 @@ pub struct Issues {
     pub display_menu: MenuState,
     /// Columns instead of lines.
     pub board: bool,
+    /// The order chosen, upside down. Kept on this device.
+    pub reverse: bool,
+    /// By status, the states no issue is in show too. Kept on this device.
+    pub empty_groups: bool,
+    /// What the issues of a group are gathered by again. Kept on this device.
+    pub sub: Option<GroupBy>,
+    /// The issue the keyboard is on shows beside the list, without leaving it.
+    pub peek: bool,
+    /// How many issues the filters leave, those of the folded groups too.
+    pub left: usize,
+    /// Keys of the groups whose issues are hidden.
+    pub folded: HashSet<String>,
     /// Key of the column a card is dragged over.
     pub drop_on: Option<String>,
 }
 
 impl Issues {
+    /// With what this device keeps of how lists are shown.
+    pub fn kept() -> Self {
+        Self {
+            reverse: crate::preference::on("list-reverse", false),
+            empty_groups: crate::preference::on("list-empty-groups", false),
+            sub: crate::preference::get("list-sub").and_then(|id| GroupBy::parse(&id)),
+            ..Self::default()
+        }
+    }
+
     pub fn issue(&self, at: usize) -> Option<&Issue> {
         self.all.get(at).map(Rc::as_ref)
     }
@@ -468,6 +528,8 @@ impl Issues {
             Trait::Priority(priority) => priority_name(*priority).to_owned(),
             Trait::Assignee(member) => self.person_name(member.as_deref()),
             Trait::Ci(status) => ci_name(*status).to_owned(),
+            // Their names are the workspace's, which `list::group_name` reads: here, only what sorts them.
+            Trait::Project(id) | Trait::Cycle(id) | Trait::Label(id) => id.clone().unwrap_or_default(),
         }
     }
 
@@ -496,6 +558,9 @@ impl Issues {
             GroupBy::Priority => Some(Trait::Priority(issue.priority)),
             GroupBy::Assignee => Some(Trait::Assignee(issue.assignee.clone())),
             GroupBy::Ci => Some(Trait::Ci(issue.ci_status)),
+            GroupBy::Project => Some(Trait::Project(issue.project.clone())),
+            GroupBy::Cycle => Some(Trait::Cycle(issue.cycle.clone())),
+            GroupBy::Label => Some(Trait::Label(issue.labels.first().cloned())),
             GroupBy::Nothing => None,
         }
     }
@@ -513,12 +578,42 @@ impl Issues {
                 (usize::from(member.is_none()), 0, self.person_name(member.as_deref()).to_lowercase())
             }
             Trait::Ci(status) => (ci_rank(*status), 0, String::new()),
+            // ponytail: in the order of their ids, the issues with none last; by name once it matters.
+            Trait::Project(id) | Trait::Cycle(id) | Trait::Label(id) => {
+                (usize::from(id.is_none()), 0, id.clone().unwrap_or_default())
+            }
         }
     }
 
     /// Gathers the issues by a trait, in order.
     fn gather(&self, issues: &[usize], by: GroupBy) -> Vec<(Option<Trait>, Vec<usize>)> {
+        self.gather_with(issues, by, false)
+    }
+
+    /// The states of the teams listed, each with where it goes, for the groups that have no issue.
+    fn every_state(&self) -> Vec<((usize, usize, String), Trait)> {
+        let teams: HashSet<&str> = self.all.iter().map(|issue| issue.team.as_str()).collect();
+        let states = teams.into_iter().flat_map(|team| self.states_of(team).iter().enumerate());
+        let open = |state: &&WorkflowState| {
+            !(self.hide_closed && matches!(state.category, StateCategory::Completed | StateCategory::Canceled))
+        };
+        states
+            .filter(|(_, state)| open(state))
+            .map(|(place, state)| {
+                let of =
+                    Trait::State { category: state.category, name: state.name.clone(), color: state.color.clone() };
+                ((category_rank(state.category), place, state.name.clone()), of)
+            })
+            .collect()
+    }
+
+    fn gather_with(&self, issues: &[usize], by: GroupBy, empty: bool) -> Vec<(Option<Trait>, Vec<usize>)> {
         let mut groups = BTreeMap::new();
+        if empty && by == GroupBy::State {
+            for (rank, of) in self.every_state() {
+                groups.entry(Some(of.key())).or_insert_with(|| (rank, Some(of), Vec::new()));
+            }
+        }
         for &at in issues {
             let Some(issue) = self.issue(at) else { continue };
             let of = self.trait_of(issue, by);
@@ -615,6 +710,11 @@ impl Issues {
         self.arrange();
     }
 
+    /// What the filter keeps, kind by kind, for the chips under the toolbar.
+    pub fn wanted_traits(&self) -> impl Iterator<Item = &Trait> {
+        self.wanted.values().flat_map(BTreeMap::values)
+    }
+
     pub fn clear_filters(&mut self) {
         self.wanted.clear();
         self.labels_wanted.clear();
@@ -639,7 +739,7 @@ impl Issues {
                 GroupBy::Priority => IssueGrouping::Priority,
                 GroupBy::Assignee => IssueGrouping::Assignee,
                 GroupBy::Ci => IssueGrouping::Ci,
-                GroupBy::Nothing => IssueGrouping::None,
+                GroupBy::Nothing | GroupBy::Project | GroupBy::Cycle | GroupBy::Label => IssueGrouping::None,
             },
             order: match self.sort {
                 SortBy::Priority => IssueOrdering::Priority,
@@ -658,6 +758,8 @@ impl Issues {
                 Trait::Priority(priority) => filter.priorities.push(*priority),
                 Trait::Assignee(member) => filter.assignees.push(member.clone()),
                 Trait::Ci(status) => filter.ci.push(*status),
+                // The filter menu does not offer them.
+                Trait::Project(_) | Trait::Cycle(_) | Trait::Label(_) => {}
             }
         }
         filter
@@ -741,6 +843,47 @@ impl Issues {
         self.arrange();
     }
 
+    /// Gathers the issues of each group again, or no more (`None`).
+    pub fn sub_group_by(&mut self, by: Option<GroupBy>) {
+        self.sub = by;
+        crate::preference::set("list-sub", by.map_or("none", GroupBy::id));
+        self.arrange();
+    }
+
+    /// Hides the issues of a group, or shows them again.
+    pub fn fold(&mut self, group: &str) {
+        if !self.folded.remove(group) {
+            self.folded.insert(group.to_owned());
+        }
+        self.arrange();
+    }
+
+    /// The key of the group the keyboard's line is in.
+    fn group_of_selected(&self) -> Option<String> {
+        let selected = self.selected_row()?;
+        let mut group = None;
+        for row in &self.rows {
+            match &row.content {
+                Content::Group { of, .. } => group = Some(of.key()),
+                Content::Issue(_) if row.key == selected => return group,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    pub fn toggle_reverse(&mut self) {
+        self.reverse = !self.reverse;
+        crate::preference::set_on("list-reverse", self.reverse);
+        self.arrange();
+    }
+
+    pub fn toggle_empty_groups(&mut self) {
+        self.empty_groups = !self.empty_groups;
+        crate::preference::set_on("list-empty-groups", self.empty_groups);
+        self.arrange();
+    }
+
     /// Makes the rows again, after anything they depend on changed.
     fn arrange(&mut self) {
         let mut kept: Vec<usize> = self
@@ -763,18 +906,37 @@ impl Issues {
                 (due.is_none(), due)
             }),
         }
+        if self.reverse {
+            kept.reverse();
+        }
+        self.left = kept.len();
         let mut rows = Vec::with_capacity(kept.len());
-        for (of, members) in self.gather(&kept, self.group) {
+        for (of, members) in self.gather_with(&kept, self.group, self.empty_groups) {
+            let group = of.as_ref().map(Trait::key).unwrap_or_default();
             if let Some(of) = of {
-                rows.push(Row {
-                    key: format!("group-{}", of.key()),
-                    content: Content::Group { of, count: members.len() },
-                });
+                rows.push(Row { key: format!("group-{group}"), content: Content::Group { of, count: members.len() } });
             }
-            rows.extend(members.into_iter().filter_map(|at| {
-                let key = row_key(&self.issue(at)?.id);
-                Some(Row { key, content: Content::Issue(at) })
-            }));
+            if self.folded.contains(&group) {
+                continue;
+            }
+            let lines = |members: Vec<usize>| {
+                members.into_iter().filter_map(|at| {
+                    let key = row_key(&self.issue(at)?.id);
+                    Some(Row { key, content: Content::Issue(at) })
+                })
+            };
+            match self.sub.filter(|sub| *sub != self.group && *sub != GroupBy::Nothing) {
+                Some(sub) => {
+                    for (of, members) in self.gather(&members, sub) {
+                        if let Some(of) = of {
+                            let key = format!("sub-{group}-{}", of.key());
+                            rows.push(Row { key, content: Content::Sub { of, count: members.len() } });
+                        }
+                        rows.extend(lines(members));
+                    }
+                }
+                None => rows.extend(lines(members)),
+            }
         }
         self.rows = rows;
         // What left the list can no longer be changed from it.
@@ -790,7 +952,7 @@ impl Issues {
     pub fn order(&self) -> impl Iterator<Item = &str> {
         self.rows.iter().filter_map(|row| match row.content {
             Content::Issue(at) => self.issue(at).map(|issue| issue.id.as_str()),
-            Content::Group { .. } => None,
+            Content::Group { .. } | Content::Sub { .. } => None,
         })
     }
 
@@ -809,6 +971,12 @@ impl Issues {
     fn place(&self) -> Option<usize> {
         let selected = self.selected.as_deref()?;
         self.order().position(|id| id == selected)
+    }
+
+    /// The issue shown beside the list.
+    pub fn peeked(&self) -> Option<&Issue> {
+        let selected = self.selected.as_deref().filter(|_| self.peek)?;
+        self.all.iter().find(|issue| issue.id == selected).map(|issue| &**issue)
     }
 
     pub fn selected_row(&self) -> Option<String> {
@@ -875,8 +1043,29 @@ impl Issues {
         if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo {
             return false;
         }
+        if event.key == Key::Escape && self.peek {
+            self.peek = false;
+            return true;
+        }
         if event.key == Key::Escape && !self.checked.is_empty() {
             self.checked.clear();
+            return true;
+        }
+        // Space shows the issue of the keyboard's line beside the list, and hides it again.
+        if matches!(&event.key, Key::Text(text) if text == " ") {
+            self.peek = !self.peek && self.selected.is_some();
+            self.keyboard = true;
+            return true;
+        }
+        // T folds the group the keyboard is in; with no line chosen, it unfolds them all.
+        if matches!(&event.key, Key::Text(text) if text == "t") {
+            match self.group_of_selected() {
+                Some(group) => self.fold(&group),
+                None => {
+                    self.folded.clear();
+                    self.arrange();
+                }
+            }
             return true;
         }
         if matches!(&event.key, Key::Text(text) if text == "x") {
@@ -911,6 +1100,9 @@ fn kind(of: &Trait) -> &'static str {
         Trait::Priority(_) => "priority",
         Trait::Assignee(_) => "assignee",
         Trait::Ci(_) => "ci",
+        Trait::Project(_) => "project",
+        Trait::Cycle(_) => "cycle",
+        Trait::Label(_) => "label",
     }
 }
 
@@ -1358,9 +1550,30 @@ pub mod tests {
     fn shown(list: &Issues) -> String {
         let row = |row: &Row| match &row.content {
             Content::Group { of, count } => format!("*{} {count}", list.name_of(of)),
+            Content::Sub { of, count } => format!("+{} {count}", list.name_of(of)),
             Content::Issue(at) => list.all[*at].id.clone(),
         };
         list.rows.iter().map(row).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn groups_fold_and_gather_again_inside() {
+        let mut all = vec![
+            issue("3", "eng-todo", Priority::Low),
+            issue("2", "eng-doing", Priority::Urgent),
+            issue("1", "eng-todo", Priority::Urgent),
+        ];
+        all[0].labels = vec!["bug".into()];
+        let mut list = list(all);
+        list.sub_group_by(Some(GroupBy::Priority));
+        assert_eq!(shown(&list), "*Doing 1 +Urgent 1 2 *Todo 2 +Urgent 1 1 +Low 1 3");
+        list.fold("state-1-Todo");
+        assert_eq!(shown(&list), "*Doing 1 +Urgent 1 2 *Todo 2", "a folded group keeps its count and hides its lines");
+        assert_eq!(list.left, 3);
+        list.fold("state-1-Todo");
+        list.sub_group_by(None);
+        list.group_by(GroupBy::Label);
+        assert_eq!(shown(&list), "*bug 1 3 * 2 2 1", "by their first label, those with none last");
     }
 
     #[test]

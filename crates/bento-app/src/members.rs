@@ -331,8 +331,8 @@ impl Page<'_> {
             .px(12.0)
             .radius(radius::CONTROL)
             .has_popup(HasPopup::Dialog)
-            .child(icon(&icons::PLUS, 16.0).color(t.accent_text))
-            .child(label(t!("members.invite-people"), UI_MEDIUM, t.accent_text))
+            .child(icon(&icons::PLUS, 16.0).color(t.primary_text))
+            .child(label(t!("members.invite-people"), UI_MEDIUM, t.primary_text))
             .label(t!("members.invite-people"))
             .on_press(State::open_invite)
     }
@@ -615,7 +615,7 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
             .w_full()
             .radius(radius::PILL)
             .label(name)
-            .child(label(name, UI_MEDIUM, t.accent_text));
+            .child(label(name, UI_MEDIUM, t.primary_text));
         if s.busy { button } else { button.on_press(then) }
     };
     if let Some(account) = s.account() {

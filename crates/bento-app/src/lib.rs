@@ -87,13 +87,19 @@ use crate::state::{Session, State};
 use crate::theme::Theme;
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = &Rc::new(Theme::new(s.theme.dark(cx.system_dark())));
+    let dark = s.theme.dark(cx.system_dark());
+    let t = &Rc::new(Theme::with(dark, s.look_in(dark)));
+    // Before the window is measured: its size is then in the points of that zoom.
+    cx.zoom(s.text_size.zoom());
     // On a phone: what the status bar, the notch and the keyboard leave of the screen.
     let [top, right, bottom, left] = cx.safe_area();
     let bottom = bottom.max(cx.keyboard_inset());
     let (width, height) = cx.window_size();
     let window = ((width - left - right).max(0.0), (height - top - bottom).max(0.0));
-    ui::set_screen(left, top, window.0);
+    ui::set_screen(left, top, window.0, s.density);
+    if s.still {
+        cx.reduced_motion(true);
+    }
     cx.web_focus();
     cx.focus_ring(2.0, 2.0, t.accent);
     // The hand over all that can be pressed, so it reads as a link; fields keep their caret.
