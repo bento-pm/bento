@@ -993,11 +993,33 @@ pub struct ClaimedSession {
     /// What the session it follows made, to go on from.
     #[serde(default)]
     pub follows: Option<EarlierSession>,
+    /// The names behind the ids of the session and its issue: a registered runner's key reads none of them itself.
+    #[serde(default)]
+    pub names: ClaimedNames,
+    /// What a session that suggests may name, as `id` and `name` or `title`: `labels`, `people` and `open_issues` of the
+    /// team. None for any other session.
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
+    pub suggest_from: Option<serde_json::Map<String, serde_json::Value>>,
     /// The agent's settings, for the runner.
     #[cfg_attr(feature = "openapi", schema(value_type = Object))]
     pub settings: serde_json::Map<String, serde_json::Value>,
     /// Call again within this many seconds, or the session goes back to pending.
     pub lease_seconds: u16,
+}
+
+/// The names behind the ids of a claim.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct ClaimedNames {
+    /// What the addresses of the workspace start with: `/{url_key}/issue/{identifier}`.
+    pub url_key: String,
+    pub agent: String,
+    pub project: Option<String>,
+    /// In the order of the issue's `labels`.
+    pub labels: Vec<String>,
+    pub started_by: Option<String>,
 }
 
 /// A session of the agent whose key calls, and its issue, without its description.

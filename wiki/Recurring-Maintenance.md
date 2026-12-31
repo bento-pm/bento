@@ -12,7 +12,7 @@ This guide uses [caffeine](Caffeine) as the runner.
 
    ```yaml
    agents:
-     - key_env: BENTO_AGENT_DEPS
+     - key_env: BENTO_AGENT_DEPS   # the pipeline comes from the agent's settings; add `pipeline:` for caffeine before 1.9
        targets: { Website: site, API: api }   # an issue whose project is not here fails its session
    ```
 

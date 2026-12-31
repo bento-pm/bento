@@ -179,18 +179,24 @@ impl Page<'_> {
                 Route::Webhooks,
                 *route == Route::Webhooks,
             ));
-            sidebar = sidebar.child(item(&icons::AI, t!("settings.ai"), Route::Ai, *route == Route::Ai));
+            let active = *route == Route::Extensions;
+            sidebar = sidebar.child(item(&icons::EXTENSIONS, t!("settings.extensions"), Route::Extensions, active));
         }
+        // An admin makes agents too: the section never shows empty.
         if self.account.current().is_some_and(Workspace::makes_agents) {
-            sidebar = sidebar.child(item(&icons::AGENT, t!("settings.agents"), Route::Agents, *route == Route::Agents));
+            sidebar = sidebar.child(nav_section(t, t!("settings.automation"))).child(item(
+                &icons::AGENT,
+                t!("settings.agents"),
+                Route::Agents,
+                *route == Route::Agents,
+            ));
         }
         if self.account.current().is_some_and(Workspace::is_admin) {
             let active = *route == Route::Runners;
             sidebar = sidebar.child(item(&icons::RUNNERS, t!("settings.runners"), Route::Runners, active));
             let active = *route == Route::MergeRules;
             sidebar = sidebar.child(item(&icons::MERGE, t!("settings.merge-rules"), Route::MergeRules, active));
-            let active = *route == Route::Extensions;
-            sidebar = sidebar.child(item(&icons::EXTENSIONS, t!("settings.extensions"), Route::Extensions, active));
+            sidebar = sidebar.child(item(&icons::AI, t!("settings.ai"), Route::Ai, *route == Route::Ai));
         }
         if self.account.is_admin {
             let active = *route == Route::Storage;

@@ -36,7 +36,7 @@ without a registered runner, and reports on it as the agent. It opens nothing el
 
 To move an agent to registered runners, register all its machines at once and give each its key: from the first one on,
 a machine that still calls with the agent's key gets 403. Removing the last one lets the agent's key take sessions again.
-[caffeine](Caffeine) claims with the agent's key: keep an agent without registered runners for it.
+[caffeine](Caffeine) calls with either key: say which in its `runner.yaml`.
 
 ## Sessions
 
@@ -50,6 +50,14 @@ person picks the one to run, and claims it with `session`; such a runner stays l
 and a registered one with any call.
 A session `waiting` for a person, with its `choices`, is answered on the issue by who started it or an admin, and its
 runner gets the answer with its next call (`ask` in `runAgent`).
+
+The claim says in `names` what the ids stand for (the agent, the project, the labels, who launched it): a registered
+runner's key reads none of them itself.
+
+**A session that suggests** (`session.suggest`) opens when AI runs through an agent, for an issue in triage or when a
+member asks. It must not work on the issue. The runner answers once with `PUT …/issues/{issue}/suggestion`, with its key
+or the agent's: a `summary`, `duplicates`, a `priority`, `labels`, an `assignee` and `criteria`, or an `error`. Then it
+finishes the session. The ids it may give are in the claim's `suggest_from` (`open_issues`, `labels`, `people`).
 
 ## Another round
 
@@ -202,7 +210,8 @@ limits of the workspace hold for every team, beside the team's own.
   admin can raise it, and all admins are told once at 80%.
 - **Sessions at once**: the others stay pending.
 - **Only agents that say their cost**: refuses an agent whose last session that succeeded reported none. Once its runner
-  is fixed, turn this off for one run.
+  is fixed, turn this off for one run. A session whose steps show that no model ran, such as a maintenance with nothing
+  to do, does not count.
 
 The cost is what the runner reports in `usage`, so this stops accidents, not a runner that lies. When the month is spent, a
 recurring task still makes its issue, without a session: launch the agent once there is budget again.

@@ -46,7 +46,11 @@ pub(super) async fn calling(
 }
 
 /// The workspace as the agent of a session sees it, for the runner that took it.
-async fn holding(stores: &Stores, runner: RunnerId, session: AgentSessionId) -> Result<(Workspace, IssueId), Refusal> {
+pub(super) async fn holding(
+    stores: &Stores,
+    runner: RunnerId,
+    session: AgentSessionId,
+) -> Result<(Workspace, IssueId), Refusal> {
     let (agent, issue) = stores.runners.held_by(runner, session).await.map_err(|e| refusal(&e))?;
     let workspace = stores.workspaces.of_member(agent).await.map_err(|e| Refusal::failed(&e))?;
     Ok((workspace.ok_or_else(not_found)?, issue))
