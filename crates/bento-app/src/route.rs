@@ -104,6 +104,8 @@ pub enum Route {
     Consent(String),
     /// Where the events of the current workspace are sent.
     Webhooks,
+    /// The GitHub App of the current workspace.
+    GitHub,
     /// How the workspace runs AI, for its admins.
     Ai,
     /// The members of the current workspace that are programs.
@@ -190,6 +192,7 @@ impl Route {
             ["settings", "connected-apps"] => Self::ConnectedApps,
             ["oauth", "consent"] => Self::Consent(query_value(url, "request").unwrap_or_default()),
             ["settings", "webhooks"] => Self::Webhooks,
+            ["settings", "github"] => Self::GitHub,
             ["settings", "ai"] => Self::Ai,
             ["settings", "agents"] => Self::Agents,
             ["settings", "runners"] => Self::Runners,
@@ -352,6 +355,7 @@ impl Route {
             Self::ConnectedApps => "/settings/connected-apps",
             Self::Consent(token) => return format!("/oauth/consent?request={}", encode(token)),
             Self::Webhooks => "/settings/webhooks",
+            Self::GitHub => "/settings/github",
             Self::Ai => "/settings/ai",
             Self::Agents => "/settings/agents",
             Self::Runners => "/settings/runners",
@@ -405,6 +409,7 @@ impl Route {
             Self::ConnectedApps => t!("route.connected-apps"),
             Self::Consent(_) => t!("route.allow-an-application"),
             Self::Webhooks => t!("route.webhooks"),
+            Self::GitHub => "GitHub",
             Self::Ai => t!("route.ai"),
             Self::Agents => t!("route.agents"),
             Self::Runners => t!("route.runners"),
@@ -532,6 +537,7 @@ mod tests {
             Route::ApiKeys,
             Route::ConnectedApps,
             Route::Webhooks,
+            Route::GitHub,
             Route::Ai,
             Route::Agents,
             Route::Runners,

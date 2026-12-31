@@ -561,6 +561,146 @@
         ]
       }
     },
+    "/api/v1/github/callback": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Come back from GitHub",
+        "description": "Where GitHub sends the browser once the app is made. Bento trades the code for the keys of the app, then sends the\nbrowser to choose its repositories.",
+        "operationId": "github_app_made",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "What GitHub trades for the app, once",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "What starting gave",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To GitHub, to choose the repositories"
+          },
+          "400": {
+            "description": "It did not work: a page that says why",
+            "content": {
+              "text/html": {}
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/github/new": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Open the page that leads to GitHub",
+        "description": "For a browser, at the address that starting gives. It names the workspace, and its button sends the app to make to\nGitHub.",
+        "operationId": "new_github_app",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "What starting gave",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page",
+            "content": {
+              "text/html": {}
+            }
+          },
+          "400": {
+            "description": "Too old, or not from Bento: a page that says so",
+            "content": {
+              "text/html": {}
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/github/webhooks/{id}": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Hear from GitHub",
+        "description": "Where GitHub sends what happens to the app of a workspace, signed with the secret of the app.",
+        "operationId": "hear_github",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "What happened, as GitHub writes it",
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Heard"
+          },
+          "401": {
+            "description": "Not signed with the secret of the app",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This workspace hears nothing from GitHub",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/instance": {
       "get": {
         "tags": [
@@ -6128,6 +6268,201 @@
           },
           "422": {
             "description": "Not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/github": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Read the connection to GitHub",
+        "description": "Admins only. Each step is checked with GitHub now, up to the first that is not done.",
+        "operationId": "read_github",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The app and how each step goes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHub"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Disconnect GitHub",
+        "description": "Admins only. Bento forgets the keys of the app, and reads nothing more. The app stays on GitHub, where its owner can\ndelete it, and the issues stay in Bento.",
+        "operationId": "disconnect_github",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected"
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace, or not connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/github/setup": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Start to connect GitHub",
+        "description": "Admins only. Gives a page to open in a browser, which leads to GitHub with the app filled in: once made there, GitHub\ngives its keys to Bento, then asks which repositories it may read.",
+        "operationId": "set_up_github",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewGitHubApp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Where to start",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubSetup"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already connected, or the instance has no `server.instance_key`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not the name of an organization",
             "content": {
               "application/json": {
                 "schema": {
@@ -19040,6 +19375,199 @@
           }
         }
       },
+      "GitHub": {
+        "type": "object",
+        "description": "How a workspace is connected to GitHub, checked with GitHub when it is asked for.",
+        "required": [
+          "ready",
+          "checks",
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitHubAccount"
+            },
+            "description": "The accounts the app is installed on."
+          },
+          "app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GitHubApp",
+                "description": "`None`: not connected yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitHubCheck"
+            },
+            "description": "The steps in their order, each waiting for the one before. Empty when not connected."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "The instance has the `server.instance_key` that keys are sealed with. Without it, nothing can be connected."
+          }
+        }
+      },
+      "GitHubAccount": {
+        "type": "object",
+        "description": "An account the app is installed on.",
+        "required": [
+          "login",
+          "url",
+          "total",
+          "repositories"
+        ],
+        "properties": {
+          "login": {
+            "type": "string"
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitHubRepository"
+            },
+            "description": "The first 100 of them."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many repositories the app sees there.",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string",
+            "description": "Where its repositories are chosen on GitHub."
+          }
+        }
+      },
+      "GitHubApp": {
+        "type": "object",
+        "description": "The GitHub App of a workspace. Its keys are never given.",
+        "required": [
+          "name",
+          "url",
+          "install_url",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "install_url": {
+            "type": "string",
+            "description": "Where it is installed on an account, and its repositories chosen."
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "Its page on GitHub."
+          }
+        }
+      },
+      "GitHubCheck": {
+        "type": "object",
+        "required": [
+          "step",
+          "status"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "More about it, such as a missing permission or the answer of a server."
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GitHubProblem",
+                "description": "Why it failed or is skipped."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/GitHubStatus"
+          },
+          "step": {
+            "$ref": "#/components/schemas/GitHubStep"
+          }
+        }
+      },
+      "GitHubProblem": {
+        "type": "string",
+        "enum": [
+          "key_unreadable",
+          "app_gone",
+          "unreachable",
+          "suspended",
+          "permission_missing",
+          "no_repository",
+          "no_webhook",
+          "delivery_failed"
+        ]
+      },
+      "GitHubRepository": {
+        "type": "object",
+        "required": [
+          "name",
+          "private"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "With its owner, such as `bento-pm/bento`."
+          },
+          "private": {
+            "type": "boolean"
+          }
+        }
+      },
+      "GitHubSetup": {
+        "type": "object",
+        "description": "The page where a GitHub App starts, for a browser to open.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "It works for an hour."
+          }
+        }
+      },
+      "GitHubStatus": {
+        "type": "string",
+        "enum": [
+          "done",
+          "waiting",
+          "failed",
+          "skipped"
+        ]
+      },
+      "GitHubStep": {
+        "type": "string",
+        "enum": [
+          "app",
+          "installed",
+          "permissions",
+          "repositories",
+          "webhooks"
+        ]
+      },
       "GoTo": {
         "type": "object",
         "description": "Where the browser goes next.",
@@ -21117,6 +21645,18 @@
           "url": {
             "type": "string",
             "description": "Its address, or that of its manifest."
+          }
+        }
+      },
+      "NewGitHubApp": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The organization on GitHub whose repositories to read. Left out: those of the person."
           }
         }
       },
@@ -24978,6 +25518,10 @@
     {
       "name": "webhooks",
       "description": "Where the events of a workspace are sent"
+    },
+    {
+      "name": "github",
+      "description": "The GitHub App a workspace reads its repositories with"
     },
     {
       "name": "exports",

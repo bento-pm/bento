@@ -133,6 +133,7 @@ struct Rows {
     by_person: Vec<bool>,
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
+    github: HashMap<WorkspaceId, bento_domain::GitHubApp>,
     exports: Vec<bento_domain::Export>,
     recurring: Vec<bento_domain::RecurringTask>,
     /// The followers of a task who follow its every issue.
@@ -1827,6 +1828,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         keys: memory.clone(),
         oauth: memory.clone(),
         webhooks: memory.clone(),
+        github: memory.clone(),
         exports: memory.clone(),
         agents: memory.clone(),
         sessions: memory.clone(),
@@ -1880,6 +1882,10 @@ macro_rules! app {
         app!($stores, $files, crate::mail::Mail::with(None))
     };
     ($stores:expr, $files:expr, $mail:expr) => {
+        // Nothing listens there: no test asks the real one.
+        app!($stores, $files, $mail, crate::github::GitHub::at("http://127.0.0.1:1".into()))
+    };
+    ($stores:expr, $files:expr, $mail:expr, $github:expr) => {
         init_service(
             App::new()
                 .into_utoipa_app()
@@ -1890,6 +1896,7 @@ macro_rules! app {
                 .app_data($stores.clone())
                 .app_data($files.clone())
                 .app_data(Data::new($mail))
+                .app_data(Data::new($github))
                 .app_data(Data::new(crate::limits::Limiter::default()))
                 .app_data(Data::new(group_rules()))
                 .app_data(Data::new(live::Live::new()))
@@ -4789,6 +4796,24 @@ impl WebhookStore for Memory {
 }
 
 #[async_trait]
+impl bento_domain::ports::GitHubStore for Memory {
+    async fn github_app(&self, workspace: WorkspaceId) -> Result<Option<bento_domain::GitHubApp>> {
+        Ok(self.data().github.get(&workspace).cloned())
+    }
+    async fn connect_github(&self, workspace: WorkspaceId, _: MemberId, app: &bento_domain::GitHubApp) -> Result<()> {
+        let mut data = self.data();
+        if data.github.contains_key(&workspace) {
+            return Err(StoreError::Conflict("github_apps_pkey".into()));
+        }
+        data.github.insert(workspace, app.clone());
+        Ok(())
+    }
+    async fn disconnect_github(&self, workspace: WorkspaceId, _: MemberId) -> Result<()> {
+        self.data().github.remove(&workspace).map(|_| ()).ok_or(StoreError::NotFound)
+    }
+}
+
+#[async_trait]
 impl IdentityStore for Memory {
     async fn providers(&self) -> Result<Vec<IdentityProvider>> {
         Ok(self.data().providers.clone())
@@ -6069,6 +6094,7 @@ mod evidence;
 mod exports;
 mod extensions;
 mod first_steps;
+mod github;
 mod links;
 mod mcp;
 mod mcp_documents;

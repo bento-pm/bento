@@ -22,5 +22,13 @@
   "sla-missed": "The deadline of {{what}} was missed",
   "footer.all": "You get an email for each notification of what you have not read in Bento. To change it, open {{link}}",
   "footer.hourly": "You get an email an hour at most of what you have not read in Bento. To change it, open {{link}}",
-  "footer.daily": "You get an email a day at most of what you have not read in Bento. To change it, open {{link}}"
+  "footer.daily": "You get an email a day at most of what you have not read in Bento. To change it, open {{link}}",
+  "github.title": "Connect {{workspace}} to GitHub",
+  "github.what": "GitHub will make an app for the workspace {{workspace}}, already filled in. Its members will see the issues of the repositories you choose next: go on only if you started this yourself. The app reads issues, and changes nothing on GitHub.",
+  "github.continue": "Continue on GitHub",
+  "github.failed": "GitHub is not connected",
+  "github.back": "Back to the settings",
+  "github.expired": "This link is too old, or you are no longer an admin of the workspace. Start again from its settings.",
+  "github.refused": "Bento could not get the keys of the app from GitHub. If the app was made, delete it on GitHub, then start again from the settings.",
+  "github.taken": "This workspace is already connected to GitHub. To change the app, disconnect it in the settings first."
 }

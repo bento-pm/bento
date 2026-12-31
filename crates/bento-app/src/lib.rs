@@ -33,6 +33,7 @@ mod extensions;
 mod first_steps;
 mod forges;
 mod forms;
+mod github;
 mod icons;
 mod inbox;
 mod initiatives;

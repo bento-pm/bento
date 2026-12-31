@@ -12,6 +12,7 @@ mod cycles;
 mod exports;
 mod extensions;
 mod flow;
+mod github;
 mod identity;
 mod ids;
 mod inbox;
@@ -55,6 +56,7 @@ pub use extensions::{Extension, Manifest, extension_version};
 pub use flow::{
     AiMode, DueSuggestion, SLA_MINUTES_MAX, Suggestion, SuggestionAnswer, SuggestionStatus, TeamFlow, WorkspaceAi,
 };
+pub use github::GitHubApp;
 pub use identity::{
     ExternalIdentity, Granted, GroupRole, GroupRules, IdentityProvider, IdentityProviderDetails, LinkAsks, PendingLink,
     SignInAttempt, SignedIn,

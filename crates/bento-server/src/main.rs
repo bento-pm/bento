@@ -4,6 +4,7 @@ mod api;
 mod auth;
 mod config;
 mod export;
+mod github;
 mod images;
 mod jobs;
 mod limits;
@@ -34,10 +35,10 @@ use actix_web::{App, HttpServer, Responder};
 use bento_domain::GroupRules;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
-    DocStore, DocumentStore, EventStore, ExportStore, ExtensionStore, IdentityStore, InboxStore, InitiativeStore,
-    InstanceStore, IssueStore, LabelStore, LinkStore, MemberStore, MergeRuleStore, OAuthStore, OpenIdClient,
-    ProjectStore, RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore, SuggestionStore, TeamStore,
-    WebhookStore, WorkspaceStore,
+    DocStore, DocumentStore, EventStore, ExportStore, ExtensionStore, GitHubStore, IdentityStore, InboxStore,
+    InitiativeStore, InstanceStore, IssueStore, LabelStore, LinkStore, MemberStore, MergeRuleStore, OAuthStore,
+    OpenIdClient, ProjectStore, RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore, SuggestionStore,
+    TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -74,6 +75,7 @@ pub struct Stores {
     pub keys: Arc<dyn ApiKeyStore>,
     pub oauth: Arc<dyn OAuthStore>,
     pub webhooks: Arc<dyn WebhookStore>,
+    pub github: Arc<dyn GitHubStore>,
     pub exports: Arc<dyn ExportStore>,
     pub agents: Arc<dyn AgentStore>,
     pub sessions: Arc<dyn AgentSessionStore>,
@@ -168,6 +170,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         keys: postgres.clone(),
         oauth: postgres.clone(),
         webhooks: postgres.clone(),
+        github: postgres.clone(),
         exports: postgres.clone(),
         agents: postgres.clone(),
         sessions: postgres.clone(),
@@ -199,6 +202,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tokio::spawn(suggest::run(stores.clone(), seal.clone()));
     let seal = Data::new(seal);
     let allowed = Data::new(allowed);
+    let github = Data::new(github::GitHub::new()?);
     tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
     tokio::spawn(jobs::roll_cycles(stores.clone()));
     tokio::spawn(jobs::alert_slas(stores.clone()));
@@ -235,6 +239,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(reference.clone())
             .app_data(seal.clone())
             .app_data(allowed.clone())
+            .app_data(github.clone())
             .app_data(groups.clone())
             .app_data(exports.clone())
             .configure(reference::routes)

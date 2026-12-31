@@ -173,6 +173,7 @@ impl Page<'_> {
             sidebar = sidebar.child(item(&icons::LINK, t!("settings.connected-apps"), Route::ConnectedApps, active));
         }
         if self.account.current().is_some_and(Workspace::is_admin) {
+            sidebar = sidebar.child(item(&icons::GIT, "GitHub", Route::GitHub, *route == Route::GitHub));
             sidebar = sidebar.child(item(
                 &icons::WEBHOOK,
                 t!("settings.webhooks"),

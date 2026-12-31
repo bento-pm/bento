@@ -98,6 +98,19 @@ keeps, capitals included. Removing the section stops the sync and keeps every is
 or a GitHub App's token): what that account writes is never read back, so with a person's token, their own
 comments and edits would not reach Bento.
 
+## Connect GitHub from Bento
+
+An admin can also connect a workspace to GitHub from the app, in **Settings → GitHub**, without `bento-git` or a token.
+Bento opens GitHub with an app already filled in; once confirmed, GitHub gives its keys to the server, and asks which
+repositories the app may read. The page then checks each step with GitHub (the app, where it is installed, its
+permissions, its repositories, its webhooks) and says what to do about what is wrong.
+
+The app reads issues and metadata, and writes nothing. It belongs to one GitHub account: name an organization to read its
+repositories, or leave the field empty for your own. The server needs `server.instance_key`, which seals the keys, and
+must reach `api.github.com`. GitHub does not need to reach the server: when it cannot, the app is made without a webhook.
+
+For now this only connects: `bento-git` and `bento-import` still bring the issues in.
+
 ## Tested
 
 `task test:loop` goes from an issue to its merge, with a scripted agent. `task test:forge` runs the rest against a real Forgejo in a container; GitHub and GitLab are tested on recorded

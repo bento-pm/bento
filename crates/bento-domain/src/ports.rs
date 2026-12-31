@@ -15,19 +15,19 @@ use crate::{
     AttentionItem, AuthRequest, Budget, BudgetUse, Changes, Comment, CommentId, Credentials, Criterion, CriterionId,
     Cycle, CycleId, CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery,
     DueSuggestion, EmailNotifications, ErrorTarget, Event, EventId, Export, ExportId, Extension, ExtensionId,
-    ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, Granted, Grantee, Held, IdentityProvider,
-    IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId,
-    Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label,
-    LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest, Member, MemberId,
-    MergeCandidate, MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange,
-    MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewReview, NewTokens, NewWebhook, Notice, Notification,
-    NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, PendingLink, Presence, Project, ProjectChange,
-    ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId,
-    RegisteredRunner, Relation, ReportedError, Review, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView,
-    SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport,
-    SessionStatus, SignInAttempt, SignedIn, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails,
-    TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked,
-    WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, GitHubApp, Granted, Grantee, Held,
+    IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails,
+    InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef,
+    KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest,
+    Member, MemberId, MergeCandidate, MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone,
+    MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewReview, NewTokens, NewWebhook,
+    Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, PendingLink, Presence,
+    Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails,
+    RecurringTaskId, RegisteredRunner, Relation, ReportedError, Review, Role, Runner, RunnerDetails, RunnerId,
+    RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder,
+    SessionReport, SessionStatus, SignInAttempt, SignedIn, Step, StoredImage, Suggestion, SuggestionAnswer, Team,
+    TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId,
+    Within, Worked, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -509,6 +509,17 @@ pub trait WebhookStore: Send + Sync {
     async fn next_due(&self) -> Result<Option<DateTime<Utc>>>;
     /// Those no longer pending. Returns how many were deleted.
     async fn purge_deliveries_before(&self, before: DateTime<Utc>) -> Result<u64>;
+}
+
+/// The GitHub App of a workspace (ADR-0049). Each change writes `events` (ADR-0004); the caller checks first that `by` may
+/// do it.
+#[async_trait]
+pub trait GitHubStore: Send + Sync {
+    async fn github_app(&self, workspace: WorkspaceId) -> Result<Option<GitHubApp>>;
+    /// `Conflict`: the workspace has one already.
+    async fn connect_github(&self, workspace: WorkspaceId, by: MemberId, app: &GitHubApp) -> Result<()>;
+    /// `NotFound`: it has none. The app stays on GitHub.
+    async fn disconnect_github(&self, workspace: WorkspaceId, by: MemberId) -> Result<()>;
 }
 
 /// The providers people sign in with, and who their accounts are there. Each change writes `events` (ADR-0004).

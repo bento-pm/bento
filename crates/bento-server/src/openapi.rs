@@ -10,8 +10,8 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, budgets, comments, cycles, drafts, exports,
-    extension_actions, extensions, first_steps, flow, identity, inbox, initiatives, insights, issues, labels, links,
-    live, mail, members, merge_rules, oauth, projects, recurring_tasks, reviews, runners, sign_up, teams, views,
+    extension_actions, extensions, first_steps, flow, github, identity, inbox, initiatives, insights, issues, labels,
+    links, live, mail, members, merge_rules, oauth, projects, recurring_tasks, reviews, runners, sign_up, teams, views,
     webhooks, why,
 };
 
@@ -26,6 +26,7 @@ use crate::api::{
         (name = "api-keys", description = "Keys for programs to call this API with"),
         (name = "oauth", description = "Applications that act as a member over OAuth, and the consent they ask for"),
         (name = "webhooks", description = "Where the events of a workspace are sent"),
+        (name = "github", description = "The GitHub App a workspace reads its repositories with"),
         (name = "exports", description = "Archives of a whole workspace"),
         (name = "agents", description = "Members of a workspace that are programs"),
         (name = "agent-sessions", description = "The runs of agents on issues"),
@@ -137,6 +138,12 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(webhooks::create_webhook)
         .service(webhooks::delete_webhook)
         .service(webhooks::read_deliveries)
+        .service(github::read_github)
+        .service(github::set_up_github)
+        .service(github::disconnect_github)
+        .service(github::new_github_app)
+        .service(github::github_app_made)
+        .service(github::hear_github)
         .service(agents::read_agents)
         .service(agents::create_agent)
         .service(agents::change_agent)

@@ -13,6 +13,7 @@ pub const KEY_DAYS_MAX: u16 = 365;
 pub const KEY_DAYS_INVALID: &str = "A key works from 1 to 365 days, or until it is revoked.";
 pub const WEBHOOK_URL_MAX: usize = 2048;
 pub const WEBHOOK_URL_INVALID: &str = "Enter a full URL, starting with https://, of 2048 characters at most.";
+pub const GITHUB_LOGIN_INVALID: &str = "Enter the name of an organization as in its GitHub address, such as bento-pm.";
 pub const WEBHOOK_EVENTS_MAX: usize = 50;
 pub const WEBHOOK_EVENTS_INVALID: &str = "Name up to 50 events, such as issue.created, or none to send them all.";
 pub const AGENT_SETTINGS_MAX: usize = 16 * 1024;
@@ -159,6 +160,13 @@ pub fn valid_step(kind: &str, text: Option<&str>, tool: Option<&str>) -> bool {
         && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
         && text.is_none_or(|t| t.len() <= STEP_TEXT_MAX)
         && tool.is_none_or(|t| (1..=128).contains(&t.len()))
+}
+
+/// The name of an account in its GitHub addresses.
+pub fn valid_github_login(login: &str) -> bool {
+    (1..=39).contains(&login.len())
+        && login.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !login.starts_with('-')
 }
 
 /// `url` is already trimmed. The server also refuses addresses of a private network.

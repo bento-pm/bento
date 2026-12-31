@@ -5446,6 +5446,85 @@ fn an_admin_looks_at_an_extension_adds_it_approves_more_and_removes_it() {
 }
 
 #[test]
+fn an_admin_connects_github_and_sees_each_step_checked() {
+    use bento_api::{GitHubProblem as Problem, GitHubStatus as Status, GitHubStep as Step};
+    const PATH: &str = "/api/v1/workspaces/a/github";
+    let look = |app: &mut App, now: f64| app.0.update(|s, tx| s.check_github(now, tx));
+    let mut member = account(false);
+    member.workspaces = vec![workspace("a", Role::Member)];
+    assert_eq!(*App::signed_in(Route::GitHub, member).route(), Route::Workspaces, "admins only");
+
+    let none = bento_api::GitHub { ready: false, app: None, checks: vec![], accounts: vec![] };
+    let mut app = App::signed_in(Route::GitHub, account(false));
+    look(&mut app, 0.0);
+    app.answer(&format!("GET {PATH}"), Ok(&json(&none)));
+    assert!(app.0.find("github-no-key").is_some() && app.0.find("github-new").is_none(), "the server has no key");
+    look(&mut app, 9.0);
+    assert!(app.0.state.client.sent.is_empty(), "not so soon");
+    look(&mut app, 10.0);
+    app.answer(&format!("GET {PATH}"), Ok(&json(&bento_api::GitHub { ready: true, ..none.clone() })));
+
+    app.type_in("github-organization", "not a name");
+    app.click("save");
+    assert!(app.0.find("notice").is_some() && app.0.state.client.sent.is_empty());
+    app.type_in("github-organization", " umami ");
+    app.click("save");
+    let start = "http://localhost/api/v1/github/new?state=x";
+    let sent = app.answer(&format!("POST {PATH}/setup"), Ok(&format!(r#"{{"url":"{start}"}}"#)));
+    assert_eq!(sent, r#"{"organization":"umami"}"#);
+    let opened = |app: &mut App| app.0.take_url_requests().iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(opened(&mut app), [start]);
+
+    // Made, and not installed yet: the way there is a button, and Bento looks again.
+    let check = |step, status, problem| bento_api::GitHubCheck { step, status, problem, detail: None };
+    let install = "https://github.com/apps/bento/installations/new";
+    let mut got = bento_api::GitHub {
+        ready: true,
+        app: Some(bento_api::GitHubApp {
+            name: "Bento".into(),
+            url: "https://github.com/apps/bento".into(),
+            install_url: install.into(),
+            created_at: "2026-12-31T10:00:00Z".into(),
+        }),
+        checks: vec![
+            check(Step::App, Status::Done, None),
+            check(Step::Installed, Status::Waiting, None),
+            check(Step::Webhooks, Status::Waiting, None),
+        ],
+        accounts: vec![],
+    };
+    look(&mut app, 20.0);
+    app.answer(&format!("GET {PATH}"), Ok(&json(&got)));
+    app.click("github-there");
+    assert_eq!(opened(&mut app), [install]);
+    look(&mut app, 21.0);
+    got.checks[1] = check(Step::Installed, Status::Failed, Some(Problem::Suspended));
+    app.answer(&format!("GET {PATH}"), Ok(&json(&got)));
+    assert!(app.0.find("github-there").is_some());
+
+    got.checks[1] = check(Step::Installed, Status::Done, None);
+    got.checks[2] = check(Step::Webhooks, Status::Skipped, Some(Problem::NoWebhook));
+    got.accounts = vec![bento_api::GitHubAccount {
+        login: "umami".into(),
+        url: "https://github.com/x".into(),
+        total: 1,
+        repositories: vec![bento_api::GitHubRepository { name: "umami/tea".into(), private: true }],
+    }];
+    look(&mut app, 31.0);
+    app.answer(&format!("GET {PATH}"), Ok(&json(&got)));
+    assert!(app.0.find("github-there").is_none() && app.0.find("github-account-umami").is_some());
+    look(&mut app, 99.0);
+    assert!(app.0.state.client.sent.is_empty(), "all is done: it stops looking");
+
+    app.click("github-leave");
+    app.click("github-leave-confirm");
+    app.answer(&format!("DELETE {PATH}"), Ok(""));
+    look(&mut app, 100.0);
+    app.answer(&format!("GET {PATH}"), Ok(&json(&bento_api::GitHub { ready: true, ..none })));
+    assert!(app.0.find("github-new").is_some());
+}
+
+#[test]
 fn what_an_extension_adds_to_the_menu_of_an_issue_opens_from_the_keyboard() {
     let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
     app.0.update(|s, _| s.detail.actions = vec![extension_action(bento_api::ActionTarget::Issue, "1")]);
