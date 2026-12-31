@@ -441,11 +441,8 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
         let item = MenuItem::new(name).key(format!("group-by-{}", name.to_lowercase().replace(' ', "-")));
         let item = item.checked(list.group == by).close_on_select(false);
         MenuEntry::item(item.on_select(move |s: &mut State| {
-            // Their names are read with their team's cycles.
-            if let Some(team) = s.listed_team().filter(|_| by == GroupBy::Cycle).map(|team| team.id.clone()) {
-                s.load_cycles(&team);
-            }
             s.issues.group_by(by);
+            s.name_groups();
         }))
     });
     let within = list.sub.filter(|sub| *sub != list.group);
@@ -456,7 +453,10 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
     let sub_grouping = sub_grouping.map(|(by, name)| {
         let item = MenuItem::new(name).key(format!("sub-group-by-{}", by.id()));
         let item = item.checked(within == Some(by)).close_on_select(false);
-        MenuEntry::item(item.on_select(move |s: &mut State| s.issues.sub_group_by(Some(by))))
+        MenuEntry::item(item.on_select(move |s: &mut State| {
+            s.issues.sub_group_by(Some(by));
+            s.name_groups();
+        }))
     });
     let sub_grouping: Vec<MenuEntry> = std::iter::once(none).chain(sub_grouping).collect();
     let within =

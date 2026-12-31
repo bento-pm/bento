@@ -1229,7 +1229,6 @@ impl State {
         list.me = me.unwrap_or_default();
         list.asked = list.asked.wrapping_add(1);
         list.error = None;
-        let mut cycles_of = None;
         if list.scope.as_ref() != Some(&scope) {
             let left_view = list.in_view();
             list.scope = Some(scope.clone());
@@ -1240,12 +1239,7 @@ impl State {
             list.checked.clear();
             list.selected = None;
             match (&scope, saved) {
-                (Scope::View(_, team), Some(saved)) => {
-                    list.apply(&saved);
-                    // Their names are read with their team's cycles.
-                    let by_cycle = [Some(saved.group), saved.sub_group].contains(&Some(IssueGrouping::Cycle));
-                    cycles_of = by_cycle.then(|| team.clone());
-                }
+                (Scope::View(..), Some(saved)) => list.apply(&saved),
                 _ if left_view => list.take_kept(),
                 _ => {}
             }
@@ -1253,9 +1247,7 @@ impl State {
         list.loading = !(self.live.on && list.whole.contains(&scope));
         list.seen.clear();
         self.refresh_issues();
-        if let Some(team) = cycles_of {
-            self.know_cycles(&team);
-        }
+        self.name_groups();
         if !self.issues.loading {
             return;
         }
@@ -1269,6 +1261,19 @@ impl State {
         };
         self.load_page(path, None);
         self.load_people();
+    }
+
+    /// Reads the projects or the cycles the groups of the list are named after, unless they are known.
+    pub fn name_groups(&mut self) {
+        let by = [Some(self.issues.group), self.issues.sub];
+        if by.contains(&Some(GroupBy::Project)) {
+            self.know_projects();
+        }
+        if by.contains(&Some(GroupBy::Cycle))
+            && let Some(team) = self.listed_team().map(|team| team.id.clone())
+        {
+            self.know_cycles(&team);
+        }
     }
 
     /// After a failure: the teams first when they are what failed.

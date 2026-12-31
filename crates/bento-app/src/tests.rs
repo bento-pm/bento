@@ -4419,6 +4419,14 @@ fn a_view_keeps_how_its_issues_are_shown_and_leaves_the_other_lists_alone() {
     let list = &app.0.state.issues;
     assert_eq!((list.sub, list.reverse, list.empty_groups), (None, false, false), "as this device shows lists");
 
+    // Grouped by project, from the menu too, the projects are read for their names.
+    let asks = |app: &App| app.0.state.client.sent.iter().any(|(r, _)| r.path == "/api/v1/workspaces/a/projects");
+    assert!(!asks(&app));
+    app.shortcut("V", true);
+    app.click("grouping");
+    app.click("group-by-project");
+    assert!(asks(&app));
+
     // Each grouping comes back as it was saved.
     for (by, _) in GroupBy::all() {
         app.0.update(|s, _| s.issues.group_by(by));
