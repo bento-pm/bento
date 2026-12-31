@@ -25,9 +25,11 @@ right and hold nothing. And some work belongs to no workspace: finding whose tok
 - **A database user that may not make the role gets a warning, and Bento runs without the guard**, as it did before. The wiki
   gives the two lines an administrator runs.
 
-This is done in steps. The policies cover `labels`, `label_groups`, `issue_labels` and `comments` so far. Every
-store goes through one of two doors: `tenant`, or `everywhere` for what belongs to no workspace or to several, which stays the
-owner. A test refuses a query straight on the pool.
+Every table in reach of the role has its policy. Four name their workspace another way: `workspaces` by its `id`,
+`review_notes` and `webhook_deliveries` through their review and their webhook, and `users` through its members, those who
+left included, since what they wrote keeps their name. Every store goes through one of two doors: `tenant`, or `everywhere`
+for what belongs to no workspace or to several, which stays the owner. Tests refuse a query straight on the pool, and a
+table in reach without its policy.
 
 ## What it costs
 
@@ -45,6 +47,9 @@ operation that already had a transaction only pays the last part, about 0.2 ms. 
 query, which keeps its index, and a read of every comment of a workspace was no slower. A database further away costs one
 more of its round trips per read. `what_it_costs`, in `tenant_tests.rs`, measures it again.
 
+The policies of `users` and `webhook_deliveries` look at another table. Reading 2000 members went from 0.8 to 2.6 ms, and the
+last 50 deliveries of a webhook that has 20,000 from 4.7 to 6.0 ms.
+
 ## Alternatives considered
 
 - **`FORCE ROW LEVEL SECURITY` without a role**: does nothing for a superuser, and holds the jobs too.
@@ -57,7 +62,6 @@ more of its round trips per read. `what_it_costs`, in `tenant_tests.rs`, measure
 
 - A forgotten filter returns nothing from other workspaces, and a write to one is refused, in what goes through `tenant`.
 - It guards against our mistakes, not against someone who runs SQL of their own: they can leave the role.
-- `users` has no workspace: its rows, without the passwords, are readable from any of them.
 - The role is shared by the databases of a server. Two instances on one server share it, each with rights in its own.
 - Restoring takes `--no-privileges` (wiki/Backup.md).
 - A migration that adds a table with a `workspace_id` gives it its policy, and calls `bento_guard()`.

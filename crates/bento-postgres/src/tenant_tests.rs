@@ -11,12 +11,25 @@ use uuid::Uuid;
 use crate::Postgres;
 use crate::schema_tests::{first_workspace, other_tenant};
 
-const GUARDED: [&str; 4] = ["label_groups", "labels", "issue_labels", "comments"];
+/// Those `fill` writes one row of, the four that name their workspace another way included.
+const FILLED: [&str; 10] = [
+    "label_groups",
+    "labels",
+    "issue_labels",
+    "comments",
+    "issues",
+    "webhooks",
+    "reviews",
+    "review_notes",
+    "users",
+    "workspaces",
+];
 
-/// One row of each guarded table in this workspace.
+/// One row of each table of `FILLED` in this workspace.
 async fn fill(pg: &Postgres, ws: WorkspaceId) -> (IssueId, MemberId) {
     let (team, by): (Uuid, Uuid) = sqlx::query_as(
-        "SELECT t.id, m.id FROM teams t JOIN workspace_members m USING (workspace_id) WHERE workspace_id = $1",
+        "SELECT t.id, m.id FROM teams t JOIN workspace_members m USING (workspace_id)
+         WHERE workspace_id = $1 AND m.deactivated_at IS NULL",
     )
     .bind(ws.0)
     .fetch_one(&pg.0)
@@ -28,6 +41,22 @@ async fn fill(pg: &Postgres, ws: WorkspaceId) -> (IssueId, MemberId) {
     let label = pg.create_label(ws, by, None, &details).await.unwrap();
     let new = NewIssue { title: "One".into(), labels: vec![label], ..NewIssue::default() };
     let issue = IssueStore::create(pg, ws, by, TeamId(team), &new).await.unwrap();
+    let more = format!(
+        "INSERT INTO webhooks (id, workspace_id, url, sealed_secret, event_names)
+             VALUES (gen_random_uuid(), '{ws}', 'https://a.example', '', '{{}}');
+         WITH r AS (INSERT INTO reviews (id, workspace_id, issue_id, author_id, url, head, verdict, text)
+                    VALUES (gen_random_uuid(), '{ws}', '{issue}', '{by}', 'https://a.example/1', 'abcdef0', 'approved', '') RETURNING id)
+             INSERT INTO review_notes (review_id, position, path, line, side, text) SELECT id, 0, 'a', 1, 'new', 'x' FROM r;
+         WITH u AS (INSERT INTO users (email, name) SELECT '{ws}@b.c', 'Gone'
+                    WHERE NOT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = '{ws}' AND user_id IS NOT NULL)
+                    RETURNING id)
+             INSERT INTO workspace_members (workspace_id, user_id, role, deactivated_at) SELECT '{ws}', id, 'member', now() FROM u",
+        ws = ws.0,
+        issue = issue.0,
+        by = by.0,
+    );
+    sqlx::raw_sql(AssertSqlSafe(more)).execute(&pg.0).await.unwrap();
+    // Last: its event goes to the webhook.
     CommentStore::create(pg, ws, by, issue, None, "Seen").await.unwrap();
     (issue, by)
 }
@@ -59,7 +88,7 @@ fn each_query_goes_through_one_of_the_two_doors() {
 #[sqlx::test]
 async fn a_query_without_its_filter_sees_one_workspace(pool: PgPool) {
     let (pg, ws, other) = two_tenants(pool).await;
-    for table in GUARDED {
+    for table in FILLED {
         assert_eq!(count(&mut pg.0.acquire().await.unwrap(), table).await, 2, "{table}: the owner sees both");
         for ws in [ws, other] {
             assert_eq!(count(&mut pg.tenant(ws).await.unwrap(), table).await, 1, "{table}");
@@ -67,6 +96,36 @@ async fn a_query_without_its_filter_sees_one_workspace(pool: PgPool) {
         let mut tx = pg.tenant(ws).await.unwrap();
         sqlx::query("SET LOCAL bento.workspace = ''").execute(&mut *tx).await.unwrap();
         assert_eq!(count(&mut tx, table).await, 0, "{table}: no workspace, no row");
+    }
+}
+
+/// A table of `bento_tenant` without its policy is read whole, by every workspace.
+#[sqlx::test]
+async fn every_table_in_reach_has_its_policy(pool: PgPool) {
+    let (pg, ws, other) = two_tenants(pool).await;
+    let tables: Vec<(String, bool, Vec<String>)> = sqlx::query_as(
+        "SELECT c.relname::text,
+                EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'workspace_id'),
+                ARRAY(SELECT pg_get_expr(p.polqual, p.polrelid) FROM pg_policy p
+                      WHERE p.polrelid = c.oid AND p.polcmd = '*' AND p.polwithcheck IS NULL AND c.relrowsecurity)
+         FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+           AND has_any_column_privilege('bento_tenant', c.oid, 'SELECT, INSERT, UPDATE')",
+    )
+    .fetch_all(&pg.0)
+    .await
+    .unwrap();
+    assert!(tables.len() > 60, "{}", tables.len());
+    for (table, named, policies) in tables {
+        assert_eq!(policies.len(), 1, "{table}: one policy");
+        if named {
+            assert_eq!(policies[0], "(workspace_id = bento_workspace())", "{table}");
+        }
+    }
+    for ws in [ws, other] {
+        let sql = "SELECT count(*) FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id WHERE w.workspace_id = $1";
+        let theirs: i64 = sqlx::query_scalar(sql).bind(ws.0).fetch_one(&pg.0).await.unwrap();
+        assert!(theirs > 0);
+        assert_eq!(count(&mut pg.tenant(ws).await.unwrap(), "webhook_deliveries").await, theirs);
     }
 }
 
@@ -198,7 +257,8 @@ async fn what_it_costs(pool: PgPool) {
 
 async fn fill_more(pg: &Postgres, ws: WorkspaceId) -> (IssueId, MemberId) {
     let (team, by): (Uuid, Uuid) = sqlx::query_as(
-        "SELECT t.id, m.id FROM teams t JOIN workspace_members m USING (workspace_id) WHERE workspace_id = $1",
+        "SELECT t.id, m.id FROM teams t JOIN workspace_members m USING (workspace_id)
+         WHERE workspace_id = $1 AND m.deactivated_at IS NULL",
     )
     .bind(ws.0)
     .fetch_one(&pg.0)
