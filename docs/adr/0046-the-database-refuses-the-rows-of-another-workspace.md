@@ -22,6 +22,7 @@ right and hold nothing. And some work belongs to no workspace: finding whose tok
 - **The role is given what belongs to workspaces, and nothing else.** Sessions, OAuth tokens, the settings of the instance and
   the passwords are out of its reach. A new table is too, until a migration calls `bento_guard()`.
 - **`bento_guard()` runs at each start as well**, since a dump holds neither roles nor, with `--no-privileges`, their rights.
+  One server at a time, under an advisory lock: replicas that start together would refuse each other's `GRANT`.
 - **A database user that may not make the role gets a warning, and Bento runs without the guard**, as it did before. The wiki
   gives the two lines an administrator runs.
 
@@ -64,4 +65,6 @@ last 50 deliveries of a webhook that has 20,000 from 4.7 to 6.0 ms.
 - It guards against our mistakes, not against someone who runs SQL of their own: they can leave the role.
 - The role is shared by the databases of a server. Two instances on one server share it, each with rights in its own.
 - Restoring takes `--no-privileges` (wiki/Backup.md).
-- A migration that adds a table with a `workspace_id` gives it its policy, and calls `bento_guard()`.
+- Any other user of the database, for reports or backups, reads no row without `BYPASSRLS`, and `pg_dump` refuses to run.
+- A migration that adds a table with a `workspace_id` gives it its policy, and calls `bento_guard()`. The next start gives the
+  role its rights even if the migration forgot, so a test calls it too, then refuses a table without its policy.

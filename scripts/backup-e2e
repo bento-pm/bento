@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Back up and restore an instance (#247), as wiki/Backup.md says: an issue with an attachment, a dump of Postgres and
 # a copy of the uploads, both wiped, both restored, the change log moved forward, and the issue and its file read
-# back. Runs pg_dump and pg_restore from the postgres:17 image, so that they match the server.
+# back. The guard between workspaces (ADR-0046) is checked too: a dump does not hold its rights.
+# Runs pg_dump and pg_restore from the postgres:17 image, so that they match the server.
 # Needs podman or docker, curl, jq, and DATABASE_URL: a Postgres whose user may create databases.
 set -euo pipefail
 [ -n "${TRACE:-}" ] && set -x
@@ -31,6 +32,11 @@ start() {
     curl -sf -c "$WORK/jar" -H 'content-type: application/json' \
         -d '{"email":"admin@bento.local","password":"e2e-password-1"}' "$BENTO/api/v1/session" >/dev/null
 }
+# Whether the role of a workspace reads the issues, how many policies there are, and what it reads with no workspace set.
+guard() {
+    pg psql "$DB_URL" -qAtc "SELECT has_table_privilege('bento_tenant', 'issues', 'SELECT'), (SELECT count(*) FROM pg_policies)"
+}
+unfiltered() { pg psql "$DB_URL" -qAt -c "SET ROLE bento_tenant" -c "SELECT count(*) FROM issues"; }
 stop() { kill "$BENTO_PID"; wait "$BENTO_PID" 2>/dev/null || true; BENTO_PID=; }
 bento() { local method=$1 path=$2; shift 2; curl -sf -b "$WORK/jar" -X "$method" -H 'content-type: application/json' "$BENTO/api/v1$path" "$@"; }
 
@@ -47,6 +53,9 @@ FILE=$(curl -sf -b "$WORK/jar" -H 'content-type: application/octet-stream' --dat
     "$BENTO/api/v1/workspaces/$WS/issues/$KEY/attachments?name=notes.bin" | jq -r .id)
 BEFORE=$(bento GET /me | jq -r '.workspaces[0].last_change')
 
+GUARD=$(guard)
+[[ $GUARD == t\|* ]] || fail "the guard between workspaces is off: $GUARD"
+
 echo "Back up: the database, then the files…"
 pg pg_dump -Fc "$DB_URL" >"$WORK/bento.dump"
 tar -C "$WORK/files" -cf "$WORK/uploads.tar" .
@@ -62,6 +71,7 @@ echo "Restore: the database, the files, then the change log moved forward…"
 pg pg_restore --no-owner --no-privileges -d "$DB_URL" <"$WORK/bento.dump"
 mkdir "$WORK/files" && tar -C "$WORK/files" -xf "$WORK/uploads.tar"
 pg psql "$DB_URL" -qc "UPDATE workspaces SET change_seq = change_seq + 1000000"
+[ "$(guard)" = "f${GUARD#t}" ] || fail "restored, the policies must be there and the rights not: $(guard), before $GUARD"
 start
 
 echo "Read back…"
@@ -72,4 +82,6 @@ cmp -s "$WORK/upload.bin" "$WORK/read.bin" || fail "the attachment is not the on
     || fail "an issue made after the backup is there"
 AFTER=$(bento GET /me | jq -r '.workspaces[0].last_change')
 [ "$AFTER" -gt "$((BEFORE + 1))" ] || fail "the change log did not move forward ($BEFORE, then $AFTER)"
-echo "OK: the issue and its attachment are back, and every open client will load its workspace again"
+[ "$(guard)" = "$GUARD" ] || fail "the guard between workspaces is not back: $(guard), before $GUARD"
+[ "$(unfiltered)" = 0 ] || fail "with no workspace set, the role reads issues"
+echo "OK: the issue and its attachment are back, the guard between workspaces too, and every open client will load its workspace again"

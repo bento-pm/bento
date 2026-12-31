@@ -103,6 +103,8 @@ async fn a_query_without_its_filter_sees_one_workspace(pool: PgPool) {
 #[sqlx::test]
 async fn every_table_in_reach_has_its_policy(pool: PgPool) {
     let (pg, ws, other) = two_tenants(pool).await;
+    // As each start does: it opens a new table that has a `workspace_id`, even if its migration forgot to.
+    sqlx::query("SELECT bento_guard()").execute(&pg.0).await.unwrap();
     let tables: Vec<(String, bool, Vec<String>)> = sqlx::query_as(
         "SELECT c.relname::text,
                 EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'workspace_id'),
@@ -119,6 +121,13 @@ async fn every_table_in_reach_has_its_policy(pool: PgPool) {
         assert_eq!(policies.len(), 1, "{table}: one policy");
         if named {
             assert_eq!(policies[0], "(workspace_id = bento_workspace())", "{table}");
+            // Whatever `fill` left there, in the log and the search too: read without a filter, only theirs.
+            let sql = format!("SELECT count(*) FROM {table} WHERE workspace_id = $1");
+            for ws in [ws, other] {
+                let theirs: i64 =
+                    sqlx::query_scalar(AssertSqlSafe(sql.clone())).bind(ws.0).fetch_one(&pg.0).await.unwrap();
+                assert_eq!(count(&mut pg.tenant(ws).await.unwrap(), &table).await, theirs, "{table}");
+            }
         }
     }
     for ws in [ws, other] {
@@ -172,6 +181,22 @@ async fn nothing_of_a_workspace_stays_on_the_connection(options: PgPoolOptions, 
     sqlx::query("SELECT 1 / 0").execute(&mut *tx).await.unwrap_err();
     drop(tx);
     assert_eq!(state().await, (true, String::new()), "failed");
+}
+
+/// Several replicas start at once.
+#[sqlx::test]
+async fn servers_that_start_together_all_start(_: PgPoolOptions, connect: PgConnectOptions) {
+    use sqlx::ConnectOptions;
+    let url = connect.to_url_lossy();
+    let starts: Vec<_> = (0..8)
+        .map(|_| {
+            let url = url.clone();
+            tokio::spawn(async move { Postgres::connect(url.as_str()).await.map(drop) })
+        })
+        .collect();
+    for start in starts {
+        start.await.unwrap().unwrap();
+    }
 }
 
 #[sqlx::test]

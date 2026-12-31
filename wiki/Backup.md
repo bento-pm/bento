@@ -19,6 +19,10 @@ docker compose exec -T db pg_dump -U bento -Fc bento > bento.dump
 docker compose exec -T app tar -C /data/uploads -cf - . > uploads.tar
 ```
 
+Dump as the user of `DATABASE_URL`, who owns the tables. Any other user is held by the policies that
+[keep workspaces apart](Install#the-database-user): `pg_dump` then stops with an error, unless that user is a superuser or
+has `BYPASSRLS`.
+
 The dump holds what `bento-discord` keeps too, in its schema `discord` ([ADR-0033](https://github.com/bento-pm/bento/blob/main/docs/adr/0033-a-service-beside-bento-keeps-its-state-in-a-schema-of-its-own.md)); its members' tokens there are
 sealed with its `database.key`, which is backed up with its other secrets.
 
@@ -45,7 +49,8 @@ docker compose start app
 ```
 
 `--no-privileges`: the dump names the role `bento_tenant`, which another Postgres does not have. Bento makes it and gives
-it its rights at start.
+it its rights at start. If the logs then say `Row-Level Security is off`, its user may not make roles there: run
+[the two lines](Install#the-database-user) and restart.
 
 With S3, sync the copy back into the bucket instead of the `tar` (`aws s3 sync ./uploads s3://bento`).
 

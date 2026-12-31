@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The Helm chart on a real cluster (#248): installs it on kind next to a Postgres, waits for its probes, then asks
-# /health, /ready and /metrics through the Service. Tears the cluster down.
+# /health, /ready and /metrics through the Service. The database user may not make roles, as on a managed Postgres: the
+# guard between workspaces (ADR-0046) comes from the two lines of wiki/Install.md. Tears the cluster down.
 # Needs kind, kubectl, helm, curl, podman or docker, and IMAGE: a built image of the server (default
 # localhost/bento:chart-test, from `podman build -t localhost/bento:chart-test .`).
 set -euo pipefail
@@ -56,10 +57,13 @@ spec:
   ports: [{ port: 5432 }]
 YAML
 kubectl rollout status deploy/db --timeout 180s
+sql() { kubectl exec deploy/db -- psql -U bento -v ON_ERROR_STOP=1 -qAt "$@"; }
+sql -c "CREATE ROLE app LOGIN PASSWORD 'app'" -c "CREATE DATABASE app OWNER app" \
+    -c "CREATE ROLE bento_tenant NOLOGIN" -c "GRANT bento_tenant TO app"
 
 helm install bento charts/bento --wait --timeout 5m \
     --set image.repository="${IMAGE%:*}" --set image.tag="${IMAGE##*:}" --set image.pullPolicy=Never \
-    --set database.url=postgres://bento:bento@db:5432/bento --set metrics.token=e2e-token \
+    --set database.url=postgres://app:app@db:5432/app --set metrics.token=e2e-token \
     --set storage.persistence.size=1Gi || fail "the release did not become ready"
 
 kubectl port-forward svc/bento "$PORT:80" >/dev/null 2>&1 &
@@ -70,4 +74,6 @@ ready=$(curl -sf "http://127.0.0.1:$PORT/ready") || fail "/ready is not 200"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/metrics")" = 401 ] || fail "/metrics without the token"
 curl -sf -H 'Authorization: Bearer e2e-token' "http://127.0.0.1:$PORT/metrics" | grep -q '^bento_database_up 1$' \
     || fail "/metrics with the token"
-echo "OK: the chart installs, its probes pass, and /metrics answers with the token"
+[ "$(sql -d app -c "SELECT has_table_privilege('bento_tenant', 'issues', 'SELECT')")" = t ] || fail "the role has no rights"
+[[ $(kubectl logs deploy/bento) != *"Row-Level Security is off"* ]] || fail "the guard between workspaces is off"
+echo "OK: the chart installs, its probes pass, /metrics answers with the token, and the guard between workspaces is on"
