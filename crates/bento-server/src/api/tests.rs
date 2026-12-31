@@ -190,6 +190,9 @@ impl AccountStore for Memory {
     async fn create_first_admin(&self, _: &str, _: &str) -> Result<()> {
         Ok(())
     }
+    async fn first_admin(&self) -> Result<Option<UserId>> {
+        Ok(self.data().users.first().map(|(u, _)| u.id))
+    }
     async fn credentials(&self, email: &str) -> Result<Option<Credentials>> {
         Ok(self
             .data()
@@ -1856,6 +1859,20 @@ impl Mailer for Outbox {
 fn group_rules() -> Vec<GroupRules> {
     let dev = GroupRole { group: "dev".into(), workspace: "umami".into(), role: bento_domain::Role::Member };
     vec![GroupRules { issuer: "https://id.b.c".into(), claim: "groups".into(), admins: Vec::new(), roles: vec![dev] }]
+}
+
+#[actix_web::test]
+async fn a_workspace_of_the_file_is_made_once_and_then_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (memory, stores, _) = fixture(dir.path()).await;
+    let ann = memory.data().users[0].0.id;
+    let named = |name: &str| [crate::config::NamedWorkspace { key: "umami".into(), name: name.into() }];
+    for name in ["Umami", "Other"] {
+        crate::workspace::ensure(&stores, &named(name)).await.unwrap();
+        let list = stores.workspaces.of(ann).await.unwrap();
+        let made: Vec<_> = list.iter().filter(|w| w.url_key == "umami").collect();
+        assert_eq!((made.len(), made[0].name.as_str(), made[0].is_owner()), (1, "Umami", true));
+    }
 }
 
 macro_rules! app {

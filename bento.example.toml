@@ -30,6 +30,12 @@ change_log_days = 30
 # Activity and audit.
 events_days = 365
 
+# Workspaces made when the server starts, if no workspace has this key in its URL. The first instance admin owns them.
+# They are then changed in the app, not here. Only in this file: it has no variable.
+#: [[workspace]]
+#: key = "umami"
+#: name = "Umami"
+
 # What the groups of a provider of Settings > Sign-in give, read again at each sign-in with it. A role given here goes
 # with the group; one given by hand in the app stays. See wiki/Sign-In.md. Only in this file: it has no variable.
 #: [[provider]]

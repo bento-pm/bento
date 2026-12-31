@@ -180,6 +180,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if std::env::args().nth(1).as_deref() == Some("reset-password") {
         return reset_password(&stores, std::env::args().nth(2)).await;
     }
+    workspace::ensure(&stores, &config.workspace).await?;
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
     tokio::spawn(jobs::purge(stores.clone(), files.clone(), config.retention));
     let exports = Data::new(export::ExportQueue::default());

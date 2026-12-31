@@ -35,7 +35,8 @@ role = "member"                                # admin, member or guest
 - **What was given by hand stays.** A group raises it, never lowers it, and it comes back when the group goes. Owners, and
   instance admins made by hand, are never changed.
 - **What only came from a group goes with it**, and with its lines in the file: the membership is closed, with its API keys.
-- **Make the workspace first.** Anyone may take a free key, and the groups then join theirs. Until it exists, the log says so.
+- **Make the workspace first**, or name it in the [file](Configuration#workspaces). Anyone may take a free key, and the groups
+  then join theirs. Until it exists, the log says so.
 - **It makes no account.** Turn on **Create accounts** for the provider, or invite people.
 - The names of groups are compared to the letter. A token without the claim is in no group.
 - Whoever manages these groups at the provider decides who administers Bento.

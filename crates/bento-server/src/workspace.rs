@@ -1,9 +1,11 @@
 use actix_web::{HttpRequest, HttpResponse, get, web};
 use bento_api::rules::{self, COLORS};
+use bento_domain::ports::StoreError;
 use bento_domain::{User, Workspace, WorkspaceDetails, WorkspaceId};
 
 use crate::Stores;
 use crate::auth::current_user;
+use crate::config::NamedWorkspace;
 use crate::storage::{self, ImageChange, Storage, image_response};
 
 /// The version changes with each edit, so the logo can be cached for good.
@@ -44,6 +46,26 @@ pub fn check(details: &WorkspaceDetails, kept: Option<&str>) -> Result<(), &'sta
     }
     if rules::reserved_url_key(&details.url_key) && kept != Some(details.url_key.as_str()) {
         return Err(rules::URL_KEY_RESERVED);
+    }
+    Ok(())
+}
+
+/// Makes the workspaces of `bento.toml` whose URL is free. The others are left as they are: people change them in the app.
+pub async fn ensure(stores: &Stores, named: &[NamedWorkspace]) -> Result<(), Box<dyn std::error::Error>> {
+    if named.is_empty() {
+        return Ok(());
+    }
+    let Some(owner) = stores.accounts.first_admin().await? else {
+        tracing::warn!("the workspaces of bento.toml are not made: no instance admin to own them");
+        return Ok(());
+    };
+    for details in named.iter().map(NamedWorkspace::details) {
+        let team = crate::api::teams::details("", &details.name, false).map_err(|_| rules::TEAM_KEY_INVALID)?;
+        match stores.workspaces.create(&details, &team, owner).await {
+            Ok(_) => tracing::info!("workspace {} made from bento.toml", details.url_key),
+            Err(StoreError::Conflict(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     Ok(())
 }
