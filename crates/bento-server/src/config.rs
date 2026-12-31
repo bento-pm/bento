@@ -5,7 +5,7 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use bento_domain::{GroupRole, GroupRules, Role};
+use bento_domain::{GroupRole, GroupRules, Role, WorkspaceDetails};
 use serde::Deserialize;
 
 #[derive(Debug, thiserror::Error)]
@@ -24,9 +24,27 @@ pub struct Config {
     pub server: Server,
     #[serde(default)]
     pub retention: Retention,
+    /// Made at start when their URL is free (ADR-0048).
+    #[serde(default)]
+    pub workspace: Vec<NamedWorkspace>,
     /// What the groups of the providers give (ADR-0047).
     #[serde(default)]
     pub provider: Vec<ProviderGroups>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedWorkspace {
+    /// Its key in the URL.
+    pub key: String,
+    pub name: String,
+}
+
+impl NamedWorkspace {
+    /// The key as typed: `[[provider.roles]]` names it to the letter.
+    pub fn details(&self) -> WorkspaceDetails {
+        WorkspaceDetails { url_key: self.key.clone(), ..crate::workspace::details(&self.name, "", "", Vec::new()) }
+    }
 }
 
 #[derive(Deserialize)]
@@ -177,6 +195,16 @@ impl Config {
             let why = format!("two [[provider]] have the issuer {}", twice.issuer);
             return Err(config::ConfigError::Message(why).into());
         }
+        let mut keys = HashSet::new();
+        for workspace in &config.workspace {
+            let wrong = match crate::workspace::check(&workspace.details(), None) {
+                Ok(()) if keys.insert(&workspace.key) => continue,
+                Ok(()) => "two [[workspace]] have this key.",
+                Err(why) => why,
+            };
+            let why = format!("[[workspace]] {}: {wrong}", workspace.key);
+            return Err(config::ConfigError::Message(why).into());
+        }
         Ok(config)
     }
 }
@@ -269,6 +297,19 @@ mod tests {
         for wrong in ["owner", "boss"] {
             assert!(load(&toml.replace("member", wrong), &[]).err().unwrap().contains(wrong));
         }
+    }
+
+    #[test]
+    fn workspaces_are_named() {
+        let toml = "[database]\nurl = 'x'\n[[workspace]]\nkey = 'umami'\nname = 'Umami team'";
+        let made = load(toml, &[]).unwrap().workspace[0].details();
+        assert_eq!((made.url_key.as_str(), made.name.as_str()), ("umami", "Umami team"));
+        for wrong in ["Umami", "u", "settings"] {
+            assert!(load(&toml.replace("'umami'", &format!("'{wrong}'")), &[]).err().unwrap().contains(wrong));
+        }
+        assert!(load(&toml.replace("Umami team", " "), &[]).err().unwrap().contains("Name"));
+        let twice = format!("{toml}\n[[workspace]]\nkey = 'umami'\nname = 'Other'");
+        assert!(load(&twice, &[]).err().unwrap().contains("two [[workspace]]"));
     }
 
     #[test]

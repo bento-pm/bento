@@ -55,6 +55,8 @@ pub trait AccountStore: Send + Sync {
     async fn has_users(&self) -> Result<bool>;
     /// The instance admin and a first workspace, so a fresh install lands on a usable app.
     async fn create_first_admin(&self, email: &str, password_hash: &str) -> Result<()>;
+    /// The instance admin made first, by hand before by a group.
+    async fn first_admin(&self) -> Result<Option<UserId>>;
     /// `None` too for an account that may not sign in with a password.
     async fn credentials(&self, email: &str) -> Result<Option<Credentials>>;
     async fn open_session(&self, token_hash: &str, user: UserId, expires_at: DateTime<Utc>) -> Result<()>;

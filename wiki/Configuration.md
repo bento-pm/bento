@@ -31,6 +31,22 @@ them to the `environment` of its `app` to use them there.
 
 Storage and email can be set in the app instead: see [Storage and email](Storage-and-Email).
 
+## Workspaces
+
+`bento.toml` can name workspaces to make when the server starts:
+
+```toml
+[[workspace]]
+key = "umami"      # in its URL: small letters, digits and dashes
+name = "Umami"
+```
+
+- One is made, with a first team, when no workspace has this key. One that exists is not touched: change it in the app.
+- **The first instance admin owns it.** They can name another owner in **Settings → Members**.
+- Removing its lines deletes nothing. Deleting it in the app, or changing its URL there, makes an empty one again at the next
+  start: change the file too.
+- To put people in it from the groups of a provider, see [Sign-in](Sign-In#roles-from-the-groups-of-a-provider).
+
 ## Health
 
 `GET /health` answers 204 while the process runs: no database, no sign-in. The image's `HEALTHCHECK` asks it with

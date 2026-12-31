@@ -44,6 +44,16 @@ impl AccountStore for Postgres {
         tx.commit().await.map_err(error)
     }
 
+    async fn first_admin(&self) -> Result<Option<UserId>> {
+        let id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE is_admin ORDER BY admin_from IS NOT NULL, created_at, id LIMIT 1",
+        )
+        .fetch_optional(self.everywhere())
+        .await
+        .map_err(error)?;
+        Ok(id.map(UserId))
+    }
+
     async fn credentials(&self, email: &str) -> Result<Option<Credentials>> {
         let row: Option<(Uuid, String, String, Option<String>)> =
             sqlx::query_as(WITH_PASSWORD).bind(email).fetch_optional(self.everywhere()).await.map_err(error)?;
@@ -323,6 +333,14 @@ mod tests {
         assert!(pg.credentials("x@b.c").await.unwrap().is_none());
         let list = pg.of(found.user).await.unwrap();
         assert_eq!((list.len(), list[0].url_key.as_str(), list[0].is_admin()), (1, "bento", true));
+
+        let given = new_user(&pg, "given@b.c").await;
+        let older =
+            "UPDATE users SET is_admin = TRUE, admin_from = 'https://id.b.c', created_at = '2000-01-01' WHERE id = $1";
+        sqlx::query(older).bind(given.0).execute(&pg.0).await.unwrap();
+        assert_eq!(pg.first_admin().await.unwrap(), Some(found.user), "before one made by a group");
+        sqlx::query("UPDATE users SET is_admin = FALSE WHERE id = $1").bind(found.user.0).execute(&pg.0).await.unwrap();
+        assert_eq!(pg.first_admin().await.unwrap(), Some(given));
     }
 
     #[sqlx::test]
