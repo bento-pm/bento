@@ -156,9 +156,6 @@ pub(crate) async fn change(
         states.insert(before.saturating_add(place).min(states.len()), new.clone());
         arrange(tx, &mut states).await?;
     }
-    if new.name != old.name {
-        views::follow_state(tx, workspace, by, team, (&old, &new)).await?;
-    }
     let event = json!({ "team": team, "before": fields(&old, was), "after": fields(&new, place) });
     log::event(tx, workspace, by, "workflow_state.updated", ("workflow_state", id.0), &event).await?;
     log::change(tx, workspace, ("workflow_state", id.0), ChangeOp::Upsert, &json!({ "team": team })).await
@@ -187,7 +184,7 @@ pub(crate) async fn delete(
         .await
         .map_err(error)?;
     let moved = move_issues(tx, workspace, by, (id, to)).await?;
-    views::follow_state(tx, workspace, by, team, (old, to)).await?;
+    views::follow_state(tx, workspace, by, team, (id, to.id)).await?;
     sqlx::query("DELETE FROM workflow_states WHERE id = $1").bind(id.0).execute(&mut *tx).await.map_err(error)?;
     if let Some(role) = old.role {
         give(tx, team, heir.id, role).await?;
@@ -453,12 +450,15 @@ mod tests {
         let key = bento_domain::TeamKey::try_from("OPS".to_owned()).unwrap();
         let ops = bento_domain::TeamDetails { key, name: "Ops".into(), private: false };
         let ops = TeamStore::create(&f.pg, f.ws, f.root, &ops).await.unwrap();
-        let state = |category: &str, name: &str| json!({ "category": category, "name": name });
-        // `In Review` is also a text to find, which stays, and a state of another category, which is not it.
-        let filter = json!({
-            "states": [state("started", "In Progress"), state("started", "In Review"), state("unstarted", "In Review")],
-            "text": "In Review",
-        });
+        let states = f.pg.states(f.ws, f.team).await.unwrap();
+        let id = |name: &str| json!(states.iter().find(|state| state.name == name).unwrap().id);
+        let [progress, review, todo] = ["In Progress", "In Review", "Todo"].map(id);
+        // Two groups, and a text to find that is the name of a state.
+        let on = |first: Value, second: Value| {
+            let group = |values| json!({ "join": "and", "conditions": [{ "property": "state", "op": "any_of", "values": values }] });
+            json!({ "conditions": { "join": "or", "groups": [group(first), group(second)] }, "text": "In Review" })
+        };
+        let filter = on(json!([progress, review]), json!([todo, review]));
         let view = async |team| {
             let details = SavedViewDetails { name: "V".into(), shared: false, filter: filter.clone() };
             f.pg.create_view(f.ws, f.root, team, &details).await.unwrap()
@@ -467,16 +467,10 @@ mod tests {
         let read = async |view| f.pg.view(f.ws, view).await.unwrap().details.filter;
 
         f.change("In Review", name("Checking")).await.unwrap();
-        let renamed = read(ours).await;
-        assert_eq!(renamed["states"][1], state("started", "Checking"));
-        assert_eq!((&renamed["states"][2], &renamed["text"]), (&filter["states"][2], &filter["text"]));
-        assert_eq!(read(theirs).await, filter, "another team's states");
+        assert_eq!(read(ours).await, filter, "it names the state by its id");
         f.delete("Checking", "In Progress").await.unwrap();
-        assert_eq!(
-            read(ours).await["states"],
-            json!([state("started", "In Progress"), state("unstarted", "In Review")]),
-            "once"
-        );
+        assert_eq!(read(ours).await, on(json!([progress]), json!([todo, progress])), "once in each list");
+        assert_eq!(read(theirs).await, filter, "another team's view");
     }
 
     /// Wherever a filter says it, as in groups within groups.

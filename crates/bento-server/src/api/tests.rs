@@ -735,7 +735,10 @@ impl MemberStore for Memory {
 impl InboxStore for Memory {
     async fn notifications(&self, _: WorkspaceId, member: MemberId, _: u16) -> Result<Vec<bento_domain::Notification>> {
         let data = self.data();
-        Ok(data.inbox.iter().rev().filter(|(to, _, gone)| *to == member && !gone).map(|(_, n, _)| n.clone()).collect())
+        let here = |(to, n, gone): &&(MemberId, bento_domain::Notification, bool)| {
+            *to == member && !gone && n.snoozed_until.is_none()
+        };
+        Ok(data.inbox.iter().rev().filter(here).map(|(_, n, _)| n.clone()).collect())
     }
     async fn set_read(
         &self,
@@ -776,6 +779,58 @@ impl InboxStore for Memory {
             n.read_at = Some(Utc::now());
         });
         Ok(())
+    }
+    async fn snoozed(&self, _: WorkspaceId, member: MemberId, _: u16) -> Result<Vec<bento_domain::Notification>> {
+        let data = self.data();
+        let mut list: Vec<_> = data.inbox.iter().filter(|(to, _, gone)| *to == member && !gone).collect();
+        list.retain(|(_, n, _)| n.snoozed_until.is_some());
+        list.sort_by_key(|(_, n, _)| n.snoozed_until);
+        Ok(list.into_iter().map(|(_, n, _)| n.clone()).collect())
+    }
+    async fn snooze(
+        &self,
+        _: WorkspaceId,
+        member: MemberId,
+        id: bento_domain::NotificationId,
+        until: Option<DateTime<Utc>>,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let found = data.inbox.iter_mut().find(|(to, n, gone)| *to == member && n.id == id && !gone);
+        let (_, n, _) = found.ok_or(StoreError::NotFound)?;
+        if until.is_none() && n.snoozed_until.is_none() {
+            return Err(StoreError::NotFound);
+        }
+        n.snoozed_until = until;
+        Ok(())
+    }
+    async fn remind(&self, _: WorkspaceId, member: MemberId, issue: IssueId, at: DateTime<Utc>) -> Result<()> {
+        let mut data = self.data();
+        let (_, issue, _) = data.issues.iter().find(|(_, i, _)| i.id == issue).ok_or(StoreError::NotFound)?;
+        let about = bento_domain::IssueSummary {
+            id: issue.id,
+            identifier: "COR-1".into(),
+            title: issue.title.clone(),
+            state: "Doing".into(),
+            category: StateCategory::Started,
+            color: "#f2c94c".into(),
+        };
+        let reminder = bento_domain::Notification {
+            id: bento_domain::NotificationId::new(),
+            kind: bento_domain::Kind::Reminder,
+            actor: None,
+            issue: Some(about),
+            comment: None,
+            payload: json!({}),
+            created_at: Utc::now(),
+            read_at: None,
+            snoozed_until: Some(at),
+            returned_at: None,
+        };
+        data.inbox.push((member, reminder, false));
+        Ok(())
+    }
+    async fn wake(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
     }
     async fn subscribed(&self, _: WorkspaceId, member: MemberId, issue: IssueId) -> Result<bool> {
         Ok(self.data().subscriptions.contains(&(member, issue)))
@@ -1171,6 +1226,8 @@ impl IssueStore for Memory {
                 && f.parent.is_none_or(|parent| i.parent == Some(parent))
                 && f.triage.is_none_or(|triage| i.triage == triage)
                 && f.among.as_ref().is_none_or(|ids| ids.contains(&i.id))
+                // `filters` tests them, on Postgres.
+                && f.conditions.groups.is_empty()
                 && text.as_deref().is_none_or(|text| {
                     i.title.to_lowercase().contains(text) || i.identifier().to_lowercase().contains(text)
                 })
@@ -1988,6 +2045,9 @@ macro_rules! app {
     };
 }
 
+/// The lists filtered by conditions, on Postgres.
+mod filters;
+
 struct Client<'a, S> {
     app: &'a S,
     cookie: Cookie<'static>,
@@ -2705,16 +2765,28 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     let team = |n: usize| teams[n]["id"].as_str().unwrap().to_owned();
     let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
     memory.data().workspaces[0].1.push((bob_id, Role::Member));
-    let views = format!("{ws}/views");
+    let views = format!("{ws}/views?format=2");
+    let path = |view: &Value| format!("{ws}/views/{}?format=2", view["id"].as_str().unwrap());
     let new = |name: &str, team: String, shared: bool, filter: Value| json!({ "name": name, "team": team, "shared": shared, "filter": filter });
 
     let (status, mine) = ann.json(Method::POST, &views, new(" Mine ", team(0), false, json!({}))).await;
     assert_eq!((status, &mine["name"], &mine["shared"]), (200, &json!("Mine"), &json!(false)));
     assert_eq!(mine["filter"]["group"], "state", "what is left out takes its default");
-    let urgent = json!({ "priorities": ["urgent"], "states": [{ "category": "started", "name": "Doing" }],
-        "assignees": [null, bob_id], "group": "priority", "order": "due_date" });
+    let (_, states) = ann.send(TestRequest::with_uri(&format!("{ws}/teams/{}/states", team(0)))).await;
+    let all = |conditions: Value| json!({ "conditions": { "groups": [{ "conditions": conditions }] } });
+    let any_of =
+        |property: &str, values: Value| all(json!([{ "property": property, "op": "any_of", "values": values }]));
+    let mut urgent = all(json!([
+        { "property": "priority", "op": "is", "values": ["urgent"] },
+        { "property": "state", "op": "is_not", "values": [states[0]["id"]] },
+        { "property": "assignee", "op": "any_of", "values": [null, bob_id] },
+        { "property": "creator", "op": "is", "values": [me["id"]] },
+    ]));
+    (urgent["group"], urgent["order"]) = (json!("priority"), json!("due_date"));
     let (status, ours) = ann.json(Method::POST, &views, new("Urgent", team(0), true, urgent.clone())).await;
-    assert_eq!((status, &ours["owner"], &ours["filter"]["states"]), (200, &me["id"], &urgent["states"]));
+    assert_eq!((status, &ours["owner"]), (200, &me["id"]), "{ours}");
+    let kept = &ours["filter"]["conditions"]["groups"][0];
+    assert_eq!((&kept["join"], &kept["conditions"]), (&json!("and"), &urgent["conditions"]["groups"][0]["conditions"]));
 
     // How it shows the issues is kept too, but for a sub-grouping that gathers nothing.
     for (sub, kept) in [("label", json!("label")), ("project", Value::Null), ("none", Value::Null)] {
@@ -2723,7 +2795,7 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
         let filter = &view["filter"];
         assert_eq!((status, &filter["group"], &filter["sub_group"]), (200, &json!("project"), &kept), "{sub}");
         assert_eq!((&filter["reverse"], &filter["empty_groups"]), (&json!(true), &json!(true)));
-        ann.bytes(Method::DELETE, &format!("{views}/{}", view["id"].as_str().unwrap()), b"").await;
+        ann.bytes(Method::DELETE, &path(&view), b"").await;
     }
 
     // Nothing in a filter is left out unseen.
@@ -2731,11 +2803,16 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     for (wrong, status) in [
         (new("", team(0), false, json!({})), 422),
         (new("X", team(0), false, json!({ "recurring": true })), 400),
-        (new("X", team(0), false, json!({ "priorities": ["soon"] })), 400),
-        (new("X", team(0), false, json!({ "states": [{ "category": "unstarted", "name": "Doing" }] })), 422),
-        (new("X", team(0), false, json!({ "assignees": [uuid::Uuid::now_v7()] })), 422),
-        (new("X", team(0), false, json!({ "labels": [uuid::Uuid::now_v7()] })), 422),
-        (new("X", team(0), false, json!({ "priorities": vec!["low"; 101] })), 422),
+        (new("X", team(0), false, any_of("priority", json!(["soon"]))), 422),
+        (new("X", team(0), false, json!({ "priorities": ["low"] })), 400),
+        (new("X", team(0), false, any_of("state", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("assignee", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("creator", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("label", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("project", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("milestone", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("cycle", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("priority", json!(vec!["low"; 101]))), 422),
         (new("X", uuid::Uuid::now_v7().to_string(), false, json!({})), 404),
         (new("X", "nope".into(), false, json!({})), 404),
     ] {
@@ -2751,23 +2828,22 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
         made["id"].as_str().unwrap().to_owned()
     };
     let (deps, elsewhere) = (task(team(0)).await, task(team(1)).await);
-    for (task, status) in [(deps.as_str(), 200), ("any", 200), (elsewhere.as_str(), 422), ("nope", 422)] {
-        let body = new("Maintenance", team(0), false, json!({ "recurring_task": task }));
+    for (task, status) in [(deps.as_str(), 200), (elsewhere.as_str(), 422), ("nope", 422)] {
+        let body = new("Maintenance", team(0), false, any_of("recurring_task", json!([task])));
         let (got, view) = ann.json(Method::POST, &views, body).await;
         assert_eq!(got, status, "{task}: {view}");
         if status == 200 {
-            assert_eq!(view["filter"]["recurring_task"], task);
-            ann.bytes(Method::DELETE, &format!("{views}/{}", view["id"].as_str().unwrap()), b"").await;
+            ann.bytes(Method::DELETE, &path(&view), b"").await;
         }
     }
-    let unknown = new("X", team(0), false, json!({ "recurring_task": uuid::Uuid::now_v7() }));
+    let unknown = new("X", team(0), false, any_of("recurring_task", json!([uuid::Uuid::now_v7()])));
     assert_eq!(ann.json(Method::POST, &views, unknown).await.0, 422);
 
     // Bob sees the shared one only, changes neither, and shares only with a team he is in.
     let (status, seen) = bob.send(TestRequest::with_uri(&views)).await;
     assert_eq!((status, seen.as_array().unwrap().len(), &seen[0]["name"]), (200, 1, &json!("Urgent")));
-    let mine_path = format!("{views}/{}", mine["id"].as_str().unwrap());
-    let ours_path = format!("{views}/{}", ours["id"].as_str().unwrap());
+    let mine_path = path(&mine);
+    let ours_path = path(&ours);
     assert_eq!(bob.send(TestRequest::with_uri(&mine_path)).await.0, 404);
     assert_eq!(bob.send(TestRequest::with_uri(&ours_path)).await.0, 200);
     assert_eq!(bob.json(Method::PATCH, &mine_path, json!({ "name": "Taken" })).await.0, 404);
@@ -2777,7 +2853,7 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     assert_eq!(bob.json(Method::POST, &views, new("Team", team(0), true, json!({}))).await.0, 403);
     let (status, his) = bob.json(Method::POST, &views, new("His", team(0), false, json!({}))).await;
     assert_eq!(status, 200);
-    let his_path = format!("{views}/{}", his["id"].as_str().unwrap());
+    let his_path = path(&his);
     assert_eq!(ann.send(TestRequest::with_uri(&his_path)).await.0, 404, "personal, even for an admin");
     assert_eq!(bob.json(Method::PATCH, &his_path, json!({ "shared": true })).await.0, 403, "not in the team");
     assert_eq!(bob.bytes(Method::PUT, &format!("{ws}/teams/{}/members/{bob_id}", team(0)), b"").await.0, 200);
@@ -2789,7 +2865,7 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     assert_eq!((status, &renamed["name"], &renamed["owner"]), (200, &json!("Bob's"), &his["owner"]));
     let (status, left) = ann.bytes(Method::DELETE, &his_path, b"").await;
     assert_eq!((status, left.as_array().unwrap().len()), (200, 2));
-    let wrong = json!({ "filter": { "labels": ["nope"] } });
+    let wrong = json!({ "filter": any_of("label", json!(["nope"])) });
     assert_eq!(ann.json(Method::PATCH, &mine_path, wrong).await.0, 422);
     let (status, changed) = ann.json(Method::PATCH, &mine_path, json!({ "filter": { "board": true } })).await;
     assert_eq!((status, &changed["filter"]["board"], &changed["name"]), (200, &json!(true), &json!("Mine")));
@@ -3743,6 +3819,8 @@ async fn each_person_reads_and_clears_their_own_inbox() {
         payload: json!({ "from": "Todo", "to": "Doing" }),
         created_at: DateTime::UNIX_EPOCH,
         read_at: None,
+        snoozed_until: None,
+        returned_at: None,
     };
     let first = told(0, bento_domain::Kind::Assigned);
     let second = told(1, bento_domain::Kind::Commented);
@@ -3767,6 +3845,32 @@ async fn each_person_reads_and_clears_their_own_inbox() {
     assert!(list[2]["read_at"].is_string());
     let (_, list) = bob.json(Method::PUT, &format!("{inbox}/read"), json!({})).await;
     assert!(list.as_array().unwrap().iter().all(|n| n["read_at"].is_string()));
+
+    // Snoozed: out of the inbox, in the list of what is, until it is moved or taken back.
+    let snooze = format!("{one}/snooze");
+    let snoozed = format!("{inbox}/snoozed");
+    let until = json!({ "until": "2999-03-28T09:00:00+02:00" });
+    assert_eq!(ann.json(Method::PUT, &snooze, until.clone()).await.0, 404, "not hers");
+    for wrong in ["2001-01-01T00:00:00Z", "2999-03-28T09:00:00", "tomorrow", ""] {
+        assert_eq!(bob.json(Method::PUT, &snooze, json!({ "until": wrong })).await.0, 422, "{wrong}");
+    }
+    assert_eq!(bob.json(Method::DELETE, &snooze, json!({})).await.0, 404, "not snoozed");
+    let (status, list) = bob.json(Method::PUT, &snooze, until).await;
+    assert_eq!((status, list.as_array().unwrap().len()), (200, 2));
+    let (_, list) = bob.send(TestRequest::with_uri(&snoozed)).await;
+    assert_eq!((&list[0]["id"], &list[0]["snoozed_until"]), (&json!(first.id), &json!("2999-03-28T07:00:00.000Z")));
+    assert_eq!(ann.send(TestRequest::with_uri(&snoozed)).await.1, json!([]), "only their own");
+    let (_, list) = bob.json(Method::DELETE, &snooze, json!({})).await;
+    assert_eq!(list.as_array().unwrap().len(), 3);
+
+    // A reminder, on an issue they may see.
+    let reminders = format!("{ws}/issues/COR-1/reminders");
+    let (status, list) = bob.json(Method::POST, &reminders, json!({ "until": "2999-01-01T09:00:00Z" })).await;
+    assert_eq!((status, &list[0]["kind"], &list[0]["issue"]["title"]), (200, &json!("reminder"), &json!("Ship")));
+    assert_eq!(bob.json(Method::POST, &reminders, json!({ "until": "2001-01-01T09:00:00Z" })).await.0, 422);
+    let nowhere = format!("{ws}/issues/NOPE-9/reminders");
+    assert_eq!(bob.json(Method::POST, &nowhere, json!({ "until": "2999-01-01T09:00:00Z" })).await.0, 404);
+
     let (_, list) = bob.json(Method::DELETE, &one, json!({})).await;
     assert_eq!(list.as_array().unwrap().len(), 2);
     assert_eq!(bob.json(Method::DELETE, &one, json!({})).await.0, 404);

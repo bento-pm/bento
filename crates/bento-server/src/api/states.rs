@@ -96,7 +96,7 @@ pub async fn create_state(
 
 /// Change a state of a team
 ///
-/// Its category stays. The saved views of the team that name it follow its new name.
+/// Its category stays. The saved views that filter on it keep finding its issues.
 #[utoipa::path(tag = "teams", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("team" = String, Path, description = "Id of the team"),

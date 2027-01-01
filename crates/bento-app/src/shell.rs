@@ -61,7 +61,9 @@ pub fn view(
     };
     compose::dialog(s, t, window, layer);
     crate::views::dialog(s, t, window, layer);
+    crate::filters::dialog(s, t, window, layer);
     crate::palette::dialog(s, t, window, layer);
+    crate::snooze::dialog(s, t, window, layer);
     crate::shortcuts::dialog(s, t, window, layer);
     frame(s, t, window, sidebar, main, layer)
 }
@@ -90,7 +92,8 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     // Shift is how some keyboards type ?.
-    if (Mods { shift: false, ..event.mods }) != Mods::default() || s.palette.open || s.compose.open || s.shortcuts {
+    let asked = s.palette.open || s.compose.open || s.shortcuts || s.inbox.snoozes.form.is_some();
+    if asked || (Mods { shift: false, ..event.mods }) != Mods::default() {
         return false;
     }
     if std::mem::take(&mut s.go_to) {
@@ -123,14 +126,14 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             tx.focus_when_shown("shortcuts-close", true);
         }
         "f" if listing(&s.route) => {
-            s.issues.filter_query = rune::TextEdit::default();
-            s.issues.filter_menu.open();
+            s.open_filters(None, tx);
             tx.focus_when_shown("filter-query", true);
         }
         "V" if listing(&s.route) => {
             s.issues.display_menu.open();
             tx.focus_when_shown("grouping", true);
         }
+        "H" if matches!(s.route, Route::Issue { .. }) => return s.remind_me(tx),
         "s" | "p" | "a" | "l" => {
             if let Route::Issue { .. } = s.route {
                 return s.open_property(text, tx);

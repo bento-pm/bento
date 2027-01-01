@@ -17,11 +17,11 @@ use super::{Answer, Refusal};
 use crate::{Stores, auth};
 
 /// The inbox shows the last ones; older ones wait until these are archived.
-const LIMIT: u16 = 200;
+pub(super) const LIMIT: u16 = 200;
 const ATTENTION_PAGE: usize = 50;
 const CURSOR_INVALID: &str = "Send `after` as the `next` of a page gave it.";
 
-fn refusal(e: &StoreError) -> Refusal {
+pub(super) fn refusal(e: &StoreError) -> Refusal {
     match e {
         StoreError::NotFound => not_found(),
         e => Refusal::failed(e),
@@ -41,10 +41,11 @@ fn kind(kind: Kind) -> NotificationKind {
         Kind::BudgetNear => NotificationKind::BudgetNear,
         Kind::Mentioned => NotificationKind::Mentioned,
         Kind::SlaMissed => NotificationKind::SlaMissed,
+        Kind::Reminder => NotificationKind::Reminder,
     }
 }
 
-fn body(n: bento_domain::Notification) -> Notification {
+pub(super) fn body(n: bento_domain::Notification) -> Notification {
     let named = |name: &str| n.payload.get(name).and_then(|value| value.as_str()).map(str::to_owned);
     Notification {
         id: n.id.to_string(),
@@ -56,6 +57,8 @@ fn body(n: bento_domain::Notification) -> Notification {
         comment: n.comment,
         created_at: date(n.created_at),
         read_at: n.read_at.map(date),
+        snoozed_until: n.snoozed_until.map(date),
+        returned_at: n.returned_at.map(date),
     }
 }
 
@@ -187,7 +190,7 @@ pub async fn dismiss_failure(
 
 /// Read one's inbox
 #[utoipa::path(tag = "inbox", params(("id" = String, Path, description = "Id of the workspace")), responses(
-    (status = 200, description = "Not archived, the last first, 200 at most", body = Vec<Notification>),
+    (status = 200, description = "Neither archived nor snoozed, the last first, 200 at most", body = Vec<Notification>),
     (status = 404, description = "Not a member of this workspace", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/notifications")]

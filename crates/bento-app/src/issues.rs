@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use bento_api::{Account, CurrentWorkspace, IssueGrouping, IssueOrdering, IssueTab, StateName, ViewFilter};
+use bento_api::{Account, CurrentWorkspace, IssueGrouping, IssueOrdering, IssueTab, ViewFilter};
 use bento_api::{Issue, IssueChange, IssuePage, Priority, StateCategory, Team, TeamPerson, WorkflowState};
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::MenuState;
@@ -15,8 +15,6 @@ use crate::state::{State, request};
 
 /// How far Page Up and Page Down go.
 const PAGE: usize = 10;
-/// The `recurring_task` of a view's filter for the issues of any recurring task.
-const ANY_TASK: &str = "any";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Scope {
@@ -218,6 +216,10 @@ impl Trait {
     }
 }
 
+fn state_trait(state: &WorkflowState) -> Trait {
+    Trait::State { category: state.category, name: state.name.clone(), color: state.color.clone() }
+}
+
 /// What is under way first, what is over last.
 fn category_rank(category: StateCategory) -> usize {
     match category {
@@ -350,12 +352,11 @@ pub struct Issues {
     pub bulk_state_menu: MenuState,
     pub bulk_priority_menu: MenuState,
     pub bulk_assignee_menu: MenuState,
-    /// The traits to keep by their keys, by kind. An issue must have one of each kind named.
-    wanted: BTreeMap<&'static str, BTreeMap<String, Trait>>,
-    /// Ids of labels: an issue must hold one of them, if any.
-    pub labels_wanted: BTreeSet<String>,
-    /// Only what recurring tasks made: `Some(None)` any of them, `Some(Some(id))` that one.
-    pub task_wanted: Option<Option<String>>,
+    /// What is kept, whose menus and chips are those of `filters.rs`.
+    pub conditions: bento_api::Conditions,
+    /// The group of conditions the filter menu changes.
+    pub filter_group: usize,
+    pub day_form: Option<crate::filters::DayForm>,
     /// Names of recurring tasks, by id.
     pub tasks: HashMap<String, String>,
     /// The teams whose recurring tasks were asked for.
@@ -535,26 +536,9 @@ impl Issues {
         self.states.get(team).map(Vec::as_slice).unwrap_or_default()
     }
 
-    /// Takes the states of a team as they are now. A filter on one that was renamed follows it.
+    /// Takes the states of a team as they are now.
     pub fn put_states(&mut self, team: String, states: Vec<WorkflowState>) {
-        let named = |state: &WorkflowState| Trait::State {
-            category: state.category,
-            name: state.name.clone(),
-            color: state.color.clone(),
-        };
-        let old = self.states.insert(team, states.clone()).unwrap_or_default();
-        for (old, new) in old.iter().filter_map(|old| Some((old, states.iter().find(|new| new.id == old.id)?))) {
-            let (was, is) = (named(old), named(new));
-            if was.key() == is.key() || !self.wants(&was) {
-                continue;
-            }
-            let others = self.states.values().flatten().any(|state| named(state).key() == was.key());
-            let keys = self.wanted.entry(kind(&was)).or_default();
-            if !others {
-                keys.remove(&was.key());
-            }
-            keys.insert(is.key(), is);
-        }
+        self.states.insert(team, states);
         self.arrange();
     }
 
@@ -593,7 +577,7 @@ impl Issues {
     /// Whether a forge integration gave any issue a CI status: without, nothing about CI is offered.
     pub fn has_ci(&self) -> bool {
         self.group == GroupBy::Ci
-            || self.wanted.contains_key("ci")
+            || self.conditions.all().any(|one| one.property == bento_api::Property::Ci)
             || self.all.iter().any(|issue| issue.ci_status != bento_api::CiStatus::None)
     }
 
@@ -605,13 +589,14 @@ impl Issues {
         self.states.values().flatten().find(|state| state.id == id).map(|state| state.name.as_str())
     }
 
+    /// A state by its id, whose team is listed.
+    pub fn state_trait(&self, id: &str) -> Option<Trait> {
+        self.states.values().flatten().find(|state| state.id == id).map(state_trait)
+    }
+
     fn trait_of(&self, issue: &Issue, by: GroupBy) -> Option<Trait> {
         match by {
-            GroupBy::State => self.state(issue).map(|state| Trait::State {
-                category: state.category,
-                name: state.name.clone(),
-                color: state.color.clone(),
-            }),
+            GroupBy::State => self.state(issue).map(state_trait),
             GroupBy::Priority => Some(Trait::Priority(issue.priority)),
             GroupBy::Assignee => Some(Trait::Assignee(issue.assignee.clone())),
             GroupBy::Ci => Some(Trait::Ci(issue.ci_status)),
@@ -691,37 +676,6 @@ impl Issues {
         self.gather(&all, by).into_iter().filter_map(|(of, _)| of).collect()
     }
 
-    pub fn wants(&self, of: &Trait) -> bool {
-        self.wanted.get(kind(of)).is_some_and(|keys| keys.contains_key(&of.key()))
-    }
-
-    pub fn filtered(&self) -> bool {
-        !self.wanted.is_empty() || !self.labels_wanted.is_empty() || self.task_wanted.is_some()
-    }
-
-    /// The recurring tasks that made the issues, for the filter menu.
-    pub fn tasks_held(&self) -> BTreeSet<&str> {
-        self.all.iter().filter_map(|issue| issue.recurring_task.as_deref()).collect()
-    }
-
-    /// Keeps what this task made, or any (`None`); picked again, keeps everything.
-    pub fn toggle_task(&mut self, task: Option<String>) {
-        self.task_wanted = if self.task_wanted.as_ref() == Some(&task) { None } else { Some(task) };
-        self.arrange();
-    }
-
-    /// The labels the issues hold, for the filter menu.
-    pub fn labels_held(&self) -> BTreeSet<&str> {
-        self.all.iter().flat_map(|issue| issue.labels.iter().map(String::as_str)).collect()
-    }
-
-    pub fn toggle_label(&mut self, id: &str) {
-        if !self.labels_wanted.remove(id) {
-            self.labels_wanted.insert(id.to_owned());
-        }
-        self.arrange();
-    }
-
     /// A team's tabs keep what waits in triage to the triage tab; other lists show it as any issue.
     fn in_tab(&self, issue: &Issue) -> bool {
         let team = matches!(self.scope, Some(Scope::Team(_) | Scope::View(..)));
@@ -741,49 +695,13 @@ impl Issues {
         if !self.state(issue).is_none_or(shown) {
             return false;
         }
-        if !self.labels_wanted.is_empty() && !issue.labels.iter().any(|id| self.labels_wanted.contains(id)) {
-            return false;
-        }
-        let made = match &self.task_wanted {
-            None => true,
-            Some(None) => issue.recurring_task.is_some(),
-            Some(task) => issue.recurring_task == *task,
-        };
-        if !made {
-            return false;
-        }
-        [GroupBy::State, GroupBy::Priority, GroupBy::Assignee].into_iter().all(|by| {
-            let Some(of) = self.trait_of(issue, by) else { return true };
-            self.wanted.get(kind(&of)).is_none_or(|keys| keys.contains_key(&of.key()))
-        })
-    }
-
-    pub fn toggle(&mut self, of: &Trait) {
-        let keys = self.wanted.entry(kind(of)).or_default();
-        if keys.remove(&of.key()).is_none() {
-            keys.insert(of.key(), of.clone());
-        }
-        self.wanted.retain(|_, keys| !keys.is_empty());
-        self.arrange();
-    }
-
-    /// What the filter keeps, kind by kind, for the chips under the toolbar.
-    pub fn wanted_traits(&self) -> impl Iterator<Item = &Trait> {
-        self.wanted.values().flat_map(BTreeMap::values)
-    }
-
-    pub fn clear_filters(&mut self) {
-        self.wanted.clear();
-        self.labels_wanted.clear();
-        self.task_wanted = None;
-        self.arrange();
+        self.conditions.keep(issue)
     }
 
     /// What the filter and display menus hold, to save as a view.
     pub fn filter(&self) -> ViewFilter {
-        let mut filter = ViewFilter {
-            labels: self.labels_wanted.iter().cloned().collect(),
-            recurring_task: self.task_wanted.clone().map(|task| task.unwrap_or_else(|| ANY_TASK.to_owned())),
+        ViewFilter {
+            conditions: self.conditions.clone(),
             tab: match self.view {
                 View::All => IssueTab::All,
                 View::Active => IssueTab::Active,
@@ -802,40 +720,14 @@ impl Issues {
                 SortBy::DueDate => IssueOrdering::DueDate,
             },
             board: self.board,
-            ..ViewFilter::default()
-        };
-        for of in self.wanted.values().flat_map(BTreeMap::values) {
-            match of {
-                Trait::State { category, name, .. } => {
-                    filter.states.push(StateName { category: *category, name: name.clone() });
-                }
-                Trait::Priority(priority) => filter.priorities.push(*priority),
-                Trait::Assignee(member) => filter.assignees.push(member.clone()),
-                Trait::Ci(status) => filter.ci.push(*status),
-                // The filter menu does not offer them.
-                Trait::Project(_) | Trait::Cycle(_) | Trait::Label(_) => {}
-            }
         }
-        filter.tidy()
+        .tidy()
     }
 
     /// Puts the menus as a saved view has them.
     pub fn apply(&mut self, filter: &ViewFilter) {
-        let states = filter.states.iter().map(|state| Trait::State {
-            category: state.category,
-            name: state.name.clone(),
-            color: String::new(),
-        });
-        let priorities = filter.priorities.iter().map(|priority| Trait::Priority(*priority));
-        let assignees = filter.assignees.iter().map(|member| Trait::Assignee(member.clone()));
-        let ci = filter.ci.iter().map(|status| Trait::Ci(*status));
-        self.wanted.clear();
-        for of in states.chain(priorities).chain(assignees).chain(ci) {
-            self.wanted.entry(kind(&of)).or_default().insert(of.key(), of);
-        }
-        self.labels_wanted = filter.labels.iter().cloned().collect();
-        self.task_wanted =
-            filter.recurring_task.as_ref().map(|task| Some(task.clone()).filter(|task| task != ANY_TASK));
+        self.conditions = filter.conditions.clone();
+        self.filter_group = 0;
         self.view = match filter.tab {
             IssueTab::All => View::All,
             IssueTab::Active => View::Active,
@@ -942,7 +834,7 @@ impl Issues {
     }
 
     /// Makes the rows again, after anything they depend on changed.
-    fn arrange(&mut self) {
+    pub fn arrange(&mut self) {
         let mut kept: Vec<usize> = self
             .all
             .iter()
@@ -1151,18 +1043,6 @@ impl Issues {
     }
 }
 
-fn kind(of: &Trait) -> &'static str {
-    match of {
-        Trait::State { .. } => "state",
-        Trait::Priority(_) => "priority",
-        Trait::Assignee(_) => "assignee",
-        Trait::Ci(_) => "ci",
-        Trait::Project(_) => "project",
-        Trait::Cycle(_) => "cycle",
-        Trait::Label(_) => "label",
-    }
-}
-
 pub fn row_key(issue: &str) -> String {
     format!("issue-{issue}")
 }
@@ -1256,8 +1136,9 @@ impl State {
             let left_view = list.in_view();
             list.scope = Some(scope.clone());
             list.mentioned.clear();
-            list.wanted.clear();
-            list.labels_wanted.clear();
+            list.conditions = bento_api::Conditions::default();
+            list.filter_group = 0;
+            list.day_form = None;
             list.view = View::All;
             list.checked.clear();
             list.selected = None;
@@ -1286,7 +1167,7 @@ impl State {
         self.load_people();
     }
 
-    /// Reads the projects or the cycles the groups of the list are named after, unless they are known.
+    /// Reads the projects or the cycles the groups and the filters of the list are named after, unless they are known.
     pub fn name_groups(&mut self) {
         let by = [Some(self.issues.group), self.issues.sub];
         if by.contains(&Some(GroupBy::Project)) {
@@ -1297,6 +1178,7 @@ impl State {
         {
             self.know_cycles(&team);
         }
+        self.name_filters(false);
     }
 
     /// After a failure: the teams first when they are what failed.
@@ -1349,8 +1231,9 @@ impl State {
                         list.finish();
                     }
                     s.refresh_issues();
-                    if let Some(next) = page.next {
-                        s.load_page(path, Some(next));
+                    match page.next {
+                        Some(next) => s.load_page(path, Some(next)),
+                        None => s.name_filters(false),
                     }
                 }
                 Err(failure) if failure.status == 401 => s.sign_out(tx),
@@ -1692,17 +1575,18 @@ pub mod tests {
             issue("1", "eng-todo", Priority::Low),
         ]);
         list.group_by(GroupBy::Nothing);
-        let states = list.choices(GroupBy::State);
-        assert_eq!(states.iter().map(|of| list.name_of(of)).collect::<Vec<_>>(), ["Doing", "Todo"]);
+        use bento_api::Property::{Priority as Urgency, State};
+        let value = |id: &str| [Some(id.to_owned())];
+        let (todo, doing, high) = (value("eng-todo"), value("eng-doing"), value("high"));
         list.select("1");
-        list.toggle(&states[1]);
+        list.pick(State, &todo);
         assert_eq!((shown(&list).as_str(), list.selected.as_deref()), ("3 1", Some("1")));
-        list.toggle(&Trait::Priority(Priority::High));
+        list.pick(Urgency, &high);
         assert_eq!((shown(&list).as_str(), list.selected.as_deref()), ("3", None));
-        list.toggle(&states[0]);
+        list.pick(State, &doing);
         assert_eq!(shown(&list), "3 2");
-        for of in [&states[0], &states[1], &Trait::Priority(Priority::High)] {
-            list.toggle(of);
+        for (property, value) in [(State, &doing), (State, &todo), (Urgency, &high)] {
+            list.pick(property, value);
         }
         assert!(!list.filtered() && list.rows.len() == 3);
     }

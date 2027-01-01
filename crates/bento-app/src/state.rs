@@ -476,6 +476,7 @@ impl State {
             Route::Attention => self.enter_attention(tx),
             Route::Inbox => {
                 // The workspace is followed and its inbox kept loaded: only the keyboard waits here.
+                self.inbox.snoozes.shown = false;
                 if self.inbox.selected.is_none() {
                     self.inbox.selected = self.inbox.list.iter().flatten().next().map(|n| n.id.clone());
                     if let Some(id) = self.inbox.selected.clone() {

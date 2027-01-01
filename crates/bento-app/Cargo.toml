@@ -15,6 +15,11 @@ rune-kit = { workspace = true, features = ["markdown", "menu", "syntax", "mermai
 rune-i18n = { workspace = true, features = ["runtime"] }
 serde.workspace = true
 serde_json.workspace = true
+# The time zone of the device. Already in the tree of the server and its crates.
+chrono = { workspace = true, features = ["wasmbind"] }
+
+[dev-dependencies]
+chrono-tz = "0.10"
 
 [build-dependencies]
 rune-i18n = { workspace = true, features = ["codegen"] }
