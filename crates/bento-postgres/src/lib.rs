@@ -23,6 +23,7 @@ mod labels;
 mod links;
 mod log;
 mod members;
+mod mentions;
 mod merge_rules;
 mod oauth;
 mod projects;

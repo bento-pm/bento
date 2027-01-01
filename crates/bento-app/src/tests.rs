@@ -1953,6 +1953,22 @@ fn the_inbox_is_read_cleared_and_opens_the_issues() {
 }
 
 #[test]
+fn a_mention_says_so_with_the_comment_if_it_is_in_one() {
+    let comment = Some("@Ada can you look?".to_owned());
+    let list = [
+        Notification { comment, ..told("n2", NotificationKind::Mentioned, false) },
+        told("n1", NotificationKind::Mentioned, false),
+    ];
+    assert_eq!(crate::inbox::sentence(&list[0]), "mentioned you");
+    let mut app = App::signed_in_told(Route::Inbox, account(false), &list);
+    app.press(Key::Text("j".into()));
+    assert!(app.0.find("inbox-comment").is_some());
+    app.press(Key::Text("j".into()));
+    assert_eq!(app.0.state.inbox.selected.as_deref(), Some("n1"));
+    assert!(app.0.find("inbox-preview").is_some() && app.0.find("inbox-comment").is_none());
+}
+
+#[test]
 fn what_needs_them_is_answered_dismissed_and_opened_with_the_keyboard() {
     use bento_api::{AttentionItem, AttentionKind, AttentionPage, ToReview};
     let item = |id: &str, kind| {

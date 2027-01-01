@@ -3181,6 +3181,8 @@ pub enum NotificationKind {
     SlaMissed,
     /// 80 % of what agents may spend this month is spent. For the admins.
     BudgetNear,
+    /// Someone named them, with `@`, in a comment, then in `comment`, or in the description of the issue.
+    Mentioned,
 }
 
 /// Something someone is told about, in their inbox.

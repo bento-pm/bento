@@ -77,6 +77,18 @@ pub async fn notify(
     to: &[MemberId],
     what: &NewNotification,
 ) -> Result<()> {
+    reach(tx, workspace, actor, to, what).await.map(drop)
+}
+
+/// `notify`, which says who was told.
+pub async fn reach(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    actor: Option<MemberId>,
+    to: &[MemberId],
+    what: &NewNotification,
+) -> Result<Vec<MemberId>> {
+    let mut reached = Vec::new();
     let mut seen = Vec::with_capacity(to.len());
     for &member in to {
         if seen.contains(&member) || Some(member) == actor {
@@ -108,9 +120,10 @@ pub async fn notify(
         .map_err(error)?;
         if told.rows_affected() > 0 {
             changed(tx, workspace, member, id, ChangeOp::Upsert).await?;
+            reached.push(member);
         }
     }
-    Ok(())
+    Ok(reached)
 }
 
 /// Tells those who follow the issue of `what`, but `except`, who were told otherwise.
