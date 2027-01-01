@@ -259,11 +259,11 @@ impl EventStore for Postgres {
         // ClickHouse (ADR-0004), when a workspace has millions of them.
         let rows: Vec<EventRow> = sqlx::query_as(
             "SELECT id, occurred_at, name, actor_id, subject_kind, subject_id, payload FROM events
-             WHERE workspace_id = $1 AND subject_kind = 'issue'
+             WHERE workspace_id = $1 AND (name = 'workflow_state.deleted' OR subject_kind = 'issue'
                AND subject_id IN (SELECT subject_id FROM events WHERE workspace_id = $1 AND subject_kind = 'issue'
                    AND (payload->>$2 = $3 OR payload->'after'->>$2 = $3 OR payload->'before'->>$2 = $3))
                AND ($4::timestamptz IS NULL OR subject_id IN (SELECT subject_id FROM events
-                   WHERE workspace_id = $1 AND subject_kind = 'issue' AND occurred_at >= $4))
+                   WHERE workspace_id = $1 AND subject_kind = 'issue' AND occurred_at >= $4)))
              ORDER BY occurred_at, id",
         )
         .bind(workspace.0)

@@ -26,6 +26,8 @@ pub struct Teams {
     /// Why the server did not give them.
     pub error: Option<String>,
     form: TeamForm,
+    /// What is open among the states of the team.
+    pub states: crate::states::StateForm,
 }
 
 #[derive(Default)]
@@ -123,7 +125,14 @@ impl State {
                     let first = s.teams.list.replace(teams).is_none();
                     if matches!(s.route, Route::Team(_)) {
                         // What they are typing stays.
-                        if first || s.edited_team().is_none() { s.open_team(tx) } else { s.load_team_people() }
+                        if first || s.edited_team().is_none() {
+                            s.open_team(tx)
+                        } else {
+                            s.load_team_people()
+                        }
+                        // Asked once, or again after changes were missed.
+                        let team = s.edited_team().map(|team| team.id.clone());
+                        s.load_states(team);
                     } else if s.detail.issue().is_some() {
                         s.refresh_issue();
                     } else if matches!(
@@ -171,13 +180,13 @@ impl State {
         Some(format!("{}/teams", self.workspace_path()?))
     }
 
-    fn team_path(&self) -> Option<String> {
+    pub fn team_path(&self) -> Option<String> {
         let Route::Team(id) = &self.route else { return None };
         Some(format!("{}/{id}", self.teams_path()?))
     }
 
     /// The team whose settings are open.
-    fn edited_team(&self) -> Option<&Team> {
+    pub fn edited_team(&self) -> Option<&Team> {
         let Route::Team(id) = &self.route else { return None };
         self.teams.list.as_ref()?.iter().find(|team| team.id == *id)
     }
@@ -185,6 +194,7 @@ impl State {
     /// Fills the form of the team in the URL. While the teams are not there yet, `follow_workspace` calls it again.
     pub fn open_team(&mut self, tx: &mut Tx) {
         self.teams.form = self.edited_team().map(TeamForm::new).unwrap_or_default();
+        self.teams.states = crate::states::StateForm::default();
         if !matches!(self.route, Route::Team(_)) || self.teams.list.is_none() {
             return;
         }
@@ -194,6 +204,8 @@ impl State {
         self.load_team_people();
         self.load_flow();
         self.load_budget();
+        let team = self.edited_team().map(|team| team.id.clone());
+        self.load_states(team);
     }
 
     fn load_team_people(&mut self) {
@@ -435,7 +447,7 @@ impl Page<'_> {
             page = page.child(section(t, t!("common.members"), false)).child(card(t, people));
         }
         let admin = self.account.current().is_some_and(|workspace| workspace.is_admin());
-        page.children(self.team_flow(may_change)).children(self.budget(admin))
+        page.children(self.team_states(may_change)).children(self.team_flow(may_change)).children(self.budget(admin))
     }
 
     fn person_row(&self, person: &TeamPerson, may_change: bool) -> El {

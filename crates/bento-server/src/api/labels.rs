@@ -41,12 +41,12 @@ fn group(group: bento_domain::LabelGroup) -> LabelGroup {
     LabelGroup { id: group.id.to_string(), team: group.team.map(|team| team.to_string()), name: group.name }
 }
 
-fn name(name: &str) -> Result<String, Refusal> {
+pub(super) fn name(name: &str) -> Result<String, Refusal> {
     let name = name.trim();
     if rules::valid_name(name) { Ok(name.to_owned()) } else { Err(Refusal::invalid(rules::NAME_INVALID)) }
 }
 
-fn color(color: &str) -> Result<String, Refusal> {
+pub(super) fn color(color: &str) -> Result<String, Refusal> {
     let color = color.trim().to_ascii_lowercase();
     if rules::valid_hex_color(&color) { Ok(color) } else { Err(Refusal::invalid(rules::COLOR_INVALID)) }
 }

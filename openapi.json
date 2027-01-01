@@ -16110,6 +16110,328 @@
             "api_key": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Add a state to a team",
+        "description": "It goes last of its category.",
+        "operationId": "create_state",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWorkflowState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Added: the states, in order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowState"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken in the team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name or the color is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}/states/{state}": {
+      "delete": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Delete a state of a team",
+        "description": "Its issues go to another state of the team, and the saved views that name it name that one. What it did for Bento,\nits role, goes there too, or else to another state of its category.",
+        "operationId": "delete_state",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "path",
+            "description": "Id of the state",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Id of the state its issues go to",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: the states left, in order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowState"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team or state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The only state of its category",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`to` is not another state of the team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Change a state of a team",
+        "description": "Its category stays. The saved views of the team that name it follow its new name.",
+        "operationId": "change_state",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "path",
+            "description": "Id of the state",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowStateChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed: the states, in order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowState"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team or state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken in the team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid, or the role is not for its category",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
       }
     },
     "/api/v1/workspaces/{id}/views": {
@@ -18237,6 +18559,27 @@
             "enum": [
               "docs"
             ]
+          },
+          {
+            "type": "object",
+            "description": "The states of a team changed: read them again.",
+            "required": [
+              "states"
+            ],
+            "properties": {
+              "states": {
+                "type": "object",
+                "description": "The states of a team changed: read them again.",
+                "required": [
+                  "team"
+                ],
+                "properties": {
+                  "team": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         ]
       },
@@ -22468,6 +22811,30 @@
           }
         }
       },
+      "NewWorkflowState": {
+        "type": "object",
+        "description": "A state to add to a team, last of its category.",
+        "required": [
+          "name",
+          "category",
+          "color"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/StateCategory",
+            "description": "It does not change afterwards."
+          },
+          "color": {
+            "type": "string",
+            "description": "`#rrggbb`."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 64 characters, unique in the team whatever its case."
+          }
+        },
+        "additionalProperties": false
+      },
       "NotSentBack": {
         "type": "string",
         "description": "Why the agent behind a merge request was not launched again.",
@@ -24645,6 +25012,14 @@
         },
         "additionalProperties": false
       },
+      "StateRole": {
+        "type": "string",
+        "description": "What Bento itself does with a state, whatever its name and its place.",
+        "enum": [
+          "review",
+          "done"
+        ]
+      },
       "Storage": {
         "type": "object",
         "description": "Where uploaded files are kept.",
@@ -25616,8 +25991,63 @@
           },
           "name": {
             "type": "string"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StateRole",
+                "description": "One state of the team has each."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
+      },
+      "WorkflowStateChange": {
+        "type": "object",
+        "description": "Fields left out keep their value.",
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The saved views of the team that name the state follow.",
+            "default": null
+          },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Its place among the states of its category, from 0. Past the end: last.",
+            "default": null,
+            "minimum": 0
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StateRole",
+                "description": "Taken from the state that had it."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
       },
       "Workspace": {
         "type": "object",

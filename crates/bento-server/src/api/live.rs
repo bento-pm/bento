@@ -711,6 +711,17 @@ pub(super) async fn next(
                     changes.push(Change::Labels);
                 }
             }
+            ("workflow_state", _) => {
+                let Some(team) = seen(named("team")) else { continue };
+                // Many issues may have moved at once: they are not named one by one.
+                if payload.get("moved").and_then(serde_json::Value::as_bool) == Some(true) {
+                    return reload().await;
+                }
+                let change = Change::States { team: team.id.to_string() };
+                if !changes.contains(&change) {
+                    changes.push(change);
+                }
+            }
             // Those who see the team read its cycles again.
             ("cycles", _) => {
                 let team = seen(Some(TeamId(change.entity_id))).map(|team| team.id.to_string());

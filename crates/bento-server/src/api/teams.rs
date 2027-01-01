@@ -196,14 +196,7 @@ pub async fn read_states(
 ) -> Answer<Vec<WorkflowState>> {
     let (id, team) = path.into_inner();
     seen(&stores, &own_workspace(&req, &stores, id).await?, team).await?;
-    let states = stores.teams.states(id, team).await.map_err(|e| refusal(&e))?;
-    let states = states.into_iter().map(|s| WorkflowState {
-        id: s.id.to_string(),
-        name: s.name,
-        category: category(s.category),
-        color: s.color,
-    });
-    Ok(Json(states.collect()))
+    super::states::all(&stores, id, team).await
 }
 
 pub(super) fn category(category: bento_domain::StateCategory) -> StateCategory {
