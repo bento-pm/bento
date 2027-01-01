@@ -1,8 +1,8 @@
 //! The page of an issue: its title, description and properties, and what happened to it.
 
 use bento_api::{
-    Action, Activity, ActivityPage, Cycle, FieldChange, Issue, IssueChange, IssueField, Priority, RelationKind,
-    TeamPerson, Verdict, rules,
+    Action, Activity, ActivityPage, Cycle, FieldChange, Issue, IssueChange, IssueField, LinkState, Priority,
+    RelationKind, TeamPerson, Verdict, rules,
 };
 use rune::{Autofill, El, LiveRegion, ScrollSpec, TextEdit, Tx, col, el, icon, row, text_input};
 use rune_kit::{Menu, MenuItem, MenuState};
@@ -1240,7 +1240,19 @@ fn sentences(
                 IssueField::Labels => labeled(book, change),
                 _ => sentence(list, projects, cycles, change).into_iter().collect(),
             })
+            .map(|words| followed(words, activity.pull_request.as_ref()))
             .collect(),
+    }
+}
+
+/// Says which pull request did it, when one did.
+fn followed(words: String, by: Option<&bento_api::MovedBy>) -> String {
+    let Some(by) = by else { return words };
+    let name = by.title.as_ref().map_or_else(|| by.url.clone(), |title| t!("issue.quoted", value = title));
+    match by.state {
+        LinkState::Draft => t!("issue.followed-draft", words = words, name = name),
+        LinkState::Merged => t!("issue.followed-merged", words = words, name = name),
+        LinkState::Open | LinkState::Closed => t!("issue.followed-open", words = words, name = name),
     }
 }
 
@@ -1371,6 +1383,15 @@ mod tests {
         };
         assert_eq!(said(IssueField::Title, "A", "B"), "changed the title from “A” to “B”");
         assert_eq!(said(IssueField::State, "eng-todo", "eng-done"), "changed the status from Todo to Done");
+        let by = |state| bento_api::MovedBy { url: "https://g.it/1".into(), title: Some("Fix it".into()), state };
+        let moved = said(IssueField::State, "eng-todo", "eng-done");
+        assert_eq!(
+            followed(moved.clone(), Some(&by(LinkState::Merged))),
+            "changed the status from Todo to Done: pull request “Fix it” was merged"
+        );
+        let untitled = bento_api::MovedBy { title: None, ..by(LinkState::Draft) };
+        assert!(followed(moved.clone(), Some(&untitled)).ends_with(": pull request https://g.it/1 is a draft"));
+        assert_eq!(followed(moved.clone(), None), moved);
         assert_eq!(said(IssueField::State, "eng-todo", "ops-todo"), "");
         assert_eq!(said(IssueField::State, "hidden", "ops-todo"), "changed the status from another status to Todo");
         assert_eq!(said(IssueField::Priority, "none", "high"), "set the priority to High");

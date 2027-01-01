@@ -1,6 +1,8 @@
 //! What travels between the server and its clients. Compiles to wasm.
 
+mod conditions;
 pub mod diff;
+mod issue_templates;
 pub mod net;
 pub mod rules;
 
@@ -9,6 +11,9 @@ use std::collections::BTreeMap;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Deserializer, Serialize};
+
+pub use conditions::{Condition, ConditionGroup, Conditions, FILTER_FORMAT, Join, Operator, Property};
+pub use issue_templates::{DefaultTemplate, NamedTemplate, NamedTemplateChange, NewNamedTemplate};
 
 /// What a client needs to know before anyone signs in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1695,6 +1700,17 @@ pub enum StateCategory {
     Canceled,
 }
 
+/// What Bento itself does with a state, whatever its name and its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StateRole {
+    /// Where an issue goes when an agent opens a merge request for it: a `started` state.
+    Review,
+    /// Where an issue goes when its merge request is merged, or its run had nothing to do: a `completed` state.
+    Done,
+}
+
 /// A step the issues of a team go through.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1705,6 +1721,40 @@ pub struct WorkflowState {
     pub category: StateCategory,
     /// `#rrggbb`.
     pub color: String,
+    /// One state of the team has each.
+    #[serde(default)]
+    pub role: Option<StateRole>,
+}
+
+/// A state to add to a team, last of its category.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewWorkflowState {
+    /// 1 to 64 characters, unique in the team whatever its case.
+    pub name: String,
+    /// It does not change afterwards.
+    pub category: StateCategory,
+    /// `#rrggbb`.
+    pub color: String,
+}
+
+/// Fields left out keep their value.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct WorkflowStateChange {
+    /// The saved views of the team that name the state follow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Its place among the states of its category, from 0. Past the end: last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<u32>,
+    /// Taken from the state that had it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<StateRole>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1792,7 +1842,8 @@ pub struct IssuePage {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NewIssue {
-    /// 1 to 255 characters, on one line.
+    /// 1 to 255 characters, on one line. Only with a `template` may it be left out.
+    #[serde(default)]
     pub title: String,
     /// Markdown.
     #[serde(default)]
@@ -1824,6 +1875,10 @@ pub struct NewIssue {
     /// What must be true for it to be done, in order: up to 20 lines of Markdown, of 500 characters each.
     #[serde(default)]
     pub criteria: Vec<String>,
+    /// Id of a template of its team or of the workspace. It gives the title, description, priority, assignee, labels
+    /// and criteria that are left out or empty here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 
 /// One thing that must be true for an issue to be done.
@@ -2063,6 +2118,9 @@ pub struct Activity {
     pub action: Action,
     /// What an `updated` changed.
     pub changes: Vec<FieldChange>,
+    /// The pull request it followed.
+    #[serde(default)]
+    pub pull_request: Option<MovedBy>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2305,21 +2363,14 @@ pub struct SavedViewChange {
 }
 
 /// Which issues of the team a view keeps, and how it shows them: what the filter and display menus of an issue list
-/// hold. An empty list keeps every issue; an issue must match one value of each list that is not empty. Fields left
-/// out take their default, so that a filter saved before a field existed still reads.
+/// hold. Fields left out take their default, so that a filter saved before a field existed still reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct ViewFilter {
-    /// States of the team.
-    pub states: Vec<StateName>,
-    pub priorities: Vec<Priority>,
-    /// Ids of memberships of the workspace; `null` for the issues assigned to nobody.
-    pub assignees: Vec<Option<String>>,
-    /// Ids of labels of the team, or shared: an issue holds one of them.
-    pub labels: Vec<String>,
-    /// Id of a recurring task of the team: only the issues it made. `any`: those of any recurring task.
-    pub recurring_task: Option<String>,
+    /// Without any, every issue is kept.
+    #[serde(skip_serializing_if = "Conditions::is_empty")]
+    pub conditions: Conditions,
     pub tab: IssueTab,
     /// Done and canceled issues are left out.
     pub hide_closed: bool,
@@ -2327,9 +2378,6 @@ pub struct ViewFilter {
     pub order: IssueOrdering,
     /// Columns of states instead of lines.
     pub board: bool,
-    /// CI statuses of the issues' open merge requests; `none` for those without.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ci: Vec<CiStatus>,
     /// What gathers the issues of each group again. `none` and the grouping itself are kept as `null`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_group: Option<IssueGrouping>,
@@ -2342,22 +2390,14 @@ pub struct ViewFilter {
 }
 
 impl ViewFilter {
-    /// Without a sub-grouping that gathers nothing.
+    /// Without a sub-grouping that gathers nothing, nor an empty group of conditions.
     #[must_use]
     pub fn tidy(mut self) -> Self {
+        self.conditions = self.conditions.tidy();
         let group = self.group;
         self.sub_group = self.sub_group.filter(|sub| *sub != IssueGrouping::None && *sub != group);
         self
     }
-}
-
-/// A workflow state by what people read: the issue lists group the states of two teams that share them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(deny_unknown_fields)]
-pub struct StateName {
-    pub category: StateCategory,
-    pub name: String,
 }
 
 /// The tabs of a team's issues.
@@ -2826,6 +2866,34 @@ pub struct LinkUpsert {
     /// Once merged, another merge request reverted it. None: as before.
     #[serde(default)]
     pub undone: Option<bool>,
+    /// A merge request moves the issue as its team chose, and this says whether its merge closes the issue. None: the
+    /// issue stays where it is, as for one merged long ago.
+    #[serde(default)]
+    pub closes: Option<bool>,
+}
+
+/// Where the issues of a team go along with the pull requests linked to them: ids of its states. None: they stay. An
+/// issue never goes back, nor moves once completed or canceled.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PullRequestStates {
+    pub draft: Option<String>,
+    pub open: Option<String>,
+    /// Once the last pull request of the issue is over, if one of them was merged.
+    pub merged: Option<String>,
+    /// In place of `merged`: a merge that says it closes the issue moves it to the first completed state. So it is for a
+    /// team that chose nothing.
+    pub merged_completes: bool,
+}
+
+/// The pull request that moved an issue, as it was then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MovedBy {
+    pub url: String,
+    pub title: Option<String>,
+    pub state: LinkState,
 }
 
 /// A link that brought a commit to its target branch.
@@ -3153,6 +3221,8 @@ pub enum Change {
     Initiatives,
     /// Docs they see changed: read them again.
     Docs,
+    /// The states of a team changed: read them again.
+    States { team: String },
 }
 
 /// Why someone is told.

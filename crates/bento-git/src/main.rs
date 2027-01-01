@@ -137,7 +137,7 @@ impl Service {
             for page in 1.. {
                 let Some(merged) = patient(|| async { Ok(repo.forge.merged(page).await?) }).await? else { break };
                 for mr in &merged {
-                    match patient(|| track::link(self.bento.as_ref(), repo.forge.as_ref(), mr, false)).await {
+                    match patient(|| track::link(self.bento.as_ref(), repo.forge.as_ref(), mr, (false, false))).await {
                         Ok(issues) if issues.is_empty() => {}
                         Ok(_) => {
                             linked = linked.saturating_add(1);
@@ -568,8 +568,9 @@ mod tests {
         service.backfill(&["other/r".into()], Duration::ZERO).await.unwrap();
         assert!(bento.links.lock().unwrap().is_empty(), "only the repositories asked for");
         service.backfill(&["Acme/r".into()], Duration::ZERO).await.unwrap();
-        assert_eq!(bento.links.lock().unwrap().pop().unwrap().1.commits, ["abc", "merge"]);
-        assert!(bento.moved.lock().unwrap().is_empty(), "an issue opened again since stays open");
+        let (_, old) = bento.links.lock().unwrap().pop().unwrap();
+        assert_eq!(old.commits, ["abc", "merge"]);
+        assert_eq!(old.closes, None, "an issue opened again since stays open");
         service.reconcile().await;
         assert_eq!(bento.links.lock().unwrap().len(), 1);
         service.told(&service.repos[0], Told::Ci { sha: "other".into() }).await;

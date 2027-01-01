@@ -183,6 +183,7 @@ impl State {
                 Change::Initiatives => self.initiatives_changed(),
                 Change::Docs => self.docs_changed(),
                 Change::Cycles { team } => cycles.push(team),
+                Change::States { team } => self.states_changed(team),
                 Change::Inbox => self.load_inbox(),
                 Change::Attention => attention = true,
                 Change::AgentSessions { issue } => {

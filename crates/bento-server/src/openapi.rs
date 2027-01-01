@@ -10,9 +10,9 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, budgets, comments, cycles, drafts, exports,
-    extension_actions, extensions, first_steps, flow, github, identity, inbox, initiatives, insights, issues, labels,
-    links, live, mail, members, merge_rules, oauth, projects, recurring_tasks, reviews, runners, sign_up, snoozes,
-    teams, views, webhooks, why,
+    extension_actions, extensions, first_steps, flow, github, identity, inbox, initiatives, insights, issue_templates,
+    issues, labels, links, live, mail, members, merge_rules, oauth, projects, pull_requests, recurring_tasks, reviews,
+    runners, sign_up, snoozes, states, teams, views, webhooks, why,
 };
 
 #[derive(OpenApi)]
@@ -46,6 +46,7 @@ use crate::api::{
         (name = "docs", description = "Pages of the workspace, alone or of a project or an initiative"),
         (name = "cycles", description = "The weeks a team works in, one after the other"),
         (name = "recurring-tasks", description = "Issues that come back on a schedule, in the projects of a team"),
+        (name = "issue-templates", description = "What new issues start as, for a team or the whole workspace"),
         (name = "inbox", description = "What someone is told about, and the issues they follow"),
     ),
     components(schemas(bento_api::LiveRequest)),
@@ -187,6 +188,9 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(teams::add_to_team)
         .service(teams::remove_from_team)
         .service(teams::read_states)
+        .service(states::create_state)
+        .service(states::change_state)
+        .service(states::delete_state)
         .service(issues::read_issues)
         .service(issues::read_my_issues)
         .service(issues::read_member_issues)
@@ -280,6 +284,8 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(first_steps::dismiss_first_steps)
         .service(flow::read_flow)
         .service(flow::set_flow)
+        .service(pull_requests::read_pull_request_states)
+        .service(pull_requests::set_pull_request_states)
         .service(flow::read_ai)
         .service(flow::set_ai)
         .service(flow::test_ai)
@@ -309,6 +315,11 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(recurring_tasks::read_task_subscription)
         .service(recurring_tasks::follow_task)
         .service(recurring_tasks::unfollow_task)
+        .service(issue_templates::read_issue_templates)
+        .service(issue_templates::create_issue_template)
+        .service(issue_templates::change_issue_template)
+        .service(issue_templates::delete_issue_template)
+        .service(issue_templates::set_default_template)
         .service(inbox::read_inbox)
         .service(inbox::read_attention)
         .service(inbox::dismiss_failure)

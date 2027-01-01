@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 
 use crate::forge::{Field, ForgeError, ForgeIssue, IssueEdit, Issues};
 use crate::marks::{Agreed, Marks};
-use crate::track::TrackError;
+use crate::track::{TrackError, done_state};
 
 /// What sync needs of Bento, in one workspace.
 #[async_trait]
@@ -243,13 +243,12 @@ impl Mirror {
     }
 
     /// The team's state for an open or a closed issue: the first unstarted (else backlog, else started) one, or the
-    /// first completed one.
+    /// done one.
     fn state_for(open: bool, states: &[WorkflowState]) -> Option<String> {
-        let order: &[StateCategory] = if open {
-            &[StateCategory::Unstarted, StateCategory::Backlog, StateCategory::Started]
-        } else {
-            &[StateCategory::Completed]
-        };
+        if !open {
+            return done_state(states).map(|state| state.id.clone());
+        }
+        let order = [StateCategory::Unstarted, StateCategory::Backlog, StateCategory::Started];
         order.iter().find_map(|category| states.iter().find(|state| state.category == *category)).map(|s| s.id.clone())
     }
 
@@ -641,7 +640,7 @@ impl Project for crate::track::Sdk {
     async fn issues(&self, project: &str) -> Result<Vec<Issue>, bento_sdk::Error> {
         let (mut all, mut before) = (Vec::new(), None);
         for _ in 0..40 {
-            let page = self.client.read_project_issues(&self.workspace, project, before.as_deref(), None).await?;
+            let page = self.client.read_project_issues(&self.workspace, project, before.as_deref(), None, None).await?;
             all.extend(page.issues);
             match page.next {
                 Some(next) => before = Some(next),

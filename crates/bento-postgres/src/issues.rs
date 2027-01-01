@@ -7,10 +7,10 @@ use bento_domain::{
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
-use sqlx::PgConnection;
+use sqlx::{Execute, PgConnection, QueryBuilder};
 use uuid::Uuid;
 
-use crate::{Postgres, agent_sessions, documents, error, inbox, log, mentions, projects, suggestions};
+use crate::{Postgres, agent_sessions, conditions, documents, error, inbox, log, mentions, projects, suggestions};
 
 const PURGE_BATCH: i64 = 100;
 
@@ -44,6 +44,17 @@ struct Row {
     ci_status: Option<String>,
 }
 
+/// The worst CI status of the open merge requests of `issues i`, NULL without any.
+macro_rules! ci_status {
+    () => {
+        "(SELECT l.ci_status FROM external_links l
+                      WHERE l.issue_id = i.id AND l.kind = 'merge_request' AND l.state IN ('open', 'draft')
+                        AND l.ci_status <> 'none'
+                      ORDER BY array_position(ARRAY['failure', 'canceled', 'running', 'pending', 'success'], l.ci_status)
+                      LIMIT 1)"
+    };
+}
+
 /// A query that returns `Row`s.
 macro_rules! select {
     ($rest:literal) => {
@@ -52,11 +63,9 @@ macro_rules! select {
                     i.creator_id, i.assignee_id, i.project_id, i.milestone_id, i.cycle_id, i.created_at, i.updated_at,
                     i.started_at, i.completed_at, i.canceled_at, i.deleted_at, i.parent_id, i.recurring_task_id,
                     i.triage, i.sla_due_at,
-                    (SELECT l.ci_status FROM external_links l
-                      WHERE l.issue_id = i.id AND l.kind = 'merge_request' AND l.state IN ('open', 'draft')
-                        AND l.ci_status <> 'none'
-                      ORDER BY array_position(ARRAY['failure', 'canceled', 'running', 'pending', 'success'], l.ci_status)
-                      LIMIT 1) AS ci_status,
+                    ",
+            ci_status!(),
+            " AS ci_status,
                     ARRAY(SELECT x.label_id FROM issue_labels x WHERE x.issue_id = i.id ORDER BY x.label_id) AS labels
              FROM issues i JOIN teams t ON t.id = i.team_id ",
             $rest
@@ -296,17 +305,17 @@ async fn next_number(tx: &mut PgConnection, workspace: WorkspaceId, team: TeamId
 /// Sorted, without twice the same.
 /// Sets when the issue must be done by: from when its clock started, the deadline of its team for its priority, while
 /// it is open. A new deadline is alerted of again.
-async fn reckon_sla(tx: &mut PgConnection, id: IssueId) -> Result<()> {
+pub(crate) async fn reckon_sla(tx: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
     sqlx::query(
         "UPDATE issues i SET sla_alerted = CASE WHEN d.due IS DISTINCT FROM i.sla_due_at THEN 0 ELSE i.sla_alerted END,
                              sla_due_at = d.due
          FROM (SELECT x.id, CASE WHEN x.completed_at IS NULL AND x.canceled_at IS NULL THEN x.sla_started_at
                    + (SELECT make_interval(mins => s.minutes) FROM team_slas s
                       WHERE s.team_id = x.team_id AND s.priority = x.priority) END AS due
-               FROM issues x WHERE x.id = $1) d
+               FROM issues x WHERE x.id = ANY($1)) d
          WHERE i.id = d.id",
     )
-    .bind(id.0)
+    .bind(ids)
     .execute(tx)
     .await
     .map_err(error)?;
@@ -324,7 +333,7 @@ pub(crate) fn sorted(labels: &[LabelId]) -> Vec<LabelId> {
 pub(crate) async fn check_labels(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
-    team: TeamId,
+    team: impl Into<Option<TeamId>>,
     labels: &[LabelId],
 ) -> Result<()> {
     let ids: Vec<Uuid> = labels.iter().map(|label| label.0).collect();
@@ -333,7 +342,7 @@ pub(crate) async fn check_labels(
          FROM labels WHERE workspace_id = $1 AND id = ANY($3) AND (team_id IS NULL OR team_id = $2)",
     )
     .bind(workspace.0)
-    .bind(team.0)
+    .bind(team.into().map(|team| team.0))
     .bind(&ids)
     .fetch_one(&mut *tx)
     .await
@@ -634,7 +643,7 @@ pub(crate) async fn insert(
         write_criteria(tx, workspace, (by, person), id, (&ids, &new.criteria)).await?;
         said.insert("criteria".into(), json!(new.criteria));
     }
-    reckon_sla(tx, id).await?;
+    reckon_sla(tx, &[id.0]).await?;
     let issue = lock(tx, workspace, id).await?;
     said.extend(fields(&issue));
     log::event(tx, workspace, by, "issue.created", ("issue", id.0), &said.into()).await?;
@@ -803,7 +812,7 @@ pub(crate) async fn change(
     if saved.rows_affected() == 0 {
         return Err(StoreError::Invalid("state".into()));
     }
-    reckon_sla(tx, id).await?;
+    reckon_sla(tx, &[id.0]).await?;
     let new = lock(tx, workspace, id).await?;
     let (mut before, mut after) = (fields(&old), fields(&new));
     before.retain(|name, value| after.get(name) != Some(value));
@@ -818,7 +827,11 @@ pub(crate) async fn change(
         before.insert("description".into(), Value::Null);
         after.insert("description".into(), Value::Null);
     }
-    let event = json!({ "before": before, "after": after });
+    let mut event = json!({ "before": before, "after": after });
+    if let (Some(by), Some(event)) = (&change.moved_by, event.as_object_mut()) {
+        let by = json!({ "url": by.url, "title": by.title, "state": by.state.as_str() });
+        event.insert("pull_request".into(), by);
+    }
     log::event(tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
     tell(tx, workspace, by, (&old, &new), quiet).await?;
     agent_sessions::assigned(tx, workspace, by, id, (old.assignee, new.assignee)).await?;
@@ -926,7 +939,7 @@ impl IssueStore for Postgres {
         limit: u16,
     ) -> Result<Vec<Issue>> {
         let mut tx = self.tenant(workspace).await?;
-        sqlx::query_as::<_, Row>(select!(
+        let mut query = sqlx::query(select!(
             "WHERE i.workspace_id = $1 AND i.team_id = ANY($2) AND (i.deleted_at IS NOT NULL) = $3
                AND ($4 IS NULL OR i.assignee_id = $4) AND ($5 IS NULL OR i.creator_id = $5)
                AND ($6 IS NULL OR i.id < $6)
@@ -943,8 +956,7 @@ impl IssueStore for Postgres {
                                WHERE a.issue_id = i.id AND concat(a.team_key, '-', a.number) ILIKE $12)
                     OR EXISTS (SELECT 1 FROM documents d WHERE d.id = i.description_id AND d.markdown ILIKE $12)
                     OR EXISTS (SELECT 1 FROM comments c
-                               WHERE c.issue_id = i.id AND c.deleted_at IS NULL AND c.body ILIKE $12))
-             ORDER BY i.id DESC LIMIT $7"
+                               WHERE c.issue_id = i.id AND c.deleted_at IS NULL AND c.body ILIKE $12))"
         ))
         .bind(workspace.0)
         .bind(filter.teams.iter().map(|team| team.0).collect::<Vec<_>>())
@@ -967,13 +979,13 @@ impl IssueStore for Postgres {
         .bind(filter.state.map(|state| state.0))
         .bind(filter.recurring_task.map(|task| task.0))
         .bind(filter.recurring)
-        .bind(filter.triage)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(error)?
-        .into_iter()
-        .map(Issue::try_from)
-        .collect()
+        .bind(filter.triage);
+        let bound = query.take_arguments().map_err(StoreError::backend)?.unwrap_or_default();
+        let mut query = QueryBuilder::with_arguments(query.sql().as_str(), bound);
+        conditions::push(&mut query, &filter.conditions, ci_status!());
+        query.push(" ORDER BY i.id DESC LIMIT $7");
+        let rows: Vec<Row> = query.build_query_as().fetch_all(&mut *tx).await.map_err(error)?;
+        rows.into_iter().map(Issue::try_from).collect()
     }
 
     async fn change(&self, workspace: WorkspaceId, by: MemberId, id: IssueId, change: &IssueChange) -> Result<()> {
@@ -1599,7 +1611,7 @@ mod tests {
             merge: None,
             updated_at: Utc::now(),
         };
-        let (written, replaced) = LinkStore::upsert(&f.pg, f.ws, f.root, &page, None).await.unwrap();
+        let (written, replaced) = LinkStore::upsert(&f.pg, f.ws, f.root, &page, (None, None)).await.unwrap();
         assert_eq!((written.attachment, replaced), (Some(shot.id), vec![]));
         assert!(written.attachment_at.is_some(), "with its date");
         let said = f.events(issue).await.pop().unwrap();
@@ -1609,22 +1621,30 @@ mod tests {
 
         // Same URL: changed, not added; without an attachment it keeps it.
         let renamed = ExternalLink { title: Some("Board".into()), attachment: None, ..page.clone() };
-        LinkStore::upsert(&f.pg, f.ws, f.root, &renamed, None).await.unwrap();
+        LinkStore::upsert(&f.pg, f.ws, f.root, &renamed, (None, None)).await.unwrap();
         let list = LinkStore::list(&f.pg, f.ws, issue).await.unwrap();
         assert_eq!((list.len(), list[0].title.as_deref(), list[0].attachment), (1, Some("Board"), Some(shot.id)));
         // A new one replaces it, and the old is deleted.
-        let (_, replaced) =
-            LinkStore::upsert(&f.pg, f.ws, f.root, &ExternalLink { attachment: Some(newer.id), ..page.clone() }, None)
-                .await
-                .unwrap();
+        let (_, replaced) = LinkStore::upsert(
+            &f.pg,
+            f.ws,
+            f.root,
+            &ExternalLink { attachment: Some(newer.id), ..page.clone() },
+            (None, None),
+        )
+        .await
+        .unwrap();
         assert_eq!(replaced, [shot.id]);
         assert!(matches!(AttachmentStore::read(&f.pg, f.ws, shot.id).await, Err(StoreError::NotFound)));
         // Another issue's is refused, and a page has no state.
         let foreign = ExternalLink { attachment: Some(elsewhere.id), ..page.clone() };
-        let refused = LinkStore::upsert(&f.pg, f.ws, f.root, &foreign, None).await;
+        let refused = LinkStore::upsert(&f.pg, f.ws, f.root, &foreign, (None, None)).await;
         assert!(matches!(&refused, Err(StoreError::Invalid(w)) if w == "attachment"), "{refused:?}");
         let stated = ExternalLink { state: Some(LinkState::Open), ..page.clone() };
-        assert!(matches!(LinkStore::upsert(&f.pg, f.ws, f.root, &stated, None).await, Err(StoreError::Invalid(_))));
+        assert!(matches!(
+            LinkStore::upsert(&f.pg, f.ws, f.root, &stated, (None, None)).await,
+            Err(StoreError::Invalid(_))
+        ));
 
         // Deleting the attachment leaves the link; deleting the link deletes its attachment.
         let mr = ExternalLink {
@@ -1638,17 +1658,17 @@ mod tests {
             ..page.clone()
         };
         let brought = LinkCommits { shas: vec!["abc".into(), "def".into()], partial: false };
-        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, Some(&brought)).await.unwrap();
+        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, (Some(&brought), None)).await.unwrap();
         let found = async |sha| f.pg.links_of_commit(f.ws, sha).await.unwrap();
         assert_eq!(
             found("def").await.iter().map(|(l, p)| (l.url.as_str(), *p)).collect::<Vec<_>>(),
             [(mr.url.as_str(), false)]
         );
         // Written again without its commits, it keeps them; with others, those replace them.
-        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, None).await.unwrap();
+        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, (None, None)).await.unwrap();
         assert_eq!((found("abc").await.len(), found("de").await.len()), (1, 0));
         let squashed = LinkCommits { shas: vec!["abc".into(), "fed".into()], partial: true };
-        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, Some(&squashed)).await.unwrap();
+        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, (Some(&squashed), None)).await.unwrap();
         assert_eq!((found("def").await.len(), found("fed").await[0].1), (0, true));
         AttachmentStore::delete(&f.pg, f.ws, f.root, newer.id).await.unwrap();
         let said = f.events(issue).await.pop().unwrap();
@@ -1663,7 +1683,7 @@ mod tests {
             [(page.url.as_str(), None), (mr.url.as_str(), None)]
         );
         let with = ExternalLink { attachment: Some(elsewhere.id), issue: other, ..mr.clone() };
-        LinkStore::upsert(&f.pg, f.ws, f.root, &with, None).await.unwrap();
+        LinkStore::upsert(&f.pg, f.ws, f.root, &with, (None, None)).await.unwrap();
         assert_eq!(LinkStore::delete(&f.pg, f.ws, f.root, other, &mr.url).await.unwrap(), [elsewhere.id]);
         assert!(matches!(AttachmentStore::read(&f.pg, f.ws, elsewhere.id).await, Err(StoreError::NotFound)));
 
@@ -1673,7 +1693,7 @@ mod tests {
         for (n, status) in [CiStatus::Success, CiStatus::Failure, CiStatus::None].into_iter().enumerate() {
             let url = format!("https://github.com/o/r/pull/{}", n.saturating_add(10));
             let open = ExternalLink { url, state: Some(LinkState::Open), ci_status: status, ..mr.clone() };
-            LinkStore::upsert(&f.pg, f.ws, f.root, &open, None).await.unwrap();
+            LinkStore::upsert(&f.pg, f.ws, f.root, &open, (None, None)).await.unwrap();
         }
         assert_eq!(ci().await, CiStatus::Failure);
         assert!(matches!(LinkStore::delete(&f.pg, f.ws, f.root, other, &mr.url).await, Err(StoreError::NotFound)));
@@ -1681,7 +1701,7 @@ mod tests {
         assert_eq!((gone["before"]["url"].as_str(), &gone["after"]), (Some(mr.url.as_str()), &Value::Null));
 
         f.pg.trash(f.ws, f.root, issue).await.unwrap();
-        assert!(matches!(LinkStore::upsert(&f.pg, f.ws, f.root, &mr, None).await, Err(StoreError::NotFound)));
+        assert!(matches!(LinkStore::upsert(&f.pg, f.ws, f.root, &mr, (None, None)).await, Err(StoreError::NotFound)));
     }
 
     #[sqlx::test(migrations = "./migrations")]

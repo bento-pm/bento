@@ -4,7 +4,8 @@
 Bento runs the same without it, and shows nothing of code until an integration writes some. A merge request whose
 branch, title or description names an issue (`ENG-12`) is linked to it, with its state and its CI. It shows in the
 issue's **Code** section, as a dot in the lists, and on the run of the agent that pushed the branch. Once merged,
-"Closes ENG-12" (or *fixes*, *resolves*) moves the issue to its team's done state.
+"Closes ENG-12" (or *fixes*, *resolves*) moves the issue to its team's done state: the one marked **Merged** in the
+settings of the team, under **Statuses**. A team can have its issues [move earlier](#issues-that-move-along) too.
 
 ## Without it: the repositories of a project
 
@@ -58,6 +59,33 @@ bento-git backfill acme/billing     # one or more repositories of bento-git.toml
 ```
 
 It links each merged one that names an issue, ten a minute to stay under the forge's limits, and moves no issue.
+
+## Issues that move along
+
+In **Settings → Teams**, each team chooses, under **Pull requests**, the state its issues go to along with the merge
+requests (pull requests, on GitHub and Forgejo) that name them. It is the same with the three forges.
+
+| When it is | The issue goes to |
+|---|---|
+| A draft | The state chosen, or nowhere (the default) |
+| Open, or no longer a draft | The state chosen, or nowhere (the default) |
+| Merged | The done state if the merge says it closes the issue (the default), the state chosen, or nowhere |
+
+- **Never back.** An issue already in that state or further, in the order of the team's states, stays. So does a completed
+  or canceled one.
+- **Once per change.** What someone moves by hand stays where they put it, until the merge request changes state again.
+- **Several merge requests on an issue.** With a state chosen for *merged*, the issue moves once none is a draft or open
+  any more, if at least one was merged; no "Closes" is needed. With the default, the first merge that closes the issue
+  completes it, whatever the others are.
+- **The activity of the issue** names the merge request that moved it.
+- Members of the team and the admins change it. It counts for what happens from then, and a state that is deleted leaves
+  its step on *do nothing*.
+- An agent's session that succeeds with a pull request moves its issue to the last started state, whatever is chosen here.
+- Run `bento-git` in the version of Bento. An older one moves nothing before the merge, and completes what a merge closes
+  whatever the team chose; one newer than Bento completes nothing.
+
+In the API, `GET` and `PUT …/teams/{team}/pull_requests`. An integration of your own moves issues too when it sends
+`closes`, `true` or `false`, with the state of a merge request (`PUT …/issues/{issue}/external_links`).
 
 ## Merge from Bento
 

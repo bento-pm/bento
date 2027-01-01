@@ -140,7 +140,8 @@ pub async fn read_external_links(
 
 /// Add a link to an issue, or change the one at its URL
 ///
-/// What is not sent is cleared, but the attachment and the session: without one, the link keeps its own.
+/// What is not sent is cleared, but the attachment and the session: without one, the link keeps its own. With `closes`, a
+/// merge request that changes state moves the issue as `GET …/teams/{team}/pull_requests` says.
 #[utoipa::path(tag = "external-links", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("issue" = String, Path, description = "Id or identifier of the issue, such as `ENG-123`"),
@@ -212,7 +213,8 @@ pub(super) async fn upsert(
         merge: None,
         updated_at: chrono::Utc::now(),
     };
-    let (saved, gone) = stores.links.upsert(id, workspace.member, &link, commits).await.map_err(refusal)?;
+    let told = (commits, sent.closes);
+    let (saved, gone) = stores.links.upsert(id, workspace.member, &link, told).await.map_err(refusal)?;
     for attachment in gone {
         files.delete(&attachment_key(id, attachment)).await;
     }

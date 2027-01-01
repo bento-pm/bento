@@ -61,6 +61,8 @@ struct Rows {
     sessions: HashMap<String, UserId>,
     workspaces: Vec<WorkspaceRow>,
     teams: Vec<(WorkspaceId, TeamId, TeamDetails, Vec<MemberId>)>,
+    /// Of the teams that changed theirs.
+    states: HashMap<TeamId, Vec<WorkflowState>>,
     issues: Vec<(WorkspaceId, Issue, String)>,
     events: Vec<Event>,
     /// The first one has the number 1.
@@ -140,6 +142,7 @@ struct Rows {
     said_on_github: Vec<bento_domain::GitHubComment>,
     exports: Vec<bento_domain::Export>,
     recurring: Vec<bento_domain::RecurringTask>,
+    templates: Vec<(WorkspaceId, bento_domain::NamedTemplate)>,
     /// The followers of a task who follow its every issue.
     every_occurrence: Vec<(bento_domain::RecurringTaskId, MemberId)>,
     /// The links to choose a new password, by the hash of their token.
@@ -149,6 +152,7 @@ struct Rows {
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
     flows: HashMap<TeamId, bento_domain::TeamFlow>,
+    pull_request_states: HashMap<TeamId, bento_domain::PullRequestStates>,
     ai: HashMap<WorkspaceId, bento_domain::WorkspaceAi>,
     budgets: HashMap<(WorkspaceId, Option<TeamId>), bento_domain::Budget>,
     suggestions: Vec<(WorkspaceId, bento_domain::Suggestion)>,
@@ -491,10 +495,62 @@ impl TeamStore for Memory {
         };
         Ok(people.iter().map(|(id, _)| person(*id)).collect())
     }
-    /// One state, which has the id of the team.
+    /// At first one state, which has the id of the team.
     async fn states(&self, _: WorkspaceId, team: TeamId) -> Result<Vec<WorkflowState>> {
-        let (name, color) = ("Doing".into(), "#f2c94c".into());
-        Ok(vec![WorkflowState { id: WorkflowStateId(team.0), name, category: StateCategory::Started, color }])
+        let (id, name, color) = (WorkflowStateId(team.0), "Doing".into(), "#f2c94c".into());
+        let first = WorkflowState { id, name, category: StateCategory::Started, color, role: None };
+        Ok(self.data().states.entry(team).or_insert_with(|| vec![first]).clone())
+    }
+    // Enough for the routes: the order, the roles and the issues are tested with the database.
+    async fn add_state(&self, ws: WorkspaceId, _: MemberId, team: TeamId, new: &bento_domain::NewState) -> Result<()> {
+        let mut states = self.states(ws, team).await?;
+        if states.iter().any(|state| state.name.eq_ignore_ascii_case(&new.name)) {
+            return Err(StoreError::Conflict("name".into()));
+        }
+        let bento_domain::NewState { name, category, color } = new.clone();
+        states.push(WorkflowState { id: WorkflowStateId::new(), name, category, color, role: None });
+        self.data().states.insert(team, states);
+        Ok(())
+    }
+    async fn change_state(
+        &self,
+        ws: WorkspaceId,
+        _: MemberId,
+        team: TeamId,
+        state: WorkflowStateId,
+        change: &bento_domain::StateChange,
+    ) -> Result<()> {
+        let mut states = self.states(ws, team).await?;
+        let found = states.iter_mut().find(|s| s.id == state).ok_or(StoreError::NotFound)?;
+        if change.role.is_some_and(|role| role.category() != found.category) {
+            return Err(StoreError::Invalid("role".into()));
+        }
+        let bento_domain::StateChange { name, color, role, .. } = change.clone();
+        found.name = name.unwrap_or_else(|| found.name.clone());
+        found.color = color.unwrap_or_else(|| found.color.clone());
+        found.role = role.or(found.role);
+        self.data().states.insert(team, states);
+        Ok(())
+    }
+    async fn delete_state(
+        &self,
+        ws: WorkspaceId,
+        _: MemberId,
+        team: TeamId,
+        state: WorkflowStateId,
+        to: WorkflowStateId,
+    ) -> Result<()> {
+        let mut states = self.states(ws, team).await?;
+        let old = states.iter().find(|s| s.id == state).cloned().ok_or(StoreError::NotFound)?;
+        if to == state || !states.iter().any(|s| s.id == to) {
+            return Err(StoreError::Invalid("to".into()));
+        }
+        states.retain(|s| s.id != state);
+        if !states.iter().any(|s| s.category == old.category) {
+            return Err(StoreError::Invalid("last".into()));
+        }
+        self.data().states.insert(team, states);
+        Ok(())
     }
     async fn join(&self, _: WorkspaceId, _: MemberId, team: TeamId, member: MemberId) -> Result<()> {
         self.data().teams.iter_mut().filter(|t| t.1 == team).for_each(|t| t.3.push(member));
@@ -1169,6 +1225,8 @@ impl IssueStore for Memory {
                 && before.is_none_or(|before| i.id.0 < before.0)
                 && f.parent.is_none_or(|parent| i.parent == Some(parent))
                 && f.triage.is_none_or(|triage| i.triage == triage)
+                // `filters` tests them, on Postgres.
+                && f.conditions.groups.is_empty()
                 && text.as_deref().is_none_or(|text| {
                     i.title.to_lowercase().contains(text) || i.identifier().to_lowercase().contains(text)
                 })
@@ -1596,7 +1654,7 @@ impl LinkStore for Memory {
         workspace: WorkspaceId,
         _: MemberId,
         link: &bento_domain::ExternalLink,
-        commits: Option<&bento_domain::LinkCommits>,
+        (commits, _): (Option<&bento_domain::LinkCommits>, Option<bool>),
     ) -> Result<(bento_domain::ExternalLink, Vec<AttachmentId>)> {
         let mut data = self.data();
         let attachment_at = match link.attachment {
@@ -1730,6 +1788,23 @@ impl LinkStore for Memory {
     }
     async fn forges(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Forge>> {
         Ok(self.data().forges.iter().filter(|(w, _)| *w == workspace).map(|(_, f)| f.clone()).collect())
+    }
+    async fn pull_request_states(&self, _: WorkspaceId, team: TeamId) -> Result<bento_domain::PullRequestStates> {
+        Ok(self.data().pull_request_states.get(&team).cloned().unwrap_or_default())
+    }
+    async fn set_pull_request_states(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        team: TeamId,
+        states: &bento_domain::PullRequestStates,
+    ) -> Result<()> {
+        // The one state of a team has its id.
+        if [states.draft, states.open, states.merged].into_iter().flatten().any(|state| state.0 != team.0) {
+            return Err(StoreError::Invalid("state".into()));
+        }
+        self.data().pull_request_states.insert(team, states.clone());
+        Ok(())
     }
     async fn set_forges(&self, workspace: WorkspaceId, _: MemberId, forges: &[bento_domain::Forge]) -> Result<()> {
         let mut data = self.data();
@@ -1879,6 +1954,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         docs: memory.clone(),
         cycles: memory.clone(),
         recurring: memory.clone(),
+        templates: memory.clone(),
         events: memory.clone(),
         changes: memory.clone(),
         documents: memory.clone(),
@@ -1966,6 +2042,9 @@ macro_rules! app {
         .await
     };
 }
+
+/// The lists filtered by conditions, on Postgres.
+mod filters;
 
 struct Client<'a, S> {
     app: &'a S,
@@ -2684,16 +2763,28 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     let team = |n: usize| teams[n]["id"].as_str().unwrap().to_owned();
     let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
     memory.data().workspaces[0].1.push((bob_id, Role::Member));
-    let views = format!("{ws}/views");
+    let views = format!("{ws}/views?format=2");
+    let path = |view: &Value| format!("{ws}/views/{}?format=2", view["id"].as_str().unwrap());
     let new = |name: &str, team: String, shared: bool, filter: Value| json!({ "name": name, "team": team, "shared": shared, "filter": filter });
 
     let (status, mine) = ann.json(Method::POST, &views, new(" Mine ", team(0), false, json!({}))).await;
     assert_eq!((status, &mine["name"], &mine["shared"]), (200, &json!("Mine"), &json!(false)));
     assert_eq!(mine["filter"]["group"], "state", "what is left out takes its default");
-    let urgent = json!({ "priorities": ["urgent"], "states": [{ "category": "started", "name": "Doing" }],
-        "assignees": [null, bob_id], "group": "priority", "order": "due_date" });
+    let (_, states) = ann.send(TestRequest::with_uri(&format!("{ws}/teams/{}/states", team(0)))).await;
+    let all = |conditions: Value| json!({ "conditions": { "groups": [{ "conditions": conditions }] } });
+    let any_of =
+        |property: &str, values: Value| all(json!([{ "property": property, "op": "any_of", "values": values }]));
+    let mut urgent = all(json!([
+        { "property": "priority", "op": "is", "values": ["urgent"] },
+        { "property": "state", "op": "is_not", "values": [states[0]["id"]] },
+        { "property": "assignee", "op": "any_of", "values": [null, bob_id] },
+        { "property": "creator", "op": "is", "values": [me["id"]] },
+    ]));
+    (urgent["group"], urgent["order"]) = (json!("priority"), json!("due_date"));
     let (status, ours) = ann.json(Method::POST, &views, new("Urgent", team(0), true, urgent.clone())).await;
-    assert_eq!((status, &ours["owner"], &ours["filter"]["states"]), (200, &me["id"], &urgent["states"]));
+    assert_eq!((status, &ours["owner"]), (200, &me["id"]), "{ours}");
+    let kept = &ours["filter"]["conditions"]["groups"][0];
+    assert_eq!((&kept["join"], &kept["conditions"]), (&json!("and"), &urgent["conditions"]["groups"][0]["conditions"]));
 
     // How it shows the issues is kept too, but for a sub-grouping that gathers nothing.
     for (sub, kept) in [("label", json!("label")), ("project", Value::Null), ("none", Value::Null)] {
@@ -2702,7 +2793,7 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
         let filter = &view["filter"];
         assert_eq!((status, &filter["group"], &filter["sub_group"]), (200, &json!("project"), &kept), "{sub}");
         assert_eq!((&filter["reverse"], &filter["empty_groups"]), (&json!(true), &json!(true)));
-        ann.bytes(Method::DELETE, &format!("{views}/{}", view["id"].as_str().unwrap()), b"").await;
+        ann.bytes(Method::DELETE, &path(&view), b"").await;
     }
 
     // Nothing in a filter is left out unseen.
@@ -2710,11 +2801,16 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     for (wrong, status) in [
         (new("", team(0), false, json!({})), 422),
         (new("X", team(0), false, json!({ "recurring": true })), 400),
-        (new("X", team(0), false, json!({ "priorities": ["soon"] })), 400),
-        (new("X", team(0), false, json!({ "states": [{ "category": "unstarted", "name": "Doing" }] })), 422),
-        (new("X", team(0), false, json!({ "assignees": [uuid::Uuid::now_v7()] })), 422),
-        (new("X", team(0), false, json!({ "labels": [uuid::Uuid::now_v7()] })), 422),
-        (new("X", team(0), false, json!({ "priorities": vec!["low"; 101] })), 422),
+        (new("X", team(0), false, any_of("priority", json!(["soon"]))), 422),
+        (new("X", team(0), false, json!({ "priorities": ["low"] })), 400),
+        (new("X", team(0), false, any_of("state", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("assignee", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("creator", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("label", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("project", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("milestone", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("cycle", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("priority", json!(vec!["low"; 101]))), 422),
         (new("X", uuid::Uuid::now_v7().to_string(), false, json!({})), 404),
         (new("X", "nope".into(), false, json!({})), 404),
     ] {
@@ -2730,23 +2826,22 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
         made["id"].as_str().unwrap().to_owned()
     };
     let (deps, elsewhere) = (task(team(0)).await, task(team(1)).await);
-    for (task, status) in [(deps.as_str(), 200), ("any", 200), (elsewhere.as_str(), 422), ("nope", 422)] {
-        let body = new("Maintenance", team(0), false, json!({ "recurring_task": task }));
+    for (task, status) in [(deps.as_str(), 200), (elsewhere.as_str(), 422), ("nope", 422)] {
+        let body = new("Maintenance", team(0), false, any_of("recurring_task", json!([task])));
         let (got, view) = ann.json(Method::POST, &views, body).await;
         assert_eq!(got, status, "{task}: {view}");
         if status == 200 {
-            assert_eq!(view["filter"]["recurring_task"], task);
-            ann.bytes(Method::DELETE, &format!("{views}/{}", view["id"].as_str().unwrap()), b"").await;
+            ann.bytes(Method::DELETE, &path(&view), b"").await;
         }
     }
-    let unknown = new("X", team(0), false, json!({ "recurring_task": uuid::Uuid::now_v7() }));
+    let unknown = new("X", team(0), false, any_of("recurring_task", json!([uuid::Uuid::now_v7()])));
     assert_eq!(ann.json(Method::POST, &views, unknown).await.0, 422);
 
     // Bob sees the shared one only, changes neither, and shares only with a team he is in.
     let (status, seen) = bob.send(TestRequest::with_uri(&views)).await;
     assert_eq!((status, seen.as_array().unwrap().len(), &seen[0]["name"]), (200, 1, &json!("Urgent")));
-    let mine_path = format!("{views}/{}", mine["id"].as_str().unwrap());
-    let ours_path = format!("{views}/{}", ours["id"].as_str().unwrap());
+    let mine_path = path(&mine);
+    let ours_path = path(&ours);
     assert_eq!(bob.send(TestRequest::with_uri(&mine_path)).await.0, 404);
     assert_eq!(bob.send(TestRequest::with_uri(&ours_path)).await.0, 200);
     assert_eq!(bob.json(Method::PATCH, &mine_path, json!({ "name": "Taken" })).await.0, 404);
@@ -2756,7 +2851,7 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     assert_eq!(bob.json(Method::POST, &views, new("Team", team(0), true, json!({}))).await.0, 403);
     let (status, his) = bob.json(Method::POST, &views, new("His", team(0), false, json!({}))).await;
     assert_eq!(status, 200);
-    let his_path = format!("{views}/{}", his["id"].as_str().unwrap());
+    let his_path = path(&his);
     assert_eq!(ann.send(TestRequest::with_uri(&his_path)).await.0, 404, "personal, even for an admin");
     assert_eq!(bob.json(Method::PATCH, &his_path, json!({ "shared": true })).await.0, 403, "not in the team");
     assert_eq!(bob.bytes(Method::PUT, &format!("{ws}/teams/{}/members/{bob_id}", team(0)), b"").await.0, 200);
@@ -2768,7 +2863,7 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     assert_eq!((status, &renamed["name"], &renamed["owner"]), (200, &json!("Bob's"), &his["owner"]));
     let (status, left) = ann.bytes(Method::DELETE, &his_path, b"").await;
     assert_eq!((status, left.as_array().unwrap().len()), (200, 2));
-    let wrong = json!({ "filter": { "labels": ["nope"] } });
+    let wrong = json!({ "filter": any_of("label", json!(["nope"])) });
     assert_eq!(ann.json(Method::PATCH, &mine_path, wrong).await.0, 422);
     let (status, changed) = ann.json(Method::PATCH, &mine_path, json!({ "filter": { "board": true } })).await;
     assert_eq!((status, &changed["filter"]["board"], &changed["name"]), (200, &json!(true), &json!("Mine")));
@@ -3222,10 +3317,11 @@ async fn the_activity_of_an_issue_comes_from_its_events() {
     };
     let before = json!({ "priority": 0, "estimate": null, "due_date": "2027-01-31", "later": 1 });
     let after = json!({ "priority": 1, "estimate": 3, "due_date": null, "later": 2 });
+    let request = json!({ "url": "https://github.com/o/r/pull/1", "title": "Ship it", "state": "open" });
     let mut events = vec![
         event("issue.created", json!({ "title": "Ship" })),
         event("issue.unheard_of", json!({})),
-        event("issue.updated", json!({ "before": before, "after": after })),
+        event("issue.updated", json!({ "before": before, "after": after, "pull_request": request })),
     ];
     events.extend((0..98).map(|_| event("issue.trashed", json!({}))));
     memory.data().events = events;
@@ -3234,6 +3330,7 @@ async fn the_activity_of_an_issue_comes_from_its_events() {
     let (status, page) = ann.send(TestRequest::with_uri(&path)).await;
     assert_eq!((status, page["activity"].as_array().unwrap().len()), (200, 99), "one is unheard of");
     assert_eq!((&page["activity"][0]["action"], &page["activity"][0]["changes"]), (&json!("created"), &json!([])));
+    assert_eq!((&page["activity"][0]["pull_request"], &page["activity"][1]["pull_request"]), (&Value::Null, &request));
     let changes = page["activity"][1]["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 3);
     for change in [
@@ -3490,6 +3587,13 @@ async fn each_one_is_told_what_they_may_see() {
     assert_eq!((&a, &b), (&json!(["labels"]), &json!(["labels"])), "a shared label");
     let (a, b) = told("label_group", label, Delete, json!({ "team": hidden })).await;
     assert_eq!((a, b), (json!(["labels"]), json!([])), "one of a team unseen");
+    let said_of = json!([{ "states": { "team": hidden } }]);
+    let (a, b) = told("workflow_state", label, Upsert, json!({ "team": hidden })).await;
+    assert_eq!((a, b), (said_of.clone(), json!([])), "the states of a team unseen");
+    let (a, b) = told("workflow_state", label, Delete, json!({ "team": hidden, "moved": false })).await;
+    assert_eq!((a, b), (said_of, json!([])));
+    let (a, b) = told("workflow_state", label, Delete, json!({ "team": hidden, "moved": true })).await;
+    assert_eq!((a, b), (json!("reload"), json!([])), "its issues moved: only who sees them reads them again");
     let view = |team: TeamId, shared: bool| json!({ "team": team, "owner": ann.0, "shared": shared });
     let views = json!(["views"]);
     assert_eq!(told("view", label, Upsert, view(open, false)).await, (views.clone(), json!([])), "personal");
@@ -6273,6 +6377,7 @@ mod exports;
 mod extensions;
 mod first_steps;
 mod github;
+mod issue_templates;
 mod links;
 mod mcp;
 mod mcp_documents;
@@ -6282,8 +6387,10 @@ mod mcp_steer;
 mod mcp_work;
 mod merge_rules;
 mod oauth;
+mod pull_requests;
 mod reviews;
 mod rounds;
+mod states;
 mod why;
 
 /// Checks the schedule only: what it holds, and firing, are tested with the database.

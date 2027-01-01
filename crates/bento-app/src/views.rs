@@ -1,7 +1,7 @@
 //! Saved views: the filter of a team's issues, kept under a name, for oneself or for the team. The sidebar lists
 //! them under their team; `list.rs` shows one with its filter.
 
-use bento_api::{NewSavedView, SavedView, SavedViewChange, Team, rules};
+use bento_api::{FILTER_FORMAT, NewSavedView, Operator, Property, SavedView, SavedViewChange, Team, rules};
 use rune::{Autofill, El, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::{MenuItem, MenuState, Switch};
 
@@ -45,23 +45,37 @@ impl State {
     pub fn load_views(&mut self) {
         let Some(workspace) = self.workspace_path() else { return };
         self.views.workspace = Some(workspace.clone());
-        self.get(&format!("{workspace}/views"), move |s, views: Result<Vec<SavedView>, Failure>, tx| {
-            if s.views.workspace.as_deref() != Some(workspace.as_str()) {
-                return;
-            }
-            let first = s.views.list.is_none();
-            match views {
-                Ok(views) => s.views.list = Some(views),
-                Err(failure) => {
-                    s.views.list = Some(Vec::new());
-                    s.issues.error = Some(failure.message);
+        self.get(
+            &format!("{workspace}/views?format={FILTER_FORMAT}"),
+            move |s, views: Result<Vec<SavedView>, Failure>, tx| {
+                if s.views.workspace.as_deref() != Some(workspace.as_str()) {
+                    return;
                 }
-            }
-            // A view's page waits for them.
-            if first && matches!(s.route, Route::View { .. }) {
-                s.open_issues(tx);
-            }
-        });
+                let first = s.views.list.is_none();
+                let before = s.open_view().filter(|_| !s.view_changed()).map(|view| view.filter.clone());
+                match views {
+                    Ok(views) => {
+                        s.views.list = Some(views);
+                        // Saved anew by someone, or as a state it names was deleted: the list follows, unless they
+                        // changed its menus.
+                        let now = s.open_view().map(|view| view.filter.clone());
+                        if let (Some(before), Some(now)) = (before, now)
+                            && before != now
+                        {
+                            s.issues.apply(&now);
+                        }
+                    }
+                    Err(failure) => {
+                        s.views.list = Some(Vec::new());
+                        s.issues.error = Some(failure.message);
+                    }
+                }
+                // A view's page waits for them.
+                if first && matches!(s.route, Route::View { .. }) {
+                    s.open_issues(tx);
+                }
+            },
+        );
     }
 
     /// The view whose issues are open.
@@ -104,7 +118,11 @@ impl State {
             _ => {
                 let Some(team) = self.listed_team() else { return };
                 // Any recurring task: the team's Maintenance view, shared when they may (#155).
-                let maintenance = self.issues.task_wanted == Some(None);
+                let mut conditions = self.issues.conditions.all();
+                let any = conditions
+                    .next()
+                    .is_some_and(|one| one.property == Property::RecurringTask && one.op == Operator::NotEmpty);
+                let maintenance = any && conditions.next().is_none();
                 let name = if maintenance { TextEdit::new(t!("views.maintenance")) } else { TextEdit::default() };
                 let shared = maintenance && self.may_share(&team.id);
                 ViewForm { team: team.id.clone(), name, shared, ..ViewForm::default() }
@@ -124,12 +142,12 @@ impl State {
         let (method, path, body) = match &form.editing {
             Some(id) => {
                 let change = SavedViewChange { name: Some(name), shared: Some(form.shared), filter: None };
-                ("PATCH", format!("{workspace}/views/{id}"), Body::json(&change))
+                ("PATCH", format!("{workspace}/views/{id}?format={FILTER_FORMAT}"), Body::json(&change))
             }
             None => {
                 let new =
                     NewSavedView { team: form.team.clone(), name, shared: form.shared, filter: self.issues.filter() };
-                ("POST", format!("{workspace}/views"), Body::json(&new))
+                ("POST", format!("{workspace}/views?format={FILTER_FORMAT}"), Body::json(&new))
             }
         };
         let editing = form.editing.is_some();
@@ -156,7 +174,7 @@ impl State {
     /// Saves the menus of the list in the open view.
     pub fn save_view_filter(&mut self, tx: &mut Tx) {
         let (Some(workspace), Some(view)) = (self.workspace_path(), self.open_view()) else { return };
-        let path = format!("{workspace}/views/{}", view.id);
+        let path = format!("{workspace}/views/{}?format={FILTER_FORMAT}", view.id);
         let change = SavedViewChange { filter: Some(self.issues.filter()), ..SavedViewChange::default() };
         self.change(
             request("PATCH", &path, Body::json(&change)),
@@ -174,7 +192,7 @@ impl State {
 
     pub fn delete_view(&mut self, tx: &mut Tx) {
         let (Some(workspace), Some(view)) = (self.workspace_path(), self.open_view()) else { return };
-        let path = format!("{workspace}/views/{}", view.id);
+        let path = format!("{workspace}/views/{}?format={FILTER_FORMAT}", view.id);
         let team = self.listed_team().map(|team| team.key.clone());
         let to =
             team.map(|key| Route::TeamIssues { workspace: self.route.workspace().unwrap_or_default().into(), key });
@@ -260,7 +278,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     }
 }
 
-fn overlay(t: &Theme, key: &str, panel: El, window: (f32, f32)) -> El {
+pub fn overlay(t: &Theme, key: &str, panel: El, window: (f32, f32)) -> El {
     el().key(key.to_owned())
         .absolute(crate::ui::origin().0, crate::ui::origin().1)
         .size(window.0, window.1)

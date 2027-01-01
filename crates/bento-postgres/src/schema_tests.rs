@@ -22,6 +22,20 @@ pub async fn first_workspace(pg: &Postgres) -> WorkspaceId {
     sqlx::query_scalar("SELECT id FROM workspaces").fetch_one(&pg.0).await.map(WorkspaceId).unwrap()
 }
 
+/// A workspace and its owner on a database of an older migration, which the code of today may not write to.
+pub async fn old_workspace(pg: &Postgres) -> WorkspaceId {
+    sqlx::query_scalar(
+        "WITH u AS (INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'Ann', 'x') RETURNING id),
+              w AS (INSERT INTO workspaces (url_key, name) VALUES ('bento', 'Bento') RETURNING id)
+         INSERT INTO workspace_members (workspace_id, user_id, role) SELECT w.id, u.id, 'owner' FROM w, u
+         RETURNING workspace_id",
+    )
+    .fetch_one(&pg.0)
+    .await
+    .map(WorkspaceId)
+    .unwrap()
+}
+
 pub fn first_team() -> TeamDetails {
     TeamDetails { key: TeamKey::try_from("ENG".to_string()).unwrap(), name: "Engineering".into(), private: false }
 }

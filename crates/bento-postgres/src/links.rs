@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use bento_domain::ports::{LinkStore, Result, StoreError};
 use bento_domain::{
     AgentSessionId, AttachmentId, ChangeOp, CiStatus, ExternalLink, ExternalRef, Forge, IssueId, Kind, LinkCommits,
-    LinkKind, LinkMerge, LinkProvider, LinkState, MemberId, MergeState, NewNotification, RuleSignature, Verdict,
-    WorkspaceId,
+    LinkKind, LinkMerge, LinkProvider, LinkState, MemberId, MergeState, NewNotification, PullRequestStates,
+    RuleSignature, TeamId, Verdict, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::issues::lock_open;
-use crate::{Postgres, error, inbox, log};
+use crate::{Postgres, error, inbox, log, pull_requests};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -293,16 +293,16 @@ async fn write_commits(
 }
 
 /// A session's pull request, in the caller's transaction: a link of the session and of its issue. One there already
-/// keeps what it says and passes to this session.
+/// keeps what it says and passes to this session. Returns it as it was and as it is.
 pub(crate) async fn pull_request(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
     by: MemberId,
     (issue, session): (IssueId, AgentSessionId),
     url: &str,
-) -> Result<()> {
+) -> Result<(Option<ExternalLink>, ExternalLink)> {
     let found = one(tx, issue, url).await?;
-    let link = match found {
+    let link = match found.clone() {
         Some(link) => link,
         None => ExternalLink {
             issue,
@@ -323,7 +323,7 @@ pub(crate) async fn pull_request(
             updated_at: Utc::now(),
         },
     };
-    write(tx, workspace, by, &ExternalLink { session: Some(session), ..link }).await.map(drop)
+    write(tx, workspace, by, &ExternalLink { session: Some(session), ..link }).await.map(|(now, _)| (found, now))
 }
 
 /// The links that show an attachment about to be deleted, in the caller's transaction. Call `unattached` with them
@@ -391,13 +391,17 @@ impl LinkStore for Postgres {
         workspace: WorkspaceId,
         by: MemberId,
         link: &ExternalLink,
-        commits: Option<&LinkCommits>,
+        (commits, closes): (Option<&LinkCommits>, Option<bool>),
     ) -> Result<(ExternalLink, Vec<AttachmentId>)> {
         let mut tx = self.tenant(workspace).await?;
         lock_open(&mut tx, workspace, link.issue).await?;
+        let before = one(&mut tx, link.issue, &link.url).await?;
         let written = write(&mut tx, workspace, by, link).await?;
         if let Some(commits) = commits {
             write_commits(&mut tx, workspace, link, commits).await?;
+        }
+        if let Some(closes) = closes {
+            pull_requests::follow(&mut tx, workspace, by, (before.as_ref(), &written.0), closes).await?;
         }
         tx.commit().await.map_err(error)?;
         Ok(written)
@@ -634,6 +638,22 @@ impl LinkStore for Postgres {
         forges(&mut *self.tenant(workspace).await?, workspace).await
     }
 
+    async fn pull_request_states(&self, workspace: WorkspaceId, team: TeamId) -> Result<PullRequestStates> {
+        pull_requests::states(&mut *self.tenant(workspace).await?, workspace, team).await
+    }
+
+    async fn set_pull_request_states(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        states: &PullRequestStates,
+    ) -> Result<()> {
+        let mut tx = self.tenant(workspace).await?;
+        pull_requests::set_states(&mut tx, workspace, by, team, states).await?;
+        tx.commit().await.map_err(error)
+    }
+
     async fn set_forges(&self, workspace: WorkspaceId, by: MemberId, list: &[Forge]) -> Result<()> {
         let mut tx = self.tenant(workspace).await?;
         sqlx::query("DELETE FROM workspace_forges WHERE workspace_id = $1")
@@ -695,7 +715,7 @@ mod tests {
             merge: None,
             updated_at: Utc::now(),
         };
-        let put = async |link: ExternalLink| pg.upsert(ws, admin, &link, None).await.unwrap().0;
+        let put = async |link: ExternalLink| pg.upsert(ws, admin, &link, (None, None)).await.unwrap().0;
         let review = async |head: &str, verdict| {
             let said = NewReview {
                 issue,
@@ -798,7 +818,9 @@ mod tests {
         let ruling = MergeRuling { forge: Some(forge), ..MergeRuling::default() };
         pg.set_merge_ruling(ws, admin, &ruling).await.unwrap();
         let forged = attach(admin).await;
-        assert!(matches!(pg.upsert(ws, admin, &forged, None).await, Err(StoreError::Invalid(what)) if what == "diff"));
+        assert!(
+            matches!(pg.upsert(ws, admin, &forged, (None, None)).await, Err(StoreError::Invalid(what)) if what == "diff")
+        );
         put(attach(forge).await).await;
         review("aaa", Verdict::Approved).await;
 

@@ -18,7 +18,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::teams::{not_found, own_workspace, seen};
-use super::{Answer, Refusal, by_hand};
+use super::{Answer, Refusal, by_hand, conditions};
 use crate::Stores;
 
 const PAGE: u16 = 100;
@@ -257,6 +257,7 @@ pub struct ListQuery {
     label: Option<LabelId>,
     recurring_task: Option<Occurrences>,
     triage: Option<bool>,
+    filter: Option<String>,
 }
 
 /// The `recurring_task` of a list: `any`, or the id of one.
@@ -291,6 +292,7 @@ pub(super) fn occurrences(filter: IssueFilter, of: Option<Occurrences>) -> Issue
     ("label" = Option<String>, Query, description = "Only those with this label"),
     ("recurring_task" = Option<String>, Query, description = "Only those this recurring task created, or `any`: those of any recurring task"),
     ("triage" = Option<bool>, Query, description = "`true`: only those waiting in triage. `false`: only those taken in"),
+    ("filter" = Option<String>, Query, description = "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid"),
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "No such team", body = Problem),
@@ -310,6 +312,7 @@ pub async fn read_issues(
         trashed: query.trashed,
         label: query.label,
         triage: query.triage,
+        conditions: conditions::from_query(query.filter.as_deref())?,
         ..IssueFilter::default()
     };
     let filter = occurrences(filter, query.recurring_task);
@@ -327,6 +330,7 @@ enum MyRole {
 pub struct MineQuery {
     role: MyRole,
     before: Option<IssueId>,
+    filter: Option<String>,
 }
 
 /// List the signed-in person's issues
@@ -336,6 +340,7 @@ pub struct MineQuery {
     ("id" = String, Path, description = "Id of the workspace"),
     ("role" = String, Query, description = "`assignee`: assigned to them. `creator`: created by them"),
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
+    ("filter" = Option<String>, Query, description = "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid"),
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "Not a member of this workspace", body = Problem),
@@ -354,8 +359,9 @@ pub async fn read_my_issues(
         MyRole::Assignee => (me, None),
         MyRole::Creator => (None, me),
     };
-    let filter =
-        IssueFilter { teams: teams.iter().map(|team| team.id).collect(), assignee, creator, ..IssueFilter::default() };
+    let conditions = conditions::from_query(query.filter.as_deref())?;
+    let teams = teams.iter().map(|team| team.id).collect();
+    let filter = IssueFilter { teams, assignee, creator, conditions, ..IssueFilter::default() };
     page(&stores, &workspace, &filter, query.before).await
 }
 
@@ -368,6 +374,7 @@ pub async fn read_my_issues(
     ("member" = String, Path, description = "Id of their membership"),
     ("role" = String, Query, description = "`assignee`: assigned to them. `creator`: created by them. `mentioned`: `@` and their name is in the description or a comment"),
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
+    ("filter" = Option<String>, Query, description = "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid"),
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "Not a member of this workspace, or not someone a guest meets", body = Problem),
@@ -395,7 +402,9 @@ pub async fn read_member_issues(
             return Err(not_found());
         }
     }
-    let mut filter = IssueFilter { teams: teams.iter().map(|team| team.id).collect(), ..IssueFilter::default() };
+    let conditions = conditions::from_query(query.filter.as_deref())?;
+    let teams = teams.iter().map(|team| team.id).collect();
+    let mut filter = IssueFilter { teams, conditions, ..IssueFilter::default() };
     match query.role {
         MemberRole::Assignee => filter.assignee = Some(member),
         MemberRole::Creator => filter.creator = Some(member),
@@ -416,12 +425,14 @@ enum MemberRole {
 pub struct MemberQuery {
     role: MemberRole,
     before: Option<IssueId>,
+    filter: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct SearchQuery {
     q: String,
     before: Option<IssueId>,
+    filter: Option<String>,
 }
 
 /// Search the issues
@@ -432,6 +443,7 @@ pub struct SearchQuery {
     ("id" = String, Path, description = "Id of the workspace"),
     ("q" = String, Query, description = "What to look for, 1 to 200 characters"),
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
+    ("filter" = Option<String>, Query, description = "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid"),
 ), responses(
     (status = 200, description = "One page, the last created first", body = IssuePage),
     (status = 404, description = "Not a member of this workspace", body = Problem),
@@ -447,8 +459,9 @@ pub async fn search_issues(
     let text = searched(&query.q)?;
     let workspace = own_workspace(&req, &stores, *id).await?;
     let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
-    let filter =
-        IssueFilter { teams: teams.iter().map(|team| team.id).collect(), text: Some(text), ..IssueFilter::default() };
+    let conditions = conditions::from_query(query.filter.as_deref())?;
+    let teams = teams.iter().map(|team| team.id).collect();
+    let filter = IssueFilter { teams, text: Some(text), conditions, ..IssueFilter::default() };
     page(&stores, &workspace, &filter, query.before).await
 }
 
@@ -501,6 +514,9 @@ pub(super) async fn create(
     } else {
         members_only(&team_seen)?;
     }
+    // What a template brings, nobody wrote here: a program may have (ADR-0053).
+    let by_hand = by_hand && body.template.is_none();
+    let body = super::issue_templates::fill(stores, workspace, &team_seen, body).await?;
     let new = bento_domain::NewIssue {
         title: title(&body.title)?,
         description: description(body.description)?,
@@ -610,6 +626,7 @@ pub(super) async fn change(
         cycle: body.cycle.as_ref().map(|new| new.as_deref().map(cycle).transpose()).transpose()?,
         triage: body.triage,
         by_hand,
+        moved_by: None,
     };
     stores.issues.change(workspace.id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
     answer(stores, workspace, issue.id).await
@@ -753,6 +770,7 @@ fn activity(event: Event) -> Option<Activity> {
         actor: event.actor.map(|member| member.to_string()),
         action,
         changes: changes.collect(),
+        pull_request: event.payload.get("pull_request").and_then(|by| serde_json::from_value(by.clone()).ok()),
     })
 }
 

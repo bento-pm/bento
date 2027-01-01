@@ -9,6 +9,39 @@ curl -H "Authorization: Bearer bento_…" https://bento.example.com/api/v1/me
 
 Bento is an [MCP server](MCP) too.
 
+## Filter issues
+
+Each list of issues takes `filter`: groups of conditions, in JSON, the same as the `conditions` of a saved view. This one
+finds the issues of a project that are not Ann's and are due before the new year, and, whatever those say, the urgent
+ones:
+
+```bash
+curl -G -H "Authorization: Bearer bento_…" "https://bento.example.com/api/v1/workspaces/$WORKSPACE/teams/$TEAM/issues" \
+  --data-urlencode 'filter={"join": "or", "groups": [
+    {"conditions": [
+      {"property": "project", "op": "is", "values": ["'$PROJECT'"]},
+      {"property": "assignee", "op": "is_not", "values": ["'$ANN'"]},
+      {"property": "due_date", "op": "before", "values": ["2027-01-01"]}]},
+    {"conditions": [{"property": "priority", "op": "is", "values": ["urgent"]}]}]}'
+```
+
+Conditions are joined by `and` unless their group says `"join": "or"`, and so are the groups. The operators are `is`,
+`is_not`, `any_of`, `none_of`, `before`, `after`, `empty` and `not_empty`. The value `null` stands for the issues that have
+none. `openapi.json` lists the properties, under `Conditions`. A filter shows only what you may see.
+
+## Create an issue from a template
+
+`GET /api/v1/workspaces/{id}/issue-templates` lists the templates you see. Give the id of one as the `template` of a new
+issue: it fills what the request leaves out, the title too.
+
+```bash
+curl -H "Authorization: Bearer bento_…" -H "Content-Type: application/json" \
+  -d '{"title": "The export fails", "template": "0199…"}' \
+  https://bento.example.com/api/v1/workspaces/$WORKSPACE/teams/$TEAM/issues
+```
+
+The default template of a team fills the form of the app only: a request without `template` starts from nothing.
+
 ## Report errors from a program
 
 A worker or an app can open an issue when something breaks. In **Settings → API keys**, make a key with the access
