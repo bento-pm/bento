@@ -98,6 +98,40 @@ keeps, capitals included. Removing the section stops the sync and keeps every is
 or a GitHub App's token): what that account writes is never read back, so with a person's token, their own
 comments and edits would not reach Bento.
 
+## Connect GitHub from Bento
+
+An admin can also connect a workspace to GitHub from the app, in **Settings → GitHub**, without `bento-git` or a token.
+Bento opens GitHub with an app already filled in; once confirmed, GitHub gives its keys to the server, and asks which
+repositories the app may read. The page then checks each step with GitHub (the app, where it is installed, its
+permissions, its repositories, its webhooks) and says what to do about what is wrong.
+
+The app reads issues and metadata, and writes nothing. It belongs to one GitHub account: name an organization to read its
+repositories, or leave the field empty for your own. The server needs `server.instance_key`, which seals the keys, and
+must reach `api.github.com`. GitHub does not need to reach the server: when it cannot, the app is made without a webhook.
+
+### Bring its issues into a project
+
+Add the repository to a project: Bento offers its issues. They can also be asked for later, by an admin, from the menu of
+the repository, **Bring the issues from GitHub…**, in one of two ways:
+
+- **Import once**: a copy as of today. Asked again, it changes what changed on GitHub since, and brings nothing twice.
+- **Keep in sync**: Bento then reads what changes, every five minutes, and at once when GitHub can reach the server.
+
+The page of the project shows how far it is, when it last read and what went wrong, and stops it. The issues that came
+stay.
+
+| Comes over | Stays on GitHub |
+|---|---|
+| Title, description, open, done or canceled | Pull requests, assignees, milestones, sub-issues, reactions, history, GitHub Projects |
+| Labels, dates, a link to the issue | What is deleted there: it stays in Bento |
+| Comments, signed with the GitHub login of who wrote them, under the name of the admin who asked | Images of a private repository: only their address comes |
+
+- **One way**: nothing is written on GitHub. What someone changes in Bento stays, until the same field changes there.
+- An issue in the trash stays there. One that `bento-git` or `bento-import` already brought is taken as it is.
+- Issues that come tell no one, nor do their comments at the first reading. Webhooks of the workspace do fire.
+- A repository goes to one project of the workspace at a time. Taken off the project, its sync stops.
+- Do not follow a repository here that `bento-git` also syncs both ways: pick one.
+
 ## Tested
 
 `task test:loop` goes from an issue to its merge, with a scripted agent. `task test:forge` runs the rest against a real Forgejo in a container; GitHub and GitLab are tested on recorded

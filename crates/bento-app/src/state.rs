@@ -102,6 +102,7 @@ pub struct State {
     pub apps: crate::connected_apps::Apps,
     pub consent: crate::consent::Consent,
     pub hooks: crate::webhooks::Hooks,
+    pub github: crate::github::Connection,
     pub exports: crate::exports::Exports,
     pub flow: crate::workflow::FlowForm,
     pub initiatives: crate::initiatives::Initiatives,
@@ -176,6 +177,7 @@ impl Default for State {
             apps: crate::connected_apps::Apps::default(),
             consent: crate::consent::Consent::default(),
             hooks: crate::webhooks::Hooks::default(),
+            github: crate::github::Connection::default(),
             exports: crate::exports::Exports::default(),
             flow: crate::workflow::FlowForm::default(),
             initiatives: crate::initiatives::Initiatives::default(),
@@ -313,7 +315,7 @@ impl State {
                 Route::Workspaces
             }
             Route::Members if account.current().is_none_or(Workspace::is_guest) => Route::Workspaces,
-            Route::Webhooks | Route::Ai | Route::Runners | Route::MergeRules | Route::Extensions
+            Route::Webhooks | Route::GitHub | Route::Ai | Route::Runners | Route::MergeRules | Route::Extensions
                 if !account.current().is_some_and(Workspace::is_admin) =>
             {
                 Route::Workspaces
@@ -405,6 +407,7 @@ impl State {
             Route::ConnectedApps => self.open_apps(),
             Route::Consent(_) => self.open_consent(),
             Route::Webhooks => self.open_webhooks(),
+            Route::GitHub => self.open_github(),
             Route::Ai => self.open_ai(),
             Route::Agents => self.open_agents(),
             Route::Runners => self.open_runners(),
@@ -768,6 +771,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.send_edits(now, tx);
     s.tell_place(now, tx);
     s.check_exports(now, tx);
+    s.check_github(now, tx);
+    s.check_project_github(now, tx);
     changed |= s.prose.poll(tx);
     s.check_first_steps(now, tx);
     let wanted = crate::admin::is_admin(&s.route) || s.shows_first_steps();

@@ -1426,6 +1426,130 @@ pub struct WorkspaceExport {
     pub error: Option<String>,
 }
 
+/// How a workspace is connected to GitHub, checked with GitHub when it is asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHub {
+    /// The instance has the `server.instance_key` that keys are sealed with. Without it, nothing can be connected.
+    pub ready: bool,
+    /// `None`: not connected yet.
+    pub app: Option<GitHubApp>,
+    /// The steps in their order, each waiting for the one before. Empty when not connected.
+    pub checks: Vec<GitHubCheck>,
+    /// The accounts the app is installed on.
+    pub accounts: Vec<GitHubAccount>,
+}
+
+/// The GitHub App of a workspace. Its keys are never given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHubApp {
+    pub name: String,
+    /// Its page on GitHub.
+    pub url: String,
+    /// Where it is installed on an account, and its repositories chosen.
+    pub install_url: String,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHubCheck {
+    pub step: GitHubStep,
+    pub status: GitHubStatus,
+    /// Why it failed or is skipped.
+    pub problem: Option<GitHubProblem>,
+    /// More about it, such as a missing permission or the answer of a server.
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubStep {
+    /// GitHub knows the app, and takes its key.
+    App,
+    /// It is installed on an account.
+    Installed,
+    /// It may read issues.
+    Permissions,
+    /// It sees at least one repository.
+    Repositories,
+    /// What GitHub sends arrives.
+    Webhooks,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubStatus {
+    Done,
+    /// Someone has something to do on GitHub, or an earlier step is not done.
+    Waiting,
+    Failed,
+    /// It works without.
+    Skipped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubProblem {
+    /// The key was sealed with another instance key: connect again.
+    KeyUnreadable,
+    /// GitHub does not know the app or its key any more: connect again.
+    AppGone,
+    /// GitHub did not answer as expected: `detail` says how.
+    Unreachable,
+    /// The account suspended the app.
+    Suspended,
+    /// `detail` names the permission the account has yet to accept.
+    PermissionMissing,
+    NoRepository,
+    /// The app has no webhook, as GitHub cannot reach this server: changes are asked for instead.
+    NoWebhook,
+    /// The last thing GitHub sent did not arrive: `detail` is the answer it got.
+    DeliveryFailed,
+}
+
+/// An account the app is installed on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHubAccount {
+    pub login: String,
+    /// Where its repositories are chosen on GitHub.
+    pub url: String,
+    /// How many repositories the app sees there.
+    pub total: u64,
+    /// The first 100 of them.
+    pub repositories: Vec<GitHubRepository>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHubRepository {
+    /// With its owner, such as `bento-pm/bento`.
+    pub name: String,
+    pub private: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewGitHubApp {
+    /// The organization on GitHub whose repositories to read. Left out: those of the person.
+    #[serde(default)]
+    pub organization: Option<String>,
+}
+
+/// The page where a GitHub App starts, for a browser to open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHubSetup {
+    /// It works for an hour.
+    pub url: String,
+}
+
 /// Where the events of a workspace are sent, signed with its secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -4003,4 +4127,77 @@ pub struct DocChange {
     pub content: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_version: Option<i64>,
+}
+
+/// How the reading of a repository goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubSyncStatus {
+    Waiting,
+    Running,
+    Done,
+    Failed,
+}
+
+/// Why a repository could not be read. One that is followed is tried again by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubSyncProblem {
+    /// The app does not see the repository, or may not read its issues.
+    NoAccess,
+    /// GitHub did not answer, or refused.
+    Unreachable,
+    /// The project left the team its issues go to.
+    Team,
+    /// Bento could not do its part.
+    Failed,
+}
+
+/// The repositories of a project whose issues come from GitHub.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProjectGitHub {
+    /// The workspace has a GitHub App.
+    pub connected: bool,
+    pub syncs: Vec<GitHubSync>,
+}
+
+/// A repository whose issues come into a project, once or for good.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHubSync {
+    /// The one of the project.
+    pub address: String,
+    /// `owner/name`.
+    pub repository: String,
+    /// Id of the team its new issues go to.
+    pub team: String,
+    /// What changes on GitHub after the first reading comes too.
+    pub follow: bool,
+    pub status: GitHubSyncStatus,
+    pub problem: Option<GitHubSyncProblem>,
+    /// Issues it has on GitHub, when GitHub said so.
+    pub total: Option<i32>,
+    /// Those of them that are in Bento.
+    pub issues: i64,
+    /// Issues and comments that Bento could not keep.
+    pub skipped: i32,
+    /// When it was last read to the end: RFC 3339, in UTC.
+    pub read_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewGitHubSync {
+    /// One of the project's, on github.com.
+    pub address: String,
+    /// Id of a team of the project. Left out: its first one.
+    #[serde(default)]
+    pub team: Option<String>,
+    /// Goes on after the first reading.
+    #[serde(default)]
+    pub follow: bool,
 }

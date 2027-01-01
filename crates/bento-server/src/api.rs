@@ -35,6 +35,7 @@ pub mod extension_actions;
 pub mod extensions;
 pub mod first_steps;
 pub mod flow;
+pub mod github;
 pub mod identity;
 pub mod inbox;
 pub mod initiatives;

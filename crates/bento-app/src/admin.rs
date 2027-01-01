@@ -25,6 +25,7 @@ impl Screens for All {
             Route::RecurringTasks(_) => page.recurring_tasks(),
             Route::SignIn => page.providers(),
             Route::Webhooks => page.webhooks(),
+            Route::GitHub => page.github(),
             Route::Ai => page.ai_settings(),
             Route::Agents => page.agents(),
             Route::Runners => page.runners(),
@@ -71,6 +72,7 @@ pub fn is_admin(route: &Route) -> bool {
             | Route::Email
             | Route::SignIn
             | Route::Webhooks
+            | Route::GitHub
             | Route::Ai
             | Route::Agents
             | Route::Runners

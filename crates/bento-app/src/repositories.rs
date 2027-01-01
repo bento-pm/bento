@@ -7,6 +7,7 @@ use bento_api::{Project, ProjectChange, ProjectRepository};
 use rune::{Autofill, El, Key, KeyEvent, TextEdit, Tx, col, icon, row, text_input};
 use rune_kit::{MenuItem, MenuState};
 
+use crate::project_github::{self, FromGitHub};
 use crate::state::State;
 use crate::theme::{HAIRLINE, MINI, MINI_MEDIUM, Theme, radius};
 use crate::ui::{icon_button, label};
@@ -23,6 +24,7 @@ pub struct Repositories {
     going: Option<String>,
     /// The menu of each, by address.
     menus: HashMap<String, MenuState>,
+    pub github: FromGitHub,
 }
 
 /// An address being typed.
@@ -40,7 +42,9 @@ impl Repositories {
             let typed = draft.text.text.trim();
             draft.of.as_deref() != Some(typed) && project.repositories.iter().any(|one| one.address == typed)
         };
-        if self.draft.as_ref().is_some_and(kept) {
+        if let Some(draft) = self.draft.take_if(|draft| kept(draft)) {
+            let typed = draft.text.text.trim();
+            self.github.offered = project_github::on_github(typed).map(|_| typed.to_owned());
             self.close(tx);
         }
         if self.going.take_if(|gone| project.repositories.iter().all(|one| one.address != *gone)).is_some() {
@@ -203,6 +207,9 @@ fn repository(s: &State, t: &Theme, one: &ProjectRepository, editable: bool, roo
                 s.done(t!("projects.repository-copied"));
             },
         ));
+    if let Some(issues) = project_github::menu_item(s, address) {
+        menu = menu.item(issues);
+    }
     if editable {
         let (changed, removed) = (address.clone(), address.clone());
         menu = menu
