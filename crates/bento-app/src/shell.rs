@@ -121,6 +121,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         "/" => s.open_palette(tx),
         "?" => {
             s.shortcuts = true;
+            s.drawer = false;
             tx.focus_when_shown("shortcuts-close", true);
         }
         "f" if listing(&s.route) => {
