@@ -83,8 +83,9 @@ const SIDE: [&str; 17] = [
     "/issue-templates",
 ];
 
-/// The app, the time of its last frame, and the agents it may not start: the others it may.
-struct App(Runtime<State>, f64, Vec<String>);
+/// The app, the time of its last frame, and the agents it may not start: the others it may. Boxed, as a test has 2 MB of
+/// stack, and each copy of the state takes some 100 KB of it.
+struct App(Box<Runtime<State>>, f64, Vec<String>);
 
 impl App {
     fn open(route: Route) -> Self {
@@ -96,7 +97,7 @@ impl App {
     }
 
     fn open_at(route: Route, size: (f32, f32)) -> Self {
-        let mut rt = Runtime::new(State::default(), view, size, Env { system_dark: true, scale: 1.0 });
+        let mut rt = Box::new(Runtime::new(State::default(), view, size, Env { system_dark: true, scale: 1.0 }));
         rt.update(|s, _| {
             s.route = route;
             s.setup(std::sync::Arc::new(|| {}));
