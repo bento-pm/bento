@@ -12,6 +12,8 @@
   "an-issue": "un ticket",
   "assigned": "{{who}} vous a assigné {{what}}",
   "commented": "{{who}} a commenté {{what}} : {{first}}",
+  "mentioned": "{{who}} vous a mentionné dans {{what}}",
+  "mentioned-comment": "{{who}} vous a mentionné dans un commentaire sur {{what}} : {{first}}",
   "state-changed": "{{who}} a passé {{what}} de {{from}} à {{to}}",
   "auto-closed": "{{what}} s’est fermé tout seul : son exécution n’avait rien à faire",
   "answer-wanted": "{{who}} attend votre réponse sur {{what}}",

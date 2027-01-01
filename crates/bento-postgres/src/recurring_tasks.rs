@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::issues::{check_assignee, check_labels, priority, priority_of, sorted};
-use crate::{Postgres, agents, comments, error, inbox, issues, log};
+use crate::{Postgres, agents, comments, error, inbox, issues, log, mentions};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -565,6 +565,7 @@ impl RecurringTaskStore for Postgres {
             };
             let issue = crate::issues::insert(&mut tx, workspace, by, task.team, &new).await?;
             inbox::subscribe(&mut tx, workspace, issue, &following).await?;
+            mentions::described(&mut tx, workspace, by, issue, "").await?;
             created.push(json!({ "project": project, "issue": issue }));
             fired.created.push(issue);
         }
