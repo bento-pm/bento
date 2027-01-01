@@ -20,25 +20,28 @@ use crate::ui::{Tone, button, field, label, link, locked_field, notice, select_l
 /// Seconds between two looks, while the page is open and something is left: a machine that calls is no change of the
 /// workspace, so nothing announces it.
 const CHECK_EVERY: f64 = 5.0;
-const WIKI: &str = "https://github.com/bento-pm/bento/wiki/";
+pub const WIKI: &str = "https://github.com/bento-pm/bento/wiki/";
 
 /// What runs the agent on the machine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum With {
+pub enum With {
     #[default]
     Hooked,
     Caffeine,
     Own,
+    /// Nothing: a connector, or another program, acts with its key. Not among the first steps.
+    Key,
 }
 
 impl With {
-    const ALL: [(&str, Self); 3] = [("hooked", Self::Hooked), ("caffeine", Self::Caffeine), ("own", Self::Own)];
+    pub const ALL: [(&str, Self); 3] = [("hooked", Self::Hooked), ("caffeine", Self::Caffeine), ("own", Self::Own)];
 
-    fn guide(self) -> &'static str {
+    pub fn guide(self) -> &'static str {
         match self {
             Self::Hooked => "Hooked",
             Self::Caffeine => "Caffeine",
             Self::Own => "Agents#runners",
+            Self::Key => "Agents",
         }
     }
 }
@@ -237,7 +240,7 @@ impl State {
     }
 }
 
-fn criteria() -> [&'static str; 3] {
+pub fn criteria() -> [&'static str; 3] {
     [t!("steps.issue-criterion-1"), t!("steps.issue-criterion-2"), t!("steps.issue-criterion-3")]
 }
 
@@ -252,15 +255,15 @@ caffeine-runner check
 caffeine-runner install";
 
 /// Where a machine's settings go, ready to paste. The key of the agent is not in caffeine's: it reads a variable.
-fn settings_of(with: With, url: &str, key: &str) -> String {
+pub fn settings_of(with: With, url: &str, key: &str) -> String {
     match with {
-        With::Hooked => String::new(),
+        With::Hooked | With::Key => String::new(),
         With::Caffeine => format!("bento: {url}\nagents:\n  - key_env: BENTO_AGENT\n    pipeline: fix"),
         With::Own => format!("export BENTO_URL='{url}'\nexport BENTO_RUNNER_KEY='{key}'"),
     }
 }
 
-fn named(t: &Theme, name: &str, field: El) -> El {
+pub fn named(t: &Theme, name: &str, field: El) -> El {
     col().gap(4.0).child(label(name, MINI_MEDIUM, t.text_secondary).a11y_hidden()).child(field)
 }
 
@@ -272,7 +275,7 @@ fn copy_button(t: &Theme, key: &str, name: &str, text: String) -> El {
 }
 
 /// A value to paste elsewhere, with its name and its button.
-fn to_copy(t: &Theme, key: &str, name: &str, value: &str) -> El {
+pub fn to_copy(t: &Theme, key: &str, name: &str, value: &str) -> El {
     let copy = copy_button(t, key, t!("steps.copy"), value.to_owned()).label(t!("steps.copy-of", name = name));
     let value = locked_field(t, &format!("{key}-value"), name, value).grow(1.0).min_w(0.0);
     col()
@@ -282,7 +285,7 @@ fn to_copy(t: &Theme, key: &str, name: &str, value: &str) -> El {
         .child(row().w_full().gap(8.0).center_y().child(value).child(copy))
 }
 
-fn block(t: &Theme, name: &str, text: &str) -> El {
+pub fn block(t: &Theme, name: &str, text: &str) -> El {
     col()
         .w_full()
         .gap(8.0)
@@ -294,6 +297,10 @@ fn block(t: &Theme, name: &str, text: &str) -> El {
                 .py(8.0)
                 .radius(radius::CONTROL)
                 .fill(t.sub)
+                .key(format!("steps-block-{name}"))
+                // A long one scrolls: what comes after it stays in sight.
+                .max_h(200.0)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
                 .child(label(text, CODE, t.text).wrap().selectable(true)),
         )
         .child(row().child(copy_button(t, &format!("steps-copy-{name}"), t!("steps.copy"), text.to_owned())))
@@ -529,7 +536,7 @@ impl Page<'_> {
     }
 }
 
-const HOOKED: &str = "https://github.com/batleforc/hooked-ext-bento";
+pub const HOOKED: &str = "https://github.com/batleforc/hooked-ext-bento";
 
 #[cfg(test)]
 mod tests {

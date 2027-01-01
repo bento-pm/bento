@@ -4,6 +4,9 @@
 it, is a runner: each session becomes a caffeine run on the machine that claimed it, and the issue shows the run's
 steps, tokens, cost and pull request.
 
+The shortest way is **Settings → Agents → Add an agent**: it writes the files below for you, with the key of a
+[registered runner](#with-a-registered-runner). By hand:
+
 1. In **Settings → Agents**, make an agent (`headless`), copy its key, and add it to the teams whose issues it takes.
    To pick machines, give it settings such as `{"runs_on": ["linux"]}`; `pipeline` and `targets` there override the
    runner's.
@@ -71,7 +74,7 @@ instead, once for all its agents, which `runner.yaml` then tells apart by name:
 
 ```yaml
 bento: https://bento.example.com
-key_env: BENTO_RUNNER            # the key Settings → Runners showed; the name and labels are those registered there
+key_env: BENTO_RUNNER            # the key Settings → Machines showed; the name and labels are those registered there
 agents:
   - agent: Fixer
     pipeline: fix

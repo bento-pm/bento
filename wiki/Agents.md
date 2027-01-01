@@ -4,6 +4,12 @@ An admin makes **agents** in **Settings → Agents**: members that are programs,
 runners. Each one has a key that reads and writes as it, shown once, and settings handed to its runners as they are
 (`runs_on` picks the machines). Add an agent to a team to assign it that team's issues.
 
+**Add an agent** sets one up from start to end: its name and team, the machine it works on, what to paste there, then a
+small real issue. Each check is ticked when Bento sees it happen, and **Finish** opens once the agent did that issue.
+Close it at any time: **Set up**, beside an agent with no machine online, goes on from there. An agent for a connector,
+such as [Slack](Slack), needs no machine: choose **No machine: only its key**. The list says, for each agent, whether
+one of its machines is there.
+
 ## Your first agent
 
 A workspace with nothing in it shows its admins four steps, in place of an empty **My issues** and in the sidebar:
@@ -20,7 +26,10 @@ good**, for every admin.
 
 ## Runners
 
-An admin registers the machines in **Settings → Runners**: a unique name, labels such as `gpu`, and the agents each one
+The agent is who does the work; the runner is the machine it works on, which the app calls a **machine**. Bento never
+runs an agent itself.
+
+An admin registers the machines in **Settings → Machines**: a unique name, labels such as `gpu`, and the agents each one
 runs. Its key is shown once, for that machine only. The machine decides nothing: it only sees the pending sessions of
 its agents whose `runs_on` its name and labels cover, and for those it runs, it reports, reads the issue
 (`GET …/agent-sessions/{session}/issue`) and comments on it (`POST …/agent-sessions/{session}/comments`).

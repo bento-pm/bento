@@ -438,12 +438,12 @@ fn what_runs_agents_has_its_own_section_in_the_settings() {
         let said = tree.nodes.iter().filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned));
         let mut after: Vec<String> = said.skip_while(|name| name != "Automation").collect();
         after.retain(|name| {
-            ["Automation", "Agents", "Runners", "Merge rules", "AI", "Webhooks", "Extensions"].contains(&name.as_str())
+            ["Automation", "Agents", "Machines", "Merge rules", "AI", "Webhooks", "Extensions"].contains(&name.as_str())
         });
         after.dedup();
         after
     };
-    assert_eq!(section(Role::Admin, false), ["Automation", "Agents", "Runners", "Merge rules", "AI"]);
+    assert_eq!(section(Role::Admin, false), ["Automation", "Agents", "Machines", "Merge rules", "AI"]);
     assert_eq!(section(Role::Member, true), ["Automation", "Agents"], "a member let make agents");
     assert!(section(Role::Member, false).is_empty(), "no title over nothing");
 }
@@ -3873,6 +3873,132 @@ fn the_first_steps_go_from_nothing_to_an_agent_at_work() {
     app.answer_any(&format!("DELETE {WS}/first-steps"), &json(&me));
     assert_eq!(*app.route(), Route::Issues);
     assert!(app.0.find("nav-first-steps").is_none());
+}
+
+#[test]
+fn an_agent_is_set_up_in_one_dialog_that_ends_when_it_did_an_issue() {
+    const WS: &str = "/api/v1/workspaces/a";
+    let mut app = App::signed_in(Route::Agents, account(false));
+    app.answer_any(&format!("GET {WS}/agents"), &json(&vec![agent("a0", "Alone", true)]));
+    app.answer_any(&format!("GET {WS}/members"), "[]");
+    // The tests skip it with the teams: asked again.
+    app.0.update(|s, _| s.load_agent_machines());
+    app.answer_any(&format!("GET {WS}/runners"), "[]");
+    assert!(app.0.find("agent-machine-a0").is_some() && app.0.find("set-up-agent-a0").is_some(), "it has no machine");
+    assert!(app.0.find("agent-form").is_none(), "the dialog makes them");
+
+    app.click("enroll-open");
+    app.answer_any(&format!("GET {WS}/registered-runners"), "[]");
+    let got = bento_api::FirstSteps { url: "https://b.example".into(), ..Default::default() };
+    app.answer_any(&format!("GET {WS}/first-steps"), &json(&got));
+    app.type_in("enroll-name", "Fixer");
+    app.click("enroll-next");
+    let made = bento_api::AgentKey {
+        agent: Agent { mode: bento_api::LaunchMode::Interactive, ..agent("a1", "Fixer", true) },
+        token: "bento_abc".into(),
+    };
+    app.answer_any(&format!("POST {WS}/agents"), &json(&made));
+    app.answer_any(&format!("PUT {WS}/teams/eng/members/a1"), "[]");
+
+    app.type_in("enroll-machine", "laptop");
+    app.click("enroll-next");
+    let mut runner = bento_api::RegisteredRunner {
+        id: "r1".into(),
+        name: "laptop".into(),
+        labels: vec![],
+        agents: vec!["a1".into()],
+        created_at: "2026-12-28T10:00:00Z".into(),
+        last_seen_at: None,
+        online: false,
+    };
+    let key = bento_api::RunnerCreated { runner: runner.clone(), token: "bento_run_abc".into() };
+    let sent = app.answer_last(&format!("POST {WS}/registered-runners"), &json(&key));
+    assert_eq!(sent, r#"{"name":"laptop","labels":[],"agents":["a1"]}"#);
+    assert!(app.0.find("enroll-copy-key").is_some());
+
+    // Nothing goes on before the machine called.
+    let called = |online| bento_api::Runner {
+        agent: "a1".into(),
+        name: "laptop".into(),
+        labels: vec![],
+        last_seen_at: "2026-12-28T10:00:00Z".into(),
+        running: 0,
+        online,
+    };
+    let look = |app: &mut App, now: f64, online| {
+        app.0.update(|s, tx| s.check_enroll(now, tx));
+        app.answer_any(&format!("GET {WS}/runners"), &json(&vec![called(online)]));
+    };
+    look(&mut app, 100.0, false);
+    app.click("enroll-next");
+    assert!(app.0.find("enroll-try").is_none(), "not connected yet");
+    look(&mut app, 200.0, true);
+    app.click("enroll-next");
+
+    app.click("enroll-try");
+    let sent = app.answer_last(&format!("POST {WS}/teams/eng/issues"), &json(&issue("1", "eng-todo", Priority::None)));
+    let sent: bento_api::NewIssue = serde_json::from_str(&sent).unwrap();
+    assert_eq!((sent.assignee.as_deref(), sent.criteria.len()), (Some("a1"), 3));
+    let sessions = |status: &str, by: Option<&str>| {
+        json(&serde_json::json!([{
+            "id": "s1", "issue": "1", "agent": "a1", "invited": [], "status": status, "runs_on": [], "runner": by,
+            "input_tokens": 0, "output_tokens": 0, "cost_micros": 0, "created_at": "2026-12-23T10:00:00.000Z",
+            "updated_at": "2026-12-23T10:00:00.000Z",
+        }]))
+    };
+    let mut now = 300.0;
+    let mut told = |app: &mut App, status, by| {
+        now += 100.0;
+        look(app, now, true);
+        app.answer_any(&format!("GET {WS}/issues/1/agent-sessions"), &sessions(status, by));
+    };
+    told(&mut app, "failed", Some("laptop"));
+    app.click("enroll-next");
+    assert!(app.0.state.enroll.open && app.0.find("enroll-try").is_some(), "a failure ends nothing: try again");
+    app.click("enroll-try");
+    let again = sessions("pending", None);
+    app.answer_last(&format!("POST {WS}/issues/1/agent-sessions"), &again);
+    told(&mut app, "running", Some("laptop"));
+    app.click("enroll-next");
+    assert!(app.0.state.enroll.open, "not before it is done");
+    told(&mut app, "succeeded", Some("laptop"));
+    app.click("enroll-next");
+    assert!(!app.0.state.enroll.open);
+    assert!(app.0.find("agent-a1").is_some() && app.0.find("set-up-agent-a1").is_none(), "it is at work");
+
+    // One whose key was lost before its machine ever called: registered again, under the same name.
+    app.click("set-up-agent-a0");
+    runner.agents = vec!["a0".into()];
+    app.answer_any(&format!("GET {WS}/registered-runners"), &json(&vec![runner.clone()]));
+    app.click("enroll-next");
+    app.answer_any(&format!("PUT {WS}/teams/eng/members/a0"), "[]");
+    app.type_in("enroll-repository", "git@b.example:me/site.git");
+    app.type_in("enroll-check", "make test");
+    app.click("enroll-next");
+    assert!(app.0.find("enroll-copy-key").is_none());
+    app.click("enroll-again");
+    app.answer_any(&format!("DELETE {WS}/registered-runners/r1"), "[]");
+    let key = bento_api::RunnerCreated { runner, token: "bento_run_new".into() };
+    let sent = app.answer_last(&format!("POST {WS}/registered-runners"), &json(&key));
+    assert_eq!(sent, r#"{"name":"laptop","labels":[],"agents":["a0"]}"#);
+    assert!(app.0.find("enroll-copy-key").is_some());
+}
+
+#[test]
+fn an_agent_for_a_connector_needs_no_machine_only_its_key() {
+    const WS: &str = "/api/v1/workspaces/a";
+    let mut app = App::signed_in(Route::Agents, account(false));
+    app.answer_any(&format!("GET {WS}/agents"), "[]");
+    app.click("enroll-open");
+    app.type_in("enroll-name", "Slack");
+    app.click("enroll-with-trigger");
+    app.click("enroll-with-option-key");
+    app.click("enroll-next");
+    let made = bento_api::AgentKey { agent: agent("a1", "Slack", true), token: "bento_abc".into() };
+    let sent = app.answer_last(&format!("POST {WS}/agents"), &json(&made));
+    assert!(sent.contains(r#""mode":"headless""#), "{sent}");
+    app.answer_any(&format!("PUT {WS}/teams/eng/members/a1"), "[]");
+    assert!(!app.0.state.enroll.open && app.0.find("copy-agent-key").is_some(), "its key is all there is to copy");
 }
 
 #[test]
