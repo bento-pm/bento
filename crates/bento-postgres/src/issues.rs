@@ -7,10 +7,10 @@ use bento_domain::{
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
-use sqlx::PgConnection;
+use sqlx::{Execute, PgConnection, QueryBuilder};
 use uuid::Uuid;
 
-use crate::{Postgres, agent_sessions, documents, error, inbox, log, projects, suggestions};
+use crate::{Postgres, agent_sessions, conditions, documents, error, inbox, log, projects, suggestions};
 
 const PURGE_BATCH: i64 = 100;
 
@@ -44,6 +44,17 @@ struct Row {
     ci_status: Option<String>,
 }
 
+/// The worst CI status of the open merge requests of `issues i`, NULL without any.
+macro_rules! ci_status {
+    () => {
+        "(SELECT l.ci_status FROM external_links l
+                      WHERE l.issue_id = i.id AND l.kind = 'merge_request' AND l.state IN ('open', 'draft')
+                        AND l.ci_status <> 'none'
+                      ORDER BY array_position(ARRAY['failure', 'canceled', 'running', 'pending', 'success'], l.ci_status)
+                      LIMIT 1)"
+    };
+}
+
 /// A query that returns `Row`s.
 macro_rules! select {
     ($rest:literal) => {
@@ -52,11 +63,9 @@ macro_rules! select {
                     i.creator_id, i.assignee_id, i.project_id, i.milestone_id, i.cycle_id, i.created_at, i.updated_at,
                     i.started_at, i.completed_at, i.canceled_at, i.deleted_at, i.parent_id, i.recurring_task_id,
                     i.triage, i.sla_due_at,
-                    (SELECT l.ci_status FROM external_links l
-                      WHERE l.issue_id = i.id AND l.kind = 'merge_request' AND l.state IN ('open', 'draft')
-                        AND l.ci_status <> 'none'
-                      ORDER BY array_position(ARRAY['failure', 'canceled', 'running', 'pending', 'success'], l.ci_status)
-                      LIMIT 1) AS ci_status,
+                    ",
+            ci_status!(),
+            " AS ci_status,
                     ARRAY(SELECT x.label_id FROM issue_labels x WHERE x.issue_id = i.id ORDER BY x.label_id) AS labels
              FROM issues i JOIN teams t ON t.id = i.team_id ",
             $rest
@@ -922,7 +931,7 @@ impl IssueStore for Postgres {
         limit: u16,
     ) -> Result<Vec<Issue>> {
         let mut tx = self.tenant(workspace).await?;
-        sqlx::query_as::<_, Row>(select!(
+        let mut query = sqlx::query(select!(
             "WHERE i.workspace_id = $1 AND i.team_id = ANY($2) AND (i.deleted_at IS NOT NULL) = $3
                AND ($4 IS NULL OR i.assignee_id = $4) AND ($5 IS NULL OR i.creator_id = $5)
                AND ($6 IS NULL OR i.id < $6)
@@ -939,8 +948,7 @@ impl IssueStore for Postgres {
                                WHERE a.issue_id = i.id AND concat(a.team_key, '-', a.number) ILIKE $12)
                     OR EXISTS (SELECT 1 FROM documents d WHERE d.id = i.description_id AND d.markdown ILIKE $12)
                     OR EXISTS (SELECT 1 FROM comments c
-                               WHERE c.issue_id = i.id AND c.deleted_at IS NULL AND c.body ILIKE $12))
-             ORDER BY i.id DESC LIMIT $7"
+                               WHERE c.issue_id = i.id AND c.deleted_at IS NULL AND c.body ILIKE $12))"
         ))
         .bind(workspace.0)
         .bind(filter.teams.iter().map(|team| team.0).collect::<Vec<_>>())
@@ -963,13 +971,13 @@ impl IssueStore for Postgres {
         .bind(filter.state.map(|state| state.0))
         .bind(filter.recurring_task.map(|task| task.0))
         .bind(filter.recurring)
-        .bind(filter.triage)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(error)?
-        .into_iter()
-        .map(Issue::try_from)
-        .collect()
+        .bind(filter.triage);
+        let bound = query.take_arguments().map_err(StoreError::backend)?.unwrap_or_default();
+        let mut query = QueryBuilder::with_arguments(query.sql().as_str(), bound);
+        conditions::push(&mut query, &filter.conditions, ci_status!());
+        query.push(" ORDER BY i.id DESC LIMIT $7");
+        let rows: Vec<Row> = query.build_query_as().fetch_all(&mut *tx).await.map_err(error)?;
+        rows.into_iter().map(Issue::try_from).collect()
     }
 
     async fn change(&self, workspace: WorkspaceId, by: MemberId, id: IssueId, change: &IssueChange) -> Result<()> {

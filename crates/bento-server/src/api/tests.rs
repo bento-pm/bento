@@ -1114,6 +1114,8 @@ impl IssueStore for Memory {
                 && before.is_none_or(|before| i.id.0 < before.0)
                 && f.parent.is_none_or(|parent| i.parent == Some(parent))
                 && f.triage.is_none_or(|triage| i.triage == triage)
+                // `filters` tests them, on Postgres.
+                && f.conditions.groups.is_empty()
                 && text.as_deref().is_none_or(|text| {
                     i.title.to_lowercase().contains(text) || i.identifier().to_lowercase().contains(text)
                 })
@@ -1912,6 +1914,9 @@ macro_rules! app {
     };
 }
 
+/// The lists filtered by conditions, on Postgres.
+mod filters;
+
 struct Client<'a, S> {
     app: &'a S,
     cookie: Cookie<'static>,
@@ -2629,16 +2634,28 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     let team = |n: usize| teams[n]["id"].as_str().unwrap().to_owned();
     let bob_id = memory.credentials("bob@b.c").await.unwrap().unwrap().user;
     memory.data().workspaces[0].1.push((bob_id, Role::Member));
-    let views = format!("{ws}/views");
+    let views = format!("{ws}/views?format=2");
+    let path = |view: &Value| format!("{ws}/views/{}?format=2", view["id"].as_str().unwrap());
     let new = |name: &str, team: String, shared: bool, filter: Value| json!({ "name": name, "team": team, "shared": shared, "filter": filter });
 
     let (status, mine) = ann.json(Method::POST, &views, new(" Mine ", team(0), false, json!({}))).await;
     assert_eq!((status, &mine["name"], &mine["shared"]), (200, &json!("Mine"), &json!(false)));
     assert_eq!(mine["filter"]["group"], "state", "what is left out takes its default");
-    let urgent = json!({ "priorities": ["urgent"], "states": [{ "category": "started", "name": "Doing" }],
-        "assignees": [null, bob_id], "group": "priority", "order": "due_date" });
+    let (_, states) = ann.send(TestRequest::with_uri(&format!("{ws}/teams/{}/states", team(0)))).await;
+    let all = |conditions: Value| json!({ "conditions": { "groups": [{ "conditions": conditions }] } });
+    let any_of =
+        |property: &str, values: Value| all(json!([{ "property": property, "op": "any_of", "values": values }]));
+    let mut urgent = all(json!([
+        { "property": "priority", "op": "is", "values": ["urgent"] },
+        { "property": "state", "op": "is_not", "values": [states[0]["id"]] },
+        { "property": "assignee", "op": "any_of", "values": [null, bob_id] },
+        { "property": "creator", "op": "is", "values": [me["id"]] },
+    ]));
+    (urgent["group"], urgent["order"]) = (json!("priority"), json!("due_date"));
     let (status, ours) = ann.json(Method::POST, &views, new("Urgent", team(0), true, urgent.clone())).await;
-    assert_eq!((status, &ours["owner"], &ours["filter"]["states"]), (200, &me["id"], &urgent["states"]));
+    assert_eq!((status, &ours["owner"]), (200, &me["id"]), "{ours}");
+    let kept = &ours["filter"]["conditions"]["groups"][0];
+    assert_eq!((&kept["join"], &kept["conditions"]), (&json!("and"), &urgent["conditions"]["groups"][0]["conditions"]));
 
     // How it shows the issues is kept too, but for a sub-grouping that gathers nothing.
     for (sub, kept) in [("label", json!("label")), ("project", Value::Null), ("none", Value::Null)] {
@@ -2647,7 +2664,7 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
         let filter = &view["filter"];
         assert_eq!((status, &filter["group"], &filter["sub_group"]), (200, &json!("project"), &kept), "{sub}");
         assert_eq!((&filter["reverse"], &filter["empty_groups"]), (&json!(true), &json!(true)));
-        ann.bytes(Method::DELETE, &format!("{views}/{}", view["id"].as_str().unwrap()), b"").await;
+        ann.bytes(Method::DELETE, &path(&view), b"").await;
     }
 
     // Nothing in a filter is left out unseen.
@@ -2655,11 +2672,16 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     for (wrong, status) in [
         (new("", team(0), false, json!({})), 422),
         (new("X", team(0), false, json!({ "recurring": true })), 400),
-        (new("X", team(0), false, json!({ "priorities": ["soon"] })), 400),
-        (new("X", team(0), false, json!({ "states": [{ "category": "unstarted", "name": "Doing" }] })), 422),
-        (new("X", team(0), false, json!({ "assignees": [uuid::Uuid::now_v7()] })), 422),
-        (new("X", team(0), false, json!({ "labels": [uuid::Uuid::now_v7()] })), 422),
-        (new("X", team(0), false, json!({ "priorities": vec!["low"; 101] })), 422),
+        (new("X", team(0), false, any_of("priority", json!(["soon"]))), 422),
+        (new("X", team(0), false, json!({ "priorities": ["low"] })), 400),
+        (new("X", team(0), false, any_of("state", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("assignee", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("creator", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("label", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("project", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("milestone", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("cycle", json!([uuid::Uuid::now_v7()]))), 422),
+        (new("X", team(0), false, any_of("priority", json!(vec!["low"; 101]))), 422),
         (new("X", uuid::Uuid::now_v7().to_string(), false, json!({})), 404),
         (new("X", "nope".into(), false, json!({})), 404),
     ] {
@@ -2675,23 +2697,22 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
         made["id"].as_str().unwrap().to_owned()
     };
     let (deps, elsewhere) = (task(team(0)).await, task(team(1)).await);
-    for (task, status) in [(deps.as_str(), 200), ("any", 200), (elsewhere.as_str(), 422), ("nope", 422)] {
-        let body = new("Maintenance", team(0), false, json!({ "recurring_task": task }));
+    for (task, status) in [(deps.as_str(), 200), (elsewhere.as_str(), 422), ("nope", 422)] {
+        let body = new("Maintenance", team(0), false, any_of("recurring_task", json!([task])));
         let (got, view) = ann.json(Method::POST, &views, body).await;
         assert_eq!(got, status, "{task}: {view}");
         if status == 200 {
-            assert_eq!(view["filter"]["recurring_task"], task);
-            ann.bytes(Method::DELETE, &format!("{views}/{}", view["id"].as_str().unwrap()), b"").await;
+            ann.bytes(Method::DELETE, &path(&view), b"").await;
         }
     }
-    let unknown = new("X", team(0), false, json!({ "recurring_task": uuid::Uuid::now_v7() }));
+    let unknown = new("X", team(0), false, any_of("recurring_task", json!([uuid::Uuid::now_v7()])));
     assert_eq!(ann.json(Method::POST, &views, unknown).await.0, 422);
 
     // Bob sees the shared one only, changes neither, and shares only with a team he is in.
     let (status, seen) = bob.send(TestRequest::with_uri(&views)).await;
     assert_eq!((status, seen.as_array().unwrap().len(), &seen[0]["name"]), (200, 1, &json!("Urgent")));
-    let mine_path = format!("{views}/{}", mine["id"].as_str().unwrap());
-    let ours_path = format!("{views}/{}", ours["id"].as_str().unwrap());
+    let mine_path = path(&mine);
+    let ours_path = path(&ours);
     assert_eq!(bob.send(TestRequest::with_uri(&mine_path)).await.0, 404);
     assert_eq!(bob.send(TestRequest::with_uri(&ours_path)).await.0, 200);
     assert_eq!(bob.json(Method::PATCH, &mine_path, json!({ "name": "Taken" })).await.0, 404);
@@ -2701,7 +2722,7 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     assert_eq!(bob.json(Method::POST, &views, new("Team", team(0), true, json!({}))).await.0, 403);
     let (status, his) = bob.json(Method::POST, &views, new("His", team(0), false, json!({}))).await;
     assert_eq!(status, 200);
-    let his_path = format!("{views}/{}", his["id"].as_str().unwrap());
+    let his_path = path(&his);
     assert_eq!(ann.send(TestRequest::with_uri(&his_path)).await.0, 404, "personal, even for an admin");
     assert_eq!(bob.json(Method::PATCH, &his_path, json!({ "shared": true })).await.0, 403, "not in the team");
     assert_eq!(bob.bytes(Method::PUT, &format!("{ws}/teams/{}/members/{bob_id}", team(0)), b"").await.0, 200);
@@ -2713,7 +2734,7 @@ async fn a_view_is_seen_by_its_owner_or_once_shared_by_the_team() {
     assert_eq!((status, &renamed["name"], &renamed["owner"]), (200, &json!("Bob's"), &his["owner"]));
     let (status, left) = ann.bytes(Method::DELETE, &his_path, b"").await;
     assert_eq!((status, left.as_array().unwrap().len()), (200, 2));
-    let wrong = json!({ "filter": { "labels": ["nope"] } });
+    let wrong = json!({ "filter": any_of("label", json!(["nope"])) });
     assert_eq!(ann.json(Method::PATCH, &mine_path, wrong).await.0, 422);
     let (status, changed) = ann.json(Method::PATCH, &mine_path, json!({ "filter": { "board": true } })).await;
     assert_eq!((status, &changed["filter"]["board"], &changed["name"]), (200, &json!(true), &json!("Mine")));

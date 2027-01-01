@@ -175,6 +175,7 @@ pub async fn change_cycle(
     ("cycle" = String, Path, description = "Id of the cycle"),
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
     ("recurring_task" = Option<String>, Query, description = "Only those this recurring task created, or `any`: those of any recurring task"),
+    ("filter" = Option<String>, Query, description = "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid"),
 ), responses(
     (status = 200, description = "The last created first", body = IssuePage),
     (status = 404, description = "No such cycle", body = Problem),
@@ -190,6 +191,7 @@ pub async fn read_cycle_issues(
     let workspace = own_workspace(&req, &stores, id).await?;
     let team = team_of(&stores, &workspace, cycle).await?;
     let filter = IssueFilter { teams: vec![team.id], cycle: Some(cycle), ..IssueFilter::default() };
-    let filter = super::issues::occurrences(filter, query.recurring_task);
+    let conditions = super::conditions::from_query(query.filter.as_deref())?;
+    let filter = IssueFilter { conditions, ..super::issues::occurrences(filter, query.recurring_task) };
     page(&stores, &workspace, &filter, query.before).await
 }

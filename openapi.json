@@ -4903,6 +4903,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11308,6 +11317,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12126,6 +12144,15 @@
             "name": "before",
             "in": "query",
             "description": "The `next` of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid",
             "required": false,
             "schema": {
               "type": "string"
@@ -13202,6 +13229,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13771,6 +13807,15 @@
             "name": "before",
             "in": "query",
             "description": "The `next` of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid",
             "required": false,
             "schema": {
               "type": "string"
@@ -14839,6 +14884,15 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -16128,6 +16182,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "The form of filters a signed-in app reads: 2. Not for a key",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -16153,6 +16218,16 @@
                 }
               }
             }
+          },
+          "426": {
+            "description": "A signed-in app that does not say it reads this form of filters, with `format`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -16169,7 +16244,7 @@
           "views"
         ],
         "summary": "Save a view",
-        "description": "Its filter is checked against the team: an unknown state, assignee or label is refused.",
+        "description": "Its filter is checked against the team: a condition on a state, a person, a label, a project, a milestone, a cycle or\na recurring task it does not know is refused.",
         "operationId": "create_view",
         "parameters": [
           {
@@ -16179,6 +16254,17 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "The form of filters a signed-in app reads: 2. Not for a key",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
             }
           }
         ],
@@ -16232,6 +16318,16 @@
                 }
               }
             }
+          },
+          "426": {
+            "description": "A signed-in app that does not say it reads this form of filters, with `format`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -16269,6 +16365,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "The form of filters a signed-in app reads: 2. Not for a key",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -16284,6 +16391,16 @@
           },
           "404": {
             "description": "No such view, or one they do not see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "A signed-in app that does not say it reads this form of filters, with `format`",
             "content": {
               "application/json": {
                 "schema": {
@@ -16326,6 +16443,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "The form of filters a signed-in app reads: 2. Not for a key",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -16354,6 +16482,16 @@
           },
           "404": {
             "description": "No such view, or one they do not see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "A signed-in app that does not say it reads this form of filters, with `format`",
             "content": {
               "application/json": {
                 "schema": {
@@ -16395,6 +16533,17 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "The form of filters a signed-in app reads: 2. Not for a key",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
             }
           }
         ],
@@ -16441,6 +16590,16 @@
           },
           "422": {
             "description": "The name or the filter is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "A signed-in app that does not say it reads this form of filters, with `format`",
             "content": {
               "application/json": {
                 "schema": {
@@ -18460,6 +18619,71 @@
             "description": "It had too many commits: the others do not lead to it."
           }
         }
+      },
+      "Condition": {
+        "type": "object",
+        "required": [
+          "property",
+          "op"
+        ],
+        "properties": {
+          "op": {
+            "$ref": "#/components/schemas/Operator"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Property"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "One for `is`, `is_not`, `before` and `after`, 1 to 100 for `any_of` and `none_of`, none for `empty` and\n`not_empty`. An id, a priority, a CI status, a number for an estimate, a day such as `2026-12-31` for a date.\n`null`: the issues that have none."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConditionGroup": {
+        "type": "object",
+        "required": [
+          "conditions"
+        ],
+        "properties": {
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "description": "One at least."
+          },
+          "join": {
+            "$ref": "#/components/schemas/Join",
+            "description": "Between its conditions."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Conditions": {
+        "type": "object",
+        "description": "Groups of conditions, 10 at most and 50 conditions in all. Without any, every issue is kept.",
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConditionGroup"
+            },
+            "default": []
+          },
+          "join": {
+            "$ref": "#/components/schemas/Join",
+            "description": "Between the groups.",
+            "default": "and"
+          }
+        },
+        "additionalProperties": false
       },
       "CreatedClosed": {
         "type": "object",
@@ -20756,6 +20980,14 @@
         },
         "additionalProperties": false
       },
+      "Join": {
+        "type": "string",
+        "description": "How the conditions of a group are joined, or the groups.",
+        "enum": [
+          "and",
+          "or"
+        ]
+      },
       "KeyScope": {
         "type": "string",
         "description": "What a key may do.",
@@ -22827,6 +23059,19 @@
           "deactivate"
         ]
       },
+      "Operator": {
+        "type": "string",
+        "enum": [
+          "is",
+          "is_not",
+          "any_of",
+          "none_of",
+          "before",
+          "after",
+          "empty",
+          "not_empty"
+        ]
+      },
       "PasswordReset": {
         "type": "object",
         "description": "The account a link to choose a new password is for.",
@@ -23295,6 +23540,26 @@
             "description": "A page or a CI run, http or https."
           }
         }
+      },
+      "Property": {
+        "type": "string",
+        "enum": [
+          "state",
+          "priority",
+          "assignee",
+          "creator",
+          "label",
+          "project",
+          "milestone",
+          "cycle",
+          "estimate",
+          "ci",
+          "recurring_task",
+          "due_date",
+          "created",
+          "updated",
+          "completed"
+        ]
       },
       "ReadChange": {
         "type": "object",
@@ -24627,23 +24892,6 @@
           "canceled"
         ]
       },
-      "StateName": {
-        "type": "object",
-        "description": "A workflow state by what people read: the issue lists group the states of two teams that share them.",
-        "required": [
-          "category",
-          "name"
-        ],
-        "properties": {
-          "category": {
-            "$ref": "#/components/schemas/StateCategory"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
       "Storage": {
         "type": "object",
         "description": "Where uploaded files are kept.",
@@ -25246,31 +25494,20 @@
       },
       "ViewFilter": {
         "type": "object",
-        "description": "Which issues of the team a view keeps, and how it shows them: what the filter and display menus of an issue list\nhold. An empty list keeps every issue; an issue must match one value of each list that is not empty. Fields left\nout take their default, so that a filter saved before a field existed still reads.",
+        "description": "Which issues of the team a view keeps, and how it shows them: what the filter and display menus of an issue list\nhold. Fields left out take their default, so that a filter saved before a field existed still reads.",
         "properties": {
-          "assignees": {
-            "type": "array",
-            "items": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "description": "Ids of memberships of the workspace; `null` for the issues assigned to nobody.",
-            "default": []
-          },
           "board": {
             "type": "boolean",
             "description": "Columns of states instead of lines.",
             "default": false
           },
-          "ci": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CiStatus"
-            },
-            "description": "CI statuses of the issues' open merge requests; `none` for those without.",
-            "default": []
+          "conditions": {
+            "$ref": "#/components/schemas/Conditions",
+            "description": "Without any, every issue is kept.",
+            "default": {
+              "groups": [],
+              "join": "and"
+            }
           },
           "empty_groups": {
             "type": "boolean",
@@ -25286,45 +25523,14 @@
             "description": "Done and canceled issues are left out.",
             "default": false
           },
-          "labels": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Ids of labels of the team, or shared: an issue holds one of them.",
-            "default": []
-          },
           "order": {
             "$ref": "#/components/schemas/IssueOrdering",
             "default": "priority"
-          },
-          "priorities": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Priority"
-            },
-            "default": []
-          },
-          "recurring_task": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Id of a recurring task of the team: only the issues it made. `any`: those of any recurring task.",
-            "default": null
           },
           "reverse": {
             "type": "boolean",
             "description": "The order, upside down.",
             "default": false
-          },
-          "states": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/StateName"
-            },
-            "description": "States of the team.",
-            "default": []
           },
           "sub_group": {
             "oneOf": [

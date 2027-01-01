@@ -616,8 +616,10 @@ impl Bt {
             loop {
                 let before_id = before.as_deref();
                 let page: IssuePage = match source {
-                    None => self.api.read_my_issues(&self.ws, "assignee", before_id).await?,
-                    Some(team) => self.api.read_issues(&self.ws, &team.id, None, before_id, None, None, None).await?,
+                    None => self.api.read_my_issues(&self.ws, "assignee", before_id, None).await?,
+                    Some(team) => {
+                        self.api.read_issues(&self.ws, &team.id, None, before_id, None, None, None, None).await?
+                    }
                 };
                 for issue in page.issues {
                     if mine && !teams.is_empty() && !teams.iter().any(|team| team.id == issue.team) {

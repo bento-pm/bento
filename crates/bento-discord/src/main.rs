@@ -76,7 +76,7 @@ impl Bento for Sdk {
     }
 
     async fn search(&self, text: &str) -> Result<Vec<Issue>, bento_sdk::Error> {
-        Ok(self.client.search_issues(&self.workspace, text, None).await?.issues)
+        Ok(self.client.search_issues(&self.workspace, text, None, None).await?.issues)
     }
 
     async fn change(&self, issue: &str, change: &IssueChange) -> Result<Issue, bento_sdk::Error> {

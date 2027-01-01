@@ -457,6 +457,24 @@ pub fn valid_password(password: &str) -> bool {
     (8..=256).contains(&password.chars().count())
 }
 
+/// A day of the calendar written as `2026-12-31`.
+pub fn valid_day(day: &str) -> bool {
+    let digits = day.len() == 10 && day.bytes().enumerate().all(|(at, b)| (at == 4 || at == 7) == (b == b'-'));
+    let mut parts = day.split('-').map(|part| part.parse::<u16>().ok());
+    let (Some(Some(year)), Some(Some(month)), Some(Some(day))) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let last = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    digits && (1..=last).contains(&day)
+}
+
 /// `name` is already trimmed.
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.chars().count() <= 64
@@ -832,5 +850,25 @@ mod tests {
             (content_type("A.PNG"), content_type("x.html"), content_type("noext")),
             ("image/png", "application/octet-stream", "application/octet-stream")
         );
+    }
+
+    #[test]
+    fn a_day_is_one_of_the_calendar() {
+        for day in ["2026-12-31", "2028-02-29", "2000-02-29", "2026-04-30"] {
+            assert!(valid_day(day), "{day}");
+        }
+        for day in [
+            "",
+            "2026-12-32",
+            "2026-02-29",
+            "2100-02-29",
+            "2026-13-01",
+            "2026-1-01",
+            "31/12/2026",
+            "2026-00-10",
+            "2026-12-0é",
+        ] {
+            assert!(!valid_day(day), "{day}");
+        }
     }
 }

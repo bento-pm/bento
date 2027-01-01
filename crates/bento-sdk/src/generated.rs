@@ -322,10 +322,11 @@ impl Client {
     /// - `cycle`: Id of the cycle
     /// - `before`: The `next` of the page before
     /// - `recurring_task`: Only those this recurring task created, or `any`: those of any recurring task
+    /// - `filter`: Only those that `Conditions`, in JSON, keep: `{"groups":[{"conditions":[{"property":"due_date","op":"before","values":["2026-12-31"]}]}]}`. 422 when it is not valid
     ///
     /// `GET /api/v1/workspaces/{id}/cycles/{cycle}/issues`
-    pub async fn read_cycle_issues(&self, id: &str, cycle: &str, before: Option<&str>, recurring_task: Option<&str>) -> Result<bento_api::IssuePage> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/cycles/{cycle}/issues", id = segment(id), cycle = segment(cycle))).query(&[before.map(|v| ("before", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+    pub async fn read_cycle_issues(&self, id: &str, cycle: &str, before: Option<&str>, recurring_task: Option<&str>, filter: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/cycles/{cycle}/issues", id = segment(id), cycle = segment(cycle))).query(&[before.map(|v| ("before", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string())), filter.map(|v| ("filter", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -1105,10 +1106,11 @@ impl Client {
     /// - `member`: Id of their membership
     /// - `role`: `assignee`: assigned to them. `creator`: created by them. `mentioned`: `@` and their name is in the description or a comment
     /// - `before`: The `next` of the page before
+    /// - `filter`: Only those that `Conditions`, in JSON, keep: `{"groups":[{"conditions":[{"property":"due_date","op":"before","values":["2026-12-31"]}]}]}`. 422 when it is not valid
     ///
     /// `GET /api/v1/workspaces/{id}/members/{member}/issues`
-    pub async fn read_member_issues(&self, id: &str, member: &str, role: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/members/{member}/issues", id = segment(id), member = segment(member))).query(&[Some(("role", role.to_string())), before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+    pub async fn read_member_issues(&self, id: &str, member: &str, role: &str, before: Option<&str>, filter: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/members/{member}/issues", id = segment(id), member = segment(member))).query(&[Some(("role", role.to_string())), before.map(|v| ("before", v.to_string())), filter.map(|v| ("filter", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -1144,10 +1146,11 @@ impl Client {
     /// - `id`: Id of the workspace
     /// - `role`: `assignee`: assigned to them. `creator`: created by them
     /// - `before`: The `next` of the page before
+    /// - `filter`: Only those that `Conditions`, in JSON, keep: `{"groups":[{"conditions":[{"property":"due_date","op":"before","values":["2026-12-31"]}]}]}`. 422 when it is not valid
     ///
     /// `GET /api/v1/workspaces/{id}/my-issues`
-    pub async fn read_my_issues(&self, id: &str, role: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/my-issues", id = segment(id))).query(&[Some(("role", role.to_string())), before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+    pub async fn read_my_issues(&self, id: &str, role: &str, before: Option<&str>, filter: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/my-issues", id = segment(id))).query(&[Some(("role", role.to_string())), before.map(|v| ("before", v.to_string())), filter.map(|v| ("filter", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -1269,10 +1272,11 @@ impl Client {
     /// - `project`: Id of the project
     /// - `before`: The `next` of the page before
     /// - `recurring_task`: Only those this recurring task created, or `any`: those of any recurring task
+    /// - `filter`: Only those that `Conditions`, in JSON, keep: `{"groups":[{"conditions":[{"property":"due_date","op":"before","values":["2026-12-31"]}]}]}`. 422 when it is not valid
     ///
     /// `GET /api/v1/workspaces/{id}/projects/{project}/issues`
-    pub async fn read_project_issues(&self, id: &str, project: &str, before: Option<&str>, recurring_task: Option<&str>) -> Result<bento_api::IssuePage> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/projects/{project}/issues", id = segment(id), project = segment(project))).query(&[before.map(|v| ("before", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+    pub async fn read_project_issues(&self, id: &str, project: &str, before: Option<&str>, recurring_task: Option<&str>, filter: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/projects/{project}/issues", id = segment(id), project = segment(project))).query(&[before.map(|v| ("before", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string())), filter.map(|v| ("filter", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -1321,10 +1325,11 @@ impl Client {
     /// - `id`: Id of the workspace
     /// - `q`: What to look for, 1 to 200 characters
     /// - `before`: The `next` of the page before
+    /// - `filter`: Only those that `Conditions`, in JSON, keep: `{"groups":[{"conditions":[{"property":"due_date","op":"before","values":["2026-12-31"]}]}]}`. 422 when it is not valid
     ///
     /// `GET /api/v1/workspaces/{id}/search`
-    pub async fn search_issues(&self, id: &str, q: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/search", id = segment(id))).query(&[Some(("q", q.to_string())), before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+    pub async fn search_issues(&self, id: &str, q: &str, before: Option<&str>, filter: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/search", id = segment(id))).query(&[Some(("q", q.to_string())), before.map(|v| ("before", v.to_string())), filter.map(|v| ("filter", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -1482,11 +1487,12 @@ impl Client {
     /// - `label`: Only those with this label
     /// - `recurring_task`: Only those this recurring task created, or `any`: those of any recurring task
     /// - `triage`: `true`: only those waiting in triage. `false`: only those taken in
+    /// - `filter`: Only those that `Conditions`, in JSON, keep: `{"groups":[{"conditions":[{"property":"due_date","op":"before","values":["2026-12-31"]}]}]}`. 422 when it is not valid
     ///
     /// `GET /api/v1/workspaces/{id}/teams/{team}/issues`
     #[expect(clippy::too_many_arguments, reason = "one per query parameter")]
-    pub async fn read_issues(&self, id: &str, team: &str, trashed: Option<bool>, before: Option<&str>, label: Option<&str>, recurring_task: Option<&str>, triage: Option<bool>) -> Result<bento_api::IssuePage> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/issues", id = segment(id), team = segment(team))).query(&[trashed.map(|v| ("trashed", v.to_string())), before.map(|v| ("before", v.to_string())), label.map(|v| ("label", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string())), triage.map(|v| ("triage", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+    pub async fn read_issues(&self, id: &str, team: &str, trashed: Option<bool>, before: Option<&str>, label: Option<&str>, recurring_task: Option<&str>, triage: Option<bool>, filter: Option<&str>) -> Result<bento_api::IssuePage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/issues", id = segment(id), team = segment(team))).query(&[trashed.map(|v| ("trashed", v.to_string())), before.map(|v| ("before", v.to_string())), label.map(|v| ("label", v.to_string())), recurring_task.map(|v| ("recurring_task", v.to_string())), triage.map(|v| ("triage", v.to_string())), filter.map(|v| ("filter", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -1696,22 +1702,25 @@ impl Client {
     /// Read the saved views
     ///
     /// - `id`: Id of the workspace
+    /// - `format`: The form of filters a signed-in app reads: 2. Not for a key
     ///
     /// `GET /api/v1/workspaces/{id}/views`
-    pub async fn read_views(&self, id: &str) -> Result<Vec<bento_api::SavedView>> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/views", id = segment(id)));
+    pub async fn read_views(&self, id: &str, format: Option<u32>) -> Result<Vec<bento_api::SavedView>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/views", id = segment(id))).query(&[format.map(|v| ("format", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
     /// Save a view
     ///
-    /// Its filter is checked against the team: an unknown state, assignee or label is refused.
+    /// Its filter is checked against the team: a condition on a state, a person, a label, a project, a milestone, a cycle or
+    /// a recurring task it does not know is refused.
     ///
     /// - `id`: Id of the workspace
+    /// - `format`: The form of filters a signed-in app reads: 2. Not for a key
     ///
     /// `POST /api/v1/workspaces/{id}/views`
-    pub async fn create_view(&self, id: &str, body: &bento_api::NewSavedView) -> Result<bento_api::SavedView> {
-        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/views", id = segment(id))).json(body);
+    pub async fn create_view(&self, id: &str, format: Option<u32>, body: &bento_api::NewSavedView) -> Result<bento_api::SavedView> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/views", id = segment(id))).query(&[format.map(|v| ("format", v.to_string()))].into_iter().flatten().collect::<Vec<_>>()).json(body);
         Self::json(request).await
     }
 
@@ -1719,10 +1728,11 @@ impl Client {
     ///
     /// - `id`: Id of the workspace
     /// - `view`: Id of the view
+    /// - `format`: The form of filters a signed-in app reads: 2. Not for a key
     ///
     /// `DELETE /api/v1/workspaces/{id}/views/{view}`
-    pub async fn delete_view(&self, id: &str, view: &str) -> Result<Vec<bento_api::SavedView>> {
-        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/views/{view}", id = segment(id), view = segment(view)));
+    pub async fn delete_view(&self, id: &str, view: &str, format: Option<u32>) -> Result<Vec<bento_api::SavedView>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/views/{view}", id = segment(id), view = segment(view))).query(&[format.map(|v| ("format", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -1730,10 +1740,11 @@ impl Client {
     ///
     /// - `id`: Id of the workspace
     /// - `view`: Id of the view
+    /// - `format`: The form of filters a signed-in app reads: 2. Not for a key
     ///
     /// `GET /api/v1/workspaces/{id}/views/{view}`
-    pub async fn read_view(&self, id: &str, view: &str) -> Result<bento_api::SavedView> {
-        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/views/{view}", id = segment(id), view = segment(view)));
+    pub async fn read_view(&self, id: &str, view: &str, format: Option<u32>) -> Result<bento_api::SavedView> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/views/{view}", id = segment(id), view = segment(view))).query(&[format.map(|v| ("format", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 
@@ -1741,10 +1752,11 @@ impl Client {
     ///
     /// - `id`: Id of the workspace
     /// - `view`: Id of the view
+    /// - `format`: The form of filters a signed-in app reads: 2. Not for a key
     ///
     /// `PATCH /api/v1/workspaces/{id}/views/{view}`
-    pub async fn change_view(&self, id: &str, view: &str, body: &bento_api::SavedViewChange) -> Result<bento_api::SavedView> {
-        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/views/{view}", id = segment(id), view = segment(view))).json(body);
+    pub async fn change_view(&self, id: &str, view: &str, format: Option<u32>, body: &bento_api::SavedViewChange) -> Result<bento_api::SavedView> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/views/{view}", id = segment(id), view = segment(view))).query(&[format.map(|v| ("format", v.to_string()))].into_iter().flatten().collect::<Vec<_>>()).json(body);
         Self::json(request).await
     }
 
