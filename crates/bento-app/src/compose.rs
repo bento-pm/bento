@@ -170,6 +170,7 @@ impl State {
         self.compose.error = None;
         self.compose.parent = None;
         self.compose.open = true;
+        self.drawer = false;
     }
 
     /// From the + of the sub-issues: in the team of the parent, when they are in it.

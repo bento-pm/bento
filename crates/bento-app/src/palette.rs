@@ -62,6 +62,7 @@ struct Command {
 impl State {
     pub fn open_palette(&mut self, tx: &mut Tx) {
         self.palette = Palette { open: true, ..Palette::default() };
+        self.drawer = false;
         self.know_projects();
         tx.focus_when_shown(QUERY, false);
     }

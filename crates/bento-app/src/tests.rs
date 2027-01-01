@@ -5193,6 +5193,34 @@ fn on_a_phone_the_sidebar_opens_over_the_page_and_closes_on_the_way() {
 }
 
 #[test]
+fn a_dialog_opened_from_the_sidebar_of_a_phone_takes_its_place() {
+    let open = |size: (f32, f32)| App::signed_in_at(App::open_at(Route::Docs, size), account(false), &[]);
+    for (entry, field) in [("compose", "compose-title"), ("search", "palette-query")] {
+        let mut app = open((390.0, 844.0));
+        app.click("drawer-open");
+        app.click(entry);
+        assert!(app.0.find(field).is_some());
+        assert!(app.0.find("drawer").is_none(), "{entry} closes the sidebar");
+        assert!(app.focused().contains(field), "{}", app.focused());
+        app.press(Key::Escape);
+        assert!(app.0.find(field).is_none() && app.0.find("drawer").is_none());
+        app.click("drawer-open");
+        assert!(app.0.find("drawer").is_some(), "the page answers again");
+
+        let mut app = open((1280.0, 800.0));
+        app.click(entry);
+        assert!(app.0.find(field).is_some() && app.0.find("nav-docs").is_some(), "on a desktop it stays");
+    }
+    let mut app = open((390.0, 844.0));
+    app.click("drawer-open");
+    app.0.update(|s, tx| {
+        crate::shell::on_key(s, &KeyEvent { key: Key::Text("?".into()), mods: Mods::default() }, tx);
+    });
+    app.frame();
+    assert!(app.0.find("shortcuts-close").is_some() && app.0.find("drawer").is_none(), "nor over the shortcuts");
+}
+
+#[test]
 fn what_the_device_saved_says_so() {
     let mut app = App::signed_in(Route::Projects, account(false));
     assert!(app.0.find("offline").is_none());
