@@ -40,13 +40,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 
 # The dependencies of the web client, with the tools that build it. wasm-bindgen is its release, or compiled when
 # Cargo.lock has another version than the one whose checksums are here.
+# Its downloads are apart from those of `build`, which runs at the same time: the lock of cargo is not in these folders.
 FROM rust:1.100.1-trixie AS web-deps
 WORKDIR /bento
 ENV RUSTUP_TOOLCHAIN=1.100.1
 RUN apt-get update && apt-get install -y --no-install-recommends python3 binaryen brotli && rm -rf /var/lib/apt/lists/* \
     && rustup target add wasm32-unknown-unknown
 COPY --from=sources /stubs ./
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,id=web-registry,target=/usr/local/cargo/registry \
     version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock) \
     && case "$version $(uname -m)" in \
          "0.2.130 x86_64") host=x86_64-unknown-linux-musl sum=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f ;; \
@@ -60,14 +61,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && rm /tmp/wasm-bindgen.tar.gz
 COPY scripts/app-web scripts/
 # An empty client compiles, then cannot be cut in pieces: the script may fail, but only once its wasm is there.
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+RUN --mount=type=cache,id=web-registry,target=/usr/local/cargo/registry --mount=type=cache,id=web-git,target=/usr/local/cargo/git \
     { scripts/app-web --split || test -f target/wasm32-unknown-unknown/release/bento-app.wasm; } \
     && rm -rf target/web target/web-build
 
 FROM web-deps AS web
 COPY --from=sources /client ./
 COPY assets assets
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+RUN --mount=type=cache,id=web-registry,target=/usr/local/cargo/registry --mount=type=cache,id=web-git,target=/usr/local/cargo/git \
     find crates -type f -exec touch {} + && scripts/app-web --split && cp -r target/web /web && rm -rf target
 
 # bento-git, the forge service (#188): `--target bento-git`. It needs no web client, no assets, no disk.
