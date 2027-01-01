@@ -59,6 +59,8 @@ type Memberships = Vec<(WorkspaceId, MemberId)>;
 struct Rows {
     users: Vec<(User, String)>,
     sessions: HashMap<String, UserId>,
+    /// What is shown of each, by the same hash.
+    opened: HashMap<String, bento_domain::OpenSession>,
     workspaces: Vec<WorkspaceRow>,
     teams: Vec<(WorkspaceId, TeamId, TeamDetails, Vec<MemberId>)>,
     /// Of the teams that changed theirs.
@@ -212,8 +214,23 @@ impl AccountStore for Memory {
             .find(|(u, _)| u.email == email)
             .map(|(u, hash)| Credentials { user: u.id, password_hash: hash.clone() }))
     }
-    async fn open_session(&self, token_hash: &str, user: UserId, _: DateTime<Utc>) -> Result<()> {
-        self.data().sessions.insert(token_hash.into(), user);
+    async fn open_session(
+        &self,
+        token_hash: &str,
+        user: UserId,
+        device: &bento_domain::Device,
+        _: DateTime<Utc>,
+    ) -> Result<()> {
+        let opened = bento_domain::OpenSession {
+            id: bento_domain::SessionId::new(),
+            device: device.clone(),
+            opened_at: Some(Utc::now()),
+            last_used_at: Some(Utc::now()),
+            current: false,
+        };
+        let mut data = self.data();
+        data.opened.insert(token_hash.into(), opened);
+        data.sessions.insert(token_hash.into(), user);
         Ok(())
     }
     async fn session_user(&self, token_hash: &str) -> Result<Option<User>> {
@@ -223,6 +240,26 @@ impl AccountStore for Memory {
     }
     async fn close_session(&self, token_hash: &str) -> Result<()> {
         self.data().sessions.remove(token_hash);
+        Ok(())
+    }
+    async fn open_sessions(&self, user: UserId, current: &str) -> Result<Vec<bento_domain::OpenSession>> {
+        let data = self.data();
+        let own = data.sessions.iter().filter(|(_, of)| **of == user);
+        let mut list: Vec<_> = own
+            .map(|(hash, _)| bento_domain::OpenSession { current: hash == current, ..data.opened[hash].clone() })
+            .collect();
+        list.sort_by_key(|session| !session.current);
+        Ok(list)
+    }
+    async fn close_open_session(&self, user: UserId, id: bento_domain::SessionId) -> Result<()> {
+        let mut data = self.data();
+        let hash = data.opened.iter().find(|(_, open)| open.id == id).map(|(hash, _)| hash.clone());
+        let hash = hash.filter(|hash| data.sessions.get(hash) == Some(&user)).ok_or(StoreError::NotFound)?;
+        data.sessions.remove(&hash);
+        Ok(())
+    }
+    async fn close_other_sessions(&self, user: UserId, current: &str) -> Result<()> {
+        self.data().sessions.retain(|hash, of| *of != user || hash == current);
         Ok(())
     }
     async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<(String, Option<String>)>> {
@@ -5327,6 +5364,8 @@ async fn a_provider_signs_in_who_started_in_this_browser() {
     assert!(cookies.iter().any(|c| c.name() == "bento_sign_in" && c.value().is_empty()), "used up");
     let bob = Client { app: &app, cookie: session };
     assert_eq!(bob.send(TestRequest::with_uri("/api/v1/me")).await.1["email"], "bob@b.c");
+    let sessions = bob.send(TestRequest::with_uri("/api/v1/me/sessions")).await.1;
+    assert_eq!((sessions.as_array().unwrap().len(), &sessions[0]["current"]), (1, &json!(true)), "listed as any other");
 }
 
 #[actix_web::test]
@@ -6391,6 +6430,7 @@ mod mcp_steer;
 mod mcp_work;
 mod merge_rules;
 mod oauth;
+mod open_sessions;
 mod project_updates;
 mod pull_requests;
 mod reviews;

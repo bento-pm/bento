@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use bento_domain::ports::{ChangeLog, EventStore, Result, StoreError};
 use bento_domain::{
-    Change, ChangeOp, Changes, DocumentId, Event, EventId, EventSubject, MemberId, Notice, Presence, Within,
+    Change, ChangeOp, Changes, DocumentId, Event, EventId, EventSubject, MemberId, Notice, Presence, UserId, Within,
     WorkspaceId,
 };
 use chrono::{DateTime, Utc};
@@ -22,6 +22,8 @@ const PRESENCE: &str = "bento_presence";
 const PENDING: &str = "bento_pending_sessions";
 /// Wakes the webhook deliverers.
 const DELIVERIES: &str = "bento_webhook_deliveries";
+/// Where the people who signed out of a session are announced.
+const SIGNED_OUT: &str = "bento_signed_out";
 
 /// Writes an event in the transaction of the operation it tells about, and queues it for the webhooks of its workspace
 /// (ADR-0020), but for what changes in someone's inbox. No actor: the server did it. No workspace: it is about the instance.
@@ -100,6 +102,11 @@ pub async fn pending(tx: &mut PgConnection, agent: MemberId) -> Result<()> {
     notify(tx, PENDING, agent.to_string()).await
 }
 
+/// Tells the servers that a session of `user` was closed.
+pub async fn signed_out(tx: &mut PgConnection, user: Uuid) -> Result<()> {
+    notify(tx, SIGNED_OUT, user.to_string()).await
+}
+
 /// Postgres sends it at the commit, once if it is the same.
 async fn notify(tx: &mut PgConnection, channel: &str, message: String) -> Result<()> {
     sqlx::query("SELECT pg_notify($1, $2)").bind(channel).bind(message).execute(tx).await.map_err(error)?;
@@ -161,7 +168,7 @@ impl ChangeLog for Postgres {
 
     async fn watch(&self, heard: &(dyn Fn(Notice) + Send + Sync)) -> Result<()> {
         let mut listener = PgListener::connect_with(self.everywhere()).await.map_err(error)?;
-        listener.listen_all([CHANNEL, DOCUMENTS, PRESENCE, PENDING, DELIVERIES]).await.map_err(error)?;
+        listener.listen_all([CHANNEL, DOCUMENTS, PRESENCE, PENDING, DELIVERIES, SIGNED_OUT]).await.map_err(error)?;
         heard(Notice::Missed);
         loop {
             // None: the connection was lost, and is open again.
@@ -173,6 +180,7 @@ impl ChangeLog for Postgres {
                     DOCUMENTS => Notice::Document(DocumentId(message.parse().ok()?)),
                     PENDING => Notice::Pending(MemberId(message.parse().ok()?)),
                     DELIVERIES => Notice::Deliveries,
+                    SIGNED_OUT => Notice::SignedOut(UserId(message.parse().ok()?)),
                     _ => Notice::Workspace(WorkspaceId(message.parse().ok()?)),
                 })
             });

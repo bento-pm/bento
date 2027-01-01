@@ -55,3 +55,4 @@
 | [0054](0054-the-server-moves-an-issue-along-with-its-pull-requests.md) | The server moves an issue along with its pull requests, and never back | 2027-01-01 |
 | [0056](0056-the-latest-update-of-a-project-says-its-health.md) | The latest update of a project says its health | 2027-01-01 |
 | [0058](0058-a-reminder-is-a-notification-that-has-not-arrived-yet.md) | A reminder is a notification that has not arrived yet | 2027-01-01 |
+| [0059](0059-people-see-their-sessions-and-bento-keeps-no-address.md) | People see and close their own sessions, and Bento keeps no address | 2027-01-01 |

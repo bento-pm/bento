@@ -9,7 +9,7 @@ use chrono::{TimeDelta, Utc};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::Stores;
+use crate::{Stores, device};
 use crate::storage::{Storage, image_response};
 
 const COOKIE: &str = "bento_session";
@@ -79,6 +79,11 @@ pub fn key_token(req: &HttpRequest) -> Option<&str> {
     Some(token.trim()).filter(|token| scheme.eq_ignore_ascii_case("bearer") && token.starts_with(KEY_PREFIX))
 }
 
+/// What the session of a request is kept under. Never to be shown or logged.
+pub fn session_hash(req: &HttpRequest) -> Option<String> {
+    Some(sha256(req.cookie_0_18(COOKIE)?.value()))
+}
+
 /// A request with a key is its key's, whatever its cookies.
 pub async fn caller(req: &HttpRequest, stores: &Stores) -> Option<Caller> {
     let found = match key_token(req) {
@@ -89,7 +94,7 @@ pub async fn caller(req: &HttpRequest, stores: &Stores) -> Option<Caller> {
         // Only `api_keys::report_error` takes it: everywhere else it is no one's.
         Some(token) if token.starts_with(ERRORS_PREFIX) => return None,
         Some(token) => stores.keys.key_bearer(&sha256(token)).await.map(|bearer| bearer.map(Caller::Key)),
-        None => stores.accounts.session_user(&sha256(req.cookie_0_18(COOKIE)?.value())).await.map(|user| user.map(Caller::Person)),
+        None => stores.accounts.session_user(&session_hash(req)?).await.map(|user| user.map(Caller::Person)),
     };
     found.inspect_err(|e| tracing::error!(error = ?e, "cannot read who is asking")).ok()?
 }
@@ -126,9 +131,9 @@ static DUMMY_HASH: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| hash_password("bento-dummy").unwrap_or_default());
 
 /// Opens a session, and returns the cookie that carries it.
-pub async fn sign_in(stores: &Stores, email: &str, password: &str) -> Result<(User, Cookie<'static>), SignInError> {
+pub async fn sign_in(req: &HttpRequest, stores: &Stores, email: &str, password: &str) -> Result<(User, Cookie<'static>), SignInError> {
     let user = check_password(stores, email, password).await?;
-    start_session(stores, user).await
+    start_session(req, stores, user).await
 }
 
 /// Whose email and password these are.
@@ -140,12 +145,12 @@ pub async fn check_password(stores: &Stores, email: &str, password: &str) -> Res
     found.filter(|_| ok).map(|c| c.user).ok_or(SignInError::Refused)
 }
 
-/// Opens a session for someone known, and returns the cookie that carries it.
-pub async fn start_session(stores: &Stores, user: UserId) -> Result<(User, Cookie<'static>), SignInError> {
+/// Opens a session for someone known, on the device that asks, and returns the cookie that carries it.
+pub async fn start_session(req: &HttpRequest, stores: &Stores, user: UserId) -> Result<(User, Cookie<'static>), SignInError> {
     let token = random_token();
     let hash = sha256(&token);
     let saved = match Utc::now().checked_add_signed(TimeDelta::days(SESSION_DAYS)) {
-        Some(expires_at) => stores.accounts.open_session(&hash, user, expires_at).await,
+        Some(expires_at) => stores.accounts.open_session(&hash, user, &device::of(req), expires_at).await,
         None => Err(StoreError::backend("the clock is out of range")),
     };
     if let Err(e) = saved {
@@ -163,8 +168,8 @@ pub async fn start_session(stores: &Stores, user: UserId) -> Result<(User, Cooki
 
 /// Closes the session, and returns the cookie that clears it.
 pub async fn sign_out(req: &HttpRequest, stores: &Stores) -> Cookie<'static> {
-    if let Some(c) = req.cookie_0_18(COOKIE)
-        && let Err(e) = stores.accounts.close_session(&sha256(c.value())).await
+    if let Some(hash) = session_hash(req)
+        && let Err(e) = stores.accounts.close_session(&hash).await
     {
         tracing::error!(error = ?e, "cannot close the session");
     }

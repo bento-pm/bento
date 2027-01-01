@@ -66,6 +66,7 @@ icons! {
     ESTIMATE = r#"<path d="M8 2.5 13.5 12.5h-11z"/>"#;
     LABEL = r#"<path d="M2.5 3.5v4l6 6 5-5-6-6h-4a1 1 0 0 0-1 1z"/><circle cx="5.5" cy="5.5" r=".75"/>"#;
     SIGN_IN = r#"<circle cx="5.5" cy="8" r="3"/><path d="M8.5 8H14v2.5M11.5 8v2"/>"#;
+    DEVICES = r#"<rect x="1.75" y="3" width="9.5" height="7" rx="1.5"/><path d="M4.5 13h3.5"/><rect x="10" y="6.5" width="4.25" height="7" rx="1.2"/>"#;
     API = r#"<path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/>"#;
     WEBHOOK = r#"<circle cx="8" cy="4.5" r="2"/><circle cx="4" cy="11.5" r="2"/><circle cx="12" cy="11.5" r="2"/><path d="M7 6.2 5 9.8M9 6.2l2 3.6M6 11.5h4"/>"#;
     SPARK = r#"<path d="M7 2.5l1.3 3.7L12 7.5 8.3 8.8 7 12.5 5.7 8.8 2 7.5l3.7-1.3zM12.5 10.5v3M11 12h3"/>"#;
