@@ -316,7 +316,8 @@ impl State {
     }
 }
 
-fn replace(field: &mut TextEdit, text: &str) {
+/// What was there comes back with undo.
+pub fn replace(field: &mut TextEdit, text: &str) {
     field.set_selection(0, field.text.len());
     field.insert(text);
 }

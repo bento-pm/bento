@@ -514,6 +514,9 @@ pub(super) async fn create(
     } else {
         members_only(&team_seen)?;
     }
+    // What a template brings, nobody wrote here: a program may have (ADR-0053).
+    let by_hand = by_hand && body.template.is_none();
+    let body = super::issue_templates::fill(stores, workspace, &team_seen, body).await?;
     let new = bento_domain::NewIssue {
         title: title(&body.title)?,
         description: description(body.description)?,
@@ -623,6 +626,7 @@ pub(super) async fn change(
         cycle: body.cycle.as_ref().map(|new| new.as_deref().map(cycle).transpose()).transpose()?,
         triage: body.triage,
         by_hand,
+        moved_by: None,
     };
     stores.issues.change(workspace.id, workspace.member, issue.id, &change).await.map_err(|e| refusal(&e))?;
     answer(stores, workspace, issue.id).await
@@ -766,6 +770,7 @@ fn activity(event: Event) -> Option<Activity> {
         actor: event.actor.map(|member| member.to_string()),
         action,
         changes: changes.collect(),
+        pull_request: event.payload.get("pull_request").and_then(|by| serde_json::from_value(by.clone()).ok()),
     })
 }
 

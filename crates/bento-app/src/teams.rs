@@ -203,7 +203,9 @@ impl State {
         }
         self.load_team_people();
         self.load_flow();
+        self.load_pull_requests();
         self.load_budget();
+        self.load_templates();
         let team = self.edited_team().map(|team| team.id.clone());
         self.load_states(team);
     }
@@ -437,17 +439,19 @@ impl Page<'_> {
                 .label(t!("teams.recurring-tasks-label"));
             page = page
                 .child(section(t, t!("teams.recurring-tasks"), false))
-                .child(card(t, [link(line, Route::RecurringTasks(team.id.clone()))]));
+                .child(card(t, [link(line, Route::RecurringTasks(team.id.clone()))]))
+                .child(self.team_templates(team, may_change));
         }
-        if editing.is_none() {
-            return page;
-        }
+        let Some(team) = editing else { return page };
         if !form.people.is_empty() {
             let people: Vec<El> = form.people.iter().map(|person| self.person_row(person, may_change)).collect();
             page = page.child(section(t, t!("common.members"), false)).child(card(t, people));
         }
         let admin = self.account.current().is_some_and(|workspace| workspace.is_admin());
-        page.children(self.team_states(may_change)).children(self.team_flow(may_change)).children(self.budget(admin))
+        page.children(self.team_states(may_change))
+            .children(self.team_flow(may_change))
+            .children(self.team_pull_requests(&team.id, may_change))
+            .children(self.budget(admin))
     }
 
     fn person_row(&self, person: &TeamPerson, may_change: bool) -> El {

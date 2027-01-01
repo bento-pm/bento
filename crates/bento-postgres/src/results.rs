@@ -204,9 +204,9 @@ mod tests {
         }
         let link = LinkStore::list(&pg, ws, issue).await.unwrap().remove(0);
         let merged = bento_domain::ExternalLink { state: Some(LinkState::Merged), undone: Some(true), ..link };
-        LinkStore::upsert(&pg, ws, admin, &merged, None).await.unwrap();
+        LinkStore::upsert(&pg, ws, admin, &merged, (None, None)).await.unwrap();
         let again = bento_domain::ExternalLink { undone: None, ..merged };
-        LinkStore::upsert(&pg, ws, admin, &again, None).await.unwrap();
+        LinkStore::upsert(&pg, ws, admin, &again, (None, None)).await.unwrap();
 
         let since = Utc::now().checked_sub_signed(TimeDelta::days(1)).unwrap();
         let found = pg.worked(ws, team, since).await.unwrap();

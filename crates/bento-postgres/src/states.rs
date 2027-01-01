@@ -541,7 +541,7 @@ mod tests {
 
         let mut link: ExternalLink = LinkStore::list(&f.pg, f.ws, issue).await.unwrap().remove(0);
         (link.head, link.state) = (Some("aaa".into()), Some(LinkState::Open));
-        f.pg.upsert(f.ws, f.root, &link, None).await.unwrap();
+        f.pg.upsert(f.ws, f.root, &link, (None, None)).await.unwrap();
         let review = NewReview {
             issue,
             url: URL.into(),

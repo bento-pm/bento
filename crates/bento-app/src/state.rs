@@ -105,6 +105,7 @@ pub struct State {
     pub github: crate::github::Connection,
     pub exports: crate::exports::Exports,
     pub flow: crate::workflow::FlowForm,
+    pub pull_requests: crate::pull_requests::PullRequestForm,
     pub initiatives: crate::initiatives::Initiatives,
     pub ai: crate::workflow::AiForm,
     /// What agents may spend, in the settings on screen.
@@ -115,6 +116,7 @@ pub struct State {
     pub rules: crate::merge_rules::Rules,
     pub extensions: crate::extensions::Extensions,
     pub recurring: crate::recurring::Recurring,
+    pub templates: crate::templates::Templates,
     pub images: Images,
     /// A newer desktop app, once GitHub said so.
     #[cfg(not(target_arch = "wasm32"))]
@@ -180,6 +182,7 @@ impl Default for State {
             github: crate::github::Connection::default(),
             exports: crate::exports::Exports::default(),
             flow: crate::workflow::FlowForm::default(),
+            pull_requests: crate::pull_requests::PullRequestForm::default(),
             initiatives: crate::initiatives::Initiatives::default(),
             ai: crate::workflow::AiForm::default(),
             budget: crate::budgets::BudgetForm::default(),
@@ -189,6 +192,7 @@ impl Default for State {
             rules: crate::merge_rules::Rules::default(),
             extensions: crate::extensions::Extensions::default(),
             recurring: crate::recurring::Recurring::default(),
+            templates: crate::templates::Templates::default(),
             images: Images::default(),
             #[cfg(not(target_arch = "wasm32"))]
             update: None,
@@ -308,6 +312,7 @@ impl State {
             | Route::Team(_)
             | Route::RecurringTasks(_)
             | Route::Labels
+            | Route::Templates
             | Route::ApiKeys
             | Route::ConnectedApps
                 if account.current().is_none() =>
@@ -416,6 +421,7 @@ impl State {
             Route::RecurringTasks(_) => self.open_recurring(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),
+            Route::Templates => self.open_templates(),
             Route::Members => {
                 self.members.dialog = None;
                 self.load_members();

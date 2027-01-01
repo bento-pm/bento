@@ -2,6 +2,7 @@
 
 mod conditions;
 pub mod diff;
+mod issue_templates;
 pub mod net;
 pub mod rules;
 
@@ -12,6 +13,7 @@ use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use conditions::{Condition, ConditionGroup, Conditions, FILTER_FORMAT, Join, Operator, Property};
+pub use issue_templates::{DefaultTemplate, NamedTemplate, NamedTemplateChange, NewNamedTemplate};
 
 /// What a client needs to know before anyone signs in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1840,7 +1842,8 @@ pub struct IssuePage {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NewIssue {
-    /// 1 to 255 characters, on one line.
+    /// 1 to 255 characters, on one line. Only with a `template` may it be left out.
+    #[serde(default)]
     pub title: String,
     /// Markdown.
     #[serde(default)]
@@ -1872,6 +1875,10 @@ pub struct NewIssue {
     /// What must be true for it to be done, in order: up to 20 lines of Markdown, of 500 characters each.
     #[serde(default)]
     pub criteria: Vec<String>,
+    /// Id of a template of its team or of the workspace. It gives the title, description, priority, assignee, labels
+    /// and criteria that are left out or empty here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 
 /// One thing that must be true for an issue to be done.
@@ -2111,6 +2118,9 @@ pub struct Activity {
     pub action: Action,
     /// What an `updated` changed.
     pub changes: Vec<FieldChange>,
+    /// The pull request it followed.
+    #[serde(default)]
+    pub pull_request: Option<MovedBy>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2856,6 +2866,34 @@ pub struct LinkUpsert {
     /// Once merged, another merge request reverted it. None: as before.
     #[serde(default)]
     pub undone: Option<bool>,
+    /// A merge request moves the issue as its team chose, and this says whether its merge closes the issue. None: the
+    /// issue stays where it is, as for one merged long ago.
+    #[serde(default)]
+    pub closes: Option<bool>,
+}
+
+/// Where the issues of a team go along with the pull requests linked to them: ids of its states. None: they stay. An
+/// issue never goes back, nor moves once completed or canceled.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PullRequestStates {
+    pub draft: Option<String>,
+    pub open: Option<String>,
+    /// Once the last pull request of the issue is over, if one of them was merged.
+    pub merged: Option<String>,
+    /// In place of `merged`: a merge that says it closes the issue moves it to the first completed state. So it is for a
+    /// team that chose nothing.
+    pub merged_completes: bool,
+}
+
+/// The pull request that moved an issue, as it was then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MovedBy {
+    pub url: String,
+    pub title: Option<String>,
+    pub state: LinkState,
 }
 
 /// A link that brought a commit to its target branch.

@@ -19,6 +19,7 @@ mod ids;
 mod inbox;
 mod initiatives;
 mod insights;
+mod issue_templates;
 mod issues;
 mod labels;
 mod links;
@@ -67,13 +68,14 @@ pub use identity::{
 };
 pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CriterionId, CycleId, DocId, DocumentId, EventId, ExportId,
-    ExtensionId, GitHubSyncId, IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId,
-    MemberId, MergeRuleId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, ReviewId, RunnerId,
-    SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
+    ExtensionId, GitHubSyncId, IdentityProviderId, InitiativeId, InvitationId, IssueId, IssueTemplateId, LabelGroupId,
+    LabelId, MemberId, MergeRuleId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, ReviewId,
+    RunnerId, SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, Mailing, NewNotification, Notification};
 pub use initiatives::{Doc, DocChange, DocParent, Initiative, InitiativeChange, InitiativeDetails, InitiativeStatus};
 pub use insights::{History, Tally, Week, Within, cycle_days, last_weeks};
+pub use issue_templates::NamedTemplate;
 pub use issues::{
     Criterion, Description, Issue, IssueChange, IssueFilter, IssueRef, NewIssue, Priority, PurgedIssues, Relation,
     RelationKind,
@@ -81,7 +83,7 @@ pub use issues::{
 pub use labels::{Label, LabelDetails, LabelGroup};
 pub use links::{
     CiStatus, ExternalLink, ExternalRef, Forge, LinkCommits, LinkKind, LinkMerge, LinkProvider, LinkState, MergeState,
-    host,
+    MovedBy, PullRequestStates, host,
 };
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
 pub use members::{Invitation, InvitationPreview, Member, NewInvitation};

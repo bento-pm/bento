@@ -29,6 +29,19 @@ Conditions are joined by `and` unless their group says `"join": "or"`, and so ar
 `is_not`, `any_of`, `none_of`, `before`, `after`, `empty` and `not_empty`. The value `null` stands for the issues that have
 none. `openapi.json` lists the properties, under `Conditions`. A filter shows only what you may see.
 
+## Create an issue from a template
+
+`GET /api/v1/workspaces/{id}/issue-templates` lists the templates you see. Give the id of one as the `template` of a new
+issue: it fills what the request leaves out, the title too.
+
+```bash
+curl -H "Authorization: Bearer bento_…" -H "Content-Type: application/json" \
+  -d '{"title": "The export fails", "template": "0199…"}' \
+  https://bento.example.com/api/v1/workspaces/$WORKSPACE/teams/$TEAM/issues
+```
+
+The default template of a team fills the form of the app only: a request without `template` starts from nothing.
+
 ## Report errors from a program
 
 A worker or an app can open an issue when something breaks. In **Settings → API keys**, make a key with the access

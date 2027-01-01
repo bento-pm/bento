@@ -160,7 +160,8 @@ impl Page<'_> {
             sidebar = sidebar
                 .child(nav_section(t, t!("settings.workspace")))
                 .child(item(&icons::TEAMS, t!("settings.teams"), Route::Teams, active))
-                .child(labels);
+                .child(labels)
+                .child(item(&icons::COMPOSE, t!("templates.templates"), Route::Templates, *route == Route::Templates));
         }
         if self.account.current().is_some_and(|w| !w.is_guest()) {
             let active = *route == Route::Members;

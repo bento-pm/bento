@@ -18,18 +18,18 @@ use crate::{
     ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, GitHubApp, GitHubComment, GitHubIssue,
     GitHubSync, GitHubSyncProblem, Granted, Grantee, Held, IdentityProvider, IdentityProviderDetails,
     IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId,
-    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
-    LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest, Member, MemberId, MergeCandidate, MergeRule,
-    MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange, MilestoneId, NewAgent,
-    NewApiKey, NewGitHubSync, NewInvitation, NewIssue, NewReview, NewState, NewTokens, NewWebhook, Notice,
-    Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, PendingLink, Presence, Project,
-    ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails,
-    RecurringTaskId, RegisteredRunner, Relation, ReportedError, Review, Role, Runner, RunnerDetails, RunnerId,
-    RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder,
-    SessionReport, SessionStatus, SignInAttempt, SignedIn, StateChange, Step, StoredImage, Suggestion,
-    SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook,
-    WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, WorkflowStateId, Workspace, WorkspaceAi,
-    WorkspaceDetails, WorkspaceId,
+    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, IssueTemplate, IssueTemplateId, KeyBearer,
+    Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest, Member, MemberId,
+    MergeCandidate, MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange,
+    MilestoneId, NamedTemplate, NewAgent, NewApiKey, NewGitHubSync, NewInvitation, NewIssue, NewReview, NewState,
+    NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome,
+    PendingLink, Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PullRequestStates, PurgedIssues,
+    RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, ReportedError, Review, Role,
+    Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack,
+    SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, SignedIn, StateChange, Step,
+    StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User,
+    UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, WorkflowStateId, Workspace,
+    WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -787,13 +787,14 @@ pub trait LinkStore: Send + Sync {
     /// Adds it, or changes the one of the issue at its URL. Without an attachment it keeps the one it had; with a new
     /// one it deletes the old, unless a review was made on it. Merged or closed, it deletes those kept for its reviews.
     /// Returns the ids of those deleted. `NotFound`: the issue is in the trash. `Invalid("attachment")` or
-    /// `Invalid("session")`: one of another issue. `commits` replace the ones it had; none: it keeps them.
+    /// `Invalid("session")`: one of another issue. `commits` replace the ones it had; none: it keeps them. `closes`: a
+    /// merge request moves the issue as its team chose, and it says, or not, that it closes it; none: the issue stays.
     async fn upsert(
         &self,
         workspace: WorkspaceId,
         by: MemberId,
         link: &ExternalLink,
-        commits: Option<&LinkCommits>,
+        (commits, closes): (Option<&LinkCommits>, Option<bool>),
     ) -> Result<(ExternalLink, Vec<AttachmentId>)>;
     /// Asks for the merge of this commit. `NotFound`: the issue is in the trash. `Invalid`: `link` (no such merge
     /// request), `closed` (not open), `head` (at another commit), `mergeable`, `review` (its last one does not approve
@@ -837,6 +838,16 @@ pub trait LinkStore: Send + Sync {
     async fn find_external_ref(&self, workspace: WorkspaceId, external_ref: &ExternalRef) -> Result<IssueId>;
     /// Sorted by host.
     async fn forges(&self, workspace: WorkspaceId) -> Result<Vec<Forge>>;
+    /// Where the issues of a team go along with their merge requests.
+    async fn pull_request_states(&self, workspace: WorkspaceId, team: TeamId) -> Result<PullRequestStates>;
+    /// `Invalid`: a state of another team.
+    async fn set_pull_request_states(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        states: &PullRequestStates,
+    ) -> Result<()>;
     /// Replaces them all.
     async fn set_forges(&self, workspace: WorkspaceId, by: MemberId, forges: &[Forge]) -> Result<()>;
 }
@@ -1218,6 +1229,42 @@ pub trait SuggestionStore: Send + Sync {
     async fn take_due_suggestions(&self, limit: u16, lease: u16) -> Result<Vec<DueSuggestion>>;
     /// Gives it back for later, or fails it after `tries`.
     async fn retry_suggestion(&self, workspace: WorkspaceId, issue: IssueId, error: &str, tries: i16) -> Result<()>;
+}
+
+/// Templates people pick when they write an issue (ADR-0053). Each change writes `events` (ADR-0004). Who sees a team,
+/// and who may change what, is the caller's business.
+#[async_trait]
+pub trait IssueTemplateStore: Send + Sync {
+    /// Those of the workspace and of these teams, by name. Only these teams are in `default_for`.
+    async fn issue_templates(&self, workspace: WorkspaceId, teams: &[TeamId]) -> Result<Vec<NamedTemplate>>;
+    /// `Invalid`: `labels` not shared nor of the team, `assignee` not in the team, or not in the workspace without one.
+    async fn create_issue_template(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: Option<TeamId>,
+        name: &str,
+        template: &IssueTemplate,
+    ) -> Result<IssueTemplateId>;
+    /// All of it, but its team. `Invalid` as for `create_issue_template`.
+    async fn change_issue_template(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: IssueTemplateId,
+        name: &str,
+        template: &IssueTemplate,
+    ) -> Result<()>;
+    /// Its issues stay. A team that started from it starts from nothing.
+    async fn delete_issue_template(&self, workspace: WorkspaceId, by: MemberId, id: IssueTemplateId) -> Result<()>;
+    /// `Invalid("template")`: not one of this team nor of the workspace.
+    async fn set_default_template(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        template: Option<IssueTemplateId>,
+    ) -> Result<()>;
 }
 
 /// Issues that come back on a schedule (#151). Each change writes `events` (ADR-0004). Who sees a team, and who may

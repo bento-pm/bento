@@ -42,6 +42,7 @@ ids!(
     InitiativeId,
     InvitationId,
     IssueId,
+    IssueTemplateId,
     LabelGroupId,
     LabelId,
     MemberId,

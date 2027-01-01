@@ -14,7 +14,7 @@ The archive has one folder, `bento-export-<date>/`, which holds:
 |---|---|
 | `manifest.json` | `{"format": "bento-export", "version": 1, "exported_at", "workspace": {id, name, url_key, color, created_at}}`. Read `format` and `version` first. |
 | `members.json` | `[{id, kind, name, email, role, joined_at, deactivated_at}]`. `kind` is `person` or `agent`; an agent has no email. |
-| `teams.json` | `[{id, key, name, private, triage, created_at, states: [{id, name, category, color}], members: [member id]}]`. States are in their order. |
+| `teams.json` | `[{id, key, name, private, triage, default_template, created_at, states: [{id, name, category, color}], members: [member id]}]`. States are in their order. |
 | `labels.json` | `[{id, name, color, team, group}]`. `team` is null for a label of the workspace; `group` is the name of its group. |
 | `projects.json` | `[{id, name, summary, description, status, color, lead, start_date, target_date, initiative, creator, created_at, updated_at, started_at, completed_at, canceled_at, deleted_at, teams: [team id], repositories: [address], milestones: [{id, name, target_date}]}]` |
 | `cycles.json` | `[{id, team, number, name, starts_at, ends_at, closed_at}]` |
@@ -29,6 +29,7 @@ The archive has one folder, `bento-export-<date>/`, which holds:
 | `attachments.json`, `attachments/<id>/<name>` | `[{id, issue, comment, file_name, content_type, size, uploaded_by, created_at, file}]`. `file` is the path of its bytes, or null when the storage had lost them. |
 | `views.json` | `[{id, team, owner, name, shared, filter, created_at, updated_at}]`. `filter` is as the API gives it. |
 | `recurring_tasks.json` | `[{id, team, name, title, description, priority, assignee, cron, time_zone, paused, criteria: [text], created_by, created_at, projects: [project id], labels: [label id]}]` |
+| `issue_templates.json` | `[{id, team, name, title, description, priority, assignee, criteria: [text], created_at, labels: [label id]}]`, without a `team` for those of the workspace |
 
 Fields that name something else hold its id, as a string, or null. Descriptions are Markdown. Dates are RFC 3339;
 days (`due_date`, `start_date`…) are `YYYY-MM-DD`. A priority is `none`, `urgent`, `high`, `medium` or `low`; a state's
