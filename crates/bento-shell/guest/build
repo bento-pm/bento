@@ -19,6 +19,9 @@ MISE_VERSION=2026.12.21
 export MISE_SHA256=b235f46599d79305e058d844a2fc4e5c08a4c2123521c88f3b81f015fad3e343
 export MISE_URL=https://github.com/jdx/mise/releases/download/v$MISE_VERSION/mise-v$MISE_VERSION-linux-arm64.tar.xz
 PACKAGES="git openssh-client ripgrep gh"
+# The blocks that the metadata of the image takes. When it is not this, the build compresses the image twice, and says
+# what to write here.
+export METADATA_BLOCKS=488
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -40,8 +43,15 @@ sed -i -e 's/\$3 == 101 /$3 == 102 /; s/^\techo "input:x:101:/\techo "input:x:10
     -e "s/^DEBIAN_PACKAGES=\"/&$PACKAGES /" \
     -e "s|^# The command map without the commands the image has|. '$here/bento.sh'\n&|" "$debian"
 
+# It downloads its packages one by one: all at once first. It checks each one, and downloads again what is missing or wrong.
+once '^	while read -r url name _; do$'
+sed -i "s|^	while read -r url name _; do$|	. '$here/debs.sh'\n&|" "$debian"
+
 # Its closing report compresses the whole image twice more, for two numbers.
 sed -i 's/^distro_report() {$/&\n\treturn/' "$work/unkernel/guest/lib/image.sh"
+
+# It compresses the image once only to count METADATA_BLOCKS, then again with that many. This starts with ours.
+patch -d "$work/unkernel" -p1 -s --fuzz=0 --no-backup-if-mismatch < "$here/one-pass.patch"
 
 KW_EROFS_COMPRESS=zstd,level=9 KW_BASE_OUT="$work/base" KW_DISTRO_OUT="$work/out" KW_DISTRO_FORMATS=erofs "$work/unkernel/guest/build.sh" distro debian
 id=$(cat "$work/out/debian.id")

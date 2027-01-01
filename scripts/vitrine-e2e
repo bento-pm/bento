@@ -38,7 +38,7 @@ tool() {
 # What the agent does: a picture of the page, 1200 px wide, as a person sees it.
 capture() { npx -y "$PLAYWRIGHT" screenshot --viewport-size=1200,750 --wait-for-timeout=4000 "$1" "$2" >/dev/null; }
 
-cargo build -q --locked -p bento-server
+[ -n "${E2E_BUILT:-}" ] || cargo build -q --locked -p bento-server
 # Its browser, once: the system libraries it needs too on CI, where there is sudo.
 if [ -n "${CI:-}" ]; then npx -y "$PLAYWRIGHT" install --with-deps chromium-headless-shell >/dev/null 2>&1; else
     npx -y "$PLAYWRIGHT" install chromium-headless-shell >/dev/null 2>&1; fi

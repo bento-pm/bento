@@ -5,7 +5,7 @@
 E2E=loop-e2e
 # shellcheck source=scripts/lib-forge
 . "$(dirname "$0")/lib-forge"
-cargo build -q --locked -p bento-cli
+[ -n "${E2E_BUILT:-}" ] || cargo build -q --locked -p bento-cli
 
 forge POST /user/repos -d '{"name":"shop","auto_init":true,"default_branch":"main"}' >/dev/null
 connect shop

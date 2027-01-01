@@ -31,7 +31,7 @@ fail() {
 until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
 
 echo "The page, and the Linux it boots…"
-cargo build -q --locked -p bento-server -p bento-shell
+[ -n "${E2E_BUILT:-}" ] || cargo build -q --locked -p bento-server -p bento-shell
 (cd crates/bento-shell/web && pnpm install --frozen-lockfile && pnpm run build) >"$WORK/page.log" 2>&1 || { cat "$WORK/page.log"; exit 1; }
 # Its browser, once: the system libraries it needs too on CI, where there is sudo.
 (cd crates/bento-shell/web && pnpm exec playwright-core install ${CI:+--with-deps} --no-shell chromium) >"$WORK/chrome.log" 2>&1 \

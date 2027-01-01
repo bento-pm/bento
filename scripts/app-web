@@ -2,6 +2,9 @@
 # Compiles the client to wasm into target/web, with the build script of the Rune version that
 # Cargo.lock pins. Arguments go to that script: --dev builds faster, --split builds the smallest
 # client, with the code that can wait in files of its own.
+#
+# APP_WEB_MEASURE=1, for `task app:web:size` with --split: the same app_bg.wasm, without the work whose result does not
+# reach it. Never for a build that ships: its split-manifest.json has no compressed sizes.
 set -eu
 cd "$(dirname "$0")/.."
 locked=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
@@ -15,12 +18,45 @@ import json, pathlib, sys
 packages = json.load(sys.stdin)["packages"]
 print(next(pathlib.Path(p["manifest_path"]).parents[2] for p in packages if p["name"] == "rune"))')
 build=target/web-build
+measure=
+# What only the version of Rune changes, kept between two measures (CI caches it).
+tools="$PWD/target/web-tools/$(basename "$rune")"
 case " $* " in *" --split "*)
+    measure=${APP_WEB_MEASURE:-}
     # The tool that cuts the module, from the same version of Rune.
-    cargo build -q --release --locked --manifest-path "$rune/Cargo.toml" -p rune-cli --target-dir target/rune-cli
-    export RUNE_CLI="$PWD/target/rune-cli/release/rune"
+    if [ -n "$measure" ] && [ -x "$tools/rune" ]; then
+        export RUNE_CLI="$tools/rune"
+    else
+        cargo build -q --release --locked --manifest-path "$rune/Cargo.toml" -p rune-cli --target-dir target/rune-cli
+        export RUNE_CLI="$PWD/target/rune-cli/release/rune"
+    fi
 esac
-"$rune/scripts/web-build.sh" bento-app --out "$build" --no-html "$@"
+if [ -n "$measure" ]; then
+    # Brotli takes 40 s on app_bg.wasm, and Rune's script runs it four times before ours. Twice to keep the module
+    # without wasm-opt when it is smaller: --opt-level z always takes the optimized one, so a measure is never under
+    # what ships. Twice for a number in split-manifest.json, which Rune leaves out when the command fails.
+    set -- "$@" --opt-level z
+    stubs="$PWD/target/web-stubs"
+    rm -rf "$stubs"
+    mkdir -p "$stubs"
+    printf '#!/bin/sh\nexit 1\n' > "$stubs/brotli"
+    chmod +x "$stubs/brotli"
+    if node=$(command -v node); then
+        printf '#!/bin/sh\ncase " $* " in *" --brotli-size "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$node" > "$stubs/node"
+        chmod +x "$stubs/node"
+    fi
+    if [ -f "$tools/mermaid.wasm" ]; then export MERMAID_WASM="$tools/mermaid.wasm"; fi
+    if [ -f "$tools/spell.wasm" ]; then export SPELL_WASM="$tools/spell.wasm"; fi
+    PATH="$stubs:$PATH" "$rune/scripts/web-build.sh" bento-app --out "$build" --no-html "$@"
+    mkdir -p "$tools"
+    if [ "$RUNE_CLI" != "$tools/rune" ]; then cp "$RUNE_CLI" "$tools/rune"; fi
+    for guest in mermaid spell; do
+        built="target/$guest-wasm/wasm32-unknown-unknown/release/${guest}_wasm.wasm"
+        if [ ! -f "$tools/$guest.wasm" ] && [ -f "$built" ]; then cp "$built" "$tools/$guest.wasm"; fi
+    done
+else
+    "$rune/scripts/web-build.sh" bento-app --out "$build" --no-html "$@"
+fi
 cp crates/bento-app/web/boot.js crates/bento-app/web/dock.js "$build/"
 # A build in one piece has no chunks to load.
 case " $* " in *" --split "*) ;; *) echo 'export const createSplitLoader = null;' > "$build/chunk-loader.js" ;; esac

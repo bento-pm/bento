@@ -14,6 +14,7 @@ permissions:
 concurrency:
   group: desktop-${{ github.ref }}
 
+# No cache in these jobs: a tag cannot read another tag's, and they took 4 GB a run from the other workflows.
 jobs:
   package:
     strategy:
@@ -48,12 +49,25 @@ jobs:
       - if: startsWith(github.ref, 'refs/tags/v')
         run: VERSION="${GITHUB_REF_NAME#v}" perl -pi -e 's/^version = ".*"/version = "$ENV{VERSION}"/' Cargo.toml
       - run: rustup toolchain install && rustup target add "$TARGET"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { key: "${{ matrix.target }}" }
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
-        with: { install_args: "task python cargo:cargo-packager" }
+        with: { install_args: python, cache: false } # Rune's build script
 
-      # Each signature is turned on only when its secrets are there.
+      # cargo-packager has no official binary of this version. It compiles beside the app, on the cores the app leaves
+      # idle, with a CARGO_HOME of its own: the two would wait for each other's lock.
+      - name: Build the app and cargo-packager
+        run: |
+          version=$(sed -n 's/^"cargo:cargo-packager" = "\([^"]*\)".*/\1/p' mise.toml)
+          nice=(nice -n 19)
+          # Git for Windows comes without it.
+          if [ "$RUNNER_OS" = Windows ]; then nice=(); fi
+          CARGO_HOME="$RUNNER_TEMP/packager-home" "${nice[@]}" cargo install --locked \
+            --root "$RUNNER_TEMP/packager" "cargo-packager@$version" > "$RUNNER_TEMP/packager.log" 2>&1 &
+          packager=$!
+          cargo build --release -p bento-app --target "$TARGET"
+          wait "$packager" || { cat "$RUNNER_TEMP/packager.log"; exit 1; }
+          echo "$RUNNER_TEMP/packager/bin" >> "$GITHUB_PATH"
+
+      # Each signature is turned on only when its secrets are there, and after the builds: no build script sees them.
       - name: Sign for macOS
         if: runner.os == 'macOS' && env.HAS_APPLE == 'true'
         env:
@@ -88,7 +102,6 @@ jobs:
             echo "CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD=$UPDATE_PRIVATE_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      - run: cargo build --release -p bento-app --target "$TARGET"
       # cargo-packager leaves it at mode 0764, which appimagetool refuses. It keeps one that is there already.
       - if: runner.os == 'Linux'
         run: |
@@ -106,17 +119,6 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      # `bt`, alone in its archive.
-      - run: |
-          cargo build --release -p bento-cli --target "$TARGET"
-          cd "target/$TARGET/release"
-          # An Intel binary runs on an Apple silicon runner too, through Rosetta.
-          ./bt --version
-          if [ "$RUNNER_OS" = Windows ]; then
-            7z a "$GITHUB_WORKSPACE/dist/bt-$TARGET.zip" bt.exe
-          else
-            tar -czf "$GITHUB_WORKSPACE/dist/bt-$TARGET.tar.gz" bt
-          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ matrix.target }}
@@ -130,5 +132,46 @@ jobs:
             dist/*.deb.sig
             dist/*.AppImage
             dist/*.AppImage.sig
-            dist/bt-*
+          if-no-files-found: error
+
+  # `bt`, alone in its archive. Apart from the app, which takes four times as long.
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15, target: x86_64-apple-darwin }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc }
+          # For its glibc, as above.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # The packages carry the tag's version, whatever Cargo.toml says. Cargo.lock follows it.
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: VERSION="${GITHUB_REF_NAME#v}" perl -pi -e 's/^version = ".*"/version = "$ENV{VERSION}"/' Cargo.toml
+      - run: rustup toolchain install && rustup target add "$TARGET"
+      - run: |
+          cargo build --release -p bento-cli --target "$TARGET"
+          mkdir dist
+          cd "target/$TARGET/release"
+          # An Intel binary runs on an Apple silicon runner too, through Rosetta.
+          ./bt --version
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "$GITHUB_WORKSPACE/dist/bt-$TARGET.zip" bt.exe
+          else
+            tar -czf "$GITHUB_WORKSPACE/dist/bt-$TARGET.tar.gz" bt
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-bt-${{ matrix.target }} # release.yaml takes every desktop-*
+          path: dist/bt-*
           if-no-files-found: error

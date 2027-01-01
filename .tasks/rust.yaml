@@ -25,12 +25,24 @@ tasks:
   test:
     desc: Run the tests (needs `task db`; each one gets its own database)
     cmds:
-      - cargo test --workspace
+      # Passwords are hashed in most tests of the server: ten times slower when argon2 is not optimized.
+      - >-
+        cargo test --workspace
+        --config 'profile.dev.package.argon2.opt-level=3' --config 'profile.dev.package.blake2.opt-level=3'
 
   coverage:
     desc: "Run the tests with line coverage, and fail under 80% for the workspace (needs `task db` and `rustup component add llvm-tools`)"
     cmds:
-      - cargo llvm-cov --workspace --summary-only --fail-under-lines 80
+      # `show-env`, as `cargo llvm-cov` itself takes no --config. Dependencies are not measured, so they can be optimized:
+      # password hashing is ten times faster. Level 1, as 3 is no faster for it and would share less with the workspace.
+      - |
+        set -eu
+        export CARGO_TARGET_DIR="$PWD/target/llvm-cov-target"
+        env="$(cargo llvm-cov show-env --sh)"
+        eval "$env"
+        cargo llvm-cov clean --workspace
+        cargo test --workspace --tests --config 'profile.dev.debug=false' --config 'profile.dev.package."*".opt-level=1'
+        cargo llvm-cov report --summary-only --fail-under-lines 80
 
   test:forge:
     desc: Run bento-git against a real Forgejo in a container (needs podman or docker, jq, and `task db`)

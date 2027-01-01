@@ -13,9 +13,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  rust:
+  # `rust` is the last of these: it passes when they all do. Only main writes their caches, pull requests read them.
+  rust-lint:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with: { install_args: "task node pnpm" }
+      - run: task lint
+      - run: task fuzz:check
+
+  rust-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       db:
         image: postgres:17-alpine
@@ -29,40 +44,33 @@ jobs:
         with: { persist-credentials: false }
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with: { install_args: "task node pnpm" }
-      - run: task lint
       - run: task test
-      - run: task fuzz:check
       - run: task test:s3
-      # bento-git against a real Forgejo, in a container next to the job's Postgres (#191).
-      - run: task test:forge
-      # From an issue to its merge, with a scripted agent (#321).
-      - run: task test:loop
-      # bento-discord against a real Bento, Discord stubbed, interactions signed with a key of the run's (#269).
-      - run: task test:discord
-      # Every command of bt, against two real servers (#312).
-      - run: task test:bt
-      # A page published on a real Vitrine, captured and linked to an issue over MCP (#211).
-      - run: task test:vitrine
-      # wiki/Backup.md, followed on a real instance (#247).
-      - run: task test:backup
-      # An agent session in Chrome, from its link to its end (#295). Its Linux comes from the cache of image.yaml, unless this
-      # changes it.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: guest
-          load: true
-          tags: bento-guest:e2e
-          cache-from: type=gha,scope=shell-amd64
-      - run: task test:shell
-        env: { GUEST_IMAGE: "bento-guest:e2e", ENGINE: docker }
 
-  coverage:
+  # Against real servers, in three parts of about the same length. Those of one part run one after another: they share ports.
+  rust-e2e:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # From an issue to its merge, with a scripted agent (#321).
+          - part: loop
+            tasks: test:loop
+          # bento-git against a real Forgejo, in a container next to the job's Postgres (#191).
+          # Every command of bt, against two real servers (#312).
+          # bento-discord against a real Bento, Discord stubbed, interactions signed with a key of the run's (#269).
+          # wiki/Backup.md, followed on a real instance (#247).
+          - part: forge
+            tasks: test:forge test:bt test:discord test:backup
+          # An agent session in Chrome, from its link to its end (#295).
+          # A page published on a real Vitrine, captured and linked to an issue over MCP (#211).
+          - part: browser
+            tasks: test:shell test:vitrine
     services:
       db:
         image: postgres:17-alpine
@@ -74,9 +82,58 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { save-if: "${{ github.ref == 'refs/heads/main' && matrix.part == 'loop' }}" }
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with: { install_args: "task node pnpm" }
+      # Once for every suite: each would build the server again, with the features of its own choice of crates.
+      - run: cargo build --locked -p bento-server -p bento-cli -p bento-git -p bento-discord -p bento-slack -p bento-shell
+      # The Linux of test:shell comes from the cache of image.yaml, unless this changes it.
+      - if: matrix.part == 'browser'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: matrix.part == 'browser'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: guest
+          load: true
+          tags: bento-guest:e2e
+          cache-from: type=gha,scope=shell-amd64
+      - run: task ${{ matrix.tasks }}
+        env: { E2E_BUILT: "1", GUEST_IMAGE: "bento-guest:e2e", ENGINE: docker }
+
+  rust:
+    if: always()
+    needs: [rust-lint, rust-test, rust-e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: '[ "$RESULTS" = "success success success" ]'
+        env: { RESULTS: "${{ join(needs.*.result, ' ') }}" }
+
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      db:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: bento, POSTGRES_PASSWORD: bento, POSTGRES_DB: bento }
+        ports: ["54329:5432"]
+        # In memory: each test of bento-postgres makes a database and runs every migration on it.
+        options: --tmpfs /var/lib/postgresql/data --health-cmd "pg_isready -U bento" --health-interval 2s --health-retries 15
+    env:
+      DATABASE_URL: postgres://bento:bento@127.0.0.1:54329/bento
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       # Not in rust-toolchain.toml: only this job needs it.
       - run: rustup toolchain install && rustup component add llvm-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # About 1 GB each: pull requests read the cache of main, they do not add theirs. The key does not see how
+        # `task coverage` builds the dependencies: change it with their opt-level, or no run keeps what it rebuilt.
+        with: { key: opt1, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with: { install_args: "task aqua:taiki-e/cargo-llvm-cov" }
       - run: task coverage
@@ -100,7 +157,17 @@ jobs:
         with: { persist-credentials: false }
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      # What scripts/app-web builds from Rune alone: rust-cache drops it, as no crate of ours depends on it.
+      - id: rune
+        run: echo "rev=$(sed -n 's/^source = .*[/]rune?rev=\([0-9a-f]*\)#.*/\1/p' Cargo.lock | head -n 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/web-tools
+          key: web-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.rune.outputs.rev }}
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with: { install_args: "task python aqua:WebAssembly/binaryen cargo:wasm-bindgen-cli" }
       - run: sudo apt-get install -y --no-install-recommends brotli
       - run: task app:web:size
+      # Copied to target/web-tools, and of no use in the cache of rust-cache.
+      - run: rm -rf target/rune-cli target/mermaid-wasm target/spell-wasm

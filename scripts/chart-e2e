@@ -4,6 +4,8 @@
 # guard between workspaces (ADR-0046) comes from the two lines of wiki/Install.md. Tears the cluster down.
 # Needs kind, kubectl, helm, curl, podman or docker, and IMAGE: a built image of the server (default
 # localhost/bento:chart-test, from `podman build -t localhost/bento:chart-test .`).
+# BUILD=1, on Linux with docker, makes IMAGE itself while the cluster starts: a debug build of the server alone, in the
+# last stage of the Dockerfile, without the web client. Minutes instead of a quarter of an hour.
 set -euo pipefail
 [ -n "${TRACE:-}" ] && set -x
 cd "$(dirname "$0")/.."
@@ -15,6 +17,8 @@ WORK=$(mktemp -d)
 PORT=18090
 
 cleanup() {
+    # Not deleted while it is being made.
+    [ -n "${CLUSTER_PID:-}" ] && wait "$CLUSTER_PID" || true
     [ -n "${FORWARD_PID:-}" ] && kill "$FORWARD_PID" 2>/dev/null
     if [ "${KEEP_CLUSTER:-}" != 1 ]; then kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true; fi
     rm -rf "${WORK:?}"
@@ -28,11 +32,17 @@ fail() {
 }
 until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
 
-kind create cluster --name "$CLUSTER" --wait 120s
-"$ENGINE" save -o "$WORK/image.tar" "$IMAGE"
-kind load image-archive "$WORK/image.tar" --name "$CLUSTER"
+# Two folders take the place of the Dockerfile's `build` and `web` stages, which then do not run.
+build_image() {
+    cargo build --locked -p bento-server
+    mkdir -p "$WORK/build/usr/local/bin" "$WORK/web/web"
+    strip -o "$WORK/build/usr/local/bin/bento" target/debug/bento
+    docker buildx build --load -t "$IMAGE" --build-context build="$WORK/build" --build-context web="$WORK/web" .
+}
 
-kubectl apply -f - <<'YAML'
+start_cluster() {
+    kind create cluster --name "$CLUSTER" --wait 120s
+    kubectl apply -f - <<'YAML'
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: db }
@@ -56,7 +66,16 @@ spec:
   selector: { app: db }
   ports: [{ port: 5432 }]
 YAML
-kubectl rollout status deploy/db --timeout 180s
+    kubectl rollout status deploy/db --timeout 180s
+}
+
+start_cluster &
+CLUSTER_PID=$!
+if [ "${BUILD:-}" = 1 ]; then build_image; fi
+"$ENGINE" save -o "$WORK/image.tar" "$IMAGE"
+wait "$CLUSTER_PID" || fail "the cluster or its Postgres did not start"
+kind load image-archive "$WORK/image.tar" --name "$CLUSTER"
+
 sql() { kubectl exec deploy/db -- psql -U bento -v ON_ERROR_STOP=1 -qAt "$@"; }
 sql -c "CREATE ROLE app LOGIN PASSWORD 'app'" -c "CREATE DATABASE app OWNER app" \
     -c "CREATE ROLE bento_tenant NOLOGIN" -c "GRANT bento_tenant TO app"

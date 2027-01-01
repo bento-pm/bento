@@ -2,7 +2,8 @@
 # Builds the Android client into target/android/bento-<abi>.apk, without Gradle, as Rune builds its own (its
 # scripts/android-run.sh): the library of bento-android, Rune's Kotlin activity, the manifest and the icon.
 # The APK is signed with a key made for the build: it installs, it is not for a store.
-# Usage: scripts/android-apk [--release] [--abi arm64-v8a|x86_64]
+# Usage: scripts/android-apk [--release] [--quick] [--abi arm64-v8a|x86_64]
+# --quick, with --release, leaves our own crates and the link-time pass unoptimised: for a check, not to ship.
 # Needs ANDROID_HOME (platform and build-tools 35+), an NDK (ANDROID_NDK_HOME, or under ANDROID_HOME/ndk), kotlinc
 # and keytool.
 set -euo pipefail
@@ -11,9 +12,11 @@ cd "$(dirname "$0")/.."
 profile=debug
 cargo_profile=()
 abi=arm64-v8a
+quick=
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --release) profile=release; cargo_profile=(--release) ;;
+        --quick) quick=1 ;;
         --abi) shift; abi="${1:?--abi needs a value}" ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -38,7 +41,17 @@ env_target="${target//-/_}"
 upper="$(printf '%s' "$env_target" | tr '[:lower:]' '[:upper:]')"
 export "CC_$env_target=$bin/${target}26-clang" "AR_$env_target=$bin/llvm-ar"
 export "CARGO_TARGET_${upper}_LINKER=$bin/${target}26-clang"
-cargo build -q --locked -p bento-android --target "$target" ${cargo_profile[@]+"${cargo_profile[@]}"}
+# Only the crates of this repository, which no CI cache keeps: the dependencies stay those of the release, so both
+# builds share one cache. bento-android's level is also that of the link-time pass over the whole library. Not
+# level 1: Rune saw rustc miscompile aarch64 with it.
+if [ -n "$quick" ]; then
+    for crate in bento-android bento-app bento-api bento-collab; do
+        cargo_profile+=(--config "profile.release.package.$crate.opt-level=0"
+            --config "profile.release.package.$crate.codegen-units=16"
+            # Cargo forgets the profile's own once a package has settings.
+            --config "profile.release.package.$crate.strip=true")
+    done
+fi
 
 # The Kotlin side of Rune, from the version Cargo.lock pins.
 rune=$(cargo metadata --format-version 1 --locked | python3 -c '
@@ -49,17 +62,27 @@ print(next(pathlib.Path(p["manifest_path"]).parent for p in packages if p["name"
 out=target/android/$abi
 rm -rf "$out"
 mkdir -p "$out/dex" "$out/apk/lib/$abi"
+
+# Next to cargo, which has cores to spare while it compiles bento-app. Both tools warn about nothing we can act on
+# (d8 about Kotlin's metadata, newer than it knows): shown only when one fails.
+dex() {
+    local said stdlib
+    stdlib="$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar"
+    if ! said=$({ kotlinc -nowarn -cp "$jar" -jvm-target 11 -d "$out/classes.jar" \
+        "$rune"/android/src/main/java/dev/rune/*.kt &&
+        "$tools/d8" --lib "$jar" --min-api 26 --output "$out/dex" "$out/classes.jar" "$stdlib"; } 2>&1); then
+        echo "$said" >&2
+        return 1
+    fi
+}
+dex &
+dex=$!
+cargo build --locked -p bento-android --target "$target" ${cargo_profile[@]+"${cargo_profile[@]}"}
+wait "$dex"
+
 "$tools/aapt2" compile --dir crates/bento-android/res -o "$out/res.zip"
 "$tools/aapt2" link -I "$jar" --manifest crates/bento-android/AndroidManifest.xml -R "$out/res.zip" --auto-add-overlay \
     -o "$out/unaligned.apk"
-kotlinc -nowarn -cp "$jar" -jvm-target 11 -d "$out/classes.jar" "$rune"/android/src/main/java/dev/rune/*.kt 2>/dev/null
-stdlib="$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar"
-# d8 warns about Kotlin's metadata, newer than it knows: shown only when it fails.
-if ! said=$("$tools/d8" --lib "$jar" --min-api 26 --output "$out/dex" "$out/classes.jar" "$stdlib" 2>&1); then
-    echo "$said" >&2
-    exit 1
-fi
-
 cp "$out"/dex/classes*.dex "$out/apk/"
 "$bin/llvm-strip" --strip-debug -o "$out/apk/lib/$abi/libbento_android.so" \
     "target/$target/$profile/libbento_android.so"

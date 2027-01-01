@@ -19,6 +19,6 @@ tasks:
       - helm lint charts/bento --strict --set database.existingSecret=db --set storage.backend=s3 --set storage.s3.bucket=b
 
   test:chart:
-    desc: "Install the chart on kind and check its probes and /metrics (needs kind, kubectl, and an image: IMAGE=…)"
+    desc: "Install the chart on kind and check its probes and /metrics (needs kind, kubectl, and an image: IMAGE=…, or BUILD=1 on Linux)"
     cmds:
       - scripts/chart-e2e

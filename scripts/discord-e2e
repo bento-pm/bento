@@ -21,6 +21,8 @@ APP=1234567890123456789 GUILD=1234567890123456780 CHANNEL=1322156700000000001 US
 
 cleanup() {
     for pid in "${BOT_PID:-}" "${SLACK_PID:-}" "${GIT_PID:-}" "${SHELL_PID:-}" "${BENTO_PID:-}" "${PROXY_PID:-}" "${DISCORD_PID:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null; done
+    # The next suite listens on the same ports.
+    for pid in "${BOT_PID:-}" "${SLACK_PID:-}" "${GIT_PID:-}" "${SHELL_PID:-}" "${BENTO_PID:-}"; do [ -z "$pid" ] || wait "$pid" 2>/dev/null || true; done
     if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
 }
 trap cleanup EXIT
@@ -32,7 +34,7 @@ fail() {
 }
 until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
 
-cargo build -q --locked -p bento-server -p bento-discord -p bento-slack -p bento-git -p bento-shell
+[ -n "${E2E_BUILT:-}" ] || cargo build -q --locked -p bento-server -p bento-discord -p bento-slack -p bento-git -p bento-shell
 
 python3 -I - >"$WORK/proxy.log" 2>&1 <<'PY' &
 import http.client
