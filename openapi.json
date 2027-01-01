@@ -10069,6 +10069,89 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issues/{issue}/reminders": {
+      "post": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Set a reminder on an issue",
+        "description": "A notification about it arrives in one's inbox within a minute of that time, if they may still see the issue.",
+        "operationId": "set_reminder",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "description": "Id or identifier of the issue, such as `ENG-123`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Snooze"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What they snoozed, this reminder included",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a time in the future",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}/restore": {
       "put": {
         "tags": [
@@ -12504,7 +12587,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Not archived, the last first, 200 at most",
+            "description": "Neither archived nor snoozed, the last first, 200 at most",
             "content": {
               "application/json": {
                 "schema": {
@@ -12565,6 +12648,60 @@
                   "items": {
                     "$ref": "#/components/schemas/Notification"
                   }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/notifications/snoozed": {
+      "get": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Read what one snoozed",
+        "description": "The notifications put off, and the reminders to come.",
+        "operationId": "read_snoozed",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The first to come back first, 200 at most",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -12693,6 +12830,150 @@
           },
           "404": {
             "description": "Not in their inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/notifications/{notification}/snooze": {
+      "put": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Snooze a notification",
+        "description": "It leaves the inbox, and comes back unread within a minute of that time. Until then it is not sent by email. One\nalready snoozed, or a reminder, is moved to that time.",
+        "operationId": "snooze_notification",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "notification",
+            "in": "path",
+            "description": "Id of the notification",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Snooze"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not theirs, or archived",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a time in the future",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Bring a snoozed notification back now",
+        "description": "It is unread in the inbox. To cancel a reminder, take the notification out of the inbox instead.",
+        "operationId": "unsnooze_notification",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "notification",
+            "in": "path",
+            "description": "Id of the notification",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not one they snoozed",
             "content": {
               "application/json": {
                 "schema": {
@@ -23814,6 +24095,20 @@
             ],
             "description": "None: unread."
           },
+          "returned_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it last came back from being snoozed."
+          },
+          "snoozed_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Out of the inbox until then. RFC 3339, in UTC."
+          },
           "to": {
             "type": [
               "string",
@@ -23892,7 +24187,8 @@
           "sla_near",
           "sla_missed",
           "budget_near",
-          "mentioned"
+          "mentioned",
+          "reminder"
         ]
       },
       "OAuthConsent": {
@@ -25951,6 +26247,19 @@
           }
         },
         "additionalProperties": false
+      },
+      "Snooze": {
+        "type": "object",
+        "description": "When a snoozed notification comes back, or a reminder arrives.",
+        "required": [
+          "until"
+        ],
+        "properties": {
+          "until": {
+            "type": "string",
+            "description": "RFC 3339, with any offset, such as `2026-12-31T09:00:00+01:00`. In the future."
+          }
+        }
       },
       "StartedBy": {
         "type": "string",

@@ -603,6 +603,12 @@ fn header(s: &State, t: &Theme, issue: &Issue, narrow: bool, editable: bool, lay
         let item = MenuItem::new(name).key(key).icon(&icons::INBOX);
         more = more.separator().item(item.on_select(move |s: &mut State| s.subscribe(!on)));
     }
+    if issue.trashed_at.is_none() {
+        let remind = MenuItem::new(t!("issue.remind-me")).key("issue-remind").icon(&icons::SNOOZE).shortcut("⇧ H");
+        more = more.item(remind.on_select_tx(|s: &mut State, tx: &mut Tx| {
+            s.remind_me(tx);
+        }));
+    }
     if editable {
         let trash = MenuItem::new(t!("issue.move-to-trash")).key("issue-trash").icon(&icons::TRASH).danger(true);
         more = more.separator().item(trash.on_select(|s: &mut State| s.trash_issue()));
