@@ -5,14 +5,14 @@
 use std::collections::{BTreeSet, HashMap};
 
 use bento_api::{AgentSession, Runner, SessionAnswer, SessionInvite, SessionLogEntry, SessionLogPage, SessionStatus};
-use rune::{El, TextEdit, Tx, col, row};
+use rune::{El, TextEdit, Tx, col, el, row};
 use rune_kit::{MenuItem, MenuState};
 
 use crate::client::{Body, Failure};
 use crate::icons;
 use crate::issue::moment;
 use crate::state::{State, request};
-use crate::theme::{MINI, SECTION, Theme, UI, UI_MEDIUM, radius};
+use crate::theme::{MINI, MINI_MEDIUM, SECTION, TAG, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{Tone, field, label, pill, small_button};
 
 #[derive(Default)]
@@ -378,6 +378,22 @@ fn launcher(s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
     )
 }
 
+/// Where a run is, as a dot and a word in the color of its state: the only colors of the page besides the plum.
+fn status(t: &Theme, status: SessionStatus) -> El {
+    let ink = match status {
+        SessionStatus::Pending | SessionStatus::Canceled => t.text_secondary,
+        SessionStatus::Running => t.info,
+        SessionStatus::Waiting => t.warning,
+        SessionStatus::Succeeded => t.success_text,
+        SessionStatus::Failed => t.danger_text,
+    };
+    row().h(20.0).gap(6.0).center_y().child(el().size(6.0, 6.0).radius(3.0).fill(ink).a11y_hidden()).child(label(
+        status_name(status),
+        MINI_MEDIUM,
+        ink,
+    ))
+}
+
 fn step(t: &Theme, entry: &SessionLogEntry) -> El {
     let what = match (entry.kind.as_str(), &entry.text, &entry.tool) {
         ("status", Some(status), _) => {
@@ -395,7 +411,8 @@ fn step(t: &Theme, entry: &SessionLogEntry) -> El {
         .gap(8.0)
         .items_start()
         .role("listitem")
-        .child(label(entry.at.get(11..19).unwrap_or_default().to_owned(), MINI, t.text_secondary).w(56.0))
+        // A log: the hour in the mono face, at the left, where the eye runs down it.
+        .child(label(entry.at.get(11..19).unwrap_or_default().to_owned(), TAG, t.text_tertiary).w(64.0))
         .child(label(what, MINI, tone).wrap().grow(1.0).min_w(0.0))
 }
 
@@ -408,7 +425,7 @@ fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool, layer: &mu
         .center_y()
         .child(rune::icon(&icons::AGENT, 16.0).color(t.text_secondary).a11y_hidden())
         .child(label(agent, UI_MEDIUM, t.text))
-        .child(pill(t, status_name(session.status)).key(format!("agent-status-{}", session.id)))
+        .child(status(t, session.status).key(format!("agent-status-{}", session.id)))
         .children(crate::rounds::round(&sessions.list, session).map(|round| pill(t, &round)));
     let place = match (&session.runner, session.runs_on.as_slice()) {
         (Some(runner), _) => t!("sessions.place-runner", runner = runner, moment = moment(&session.created_at)),
@@ -444,8 +461,8 @@ fn card(s: &State, t: &Theme, session: &AgentSession, editable: bool, layer: &mu
         .gap(8.0)
         .px(12.0)
         .py(12.0)
-        .radius(radius::CONTROL)
-        .border(crate::theme::HAIRLINE, t.border)
+        .radius(radius::FLOATING)
+        .fill(t.sub)
         .role("listitem")
         .child(head);
     let order = sessions.order.as_ref().filter(|order| editable && order.follows.as_ref() == Some(&session.id));

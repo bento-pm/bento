@@ -151,7 +151,7 @@ pub fn view(s: &State, t: &Theme, project: &Project, editable: bool, room: f32, 
         let add = icon_button(t, &icons::PLUS, t!("projects.add-repository"))
             .key(ADD)
             .hover_fill(t.tertiary_hover)
-            .focus_ring(1.0, -1.0, t.accent)
+            .focus_ring(1.0, -1.0, t.focus)
             .on_press(|s: &mut State, tx: &mut Tx| s.write_repository(None, tx));
         list = list.child(row().role("listitem").child(add));
     }
@@ -181,7 +181,7 @@ fn repository(s: &State, t: &Theme, one: &ProjectRepository, editable: bool, roo
         .center_y()
         .radius(radius::CONTROL)
         .hover_fill(t.tertiary_hover)
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .role("link")
         .label(words)
         .help(address.clone())
@@ -277,7 +277,7 @@ fn field(t: &Theme, draft: &Draft, room: f32) -> El {
         .radius(radius::CONTROL)
         .border(HAIRLINE, t.border_solid)
         .hover_border(t.border_solid_hover)
-        .focus_within_ring(1.0, -1.0, t.accent)
+        .focus_within_ring(1.0, -1.0, t.focus)
         .child(icon(&icons::GIT, 14.0).color(t.text_secondary).a11y_hidden())
         .child(input);
     let why = why.map(|why| label(why, MINI, t.danger_text).wrap().key("repository-error").a11y_hidden());

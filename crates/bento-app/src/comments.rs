@@ -206,7 +206,7 @@ fn writer(s: &State, t: &Theme, draft: Draft) -> El {
             .radius(radius::FLOATING)
             .fill(t.card)
             .border(HAIRLINE, t.border_solid)
-            .focus_within_ring(1.0, -1.0, t.accent)
+            .focus_within_ring(1.0, -1.0, t.focus)
             .on_drop_file_handles(|s: &mut State, files: &[rune::FileHandle], _: &mut Tx| {
                 s.detail.attachments.dropping = false;
                 s.detail.attachments.held.extend(files.iter().cloned());
@@ -324,8 +324,7 @@ pub fn card(s: &State, t: &Theme, top: &Comment, member: bool) -> El {
         .key(format!("thread-{}", top.id))
         .w_full()
         .radius(radius::FLOATING)
-        .fill(t.card)
-        .border(HAIRLINE, t.border_solid)
+        .fill(t.sub)
         .role("listitem")
         .child(comment(s, t, top, member, mine(top)));
     let replies: Vec<&Comment> = thread.list.iter().filter(|c| c.parent.as_ref() == Some(&top.id)).collect();

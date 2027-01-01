@@ -515,7 +515,7 @@ impl Page<'_> {
             .child(words)
             .child(chevron(t))
             .hover_fill(t.sub.alpha(0.6))
-            .focus_ring(1.0, -1.0, t.accent)
+            .focus_ring(1.0, -1.0, t.focus)
             .label(t!("templates.manage-label"));
         let rows = [setting(t, name, help, control, self.narrow()), link(manage, Route::Templates)];
         col().child(section(t, t!("templates.templates"), false)).child(card(t, rows))

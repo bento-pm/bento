@@ -14,7 +14,7 @@ use crate::client::{Body, Failure};
 use crate::route::Route;
 use crate::settings::Page;
 use crate::state::{State, request};
-use crate::theme::{CODE, HAIRLINE, MINI_MEDIUM, TITLE, Theme, UI, UI_MEDIUM, radius};
+use crate::theme::{CODE, MINI_MEDIUM, TITLE, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{Tone, button, field, label, link, locked_field, notice, select_look, small_button};
 
 /// Seconds between two looks, while the page is open and something is left: a machine that calls is no change of the
@@ -294,7 +294,6 @@ fn block(t: &Theme, name: &str, text: &str) -> El {
                 .py(8.0)
                 .radius(radius::CONTROL)
                 .fill(t.sub)
-                .border(HAIRLINE, t.border)
                 .child(label(text, CODE, t.text).wrap().selectable(true)),
         )
         .child(row().child(copy_button(t, &format!("steps-copy-{name}"), t!("steps.copy"), text.to_owned())))
@@ -320,8 +319,7 @@ pub fn step_card(
         .py(12.0)
         .gap(12.0)
         .radius(radius::CARD)
-        .fill(t.card)
-        .border(HAIRLINE, t.border_solid)
+        .fill(t.sub)
         .role("listitem")
         .label(format!("{number}. {title}, {said}"))
         .child(row().gap(12.0).center_y().child(mark.a11y_hidden()).child(name))
@@ -375,7 +373,7 @@ impl Page<'_> {
             _ => (t!("steps.review"), now.then(|| self.review_step(got))),
         };
         let mark = if done {
-            ("✓".to_owned(), t.accent, t.accent_text)
+            ("✓".to_owned(), t.primary, t.primary_text)
         } else {
             (at.saturating_add(1).to_string(), t.tertiary_selected, t.text_secondary)
         };
@@ -508,7 +506,6 @@ impl Page<'_> {
             .gap(4.0)
             .radius(radius::CONTROL)
             .fill(t.sub)
-            .border(HAIRLINE, t.border)
             .child(label(t!("steps.issue-title"), UI_MEDIUM, t.text).wrap())
             .child(label(t!("steps.issue-text"), UI, t.text_secondary).wrap());
         for line in criteria() {

@@ -348,8 +348,7 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
                     .py(12.0)
                     .radius(radius::FLOATING)
                     .center_y()
-                    .fill(t.card)
-                    .border(HAIRLINE, t.border_solid)
+                    .fill(t.sub)
                     .child(label(t!("cycles.off-banner"), UI, t.text_secondary).grow(1.0).wrap());
                 sections = sections.child(match enable() {
                     Some(enable) => off.child(enable),
@@ -420,8 +419,7 @@ fn current_card(s: &State, t: &Theme, cycle: &Cycle, narrow: bool) -> El {
         .px(16.0)
         .py(16.0)
         .radius(10.0)
-        .fill(t.card)
-        .border(HAIRLINE, t.border_solid)
+        .fill(t.sub)
         .hover_border(t.border_solid_hover)
         .child(title)
         .child(progress)
@@ -453,8 +451,7 @@ fn pill(t: &Theme, words: &str, ink: Color) -> El {
 
 /// Cycles to come or over, one line each, in a frame.
 fn rows(s: &State, t: &Theme, cycles: &[&Cycle], narrow: bool) -> El {
-    let frame =
-        col().w_full().radius(radius::CARD).clip_rounded(radius::CARD).border(HAIRLINE, t.border_solid).role("list");
+    let frame = col().w_full().radius(radius::CARD).clip_rounded(radius::CARD).fill(t.sub).role("list");
     cycles.iter().enumerate().fold(frame, |frame, (at, cycle)| {
         let frame = if at == 0 { frame } else { frame.child(el().h(HAIRLINE).fill(t.border)) };
         frame.child(col().w_full().role("listitem").child(cycle_row(s, t, cycle, narrow)))
@@ -611,7 +608,7 @@ fn choice(t: &Theme, words: String, key: &str) -> El {
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.tertiary_hover)
         .hover_border(t.border_solid_hover)
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(label(words, MINI_MEDIUM, t.text))
         .child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.text_secondary).a11y_hidden())
 }

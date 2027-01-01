@@ -166,7 +166,7 @@ fn chart(t: &Theme, key: &str, title: &str, labels: &[String], series: &[Series]
         .px(16.0)
         .py(16.0)
         .radius(radius::CARD)
-        .border(HAIRLINE, t.border_solid)
+        .fill(t.sub)
         .child(heading)
         .child(canvas(shape).key(format!("{key}-chart")).w_full().h(140.0).label(words))
         .child(ends)
@@ -359,7 +359,7 @@ fn card(t: &Theme, key: String, title: String) -> El {
         .px(16.0)
         .py(16.0)
         .radius(radius::CARD)
-        .border(HAIRLINE, t.border_solid)
+        .fill(t.sub)
         .child(label(title, UI_MEDIUM, t.text).role("heading").level(2))
 }
 

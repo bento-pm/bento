@@ -13,7 +13,7 @@ use crate::comments;
 use crate::icons;
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI, SECTION, Theme, UI, UI_MEDIUM};
+use crate::theme::{MINI, SECTION, Theme, UI, UI_MEDIUM};
 use crate::ui::{Tone, icon_button, label, small_button};
 
 /// Comments from which a discussion is worth a summary.
@@ -357,7 +357,7 @@ pub fn block_button(s: &State, t: &Theme, place: Place, start: &str) -> Option<E
 pub fn panel(s: &State, t: &Theme, place: &Place) -> Option<El> {
     let open = shown(s, place)?;
     let heading = label(t!("drafts.heading"), SECTION, t.title).role("heading").level(2);
-    let part = crate::assist::panel(t, "draft").border(HAIRLINE, t.border_solid).child(heading);
+    let part = crate::assist::panel(t, "draft").fill(t.sub).child(heading);
     let dismiss = small_button(t, t!("assist.dismiss"), Tone::Ghost).key(DISMISS).on_press(State::dismiss_draft);
     // Keyed: the keyboard stays on the button when the answer comes.
     let mut actions = row().key("draft-actions").gap(8.0).flex_wrap();

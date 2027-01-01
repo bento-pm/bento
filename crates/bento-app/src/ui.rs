@@ -112,20 +112,14 @@ fn field_look(t: &Theme, field: El) -> El {
         .caret_color(t.text)
         .border(HAIRLINE, t.field_border)
         .hover_border(t.field_border_hover)
-        .focus_within_ring(1.0, -1.0, t.accent)
+        .focus_within_ring(1.0, -1.0, t.focus)
 }
 
-/// Gives the kit's select the look of our fields.
+/// Gives the kit's select the look of a secondary button: it is pressed, not typed in.
 pub fn select_look(t: &Theme, select: El) -> El {
-    select
-        .h(32.0)
-        .pl(12.0)
-        .radius(radius::FLOATING)
-        .fill(t.control)
-        .border(HAIRLINE, t.field_border)
-        .hover_fill(t.control)
-        .hover_border(t.field_border_hover)
-        .focus_ring(1.0, -1.0, t.accent)
+    t.button_rim(select.h(32.0).pl(12.0).radius(radius::CONTROL).fill(t.control))
+        .hover_fill(t.control_hover)
+        .focus_ring(1.0, -1.0, t.focus)
 }
 
 /// A one-line field, 32px high. The caller binds it with `on_edit`.
@@ -173,9 +167,9 @@ pub fn locked_field(t: &Theme, key: &str, name: &str, value: &str) -> El {
 
 /// The box of a checkbox, which its row makes pressable.
 pub fn tick(t: &Theme, on: bool) -> El {
-    let border = if on { t.accent } else { t.field_border };
+    let border = if on { t.primary } else { t.field_border };
     let tick = el().size(14.0, 14.0).radius(radius::SMALL).center().border(HAIRLINE, border);
-    if on { tick.fill(t.accent).child(el().size(6.0, 6.0).radius(2.0).fill(t.accent_text)) } else { tick }
+    if on { tick.fill(t.primary).child(el().size(6.0, 6.0).radius(2.0).fill(t.primary_text)) } else { tick }
 }
 
 /// The two-letter square or the round photo; `size` is its side.
@@ -205,10 +199,10 @@ pub fn photo(name: &str, image: Option<&rune::Image>) -> El {
     badge(&Badge { size: 28.0, radius: 14.0, letters: 11.0, name, color: identity(name) }, image)
 }
 
-/// Menus and dialogs come in as Linear's: a fade and a 4px rise in 80ms, out in 60ms.
+/// Menus and dialogs grow out of where they open, from 98% of their size, with a fade: in 120ms, out in 90ms.
 pub fn pop_in(overlay: El) -> El {
     let springs = rune::SpringPair::new(rune::Spring::new(APPEAR, 0.0), rune::Spring::new(DISAPPEAR, 0.0));
-    overlay.transition(rune::Transition::offset(0.0, 4.0).combined(rune::Transition::opacity()).springs(springs))
+    overlay.transition(rune::Transition::scale(0.98).combined(rune::Transition::opacity()).springs(springs))
 }
 
 /// A menu that opens on its first item. With `Cx::web_focus` one of `Menu::new` keeps the focus to itself, where the
@@ -263,13 +257,16 @@ pub fn section(t: &Theme, name: &str, first: bool) -> El {
     label(name, SECTION, t.text).role("heading").level(2).mb(12.0).mt(if first { 0.0 } else { 48.0 })
 }
 
-/// Rows in a frame, with a line between them that stops 16px short of its edges.
+/// Rows in a tray, with a line between them that stops 16px short of its edges.
 pub fn card(t: &Theme, rows: impl IntoIterator<Item = El>) -> El {
-    let card =
-        col().w_full().radius(radius::CARD).clip_rounded(radius::CARD).fill(t.card).border(HAIRLINE, t.border_solid);
+    let card = col().w_full().radius(radius::CARD).clip_rounded(radius::CARD).fill(t.sub);
+    let rows: Vec<El> = rows.into_iter().collect();
+    let last = rows.len().saturating_sub(1);
     rows.into_iter().enumerate().fold(card, |card, (at, row)| {
-        let card = if at == 0 { card } else { card.child(el().h(HAIRLINE).mx(16.0).fill(t.border)) };
-        card.child(row)
+        let card = if at == 0 { card } else { card.child(el().h(HAIRLINE).mx(16.0).fill(t.border_solid)) };
+        // The first and the last take the corners of the tray: a focus ring or a hover then turns with it.
+        let (top, bottom) = (if at == 0 { radius::CARD } else { 0.0 }, if at == last { radius::CARD } else { 0.0 });
+        card.child(row.corners([top, top, bottom, bottom]))
     })
 }
 
@@ -311,11 +308,8 @@ pub fn notice(t: &Theme, notice: &Notice) -> El {
 pub fn nav_item(t: &Theme, glyph: El, name: &str, active: bool) -> El {
     let ink = if active { t.text } else { t.text_secondary };
     let item = row().h(28.0).w_full().px(8.0).gap(8.0).center_y().radius(radius::CONTROL).hover_group().label(name);
-    // The plum of the logo marks where one is, at the edge of the line. Its margins give back the room it takes.
-    // Every line has it, unseen: added to the active one alone, it would push the icon and the name, which slide.
-    let plum = t.accent.alpha(if active { 1.0 } else { 0.0 });
+    // Where one is shows as a lighter line, and nothing else: the plum is kept for what waits.
     let item = item
-        .child(el().w(3.0).h(14.0).radius(1.5).ml(-6.0).mr(-5.0).fill(plum).a11y_hidden())
         .child(glyph.color(ink).group_color(t.text))
         .child(label(name, UI_MEDIUM, ink).group_color(t.text).truncate());
     if active { item.fill(t.translucent_strong).current(rune::Current::Page) } else { item.hover_fill(t.translucent) }
@@ -358,11 +352,7 @@ pub fn frame(s: &State, t: &Theme, window: (f32, f32), sidebar: El, main: El, la
     let sidebar = sidebar.w(sidebar_width(narrow)).h_full();
     let main = main.grow(1.0).min_h(0.0).w_full().role("main");
     // A page made of compartments draws each of them; any other is one compartment.
-    let main = if OPEN.get() {
-        main
-    } else {
-        main.radius(radius::DIALOG).clip_rounded(radius::DIALOG).fill(t.base).border(HAIRLINE, t.border)
-    };
+    let main = if OPEN.get() { main } else { main.radius(radius::DIALOG).clip_rounded(radius::DIALOG).fill(t.base) };
     // Padding around the panel, not margins on it: a page as high as its parent would go over them.
     let main = col().grow(1.0).min_w(0.0).h_full().py(8.0).pr(8.0).child(main);
     row().w_full().h_full().items_stretch().child(sidebar).child(main)
@@ -434,13 +424,35 @@ pub fn favorite_button(s: &State, t: &Theme) -> El {
     let on = s.favorites.contains(&s.route.url());
     let name = if on { t!("shell.remove-favorite") } else { t!("shell.add-favorite") };
     let star = icon_button(t, if on { &icons::STAR_ON } else { &icons::STAR }, name).key("favorite").help(name);
-    let star = if on { star.color(t.accent) } else { star };
+    let star = if on { star.color(t.text) } else { star };
     star.hover_fill(t.tertiary_hover).on_press(|s: &mut State| s.toggle_favorite())
 }
 
-/// A compartment of the box: what a page is made of, on the lacquer of the chrome.
+/// A compartment of the box: what a page is made of, on the lacquer of the chrome. Its color alone says where it ends.
 pub fn tile(t: &Theme) -> El {
-    col().w_full().radius(radius::CARD).clip_rounded(radius::CARD).fill(t.base).border(HAIRLINE, t.border)
+    col().w_full().radius(radius::CARD).clip_rounded(radius::CARD).fill(t.base)
+}
+
+/// A choice among two or three, all in sight: the one chosen is a key raised from the groove the others lie in.
+pub fn segments<const N: usize>(
+    t: &Theme,
+    key: &str,
+    name: &str,
+    options: [(&'static str, &str); N],
+    current: &str,
+    choose: fn(&mut State, &'static str, &mut Tx),
+) -> El {
+    let group = row().key(key.to_owned()).h(32.0).px(2.0).gap(2.0).center_y().radius(radius::CONTROL);
+    let group = group.fill(t.translucent_strong).role("radiogroup").label(name);
+    options.into_iter().fold(group, |group, (id, words)| {
+        let on = id == current;
+        let ink = if on { t.text } else { t.text_secondary };
+        let segment = row().key(format!("{key}-{id}")).h(28.0).px(12.0).center().radius(radius::CONTROL - 2.0);
+        let segment = segment.role("radio").checked(on).label(words).focus_ring(1.0, -1.0, t.focus);
+        let segment = segment.child(label(words, MINI_MEDIUM, ink));
+        let segment = if on { t.raise_low(segment.fill(t.raised)) } else { segment.hover_fill(t.translucent) };
+        group.child(segment.on_press(move |s: &mut State, tx: &mut Tx| choose(s, id, tx)))
+    })
 }
 
 /// Rounds each corner by itself, from the top left clockwise: a compartment made of several lines.
@@ -485,11 +497,7 @@ pub const fn sidebar_width(narrow: bool) -> f32 {
 }
 
 pub fn pill(t: &Theme, name: &str) -> El {
-    row().h(20.0).px(8.0).center_y().radius(10.0).border(HAIRLINE, t.border_solid).child(label(
-        name,
-        MINI,
-        t.text_secondary,
-    ))
+    row().h(20.0).px(8.0).center_y().radius(10.0).fill(t.translucent_strong).child(label(name, MINI, t.text_secondary))
 }
 
 /// The square beside a team's name: the first letter of its key, on a color of its own.
@@ -506,11 +514,11 @@ pub fn team_mark(key: &str, size: f32) -> El {
 
 /// A tab of a header, a pill 28px high. `words` is what it shows, `name` what it is called.
 pub fn tab(t: &Theme, name: &str, words: &str, active: bool) -> El {
-    let ink = if active { t.primary_text } else { t.text_secondary };
+    let ink = if active { t.title } else { t.text_secondary };
     let tab =
         row().h(26.0).px(10.0).center_y().radius(radius::CONTROL).label(name).child(label(words, MINI_MEDIUM, ink));
-    // The one chosen is inked, as a stamp on the lid: nothing else on the page is.
-    if active { tab.fill(t.primary) } else { tab.hover_fill(t.tertiary_hover) }
+    // The one chosen lies a tone above the lid. Ink is kept for the one button that acts.
+    if active { tab.fill(t.translucent_strong) } else { tab.hover_fill(t.tertiary_hover) }
 }
 
 pub fn chevron(t: &Theme) -> El {
@@ -519,7 +527,7 @@ pub fn chevron(t: &Theme) -> El {
 
 /// The box of the logo, empty: a large compartment with the icon where the plum goes, and two small ones.
 fn empty_box(t: &Theme, glyph: &'static Icon) -> El {
-    let part = || el().radius(radius::FLOATING).fill(t.translucent).border(HAIRLINE, t.border_solid);
+    let part = || el().radius(radius::FLOATING).fill(t.card);
     let large = part().size(60.0, 76.0).center().child(icon(glyph, 28.0).color(t.text_tertiary));
     let small = col().gap(4.0).child(part().size(28.0, 36.0)).child(part().size(28.0, 36.0));
     row().gap(4.0).px(6.0).py(6.0).radius(radius::DIALOG).fill(t.sub).a11y_hidden().child(large).child(small)

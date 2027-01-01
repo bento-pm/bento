@@ -6,7 +6,7 @@ use bento_api::{ExternalLink, LinkKind};
 use rune::{El, SurfaceFit, Tx, col, el, row};
 
 use crate::state::State;
-use crate::theme::{HAIRLINE, MINI, SECTION, Theme, UI_MEDIUM, radius};
+use crate::theme::{MINI, SECTION, Theme, UI_MEDIUM, radius};
 use crate::ui::label;
 
 /// The size of a capture, about the shape of a page 1200 px wide.
@@ -80,7 +80,7 @@ fn shot(t: &Theme, image: Option<&rune::Image>) -> El {
     let frame = el().size(CAPTURE.0, CAPTURE.1).radius(radius::SMALL).a11y_hidden();
     match image {
         Some(image) => frame.pixels_fit(image.pixels(), SurfaceFit::Fill),
-        None => frame.fill(t.sub).border(HAIRLINE, t.border),
+        None => frame.fill(t.sub),
     }
 }
 

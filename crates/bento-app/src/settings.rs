@@ -14,8 +14,8 @@ use crate::theme::{
 };
 use crate::ui::{
     LogoSize, Tone, button, button_box, card, chevron, field, frame, label, link, locked_field, logo, name_and_help,
-    nav_icon, nav_item, nav_section, notice, photo, pill, secret_field, section, select_look, setting, setting_with,
-    small_button, workspace_logo,
+    nav_icon, nav_item, nav_section, notice, photo, pill, secret_field, section, segments, select_look, setting,
+    setting_with, small_button, workspace_logo,
 };
 
 /// What a settings screen is drawn with.
@@ -223,14 +223,12 @@ impl Page<'_> {
     }
 
     fn preferences(&mut self) -> El {
-        let options = ThemeChoice::ALL.map(|theme| SelectOption::new(theme.id(), theme.label()));
-        let select = self
-            .select("theme", t!("settings.interface-theme"), &options, self.s.theme.id(), false)
-            .on_choose(|s: &mut State, id, tx| s.set_theme(ThemeChoice::parse(id), tx))
-            .build(&self.t.kit, self.layer);
-        let select = select_look(self.t, select);
-        let help = t!("settings.theme-help");
-        let row = setting(self.t, t!("settings.interface-theme"), help, select, self.narrow());
+        // Three themes and two densities are all in sight, as segments: a list that opens would hide two of three.
+        let options = ThemeChoice::ALL.map(|theme| (theme.id(), theme.label()));
+        let name = t!("settings.interface-theme");
+        let choose = |s: &mut State, id: &'static str, tx: &mut Tx| s.set_theme(ThemeChoice::parse(id), tx);
+        let themes = segments(self.t, "theme", name, options, self.s.theme.id(), choose);
+        let row = setting(self.t, name, t!("settings.theme-help"), themes, self.narrow());
         let help = t!("settings.shortcuts-help");
         let keys = Switch::new(self.s.single_keys)
             .key("single-keys")
@@ -279,7 +277,7 @@ impl Page<'_> {
                 .checked(on)
                 .label(accent.label())
                 .help(accent.label())
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .child(dot)
                 .on_press(move |s: &mut State| s.set_accent(accent, dark))
         };
@@ -298,12 +296,10 @@ impl Page<'_> {
             .description(help);
         let contrast = setting(t, name, help, contrast, self.narrow());
         let name = t!("settings.density");
-        let options = Density::ALL.map(|density| SelectOption::new(density.id(), density.label()));
-        let select = self
-            .select("density", name, &options, self.s.density.id(), false)
-            .on_choose(|s: &mut State, id, _| s.set_density(Density::parse(id)))
-            .build(&t.kit, self.layer);
-        let density = setting(t, name, t!("settings.density-help"), select_look(t, select), self.narrow());
+        let options = Density::ALL.map(|density| (density.id(), density.label()));
+        let choose = |s: &mut State, id: &'static str, _: &mut Tx| s.set_density(Density::parse(id));
+        let densities = segments(t, "density", name, options, self.s.density.id(), choose);
+        let density = setting(t, name, t!("settings.density-help"), densities, self.narrow());
         let name = t!("settings.reduce-motion");
         let help = t!("settings.reduce-motion-help");
         let still = Switch::new(self.s.still)
@@ -436,7 +432,7 @@ impl Page<'_> {
         let is_current = self.account.current_workspace.as_ref() == Some(&workspace.id);
         let mut name = row().center_y().gap(6.0);
         if is_current {
-            name = name.child(el().size(6.0, 6.0).radius(3.0).fill(t.accent).help(t!("settings.current-workspace")));
+            name = name.child(el().size(6.0, 6.0).radius(3.0).fill(t.text).help(t!("settings.current-workspace")));
         }
         let address = format!("{}{}", self.host(), workspace.url_key);
         let words = col()
@@ -469,7 +465,7 @@ impl Page<'_> {
         } else {
             t!("settings.workspace-row", name = workspace.name, members = members, role = role)
         };
-        let line = line.child(chevron(t)).hover_fill(t.sub.alpha(0.6)).focus_ring(1.0, -1.0, t.accent).label(spoken);
+        let line = line.child(chevron(t)).hover_fill(t.sub.alpha(0.6)).focus_ring(1.0, -1.0, t.focus).label(spoken);
         link(line, Route::Workspace(workspace.id.clone()))
     }
 
@@ -513,7 +509,7 @@ impl Page<'_> {
             .fill(t.base)
             .border(HAIRLINE, t.border_solid)
             .hover_border(t.border_solid_hover)
-            .focus_within_ring(1.0, -1.0, t.accent)
+            .focus_within_ring(1.0, -1.0, t.focus)
             .child(label(self.host(), UI, t.text_tertiary).pl(12.0).pr(2.0))
             .child(url);
         let domains_help = t!("settings.domains-help");
@@ -859,7 +855,7 @@ fn swatches(t: &Theme, current: &str) -> El {
             .label(name)
             .help(name)
             .checked(chosen)
-            .focus_ring(1.0, 3.0, t.accent)
+            .focus_ring(1.0, 3.0, t.focus)
             .on_press(move |s: &mut State| name.clone_into(&mut s.workspace.color));
         group.child(choice.child(if chosen { dot.outline(1.5, 2.0, color) } else { dot }))
     })

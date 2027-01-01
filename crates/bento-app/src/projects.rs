@@ -822,7 +822,7 @@ pub(crate) fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> E
         .border(HAIRLINE, t.border_solid)
         .hover_fill(t.tertiary_hover)
         .hover_border(t.border_solid_hover)
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(mark)
         .child(label(name, MINI_MEDIUM, if set { t.text } else { t.text_secondary }).truncate())
 }
@@ -849,7 +849,7 @@ pub(crate) fn typed_chip(t: &Theme, key: &str, name: &str, value: &TextEdit, wir
         .radius(radius::CONTROL)
         .border(HAIRLINE, t.border_solid)
         .hover_border(t.border_solid_hover)
-        .focus_within_ring(1.0, -1.0, t.accent)
+        .focus_within_ring(1.0, -1.0, t.focus)
         .child(icon(&icons::CALENDAR, 14.0).color(t.text_secondary).a11y_hidden())
         .child(wire(input))
 }
@@ -1457,7 +1457,7 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
             .radius(radius::CONTROL)
             .label(t!("projects.view-issues"))
             .hover_fill(t.tertiary_hover)
-            .focus_ring(1.0, -1.0, t.accent)
+            .focus_ring(1.0, -1.0, t.focus)
             .child(label(t!("projects.view-issues"), MINI_MEDIUM, t.text_secondary))
             .child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.text_secondary).a11y_hidden());
         link(words, to)
@@ -1482,8 +1482,7 @@ fn progress(s: &State, t: &Theme, project: &Project) -> El {
         .padding(16.0)
         .gap(12.0)
         .radius(10.0)
-        .fill(t.card)
-        .border(HAIRLINE, t.border_solid)
+        .fill(t.sub)
         .role("group")
         .label(t!("projects.progress-label", percent = percent, facts = facts.join(", ")))
         .child(top)
@@ -1518,7 +1517,7 @@ fn milestones(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .gap(10.0)
             .center_y()
             .radius(radius::CONTROL)
-            .border(HAIRLINE, t.border_solid)
+            .fill(t.sub)
             .child(icon(&icons::MILESTONE, 14.0).color(t.text_secondary).a11y_hidden())
             .child(
                 text_input(draft, UI)
@@ -1552,7 +1551,7 @@ fn milestones(s: &State, t: &Theme, project: &Project, editable: bool, layer: &m
             .role("button")
             .label(t!("projects.add-milestone"))
             .hover_fill(t.translucent)
-            .focus_ring(1.0, -1.0, t.accent)
+            .focus_ring(1.0, -1.0, t.focus)
             .child(icon(&icons::PLUS, 14.0).color(t.text_secondary).a11y_hidden())
             .child(label(t!("projects.add-milestone"), UI, t.text_secondary))
             .on_press(|s: &mut State, tx: &mut Tx| {
@@ -1593,7 +1592,7 @@ fn milestone_row(s: &State, t: &Theme, m: &Milestone, at: usize, of: usize, edit
                 .key(format!("milestone-open-{}", m.id))
                 .role("link")
                 .label(t!("projects.issues-of", name = m.name))
-                .focus_ring(1.0, -1.0, t.accent)
+                .focus_ring(1.0, -1.0, t.focus)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     s.issues.only_milestone(Some(only.clone()));
                     if let Some(route) = s.project_route(&project, true) {
@@ -1726,7 +1725,7 @@ fn delete_dialog(s: &State, t: &Theme, project: &Project, deleting: &Deleting, w
                 let dot = el()
                     .size(14.0, 14.0)
                     .radius(7.0)
-                    .border(if on { 4.0 } else { 1.0 }, if on { t.accent } else { t.border_solid });
+                    .border(if on { 4.0 } else { 1.0 }, if on { t.primary } else { t.border_solid });
                 let gone_id = id.clone();
                 row()
                     .key(key)
@@ -1739,7 +1738,7 @@ fn delete_dialog(s: &State, t: &Theme, project: &Project, deleting: &Deleting, w
                     .checked(on)
                     .label(name.clone())
                     .hover_fill(t.translucent)
-                    .focus_ring(1.0, -1.0, t.accent)
+                    .focus_ring(1.0, -1.0, t.focus)
                     .child(dot)
                     .child(label(name, UI, t.text))
                     .on_press(move |s: &mut State| {

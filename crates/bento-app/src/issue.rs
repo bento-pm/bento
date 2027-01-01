@@ -507,7 +507,8 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
         } else {
             col().items_center().pt(8.0).child(fold)
         };
-        body = body.child(tile(t).w(if open { ASIDE } else { 44.0 }).h_full().child(aside));
+        // A tray beside the text: a tone under it, as the lid of a group is under its lines.
+        body = body.child(tile(t).fill(t.sub).w(if open { ASIDE } else { 44.0 }).h_full().child(aside));
     }
     let edge = if crate::ui::compact() { GUTTER } else { 0.0 };
     col()
@@ -667,7 +668,7 @@ fn property(t: &Theme, mark: El, value: impl Into<String>, set: bool) -> El {
         .center_y()
         .radius(radius::CONTROL)
         .hover_fill(t.tertiary_hover)
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(mark)
         .child(label(value, UI, if set { t.text } else { t.text_secondary }).truncate().grow(1.0).min_w(0.0))
 }
@@ -860,11 +861,11 @@ fn properties(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut V
             .trigger(choice(t, t!("common.assignee"), assignee_mark, assignee, issue.assignee.is_some()))
             .build(&t.kit, layer),
         teams.trigger(choice(t, t!("common.team"), mark, team_name, true)).build(&t.kit, layer),
-        due_row.focus_within_ring(1.0, -1.0, t.accent).child(due),
+        due_row.focus_within_ring(1.0, -1.0, t.focus).child(due),
     ]
     .into_iter()
     .chain(error_line(due_error))
-    .chain([estimate_row.focus_within_ring(1.0, -1.0, t.accent).child(estimate)])
+    .chain([estimate_row.focus_within_ring(1.0, -1.0, t.focus).child(estimate)])
     .chain(error_line(estimate_error))
     .chain([labels.key("issue-labels")])
     .chain(cycle_menu(s, t, issue, layer))
@@ -910,7 +911,7 @@ fn open_cycle(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
         .radius(radius::CONTROL)
         .label(t!("issue.open-cycle", name = cycle.title()))
         .hover_fill(t.tertiary_hover)
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(label(words, MINI, t.text_secondary))
         .child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.text_secondary).a11y_hidden());
     Some(link(line, route))
@@ -985,7 +986,7 @@ fn open_project(s: &State, t: &Theme, issue: &Issue) -> Option<El> {
         .radius(radius::CONTROL)
         .label(t!("issue.open-project"))
         .hover_fill(t.tertiary_hover)
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(label(t!("issue.open-project"), MINI, t.text_secondary))
         .child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.text_secondary).a11y_hidden());
     Some(link(line, route))
@@ -1085,7 +1086,7 @@ fn labels_line(t: &Theme, held: &[&bento_api::Label], removable: Option<&[String
             .h(24.0)
             .focusable(true)
             .hover_border(t.border_solid_hover)
-            .focus_ring(1.0, 0.0, t.accent)
+            .focus_ring(1.0, 0.0, t.focus)
             .on_press(move |s: &mut State| {
                 s.save(&IssueChange { labels: Some(left.clone()), ..IssueChange::default() })
             });

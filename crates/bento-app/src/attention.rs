@@ -267,7 +267,7 @@ fn card(t: &Theme, item: &AttentionItem) -> El {
         .role("button")
         .label(name)
         .focusable(true)
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(label(item.issue.identifier.clone(), UI, t.text_tertiary))
         .child(label(item.issue.title.clone(), UI_MEDIUM, t.title).truncate().grow(1.0).min_w(0.0))
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_attention(&opened, tx));
@@ -277,7 +277,7 @@ fn card(t: &Theme, item: &AttentionItem) -> El {
         .padding(12.0)
         .gap(6.0)
         .radius(radius::CARD)
-        .border(HAIRLINE, t.border_solid)
+        .fill(t.sub)
         .role("listitem")
         .child(top)
         .child(title);

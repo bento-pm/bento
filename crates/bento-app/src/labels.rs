@@ -97,11 +97,8 @@ pub fn dot(hex: &str) -> El {
 pub fn chip(t: &Theme, label_: &Label) -> El {
     row()
         .h(22.0)
-        .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(11.0)
-        .border(1.0, t.border_solid)
         .child(dot(&label_.color))
         .child(label(label_.name.clone(), MINI, t.text_secondary).truncate())
         .label(label_.name.clone())

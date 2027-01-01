@@ -10,7 +10,7 @@ use crate::client::{Body, Failure};
 use crate::route::Route;
 use crate::settings::Page;
 use crate::state::{State, request};
-use crate::theme::{HAIRLINE, MINI, UI, UI_MEDIUM, radius};
+use crate::theme::{MINI, UI, UI_MEDIUM, radius};
 use crate::ui::{Tone, card, field, label, secret_field, section, setting, small_button};
 
 /// Listed models shown at once; typing narrows them.
@@ -460,9 +460,9 @@ impl Page<'_> {
             .child(icon(&provider.logo, 18.0).color(t.text).a11y_hidden())
             .child(label(name, UI_MEDIUM, t.text).truncate());
         let tile = if on {
-            tile.fill(t.translucent_strong).border(1.0, t.accent)
+            tile.fill(t.translucent_strong).border(1.0, t.focus)
         } else {
-            tile.fill(t.card).border(HAIRLINE, t.border_solid).hover_fill(t.translucent)
+            tile.fill(t.sub).hover_fill(t.translucent)
         };
         tile.on_press(move |s: &mut State| s.pick_provider(provider))
     }

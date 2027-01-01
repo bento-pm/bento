@@ -256,7 +256,7 @@ pub fn view(s: &State, t: &Theme, editable: bool) -> El {
                 .h(48.0)
                 .center()
                 .radius(radius::FLOATING)
-                .border(HAIRLINE, t.accent)
+                .border(HAIRLINE, t.focus)
                 .child(hint),
         );
     }
@@ -280,7 +280,7 @@ pub fn held(s: &State, t: &Theme) -> El {
             .center_y()
             .pl(8.0)
             .radius(radius::CONTROL)
-            .border(HAIRLINE, t.border_solid)
+            .fill(t.translucent_strong)
             .role("listitem")
             .child(label(file.name().to_owned(), MINI, t.text).truncate().max_w(200.0))
             .child(off)
