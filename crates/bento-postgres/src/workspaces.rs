@@ -274,8 +274,8 @@ mod tests {
         AccountStore, AgentSessionStore, AgentStore, InstanceStore, IssueStore, RunnerStore, TeamStore,
     };
     use bento_domain::{
-        AgentDetails, IssueChange, LaunchMode, NewAgent, NewApiKey, NewIssue, RunnerDetails, SessionEnd, SessionStatus,
-        StateCategory,
+        AgentDetails, Device, IssueChange, LaunchMode, NewAgent, NewApiKey, NewIssue, RunnerDetails, SessionEnd,
+        SessionStatus, StateCategory,
     };
     use sqlx::PgPool;
 
@@ -313,7 +313,7 @@ mod tests {
         assert_eq!(pg.icon(a, bob).await.unwrap(), None);
         assert_eq!(pg.files().await.unwrap(), ["k"]);
 
-        pg.open_session("s", ann, "2100-01-01T00:00:00Z".parse().unwrap()).await.unwrap();
+        pg.open_session("s", ann, &Device::default(), "2100-01-01T00:00:00Z".parse().unwrap()).await.unwrap();
         pg.switch(ann, b).await.unwrap();
         assert_eq!(pg.session_user("s").await.unwrap().unwrap().current_workspace_id, Some(a), "not a member of b");
 

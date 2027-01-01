@@ -162,6 +162,7 @@ pub async fn read_reset(stores: Data<Stores>, token: Path<String>) -> Answer<Pas
 ), security(()))]
 #[put("/api/v1/password-resets/{token}")]
 pub async fn reset(
+    req: HttpRequest,
     stores: Data<Stores>,
     token: Path<String>,
     typed: Json<NewPassword>,
@@ -177,7 +178,7 @@ pub async fn reset(
         StoreError::NotFound => Refusal::new(StatusCode::NOT_FOUND, LINK_GONE),
         e => Refusal::failed(&e),
     })?;
-    let (user, cookie) = auth::start_session(&stores, user)
+    let (user, cookie) = auth::start_session(&req, &stores, user)
         .await
         .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let Json(account) = account_body(&user, &stores).await?;

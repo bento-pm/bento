@@ -1,4 +1,6 @@
-use crate::{MemberId, TeamId, UserId, WorkspaceId};
+use chrono::{DateTime, Utc};
+
+use crate::{MemberId, SessionId, TeamId, UserId, WorkspaceId};
 
 /// A person, on the whole instance.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +50,26 @@ impl EmailNotifications {
 pub struct Credentials {
     pub user: UserId,
     pub password_hash: String,
+}
+
+/// The browser or app a session was opened with, and its system, by name: nothing else of the request is kept (ADR-0059).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Device {
+    pub app: Option<String>,
+    pub system: Option<String>,
+}
+
+/// Where a person is signed in, as they may see it: never its token, nor the hash of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenSession {
+    pub id: SessionId,
+    pub device: Device,
+    /// None: opened before this was recorded.
+    pub opened_at: Option<DateTime<Utc>>,
+    /// To within five minutes. None: not since this is recorded.
+    pub last_used_at: Option<DateTime<Utc>>,
+    /// The one that asks.
+    pub current: bool,
 }
 
 /// From the least to the most a person may do, so roles compare.

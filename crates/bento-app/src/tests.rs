@@ -84,7 +84,8 @@ const SIDE: [&str; 17] = [
 ];
 
 /// The app, the time of its last frame, and the agents it may not start: the others it may.
-struct App(Runtime<State>, f64, Vec<String>);
+/// Boxed, as a test that opens several would fill the 2 MiB stack of its thread.
+struct App(Box<Runtime<State>>, f64, Vec<String>);
 
 impl App {
     fn open(route: Route) -> Self {
@@ -96,7 +97,7 @@ impl App {
     }
 
     fn open_at(route: Route, size: (f32, f32)) -> Self {
-        let mut rt = Runtime::new(State::default(), view, size, Env { system_dark: true, scale: 1.0 });
+        let mut rt = Box::new(Runtime::new(State::default(), view, size, Env { system_dark: true, scale: 1.0 }));
         rt.update(|s, _| {
             s.route = route;
             s.setup(std::sync::Arc::new(|| {}));
@@ -4161,6 +4162,59 @@ fn a_connected_app_is_listed_and_revoked_once_confirmed() {
     app.click("confirm-revoke-app-g2");
     app.answer(&format!("DELETE {path}/g2"), Ok("[]"));
     assert!(app.0.find("no-apps").is_some());
+}
+
+#[test]
+fn open_sessions_are_listed_and_closed_once_confirmed() {
+    // In no workspace: it is about the account.
+    let mut me = account(false);
+    (me.workspaces, me.current_workspace) = (Vec::new(), None);
+    let mut app = App::open_sized(Route::OpenSessions, 1000.0);
+    app.0.update(|s, tx| s.sign_in(me, tx));
+    app.frame();
+    let path = "/api/v1/me/sessions";
+    app.0.state.client.sent.retain(|(r, _)| r.path == path);
+    let session = |id: &str, current| bento_api::OpenSession {
+        id: id.into(),
+        app: Some("Firefox".into()),
+        system: Some("Linux".into()),
+        opened_at: Some("2026-12-21T10:00:00Z".into()),
+        last_used_at: None,
+        current,
+    };
+    let list = [session("s1", true), session("s2", false), session("s3", false), session("s4", false)];
+    app.answer(&format!("GET {path}"), Ok(&json(&list)));
+    assert!(app.0.find("session-s1").is_some() && app.0.find("session-s4").is_some());
+    assert!(app.0.find("close-s1").is_none(), "the one in use closes from the menu");
+
+    app.click("close-s2");
+    assert!(app.0.state.client.sent.is_empty(), "nothing yet");
+    app.click("cancel-close-s2");
+    app.click("close-s2");
+    app.click("confirm-close-s2");
+    app.answer(&format!("DELETE {path}/s2"), Err(404));
+    assert!(matches!(&app.0.state.notice, Some(Notice::Error(_))) && app.0.find("session-s2").is_some());
+    app.click("close-s2");
+    app.click("confirm-close-s2");
+    app.answer(
+        &format!("DELETE {path}/s2"),
+        Ok(&json(&[session("s1", true), session("s3", false), session("s4", false)])),
+    );
+    assert!(app.0.find("session-s2").is_none() && app.0.find("session-s3").is_some());
+    assert_eq!(app.0.state.notice, Some(Notice::Done("Signed out of that session.".into())));
+
+    app.click("close-others");
+    app.click("confirm-close-others");
+    app.answer(&format!("DELETE {path}"), Ok(&json(&[session("s1", true)])));
+    assert!(app.0.find("no-other-session").is_some() && app.0.find("close-others").is_none());
+
+    // Closed from elsewhere meanwhile: the next request says so.
+    app.0.update(|s, _| s.load_open_sessions());
+    app.answer(&format!("GET {path}"), Ok(&json(&[session("s1", true), session("s5", false)])));
+    app.click("close-s5");
+    app.click("confirm-close-s5");
+    app.answer(&format!("DELETE {path}/s5"), Err(401));
+    assert_eq!(app.route(), &Route::Login);
 }
 
 #[test]

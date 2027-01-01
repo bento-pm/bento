@@ -50,6 +50,7 @@ mod members;
 mod merge_rules;
 mod notify;
 mod occurrences;
+mod open_sessions;
 mod pages;
 mod palette;
 mod people;
