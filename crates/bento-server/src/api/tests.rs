@@ -1170,6 +1170,7 @@ impl IssueStore for Memory {
                 && before.is_none_or(|before| i.id.0 < before.0)
                 && f.parent.is_none_or(|parent| i.parent == Some(parent))
                 && f.triage.is_none_or(|triage| i.triage == triage)
+                && f.among.as_ref().is_none_or(|ids| ids.contains(&i.id))
                 && text.as_deref().is_none_or(|text| {
                     i.title.to_lowercase().contains(text) || i.identifier().to_lowercase().contains(text)
                 })
@@ -1895,6 +1896,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         projects: memory.clone(),
         initiatives: memory.clone(),
         docs: memory.clone(),
+        search: memory.clone(),
         cycles: memory.clone(),
         recurring: memory.clone(),
         templates: memory.clone(),
@@ -6286,6 +6288,7 @@ mod oauth;
 mod pull_requests;
 mod reviews;
 mod rounds;
+mod search;
 mod states;
 mod why;
 

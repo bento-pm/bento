@@ -1,8 +1,8 @@
 //! The command palette, opened with ⌘K (Control and K elsewhere), as in Linear: what one types filters the
-//! commands, and the issues it names: those already known at once, then those the server finds in their titles,
-//! descriptions and comments.
+//! commands, and the issues it names: those already known at once, then the issues, projects, docs and initiatives the
+//! server finds by their titles and texts.
 
-use bento_api::{Issue, IssuePage};
+use bento_api::{SearchKind, SearchPage, SearchResult};
 use rune::{Autofill, El, Icon, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text_input};
 
 use crate::client::Failure;
@@ -15,10 +15,10 @@ use crate::theme::{HAIRLINE, MINI, PROMPT, Theme, UI, radius};
 use crate::ui::{label, team_mark};
 
 const QUERY: &str = "palette-query";
-/// Issues shown for what is typed, at most.
-const ISSUES: usize = 8;
+/// Results shown for what is typed, at most.
+const RESULTS: usize = 8;
 /// As the server.
-const SEARCH_MAX: usize = 200;
+pub const SEARCH_MAX: usize = 200;
 
 /// For a URL's query: all but letters, digits and `-_.~` as `%` and two hex digits for each byte.
 pub fn encode(text: &str) -> String {
@@ -37,7 +37,7 @@ pub struct Palette {
     /// Among the commands shown.
     pub selected: usize,
     /// What the server found for `searched`.
-    pub found: Vec<Issue>,
+    pub found: Vec<SearchResult>,
     pub searched: String,
 }
 
@@ -54,6 +54,8 @@ struct Command {
     name: String,
     mark: El,
     shortcut: &'static str,
+    /// What it is, for what a search found.
+    kind: Option<SearchKind>,
     action: Action,
 }
 
@@ -64,7 +66,7 @@ impl State {
         tx.focus_when_shown(QUERY, false);
     }
 
-    /// Asks the server for the issues that hold what is typed. An answer to what is no longer typed is dropped.
+    /// Asks the server for what holds what is typed. An answer to what is no longer typed is dropped.
     // shortcut: one request a key typed; wait for a pause in the typing if the server feels it.
     fn search(&mut self) {
         let text = self.palette.query.text.trim().to_owned();
@@ -72,10 +74,10 @@ impl State {
             return;
         }
         let Some(workspace) = self.workspace_path() else { return };
-        let path = format!("{workspace}/search?q={}", encode(&text));
-        self.get(&path, move |s, page: Result<IssuePage, Failure>, _| {
+        let path = format!("{workspace}/search/all?q={}", encode(&text));
+        self.get(&path, move |s, page: Result<SearchPage, Failure>, _| {
             if s.palette.query.text.trim() == text {
-                s.palette.found = page.map(|page| page.issues).unwrap_or_default();
+                s.palette.found = page.map(|page| page.results).unwrap_or_default();
                 s.palette.searched = text;
             }
         });
@@ -99,7 +101,7 @@ fn glyph(t: &Theme, glyph: &'static Icon) -> El {
     icon(glyph, 16.0).color(t.text_secondary).a11y_hidden()
 }
 
-/// What matches what is typed: the commands, then the issues.
+/// What matches what is typed: the commands, then what the search found.
 fn commands(s: &State, t: &Theme) -> Vec<Command> {
     let query = s.palette.query.text.trim().to_lowercase();
     let mut all = Vec::new();
@@ -108,6 +110,7 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
         name: name.to_owned(),
         mark,
         shortcut,
+        kind: None,
         action,
     };
     if s.may_compose() {
@@ -162,13 +165,14 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
     for project in s.projects.list.iter().flatten() {
         let to = Route::Project { workspace: workspace.clone(), id: project.id.clone(), issues: false };
         let mark = crate::projects::mark(t, &project.color, 16.0);
-        all.push(command(
+        let go = command(
             &format!("project-{}", project.id),
             &t!("palette.go-to", name = project.name),
             mark,
             "",
             Action::Go(to),
-        ));
+        );
+        all.push(Command { kind: Some(SearchKind::Project), ..go });
     }
     all.push(command(
         "settings",
@@ -190,24 +194,36 @@ fn commands(s: &State, t: &Theme) -> Vec<Command> {
     }
     all.retain(|command| command.name.to_lowercase().contains(&query));
     if !query.is_empty() {
+        let found = s.palette.found.iter().filter(|_| s.palette.searched.to_lowercase() == query);
+        let found = found.map(|found| {
+            let (key, name) = (format!("palette-{}", crate::search::key(found)), crate::search::name(found));
+            (key, name, crate::search::mark(s, t, found), found.kind, crate::search::route(s, found))
+        });
+        // The server answers with the best first: those known here show until then, and stay after them.
         let known = s.issues.known().filter(|issue| {
             issue.identifier.to_lowercase().contains(&query) || issue.title.to_lowercase().contains(&query)
         });
-        let found = s.palette.found.iter().filter(|_| s.palette.searched.to_lowercase() == query);
-        let mut shown: Vec<&Issue> = Vec::new();
-        for issue in known.chain(found) {
-            if shown.len() < ISSUES && shown.iter().all(|seen| seen.id != issue.id) {
-                shown.push(issue);
-            }
-        }
-        for issue in shown {
-            let Some(to) = s.issue_route(issue) else { continue };
+        let known = known.map(|issue| {
             let mark = s
                 .issues
                 .state(issue)
                 .map_or_else(|| glyph(t, &icons::ISSUES), |state| state_icon(t, state.category, &state.color));
             let name = format!("{} {}", issue.identifier, issue.title);
-            all.push(command(&format!("issue-{}", issue.id), &name, mark, "", Action::Go(to)));
+            (format!("palette-issue-{}", issue.id), name, mark, SearchKind::Issue, s.issue_route(issue))
+        });
+        let mut shown = 0_usize;
+        for (key, name, mark, kind, to) in found.chain(known) {
+            // A project may be there already, as the command that goes to it.
+            let Some(to) = to.filter(|_| shown < RESULTS && all.iter().all(|command| command.key != key)) else {
+                continue;
+            };
+            shown = shown.saturating_add(1);
+            all.push(Command { key, name, mark, shortcut: "", kind: Some(kind), action: Action::Go(to) });
+        }
+        if shown > 0 {
+            let words = s.palette.query.text.trim().to_owned();
+            let name = t!("search.all", words = words);
+            all.push(command("search-all", &name, glyph(t, &icons::SEARCH), "", Action::Go(Route::Search(words))));
         }
     }
     all
@@ -252,6 +268,8 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         });
     let rows = commands.into_iter().enumerate().map(|(at, command)| {
         let action = command.action;
+        let kind = command.kind.map(crate::search::kind_name);
+        let words = kind.map_or_else(|| command.name.clone(), |kind| format!("{}, {kind}", command.name));
         let mut line = row()
             .key(command.key)
             .h(46.0)
@@ -261,13 +279,14 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
             .radius(radius::CONTROL)
             .role("option")
             .checked(at == selected)
-            .label(command.name.clone())
+            .label(words)
             .hover_fill(t.tertiary_hover)
             .on_press(move |s: &mut State, tx: &mut Tx| s.run(action.clone(), tx))
             .child(command.mark)
             .child(label(command.name, UI, t.text).truncate().grow(1.0).min_w(0.0));
-        if !command.shortcut.is_empty() {
-            line = line.child(label(command.shortcut, MINI, t.text_tertiary).a11y_hidden());
+        let aside = kind.unwrap_or(command.shortcut);
+        if !aside.is_empty() {
+            line = line.child(label(aside, MINI, t.text_tertiary).a11y_hidden());
         }
         if at == selected { line.fill(t.tertiary_hover) } else { line }
     });

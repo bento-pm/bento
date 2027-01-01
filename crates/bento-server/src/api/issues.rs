@@ -18,7 +18,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::teams::{not_found, own_workspace, seen};
-use super::{Answer, Refusal, by_hand};
+use super::{Answer, Refusal, by_hand, search};
 use crate::Stores;
 
 const PAGE: u16 = 100;
@@ -426,8 +426,9 @@ pub struct SearchQuery {
 
 /// Search the issues
 ///
-/// Those whose identifier, title, description or a comment holds the text, whatever the case, across the teams
-/// the signed-in person sees in this workspace, without the trash.
+/// Those that hold every word, in any order, in their title, description or comments, or that have this identifier,
+/// across the teams the signed-in person sees in this workspace, without the trash. `/search/all` finds projects,
+/// docs and initiatives too, the best first.
 #[utoipa::path(tag = "issues", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("q" = String, Query, description = "What to look for, 1 to 200 characters"),
@@ -444,18 +445,18 @@ pub async fn search_issues(
     id: Path<WorkspaceId>,
     query: Query<SearchQuery>,
 ) -> Answer<IssuePage> {
-    let text = searched(&query.q)?;
     let workspace = own_workspace(&req, &stores, *id).await?;
     let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| refusal(&e))?;
-    let filter =
-        IssueFilter { teams: teams.iter().map(|team| team.id).collect(), text: Some(text), ..IssueFilter::default() };
+    let teams: Vec<_> = teams.iter().map(|team| team.id).collect();
+    let among = Some(search::issues_with(&stores, &workspace, &teams, &query.q).await?);
+    let filter = IssueFilter { teams, among, ..IssueFilter::default() };
     page(&stores, &workspace, &filter, query.before).await
 }
 
 /// What a search looks for, trimmed.
 pub(super) fn searched(text: &str) -> Result<String, Refusal> {
     let text = text.trim();
-    if text.is_empty() || text.chars().count() > SEARCH_MAX {
+    if text.is_empty() || text.chars().count() > SEARCH_MAX || text.contains('\0') {
         return Err(Refusal::invalid(SEARCH_INVALID));
     }
     Ok(text.to_owned())

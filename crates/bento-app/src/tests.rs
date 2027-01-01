@@ -3,8 +3,8 @@
 use bento_api::{
     Account, Action, Activity, ActivityPage, Agent, ApiKey, ApiKeyCreated, Bytes, Change, Comment, Email,
     IdentityProvider, IdentityProviders, Instance, Issue, IssuePage, KeyScope, Label, Labels, LiveMessage, LiveRequest,
-    Notification, NotificationActor, NotificationIssue, NotificationKind, Priority, Role, SignInProvider,
-    StateCategory, Storage, StorageSetting, Team, TeamPerson, Workspace,
+    Notification, NotificationActor, NotificationIssue, NotificationKind, Priority, Role, SearchKind, SearchPage,
+    SearchResult, SearchState, SignInProvider, StateCategory, Storage, StorageSetting, Team, TeamPerson, Workspace,
 };
 use bento_collab::Document;
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
@@ -2465,25 +2465,119 @@ fn the_board_shows_a_column_by_status_and_moves_a_card_from_the_keyboard() {
     assert!(back.is_some_and(|path| path.contains("column-state-0-Doing")), "back in its column");
 }
 
+fn result(kind: SearchKind, id: &str, title: &str) -> SearchResult {
+    let issue = kind == SearchKind::Issue;
+    let state = SearchState { name: "Todo".into(), category: StateCategory::Unstarted, color: "#e2e2e2".into() };
+    SearchResult {
+        kind,
+        id: id.into(),
+        title: title.into(),
+        identifier: issue.then(|| format!("ENG-{id}")),
+        state: issue.then_some(state),
+    }
+}
+
+fn found(results: Vec<SearchResult>, next: Option<&str>) -> String {
+    json(&SearchPage { results, next: next.map(Into::into) })
+}
+
 #[test]
-fn the_palette_finds_issues_the_list_does_not_hold() {
+fn the_palette_finds_what_the_lists_do_not_hold() {
     let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
     app.0.update(|s, tx| s.open_palette(tx));
-    app.answer("GET /api/v1/workspaces/a/projects", Ok("[]"));
+    // One known already, which the search finds again.
+    app.answer("GET /api/v1/workspaces/a/projects", Ok(&json(&vec![project("p0", "Comma splices")])));
     app.frame();
     app.type_in("palette-query", "comma");
     assert!(app.0.find("palette-issue-7").is_none(), "nothing known holds it");
-    let far = Issue { title: "Quote the cells".into(), ..issue("7", "ops-todo", Priority::None) };
-    app.answer("GET /api/v1/workspaces/a/search?q=comma", Ok(&page(vec![far.clone()], None)));
-    assert!(app.0.find("palette-issue-7").is_some(), "found in what the server reads: description, comments");
+    let far = result(SearchKind::Issue, "7", "Quote the cells");
+    let all = vec![
+        result(SearchKind::Project, "p0", "Comma splices"),
+        result(SearchKind::Project, "p1", "Comma project"),
+        far.clone(),
+        result(SearchKind::Doc, "d1", "Commas"),
+        result(SearchKind::Initiative, "i1", "Fewer commas"),
+    ];
+    app.answer("GET /api/v1/workspaces/a/search/all?q=comma", Ok(&found(all, None)));
+    for (key, kind) in [
+        ("issue-7", "Issue"),
+        ("project-p0", "Project"),
+        ("project-p1", "Project"),
+        ("doc-d1", "Doc"),
+        ("initiative-i1", "Initiative"),
+    ] {
+        let row = format!("palette-{key}");
+        let said = app.0.elements().into_iter().find(|e| e.path.to_string().ends_with(&row)).and_then(|e| e.label);
+        assert!(said.as_deref().is_some_and(|said| said.ends_with(&format!(", {kind}"))), "{key}: {said:?}");
+    }
+    assert!(app.0.find("palette-search-all").is_some());
 
     // An answer late for what is no longer typed is dropped.
     app.type_in("palette-query", "quote cells");
     app.type_in("palette-query", "nothing");
-    app.answer("GET /api/v1/workspaces/a/search?q=quote%20cells", Ok(&page(vec![far], None)));
+    app.answer("GET /api/v1/workspaces/a/search/all?q=quote%20cells", Ok(&found(vec![far], None)));
     assert!(app.0.find("palette-issue-7").is_none());
-    app.answer("GET /api/v1/workspaces/a/search?q=nothing", Ok(&page(vec![], None)));
+    app.answer("GET /api/v1/workspaces/a/search/all?q=nothing", Ok(&found(vec![], None)));
     assert!(app.0.find("palette-empty").is_some());
+}
+
+#[test]
+fn a_link_to_a_search_shows_what_it_finds() {
+    let mut app = App::signed_in(Route::Search("rocket".into()), account(false));
+    app.answer("GET /api/v1/workspaces/a/projects", Ok("[]"));
+    let results = vec![result(SearchKind::Doc, "d1", "Rocket")];
+    app.answer("GET /api/v1/workspaces/a/search/all?q=rocket", Ok(&found(results, None)));
+    assert!(app.0.find("found-doc-d1").is_some());
+}
+
+#[test]
+fn the_search_page_opens_each_kind_and_keeps_its_words_in_the_url() {
+    const SEARCH: &str = "GET /api/v1/workspaces/a/search/all?q=";
+    let mut app = App::signed_in(Route::Search(String::new()), account(false));
+    app.answer("GET /api/v1/workspaces/a/projects", Ok("[]"));
+    app.answer("GET /api/v1/workspaces/a/teams/eng/members", Ok("[]"));
+    assert!(app.0.find("empty-state").is_some(), "nothing asked yet");
+    app.type_in("search-query", "rocket");
+    assert_eq!(app.route(), &Route::Search("rocket".into()));
+    app.answer(&format!("{SEARCH}rocket"), Err(500));
+    app.click("projects-retry");
+    let first = vec![result(SearchKind::Issue, "7", "Rocket"), result(SearchKind::Project, "p1", "Rocket")];
+    app.answer(&format!("{SEARCH}rocket"), Ok(&found(first, Some("p1"))));
+    assert!(app.0.find("found-issue-7").is_some() && app.0.find("found-project-p1").is_some());
+
+    app.click("search-more");
+    app.click("search-more");
+    let rest = vec![result(SearchKind::Doc, "d1", "Fuel"), result(SearchKind::Initiative, "i1", "Launch")];
+    app.answer(&format!("{SEARCH}rocket&before=p1"), Ok(&found(rest, None)));
+    assert!(app.0.find("search-more").is_none() && app.0.find("found-issue-7").is_some(), "added to the first ones");
+    assert!(!app.0.state.client.sent.iter().any(|(sent, _)| sent.path.contains("before=p1")), "asked once");
+
+    let team = || "team-a".to_owned();
+    for (key, to) in [
+        ("found-issue-7", issue_route("ENG-7")),
+        ("found-project-p1", Route::Project { workspace: team(), id: "p1".into(), issues: false }),
+        ("found-doc-d1", Route::Doc { workspace: team(), id: "d1".into() }),
+        ("found-initiative-i1", Route::Initiative { workspace: team(), id: "i1".into() }),
+    ] {
+        app.click(key);
+        assert_eq!(app.route(), &to);
+        app.0.update(|s, tx| s.go(Route::Search("rocket".into()), tx));
+        app.frame();
+    }
+    app.0.state.client.sent.clear();
+
+    // From the palette, with its words. What answers the words before is dropped.
+    app.0.update(|s, tx| s.open_palette(tx));
+    app.frame();
+    app.type_in("palette-query", "fuel");
+    app.answer(&format!("{SEARCH}fuel"), Ok(&found(vec![result(SearchKind::Doc, "d1", "Fuel")], None)));
+    app.click("palette-search-all");
+    assert_eq!(app.route(), &Route::Search("fuel".into()));
+    app.type_in("search-query", "gone");
+    app.answer(&format!("{SEARCH}fuel"), Ok(&found(vec![result(SearchKind::Doc, "d9", "Fuel")], None)));
+    assert!(app.0.find("found-doc-d9").is_none());
+    app.answer(&format!("{SEARCH}gone"), Ok(&found(vec![], None)));
+    assert!(app.0.find("empty-state").is_some());
 }
 
 #[test]

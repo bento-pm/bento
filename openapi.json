@@ -14039,7 +14039,7 @@
           "issues"
         ],
         "summary": "Search the issues",
-        "description": "Those whose identifier, title, description or a comment holds the text, whatever the case, across the teams\nthe signed-in person sees in this workspace, without the trash.",
+        "description": "Those that hold every word, in any order, in their title, description or comments, or that have this identifier,\nacross the teams the signed-in person sees in this workspace, without the trash. `/search/all` finds projects,\ndocs and initiatives too, the best first.",
         "operationId": "search_issues",
         "parameters": [
           {
@@ -14077,6 +14077,85 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IssuePage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nothing or too much to look for",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/search/all": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Search issues, projects, docs and initiatives",
+        "description": "Those the signed-in person may open and that hold every word, in any order, in their title, their text or, for an\nissue, its comments. A word may be the start of one. An issue is also found by its identifier, an old one included.\nThe best first: an identifier, then a title, then a text, and in each what is open before what is closed.",
+        "operationId": "search_everything",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "What to look for, 1 to 200 characters",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, the best first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPage"
                 }
               }
             }
@@ -25219,6 +25298,96 @@
         },
         "additionalProperties": false
       },
+      "SearchKind": {
+        "type": "string",
+        "enum": [
+          "issue",
+          "project",
+          "doc",
+          "initiative"
+        ]
+      },
+      "SearchPage": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send it as `before` to get the following ones. None on the last page."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            },
+            "description": "The best first, 50 at most."
+          }
+        }
+      },
+      "SearchResult": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "identifier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Of an issue, such as `ENG-123`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SearchKind"
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SearchState",
+                "description": "Of an issue."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "Title of the issue or the doc, name of the project or the initiative."
+          }
+        }
+      },
+      "SearchState": {
+        "type": "object",
+        "description": "The state of an issue.",
+        "required": [
+          "name",
+          "category",
+          "color"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/StateCategory"
+          },
+          "color": {
+            "type": "string",
+            "description": "`#rrggbb`."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Selection": {
         "type": "object",
         "description": "Where someone writes. Both ends are Yjs relative positions, encoded as v1; `focus` is the one with the caret.\nEmpty: the start of the document.",
@@ -27098,6 +27267,10 @@
     {
       "name": "docs",
       "description": "Pages of the workspace, alone or of a project or an initiative"
+    },
+    {
+      "name": "search",
+      "description": "One search over issues, projects, docs and initiatives"
     },
     {
       "name": "cycles",

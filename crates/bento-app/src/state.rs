@@ -70,6 +70,7 @@ pub struct State {
     /// What is folded: the workspace's part of the sidebar, the teams', then the properties of an issue.
     pub folded: [bool; 3],
     pub palette: crate::palette::Palette,
+    pub search: crate::search::Search,
     /// The lists of the settings, by the key of their field.
     pub selects: HashMap<String, SelectState>,
     pub login: LoginForm,
@@ -151,6 +152,7 @@ impl Default for State {
             shortcuts: false,
             drawer: false,
             palette: crate::palette::Palette::default(),
+            search: crate::search::Search::default(),
             selects: HashMap::new(),
             login: LoginForm { error: preference::sign_in_problem(), next: preference::next(), ..LoginForm::default() },
             profile: ProfileForm::default(),
@@ -452,6 +454,10 @@ impl State {
                 tx.focus_when_shown("projects-list", false);
             }
             Route::Initiatives | Route::Docs => self.open_workspace_pages(),
+            Route::Search(words) => {
+                let words = words.clone();
+                self.open_search(&words, tx);
+            }
             Route::Initiative { id, .. } => {
                 let id = id.clone();
                 self.open_initiative(&id);
@@ -533,6 +539,7 @@ impl State {
         self.compose = Compose::default();
         self.members = crate::members::Members::default();
         self.projects = crate::projects::Projects::default();
+        self.search = crate::search::Search::default();
         self.views = crate::views::Views::default();
         // Signed in again, they come back to what the application asked.
         if matches!(self.route, Route::Consent(_)) {

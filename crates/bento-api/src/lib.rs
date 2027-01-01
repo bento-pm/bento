@@ -4,6 +4,7 @@ pub mod diff;
 mod issue_templates;
 pub mod net;
 pub mod rules;
+mod search;
 
 use std::collections::BTreeMap;
 
@@ -12,6 +13,7 @@ use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use issue_templates::{DefaultTemplate, NamedTemplate, NamedTemplateChange, NewNamedTemplate};
+pub use search::{SearchKind, SearchPage, SearchResult, SearchState};
 
 /// What a client needs to know before anyone signs in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

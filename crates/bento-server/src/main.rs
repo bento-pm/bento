@@ -38,7 +38,7 @@ use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocStore, DocumentStore, EventStore, ExportStore, ExtensionStore, GitHubStore, IdentityStore, InboxStore,
     InitiativeStore, InstanceStore, IssueStore, IssueTemplateStore, LabelStore, LinkStore, MemberStore, MergeRuleStore,
-    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore,
+    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore, SearchStore,
     SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
@@ -66,6 +66,7 @@ pub struct Stores {
     pub projects: Arc<dyn ProjectStore>,
     pub initiatives: Arc<dyn InitiativeStore>,
     pub docs: Arc<dyn DocStore>,
+    pub search: Arc<dyn SearchStore>,
     pub cycles: Arc<dyn CycleStore>,
     pub recurring: Arc<dyn RecurringTaskStore>,
     pub templates: Arc<dyn IssueTemplateStore>,
@@ -162,6 +163,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         projects: postgres.clone(),
         initiatives: postgres.clone(),
         docs: postgres.clone(),
+        search: postgres.clone(),
         cycles: postgres.clone(),
         recurring: postgres.clone(),
         templates: postgres.clone(),
@@ -277,6 +279,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/projects", get().to(client_page))
             .route("/initiatives", get().to(client_page))
             .route("/docs", get().to(client_page))
+            .route("/search", get().to(client_page))
             .route("/{workspace}/initiative/{id}", get().to(client_page))
             .route("/{workspace}/doc/{id}", get().to(client_page))
             .route("/{workspace}/team/{key}/cycles", get().to(client_page))

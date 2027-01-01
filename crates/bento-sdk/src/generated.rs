@@ -1364,8 +1364,9 @@ impl Client {
 
     /// Search the issues
     ///
-    /// Those whose identifier, title, description or a comment holds the text, whatever the case, across the teams
-    /// the signed-in person sees in this workspace, without the trash.
+    /// Those that hold every word, in any order, in their title, description or comments, or that have this identifier,
+    /// across the teams the signed-in person sees in this workspace, without the trash. `/search/all` finds projects,
+    /// docs and initiatives too, the best first.
     ///
     /// - `id`: Id of the workspace
     /// - `q`: What to look for, 1 to 200 characters
@@ -1374,6 +1375,22 @@ impl Client {
     /// `GET /api/v1/workspaces/{id}/search`
     pub async fn search_issues(&self, id: &str, q: &str, before: Option<&str>) -> Result<bento_api::IssuePage> {
         let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/search", id = segment(id))).query(&[Some(("q", q.to_string())), before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Search issues, projects, docs and initiatives
+    ///
+    /// Those the signed-in person may open and that hold every word, in any order, in their title, their text or, for an
+    /// issue, its comments. A word may be the start of one. An issue is also found by its identifier, an old one included.
+    /// The best first: an identifier, then a title, then a text, and in each what is open before what is closed.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `q`: What to look for, 1 to 200 characters
+    /// - `before`: The `next` of the page before
+    ///
+    /// `GET /api/v1/workspaces/{id}/search/all`
+    pub async fn search_everything(&self, id: &str, q: &str, before: Option<&str>) -> Result<bento_api::SearchPage> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/search/all", id = segment(id))).query(&[Some(("q", q.to_string())), before.map(|v| ("before", v.to_string()))].into_iter().flatten().collect::<Vec<_>>());
         Self::json(request).await
     }
 

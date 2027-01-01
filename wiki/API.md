@@ -9,6 +9,31 @@ curl -H "Authorization: Bearer bento_…" https://bento.example.com/api/v1/me
 
 Bento is an [MCP server](MCP) too.
 
+## Search
+
+`GET /api/v1/workspaces/{id}/search/all?q=login+error` finds the issues, projects, docs and initiatives you may open that
+hold every word, in any order, in their title or their text. The comments of an issue count too. A word may be the start of
+one. An issue is found by its identifier, an old one too.
+
+```bash
+curl -H "Authorization: Bearer bento_…" \
+  "https://bento.example.com/api/v1/workspaces/$WORKSPACE/search/all?q=login+error"
+```
+
+```json
+{
+  "results": [
+    { "kind": "issue", "id": "0199…", "identifier": "ENG-12", "title": "Error at login",
+      "state": { "name": "Todo", "category": "unstarted", "color": "#e2e2e2" } },
+    { "kind": "doc", "id": "0199…", "title": "Login errors", "identifier": null, "state": null }
+  ],
+  "next": null
+}
+```
+
+The best come first: an identifier, then a title, then a text, and in each what is open before what is closed. A page holds
+50: give its `next` as `before` to read the one that follows. `/search?q=` answers issues only, the last created first.
+
 ## Create an issue from a template
 
 `GET /api/v1/workspaces/{id}/issue-templates` lists the templates you see. Give the id of one as the `template` of a new

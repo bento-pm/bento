@@ -14,7 +14,9 @@ use uuid::Uuid;
 use super::{Ctx, Done, Tool};
 use crate::api::agent_sessions::body as session_body;
 use crate::api::teams::{not_found, seen};
-use crate::api::{Refusal, agents, comments, cycles, inbox, initiatives, issues, labels, members, projects, teams};
+use crate::api::{
+    Refusal, agents, comments, cycles, inbox, initiatives, issues, labels, members, projects, search, teams,
+};
 
 const TEAM_MISSING: &str = "Give the team: its key, such as ENG, or its id.";
 const STATE_INVALID: &str = "This state is not one of the team's.";
@@ -28,7 +30,7 @@ pub fn tools() -> Vec<Tool> {
             writes: false,
             input: || {
                 object(json!({
-                    "text": { "type": "string", "description": "In the identifier, title, description or a comment." },
+                    "text": { "type": "string", "description": "Words, in any order, of the title, the description or the comments, or an identifier." },
                     "team": { "type": "string", "description": "Key (ENG) or id of a team." },
                     "state": { "type": "string", "description": "Id of a state, or its name with `team`." },
                     "assignee": { "type": "string", "description": "Id of a member, or `me`." },
@@ -375,9 +377,13 @@ async fn search_issues(ctx: &Ctx, given: Value) -> Result<Done, Refusal> {
         }
         (None, _) => None,
     };
+    let among = match given.text.as_deref() {
+        Some(text) => Some(search::issues_with(stores, workspace, &teams, text).await?),
+        None => None,
+    };
     let filter = IssueFilter {
         teams,
-        text: given.text.as_deref().map(issues::searched).transpose()?,
+        among,
         state,
         assignee: given.assignee.as_deref().map(|m| member(ctx, m)).transpose()?,
         label: given.label,

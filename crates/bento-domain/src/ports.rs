@@ -15,8 +15,8 @@ use crate::{
     AttentionItem, AuthRequest, Budget, BudgetUse, Changes, Comment, CommentId, Credentials, Criterion, CriterionId,
     Cycle, CycleId, CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery,
     DueSuggestion, EmailNotifications, ErrorTarget, Event, EventId, Export, ExportId, Extension, ExtensionId,
-    ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, GitHubApp, GitHubComment, GitHubIssue,
-    GitHubSync, GitHubSyncProblem, Granted, Grantee, Held, IdentityProvider, IdentityProviderDetails,
+    ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, Found, GitHubApp, GitHubComment,
+    GitHubIssue, GitHubSync, GitHubSyncProblem, Granted, Grantee, Held, IdentityProvider, IdentityProviderDetails,
     IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId,
     InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, IssueTemplate, IssueTemplateId, KeyBearer,
     Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest, Member, MemberId,
@@ -25,7 +25,7 @@ use crate::{
     NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome,
     PendingLink, Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PullRequestStates, PurgedIssues,
     RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, ReportedError, Review, Role,
-    Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack,
+    Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, Search, SentBack,
     SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, SignedIn, StateChange, Step,
     StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User,
     UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, WorkflowStateId, Workspace,
@@ -1150,6 +1150,13 @@ pub trait DocStore: Send + Sync {
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: DocId, update: &[u8]) -> Result<()>;
     /// As `IssueStore::settle`.
     async fn settle(&self, workspace: WorkspaceId, id: DocId) -> Result<()>;
+}
+
+/// What the words of a person find, in issues, projects, docs and initiatives.
+#[async_trait]
+pub trait SearchStore: Send + Sync {
+    /// The best first, of what people of `search.teams` may open. Not what is deleted or in the trash.
+    async fn search(&self, workspace: WorkspaceId, search: &Search) -> Result<Vec<Found>>;
 }
 
 /// The cycles of teams. Who sees a team, and who may change it, is the caller's business.

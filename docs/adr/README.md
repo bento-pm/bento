@@ -52,3 +52,4 @@
 | [0051](0051-teams-edit-their-states-and-mark-the-two-bento-uses.md) | Teams edit their states, and mark the two that Bento uses | 2027-01-01 |
 | [0053](0053-a-template-writes-only-what-nobody-typed.md) | A template writes only what nobody typed, and what it names may be gone | 2027-01-01 |
 | [0054](0054-the-server-moves-an-issue-along-with-its-pull-requests.md) | The server moves an issue along with its pull requests, and never back | 2027-01-01 |
+| [0057](0057-one-search-by-words-looks-up-as-the-owner-and-answers-as-the-person.md) | One search, by words, looks up as the owner and answers as the person | 2027-01-01 |

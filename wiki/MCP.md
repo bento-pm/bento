@@ -45,6 +45,12 @@ connection is enough for all of them, with the same rights in each
 - To add or remove one, connect again: in Claude Code, `/mcp` → *bento* → *Clear authentication*, then *Authenticate*.
   A client connected before this existed keeps its one workspace until then.
 
+## Find anything
+
+`search` (read) finds issues, projects, docs and initiatives by their words, in any order, the best first. Each result says
+what it is, and carries the id the other tools take: `get_issue`, `get_project`, `get_document`. It finds what you may open
+in the app, no more. `search_issues` lists issues only, with filters.
+
 ## Plan the work
 
 *Create a project for the mobile app, with a beta in March and a release in April, and put ENG-42 in the beta.*
