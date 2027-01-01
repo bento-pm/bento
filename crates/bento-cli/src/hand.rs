@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use bento_sdk::types::rules::{dashed, issue_keys, valid_branch};
 use bento_sdk::types::{
     AgentSession, Criterion, EvidenceResult, ExternalLink, Issue, IssueChange, LinkKind, LinkState, NewAgentSession,
-    StateCategory, Verdict,
+    StateCategory, StateRole, Verdict,
 };
 use serde_json::json;
 
@@ -320,7 +320,11 @@ impl Bt {
         let me = self.api.read_account().await?;
         let member = me.workspaces.into_iter().find(|w| w.id == self.ws).map(|w| w.member);
         let states = self.api.read_states(&self.ws, &issue.team).await?;
-        let started = states.into_iter().find(|state| state.category == StateCategory::Started);
+        // The first one where work is done: not the one of reviews, unless the team has no other.
+        let started = states
+            .into_iter()
+            .filter(|state| state.category == StateCategory::Started)
+            .min_by_key(|state| state.role == Some(StateRole::Review));
         let change =
             IssueChange { assignee: member.map(Some), state: started.map(|state| state.id), ..IssueChange::default() };
         let issue = self.api.change_issue(&self.ws, &issue.id, &change).await.map_err(|e| {

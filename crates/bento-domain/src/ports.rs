@@ -21,14 +21,15 @@ use crate::{
     InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, IssueTemplate, IssueTemplateId, KeyBearer,
     Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest, Member, MemberId,
     MergeCandidate, MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange,
-    MilestoneId, NamedTemplate, NewAgent, NewApiKey, NewGitHubSync, NewInvitation, NewIssue, NewReview, NewTokens,
-    NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, PendingLink,
-    Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask,
-    RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, ReportedError, Review, Role, Runner,
-    RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd,
-    SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, SignedIn, Step, StoredImage, Suggestion,
-    SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook,
-    WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    MilestoneId, NamedTemplate, NewAgent, NewApiKey, NewGitHubSync, NewInvitation, NewIssue, NewReview, NewState,
+    NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome,
+    PendingLink, Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PullRequestStates, PurgedIssues,
+    RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, ReportedError, Review, Role,
+    Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack,
+    SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, SignedIn, StateChange, Step,
+    StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User,
+    UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, WorkflowStateId, Workspace,
+    WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -679,6 +680,29 @@ pub trait TeamStore: Send + Sync {
     async fn people(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<TeamPerson>>;
     /// The states of its issues, in order.
     async fn states(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<WorkflowState>>;
+    /// `Conflict`: the team has a state of this name.
+    async fn add_state(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &NewState) -> Result<()>;
+    /// The saved views of the team that name the state follow its new name. `Conflict`: as for `add_state`.
+    /// `Invalid("role")`: not one for its category. `NotFound`: not a state of this team.
+    async fn change_state(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        state: WorkflowStateId,
+        change: &StateChange,
+    ) -> Result<()>;
+    /// Its issues go to the state `to`, those of the trash too, and so do the saved views that name it. What it did
+    /// for Bento goes to `to`, or else to another state of its category. `Invalid("to")`: not another state of the
+    /// team. `Invalid("last")`: the only one of its category.
+    async fn delete_state(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        state: WorkflowStateId,
+        to: WorkflowStateId,
+    ) -> Result<()>;
     async fn join(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()>;
     async fn leave(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()>;
     /// Its triage, deadlines and AI choice.
@@ -763,13 +787,14 @@ pub trait LinkStore: Send + Sync {
     /// Adds it, or changes the one of the issue at its URL. Without an attachment it keeps the one it had; with a new
     /// one it deletes the old, unless a review was made on it. Merged or closed, it deletes those kept for its reviews.
     /// Returns the ids of those deleted. `NotFound`: the issue is in the trash. `Invalid("attachment")` or
-    /// `Invalid("session")`: one of another issue. `commits` replace the ones it had; none: it keeps them.
+    /// `Invalid("session")`: one of another issue. `commits` replace the ones it had; none: it keeps them. `closes`: a
+    /// merge request moves the issue as its team chose, and it says, or not, that it closes it; none: the issue stays.
     async fn upsert(
         &self,
         workspace: WorkspaceId,
         by: MemberId,
         link: &ExternalLink,
-        commits: Option<&LinkCommits>,
+        (commits, closes): (Option<&LinkCommits>, Option<bool>),
     ) -> Result<(ExternalLink, Vec<AttachmentId>)>;
     /// Asks for the merge of this commit. `NotFound`: the issue is in the trash. `Invalid`: `link` (no such merge
     /// request), `closed` (not open), `head` (at another commit), `mergeable`, `review` (its last one does not approve
@@ -813,6 +838,16 @@ pub trait LinkStore: Send + Sync {
     async fn find_external_ref(&self, workspace: WorkspaceId, external_ref: &ExternalRef) -> Result<IssueId>;
     /// Sorted by host.
     async fn forges(&self, workspace: WorkspaceId) -> Result<Vec<Forge>>;
+    /// Where the issues of a team go along with their merge requests.
+    async fn pull_request_states(&self, workspace: WorkspaceId, team: TeamId) -> Result<PullRequestStates>;
+    /// `Invalid`: a state of another team.
+    async fn set_pull_request_states(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        states: &PullRequestStates,
+    ) -> Result<()>;
     /// Replaces them all.
     async fn set_forges(&self, workspace: WorkspaceId, by: MemberId, forges: &[Forge]) -> Result<()>;
 }

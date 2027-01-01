@@ -205,7 +205,8 @@ pub(crate) async fn finished(
     }
     let found: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "SELECT i.recurring_task_id, (SELECT d.id FROM workflow_states d WHERE d.team_id = i.team_id
-                                      AND d.category = 'completed' ORDER BY d.position, d.id LIMIT 1)
+                                      AND d.category = 'completed'
+                                      ORDER BY (d.role = 'done') IS TRUE DESC, d.position, d.id LIMIT 1)
          FROM issues i JOIN workflow_states s ON s.id = i.state_id
          WHERE i.id = $1 AND i.recurring_task_id IS NOT NULL AND i.deleted_at IS NULL
            AND s.category NOT IN ('completed', 'canceled')",

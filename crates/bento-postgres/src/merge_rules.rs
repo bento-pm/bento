@@ -740,7 +740,7 @@ mod tests {
         }
 
         async fn pushed(&self, link: ExternalLink, diff: &str) -> ExternalLink {
-            let (saved, _) = self.pg.upsert(self.ws, self.forge, &link, None).await.unwrap();
+            let (saved, _) = self.pg.upsert(self.ws, self.forge, &link, (None, None)).await.unwrap();
             self.pg.judge(self.ws, &self.candidate(saved, self.session, diff)).await.unwrap();
             self.now().await
         }
@@ -894,7 +894,7 @@ mod tests {
         let session = w.run(w.issue, 1).await;
         let file = w.attach(w.forge, w.issue, 1).await;
         let link = w.link(w.issue, 1, CiStatus::Success, Some(file));
-        let (saved, _) = w.pg.upsert(w.ws, w.forge, &link, None).await.unwrap();
+        let (saved, _) = w.pg.upsert(w.ws, w.forge, &link, (None, None)).await.unwrap();
         w.pg.judge(w.ws, &w.candidate(saved, session, DOCS)).await.unwrap();
         assert_eq!(w.says(1).await, None, "the rule would");
         assert_ne!(state(&w.now().await), Some(MergeState::Asked), "who asked for changes says when they are done");
@@ -903,7 +903,7 @@ mod tests {
             let file = w.attach(w.forge, w.issue, n).await;
             let other = format!("{URL}0{n}");
             let link = ExternalLink { url: other.clone(), ..w.link(w.issue, n, CiStatus::Success, Some(file)) };
-            let (saved, _) = w.pg.upsert(w.ws, w.forge, &link, None).await.unwrap();
+            let (saved, _) = w.pg.upsert(w.ws, w.forge, &link, (None, None)).await.unwrap();
             w.pg.judge(w.ws, &w.candidate(saved, session, DOCS)).await.unwrap();
             let links = LinkStore::list(&w.pg, w.ws, w.issue).await.unwrap();
             assert!(links.iter().find(|link| link.url == other).unwrap().merge.is_none(), "commit {n}");
@@ -924,9 +924,12 @@ mod tests {
         // It writes the link itself, green, with a diff of its own.
         let own = w.attach(w.agent, w.issue, 0).await;
         let lie = w.link(w.issue, 0, CiStatus::Success, Some(own));
-        assert!(matches!(w.pg.upsert(w.ws, w.agent, &lie, None).await, Err(StoreError::Invalid(why)) if why == "diff"));
+        assert!(
+            matches!(w.pg.upsert(w.ws, w.agent, &lie, (None, None)).await, Err(StoreError::Invalid(why)) if why == "diff")
+        );
         // Unless it did before an admin named the forge's account.
-        let (saved, _) = w.pg.upsert(w.ws, w.agent, &ExternalLink { attachment: None, ..lie }, None).await.unwrap();
+        let (saved, _) =
+            w.pg.upsert(w.ws, w.agent, &ExternalLink { attachment: None, ..lie }, (None, None)).await.unwrap();
         let before = "UPDATE external_links SET attachment_id = $1 WHERE issue_id = $2";
         sqlx::query(before).bind(own.0).bind(w.issue.0).execute(&w.pg.0).await.unwrap();
         let candidate = MergeCandidate { by: w.agent, ..w.candidate(saved, w.session, DOCS) };
@@ -944,9 +947,9 @@ mod tests {
         // It changes what the forge wrote before the rules look at it.
         let file = w.attach(w.forge, w.issue, 0).await;
         let red = w.link(w.issue, 0, CiStatus::Success, Some(file));
-        let (saved, _) = w.pg.upsert(w.ws, w.forge, &red, None).await.unwrap();
+        let (saved, _) = w.pg.upsert(w.ws, w.forge, &red, (None, None)).await.unwrap();
         let green = ExternalLink { mergeable: Some(false), ..red };
-        w.pg.upsert(w.ws, w.agent, &green, None).await.unwrap();
+        w.pg.upsert(w.ws, w.agent, &green, (None, None)).await.unwrap();
         w.pg.judge(w.ws, &w.candidate(saved, w.session, DOCS)).await.unwrap();
         assert_eq!(w.says(0).await, Some(Doubt::NotReady));
 
@@ -969,7 +972,7 @@ mod tests {
         }
         // The same merge request on another issue, whose criteria nobody proved.
         let (other, _) = w.work(w.admin, 0).await;
-        w.pg.upsert(w.ws, w.forge, &w.link(other, 0, CiStatus::Success, None), None).await.unwrap();
+        w.pg.upsert(w.ws, w.forge, &w.link(other, 0, CiStatus::Success, None), (None, None)).await.unwrap();
         w.pushed(w.link(w.issue, 0, CiStatus::Success, Some(file)), DOCS).await;
         assert_eq!(w.says(0).await, Some(Doubt::OtherIssues));
         LinkStore::delete(&w.pg, w.ws, w.forge, other, URL).await.unwrap();

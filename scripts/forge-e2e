@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bento-git against a real Forgejo (#191): a pull request that names an issue is linked to it, its CI shows, and its
 # merge closes the issue and says which commits landed (#304); issues and comments are synced with a project both ways
-# (#190). See lib-forge for what it needs.
+# (#190); an issue goes along with its pull request as its team chose (#406). See lib-forge for what it needs.
 E2E=forge-e2e
 # shellcheck source=scripts/lib-forge
 . "$(dirname "$0")/lib-forge"
@@ -87,6 +87,25 @@ E2E_BENTO_KEY=$(echo "$AGENT" | jq -r .token) E2E_FORGE_TOKEN=$BOT_TOKEN BENTO_G
     ./target/debug/bento-git backfill bento/billing >"$WORK/backfill.log" 2>&1 || { cat "$WORK/backfill.log" >&2; fail "the backfill failed"; }
 leads "$MERGED" "$PULL" >/dev/null || fail "the backfill did not bring the commits back"
 echo "  linked again with their commits"
+
+echo "An issue that goes along with its pull request…"
+state_id() { bento GET "/workspaces/$WS/teams/$TEAM/states" | jq -r ".[] | select(.name==\"$1\") | .id"; }
+bento PUT "/workspaces/$WS/teams/$TEAM/pull_requests" -d "{\"draft\":\"$(state_id "In Progress")\",
+    \"open\":\"$(state_id "In Review")\",\"merged\":\"$(state_id Done)\",\"merged_completes\":false}" >/dev/null
+ALONG=$(bento POST "/workspaces/$WS/teams/$TEAM/issues" -d '{"title":"Along"}' | jq -r .identifier)
+is_in() { [ "$(bento GET "/workspaces/$WS/issues/$ALONG" | jq -r .state)" = "$(state_id "$1")" ]; }
+forge POST /repos/bento/billing/contents/along.txt \
+    -d '{"content":"","message":"Along","branch":"main","new_branch":"along"}' >/dev/null
+# Forgejo knows a draft by its title.
+PULL=$(forge POST /repos/bento/billing/pulls -d "{\"head\":\"along\",\"base\":\"main\",\"title\":\"WIP: $ALONG along\"}" | jq -r .number)
+until_ok "is_in 'In Progress'" "its draft did not move $ALONG"
+forge PATCH "/repos/bento/billing/pulls/$PULL" -d "{\"title\":\"$ALONG along\"}" >/dev/null
+until_ok "is_in 'In Review'" "$ALONG did not move once its pull request was ready"
+until_ok "forge POST /repos/bento/billing/pulls/$PULL/merge -d '{\"Do\":\"merge\"}'" "pull request $PULL cannot be merged"
+until_ok "is_in Done" "$ALONG did not move once merged"
+[ "$(bento GET "/workspaces/$WS/issues/$ALONG/activity" | jq -c '[.activity[].pull_request.state | values]')" \
+    = '["draft","open","merged"]' ] || fail "the activity of $ALONG does not name its pull request"
+echo "  in progress as a draft, in review once open, done once merged"
 
 echo "An issue opened on the forge…"
 NUMBER=$(forge POST /repos/bento/billing/issues -d '{"title":"Invoice rounding","body":"Cents are lost."}' | jq -r .number)

@@ -105,6 +105,7 @@ pub struct State {
     pub github: crate::github::Connection,
     pub exports: crate::exports::Exports,
     pub flow: crate::workflow::FlowForm,
+    pub pull_requests: crate::pull_requests::PullRequestForm,
     pub initiatives: crate::initiatives::Initiatives,
     pub ai: crate::workflow::AiForm,
     /// What agents may spend, in the settings on screen.
@@ -181,6 +182,7 @@ impl Default for State {
             github: crate::github::Connection::default(),
             exports: crate::exports::Exports::default(),
             flow: crate::workflow::FlowForm::default(),
+            pull_requests: crate::pull_requests::PullRequestForm::default(),
             initiatives: crate::initiatives::Initiatives::default(),
             ai: crate::workflow::AiForm::default(),
             budget: crate::budgets::BudgetForm::default(),

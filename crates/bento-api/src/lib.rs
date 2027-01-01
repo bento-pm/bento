@@ -1698,6 +1698,17 @@ pub enum StateCategory {
     Canceled,
 }
 
+/// What Bento itself does with a state, whatever its name and its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StateRole {
+    /// Where an issue goes when an agent opens a merge request for it: a `started` state.
+    Review,
+    /// Where an issue goes when its merge request is merged, or its run had nothing to do: a `completed` state.
+    Done,
+}
+
 /// A step the issues of a team go through.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1708,6 +1719,40 @@ pub struct WorkflowState {
     pub category: StateCategory,
     /// `#rrggbb`.
     pub color: String,
+    /// One state of the team has each.
+    #[serde(default)]
+    pub role: Option<StateRole>,
+}
+
+/// A state to add to a team, last of its category.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewWorkflowState {
+    /// 1 to 64 characters, unique in the team whatever its case.
+    pub name: String,
+    /// It does not change afterwards.
+    pub category: StateCategory,
+    /// `#rrggbb`.
+    pub color: String,
+}
+
+/// Fields left out keep their value.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct WorkflowStateChange {
+    /// The saved views of the team that name the state follow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Its place among the states of its category, from 0. Past the end: last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<u32>,
+    /// Taken from the state that had it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<StateRole>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2071,6 +2116,9 @@ pub struct Activity {
     pub action: Action,
     /// What an `updated` changed.
     pub changes: Vec<FieldChange>,
+    /// The pull request it followed.
+    #[serde(default)]
+    pub pull_request: Option<MovedBy>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2834,6 +2882,34 @@ pub struct LinkUpsert {
     /// Once merged, another merge request reverted it. None: as before.
     #[serde(default)]
     pub undone: Option<bool>,
+    /// A merge request moves the issue as its team chose, and this says whether its merge closes the issue. None: the
+    /// issue stays where it is, as for one merged long ago.
+    #[serde(default)]
+    pub closes: Option<bool>,
+}
+
+/// Where the issues of a team go along with the pull requests linked to them: ids of its states. None: they stay. An
+/// issue never goes back, nor moves once completed or canceled.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PullRequestStates {
+    pub draft: Option<String>,
+    pub open: Option<String>,
+    /// Once the last pull request of the issue is over, if one of them was merged.
+    pub merged: Option<String>,
+    /// In place of `merged`: a merge that says it closes the issue moves it to the first completed state. So it is for a
+    /// team that chose nothing.
+    pub merged_completes: bool,
+}
+
+/// The pull request that moved an issue, as it was then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MovedBy {
+    pub url: String,
+    pub title: Option<String>,
+    pub state: LinkState,
 }
 
 /// A link that brought a commit to its target branch.
@@ -3161,6 +3237,8 @@ pub enum Change {
     Initiatives,
     /// Docs they see changed: read them again.
     Docs,
+    /// The states of a team changed: read them again.
+    States { team: String },
 }
 
 /// Why someone is told.

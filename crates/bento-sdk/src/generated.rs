@@ -818,7 +818,8 @@ impl Client {
 
     /// Add a link to an issue, or change the one at its URL
     ///
-    /// What is not sent is cleared, but the attachment and the session: without one, the link keeps its own.
+    /// What is not sent is cleared, but the attachment and the session: without one, the link keeps its own. With `closes`, a
+    /// merge request that changes state moves the issue as `GET …/teams/{team}/pull_requests` says.
     ///
     /// - `id`: Id of the workspace
     /// - `issue`: Id or identifier of the issue, such as `ENG-123`
@@ -1600,6 +1601,30 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read where the issues of a team go along with their pull requests
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/pull_requests`
+    pub async fn read_pull_request_states(&self, id: &str, team: &str) -> Result<bento_api::PullRequestStates> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/pull_requests", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+
+    /// Change where the issues of a team go along with their pull requests
+    ///
+    /// It counts for the pull requests that change from then: no issue moves at once.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `PUT /api/v1/workspaces/{id}/teams/{team}/pull_requests`
+    pub async fn set_pull_request_states(&self, id: &str, team: &str, body: &bento_api::PullRequestStates) -> Result<bento_api::PullRequestStates> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/pull_requests", id = segment(id), team = segment(team))).json(body);
+        Self::json(request).await
+    }
+
     /// List the recurring tasks of a team
     ///
     /// - `id`: Id of the workspace
@@ -1751,6 +1776,49 @@ impl Client {
     /// `GET /api/v1/workspaces/{id}/teams/{team}/states`
     pub async fn read_states(&self, id: &str, team: &str) -> Result<Vec<bento_api::WorkflowState>> {
         let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/states", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+
+    /// Add a state to a team
+    ///
+    /// It goes last of its category.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `POST /api/v1/workspaces/{id}/teams/{team}/states`
+    pub async fn create_state(&self, id: &str, team: &str, body: &bento_api::NewWorkflowState) -> Result<Vec<bento_api::WorkflowState>> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/teams/{team}/states", id = segment(id), team = segment(team))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete a state of a team
+    ///
+    /// Its issues go to another state of the team, and the saved views that name it name that one. What it did for Bento,
+    /// its role, goes there too, or else to another state of its category.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `state`: Id of the state
+    /// - `to`: Id of the state its issues go to
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/teams/{team}/states/{state}`
+    pub async fn delete_state(&self, id: &str, team: &str, state: &str, to: &str) -> Result<Vec<bento_api::WorkflowState>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/teams/{team}/states/{state}", id = segment(id), team = segment(team), state = segment(state))).query(&[Some(("to", to.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Change a state of a team
+    ///
+    /// Its category stays. The saved views of the team that name it follow its new name.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `state`: Id of the state
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/teams/{team}/states/{state}`
+    pub async fn change_state(&self, id: &str, team: &str, state: &str, body: &bento_api::WorkflowStateChange) -> Result<Vec<bento_api::WorkflowState>> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/teams/{team}/states/{state}", id = segment(id), team = segment(team), state = segment(state))).json(body);
         Self::json(request).await
     }
 

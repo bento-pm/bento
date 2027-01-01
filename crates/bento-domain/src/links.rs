@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 
-use crate::{AgentSessionId, AttachmentId, IssueId, MemberId, RuleSignature};
+use crate::{AgentSessionId, AttachmentId, IssueId, MemberId, RuleSignature, WorkflowStateId};
 
 /// The text a value is kept and sent as, and back.
 macro_rules! named {
@@ -193,6 +193,32 @@ pub struct LinkCommits {
     pub shas: Vec<String>,
     /// There were too many: only the one it was merged as is there.
     pub partial: bool,
+}
+
+/// The states the issues of a team go to along with their merge requests. None: they stay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestStates {
+    pub draft: Option<WorkflowStateId>,
+    pub open: Option<WorkflowStateId>,
+    /// Once all those of the issue are over.
+    pub merged: Option<WorkflowStateId>,
+    /// In place of `merged`: a merge that closes the issue moves it to the first completed state.
+    pub merged_completes: bool,
+}
+
+/// What a team that chose nothing has.
+impl Default for PullRequestStates {
+    fn default() -> Self {
+        Self { draft: None, open: None, merged: None, merged_completes: true }
+    }
+}
+
+/// The merge request that moved an issue, as it was then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MovedBy {
+    pub url: String,
+    pub title: Option<String>,
+    pub state: LinkState,
 }
 
 #[cfg(test)]

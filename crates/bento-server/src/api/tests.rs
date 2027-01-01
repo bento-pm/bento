@@ -61,6 +61,8 @@ struct Rows {
     sessions: HashMap<String, UserId>,
     workspaces: Vec<WorkspaceRow>,
     teams: Vec<(WorkspaceId, TeamId, TeamDetails, Vec<MemberId>)>,
+    /// Of the teams that changed theirs.
+    states: HashMap<TeamId, Vec<WorkflowState>>,
     issues: Vec<(WorkspaceId, Issue, String)>,
     events: Vec<Event>,
     /// The first one has the number 1.
@@ -150,6 +152,7 @@ struct Rows {
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
     flows: HashMap<TeamId, bento_domain::TeamFlow>,
+    pull_request_states: HashMap<TeamId, bento_domain::PullRequestStates>,
     ai: HashMap<WorkspaceId, bento_domain::WorkspaceAi>,
     budgets: HashMap<(WorkspaceId, Option<TeamId>), bento_domain::Budget>,
     suggestions: Vec<(WorkspaceId, bento_domain::Suggestion)>,
@@ -492,10 +495,62 @@ impl TeamStore for Memory {
         };
         Ok(people.iter().map(|(id, _)| person(*id)).collect())
     }
-    /// One state, which has the id of the team.
+    /// At first one state, which has the id of the team.
     async fn states(&self, _: WorkspaceId, team: TeamId) -> Result<Vec<WorkflowState>> {
-        let (name, color) = ("Doing".into(), "#f2c94c".into());
-        Ok(vec![WorkflowState { id: WorkflowStateId(team.0), name, category: StateCategory::Started, color }])
+        let (id, name, color) = (WorkflowStateId(team.0), "Doing".into(), "#f2c94c".into());
+        let first = WorkflowState { id, name, category: StateCategory::Started, color, role: None };
+        Ok(self.data().states.entry(team).or_insert_with(|| vec![first]).clone())
+    }
+    // Enough for the routes: the order, the roles and the issues are tested with the database.
+    async fn add_state(&self, ws: WorkspaceId, _: MemberId, team: TeamId, new: &bento_domain::NewState) -> Result<()> {
+        let mut states = self.states(ws, team).await?;
+        if states.iter().any(|state| state.name.eq_ignore_ascii_case(&new.name)) {
+            return Err(StoreError::Conflict("name".into()));
+        }
+        let bento_domain::NewState { name, category, color } = new.clone();
+        states.push(WorkflowState { id: WorkflowStateId::new(), name, category, color, role: None });
+        self.data().states.insert(team, states);
+        Ok(())
+    }
+    async fn change_state(
+        &self,
+        ws: WorkspaceId,
+        _: MemberId,
+        team: TeamId,
+        state: WorkflowStateId,
+        change: &bento_domain::StateChange,
+    ) -> Result<()> {
+        let mut states = self.states(ws, team).await?;
+        let found = states.iter_mut().find(|s| s.id == state).ok_or(StoreError::NotFound)?;
+        if change.role.is_some_and(|role| role.category() != found.category) {
+            return Err(StoreError::Invalid("role".into()));
+        }
+        let bento_domain::StateChange { name, color, role, .. } = change.clone();
+        found.name = name.unwrap_or_else(|| found.name.clone());
+        found.color = color.unwrap_or_else(|| found.color.clone());
+        found.role = role.or(found.role);
+        self.data().states.insert(team, states);
+        Ok(())
+    }
+    async fn delete_state(
+        &self,
+        ws: WorkspaceId,
+        _: MemberId,
+        team: TeamId,
+        state: WorkflowStateId,
+        to: WorkflowStateId,
+    ) -> Result<()> {
+        let mut states = self.states(ws, team).await?;
+        let old = states.iter().find(|s| s.id == state).cloned().ok_or(StoreError::NotFound)?;
+        if to == state || !states.iter().any(|s| s.id == to) {
+            return Err(StoreError::Invalid("to".into()));
+        }
+        states.retain(|s| s.id != state);
+        if !states.iter().any(|s| s.category == old.category) {
+            return Err(StoreError::Invalid("last".into()));
+        }
+        self.data().states.insert(team, states);
+        Ok(())
     }
     async fn join(&self, _: WorkspaceId, _: MemberId, team: TeamId, member: MemberId) -> Result<()> {
         self.data().teams.iter_mut().filter(|t| t.1 == team).for_each(|t| t.3.push(member));
@@ -1542,7 +1597,7 @@ impl LinkStore for Memory {
         workspace: WorkspaceId,
         _: MemberId,
         link: &bento_domain::ExternalLink,
-        commits: Option<&bento_domain::LinkCommits>,
+        (commits, _): (Option<&bento_domain::LinkCommits>, Option<bool>),
     ) -> Result<(bento_domain::ExternalLink, Vec<AttachmentId>)> {
         let mut data = self.data();
         let attachment_at = match link.attachment {
@@ -1676,6 +1731,23 @@ impl LinkStore for Memory {
     }
     async fn forges(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Forge>> {
         Ok(self.data().forges.iter().filter(|(w, _)| *w == workspace).map(|(_, f)| f.clone()).collect())
+    }
+    async fn pull_request_states(&self, _: WorkspaceId, team: TeamId) -> Result<bento_domain::PullRequestStates> {
+        Ok(self.data().pull_request_states.get(&team).cloned().unwrap_or_default())
+    }
+    async fn set_pull_request_states(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        team: TeamId,
+        states: &bento_domain::PullRequestStates,
+    ) -> Result<()> {
+        // The one state of a team has its id.
+        if [states.draft, states.open, states.merged].into_iter().flatten().any(|state| state.0 != team.0) {
+            return Err(StoreError::Invalid("state".into()));
+        }
+        self.data().pull_request_states.insert(team, states.clone());
+        Ok(())
     }
     async fn set_forges(&self, workspace: WorkspaceId, _: MemberId, forges: &[bento_domain::Forge]) -> Result<()> {
         let mut data = self.data();
@@ -3169,10 +3241,11 @@ async fn the_activity_of_an_issue_comes_from_its_events() {
     };
     let before = json!({ "priority": 0, "estimate": null, "due_date": "2027-01-31", "later": 1 });
     let after = json!({ "priority": 1, "estimate": 3, "due_date": null, "later": 2 });
+    let request = json!({ "url": "https://github.com/o/r/pull/1", "title": "Ship it", "state": "open" });
     let mut events = vec![
         event("issue.created", json!({ "title": "Ship" })),
         event("issue.unheard_of", json!({})),
-        event("issue.updated", json!({ "before": before, "after": after })),
+        event("issue.updated", json!({ "before": before, "after": after, "pull_request": request })),
     ];
     events.extend((0..98).map(|_| event("issue.trashed", json!({}))));
     memory.data().events = events;
@@ -3181,6 +3254,7 @@ async fn the_activity_of_an_issue_comes_from_its_events() {
     let (status, page) = ann.send(TestRequest::with_uri(&path)).await;
     assert_eq!((status, page["activity"].as_array().unwrap().len()), (200, 99), "one is unheard of");
     assert_eq!((&page["activity"][0]["action"], &page["activity"][0]["changes"]), (&json!("created"), &json!([])));
+    assert_eq!((&page["activity"][0]["pull_request"], &page["activity"][1]["pull_request"]), (&Value::Null, &request));
     let changes = page["activity"][1]["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 3);
     for change in [
@@ -3437,6 +3511,13 @@ async fn each_one_is_told_what_they_may_see() {
     assert_eq!((&a, &b), (&json!(["labels"]), &json!(["labels"])), "a shared label");
     let (a, b) = told("label_group", label, Delete, json!({ "team": hidden })).await;
     assert_eq!((a, b), (json!(["labels"]), json!([])), "one of a team unseen");
+    let said_of = json!([{ "states": { "team": hidden } }]);
+    let (a, b) = told("workflow_state", label, Upsert, json!({ "team": hidden })).await;
+    assert_eq!((a, b), (said_of.clone(), json!([])), "the states of a team unseen");
+    let (a, b) = told("workflow_state", label, Delete, json!({ "team": hidden, "moved": false })).await;
+    assert_eq!((a, b), (said_of, json!([])));
+    let (a, b) = told("workflow_state", label, Delete, json!({ "team": hidden, "moved": true })).await;
+    assert_eq!((a, b), (json!("reload"), json!([])), "its issues moved: only who sees them reads them again");
     let view = |team: TeamId, shared: bool| json!({ "team": team, "owner": ann.0, "shared": shared });
     let views = json!(["views"]);
     assert_eq!(told("view", label, Upsert, view(open, false)).await, (views.clone(), json!([])), "personal");
@@ -6202,8 +6283,10 @@ mod mcp_steer;
 mod mcp_work;
 mod merge_rules;
 mod oauth;
+mod pull_requests;
 mod reviews;
 mod rounds;
+mod states;
 mod why;
 
 /// Checks the schedule only: what it holds, and firing, are tested with the database.

@@ -81,7 +81,7 @@ pub use issues::{
 pub use labels::{Label, LabelDetails, LabelGroup};
 pub use links::{
     CiStatus, ExternalLink, ExternalRef, Forge, LinkCommits, LinkKind, LinkMerge, LinkProvider, LinkState, MergeState,
-    host,
+    MovedBy, PullRequestStates, host,
 };
 pub use log::{Change, ChangeOp, Changes, Event, EventSubject, Notice, Presence, Sign};
 pub use members::{Invitation, InvitationPreview, Member, NewInvitation};
@@ -101,4 +101,4 @@ pub use runners::{RegisteredRunner, RunnerDetails};
 pub use teams::{Team, TeamDetails, TeamPerson};
 pub use views::{SavedView, SavedViewDetails};
 pub use webhooks::{Delivery, DeliveryStatus, DueDelivery, NewWebhook, Outcome, Webhook};
-pub use workflow::{DEFAULT_STATES, DefaultState, StateCategory, WorkflowState};
+pub use workflow::{DEFAULT_STATES, DefaultState, NewState, StateCategory, StateChange, StateRole, WorkflowState};

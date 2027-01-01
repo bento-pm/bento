@@ -63,7 +63,7 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 15] = [
+const SIDE: [&str; 16] = [
     "/extension-actions",
     "/merge-rules",
     "/budget",
@@ -73,6 +73,7 @@ const SIDE: [&str; 15] = [
     "/agent-sessions",
     "/runners",
     "/flow",
+    "/pull_requests",
     "/ai",
     "/suggestion",
     "/docs",
@@ -158,6 +159,8 @@ impl App {
                 Ok(json(&bento_api::IssueLinks::default()).into_bytes())
             } else if path.ends_with("/flow") {
                 Ok(json(&bento_api::TeamFlow::default()).into_bytes())
+            } else if path.ends_with("/pull_requests") {
+                Ok(br#"{"draft":null,"open":null,"merged":null,"merged_completes":true}"#.to_vec())
             } else if path.ends_with("/budget") {
                 Ok(json(&bento_api::BudgetUse::default()).into_bytes())
             } else if path.ends_with("/ai") {
@@ -592,6 +595,7 @@ fn only_its_people_and_the_admins_change_a_team() {
     let people = json(&vec![person("u1", false), person("u2", true)]);
     let mut app = App::signed_in_at(App::open_sized(Route::Team("ops".into()), 1600.0), plain(), &[]);
     app.answer("GET /api/v1/workspaces/b/teams/ops/members", Ok(&people));
+    app.answer("GET /api/v1/workspaces/b/teams/ops/states", Ok(&json(&states("ops"))));
     assert!(app.0.find("save").is_none() && app.0.find("member-m-u2").is_none());
     app.click("member-m-u1");
     let joined = json(&vec![team("eng", false, true), team("ops", false, true)]);
@@ -925,6 +929,7 @@ fn happened(id: &str, action: Action) -> String {
         actor: Some("m1".into()),
         action,
         changes: Vec::new(),
+        pull_request: None,
     };
     json(&ActivityPage { activity: vec![activity], next: None })
 }
@@ -4287,6 +4292,7 @@ fn an_issue_a_schedule_made_was_created_by_its_task() {
         actor: None,
         action,
         changes: Vec::new(),
+        pull_request: None,
     };
     assert_eq!(crate::issue::no_one(&app.0.state, &by_no_one(Action::Created)), "A recurring task", "not read yet");
     app.answer_any("GET /api/v1/workspaces/a/teams/eng/recurring-tasks", &recurring_tasks(&[("deps", "Weekly deps")]));
@@ -5724,6 +5730,60 @@ fn the_menus_of_the_ai_settings_work_from_the_keyboard() {
 }
 
 #[test]
+fn a_team_chooses_where_its_pull_requests_move_its_issues() {
+    const PATH: &str = "/api/v1/workspaces/a/teams/eng/pull_requests";
+    let chosen = |draft: &str, open: &str, merged: &str, completes: bool| {
+        let id = |id: &str| Some(id.to_owned()).filter(|id| !id.is_empty());
+        bento_api::PullRequestStates {
+            draft: id(draft),
+            open: id(open),
+            merged: id(merged),
+            merged_completes: completes,
+        }
+    };
+    let mut app = App::signed_in(Route::Team("eng".into()), account(false));
+    app.answer_any("GET /api/v1/workspaces/a/teams/eng/members", "[]");
+    app.answer_any("GET /api/v1/workspaces/a/teams/eng/states", &json(&states("eng")));
+    app.skip_links();
+    // By the keyboard: the settings are longer than the window.
+    let press = |app: &mut App, key: &str| {
+        let key = key.to_owned();
+        app.0.update(move |_, tx| tx.focus(&key, true));
+        app.frame();
+        app.press(Key::Enter);
+    };
+    let pick = |app: &mut App, step: &str, item: &str| {
+        press(app, &format!("team-pr-{step}"));
+        assert_eq!(app.0.find(&format!("team-pr-{step}-completes")).is_some(), step == "merged", "only a merge closes");
+        press(app, &format!("team-pr-{step}-{item}"));
+    };
+    pick(&mut app, "draft", "eng-doing");
+    pick(&mut app, "open", "eng-doing");
+    pick(&mut app, "merged", "eng-done");
+    let save = |app: &mut App, answer: &bento_api::PullRequestStates| {
+        app.0.update(|s, tx| s.save_pull_requests(tx));
+        let sent = app.answer_last(&format!("PUT {PATH}"), &json(answer));
+        serde_json::from_str::<bento_api::PullRequestStates>(&sent).unwrap()
+    };
+    let all = chosen("eng-doing", "eng-doing", "eng-done", false);
+    assert_eq!(save(&mut app, &all), all);
+    assert!(app.0.find("notice").is_some(), "saved");
+    pick(&mut app, "draft", "nothing");
+    pick(&mut app, "merged", "completes");
+    let back = chosen("", "eng-doing", "", true);
+    assert_eq!(save(&mut app, &back), back);
+    pick(&mut app, "merged", "nothing");
+    assert_eq!(save(&mut app, &back), chosen("", "eng-doing", "", false));
+
+    // Someone deletes a state that a step moves to: it has nothing left to do, and saving sends no state that is gone.
+    let left = states("eng").into_iter().filter(|state| state.id != "eng-doing").collect();
+    app.0.update(move |s, _| s.issues.put_states("eng".into(), left));
+    app.frame();
+    assert!(app.0.find("team-pr-open").is_some());
+    assert_eq!(save(&mut app, &chosen("", "", "", true)), chosen("", "", "", true));
+}
+
+#[test]
 fn a_list_turns_upside_down_and_shows_the_states_no_issue_is_in() {
     let mut app =
         App::with_issues(vec![issue("2", "eng-doing", Priority::Low), issue("1", "eng-doing", Priority::High)]);
@@ -5803,3 +5863,5 @@ fn a_page_is_kept_as_a_favorite_and_an_issue_is_peeked_at() {
     let s = &app.0.state;
     assert_eq!((s.look_in(false).accent, s.look_in(true).accent), (crate::theme::Accent::Sky, s.look.accent));
 }
+
+mod states;

@@ -9209,7 +9209,7 @@
           "external-links"
         ],
         "summary": "Add a link to an issue, or change the one at its URL",
-        "description": "What is not sent is cleared, but the attachment and the session: without one, the link keeps its own.",
+        "description": "What is not sent is cleared, but the attachment and the session: without one, the link keeps its own. With `closes`, a\nmerge request that changes state moves the issue as `GET …/teams/{team}/pull_requests` says.",
         "operationId": "upsert_external_link",
         "parameters": [
           {
@@ -15570,6 +15570,153 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/teams/{team}/pull_requests": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Read where the issues of a team go along with their pull requests",
+        "operationId": "read_pull_request_states",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A state for each step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequestStates"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Change where the issues of a team go along with their pull requests",
+        "description": "It counts for the pull requests that change from then: no issue moves at once.",
+        "operationId": "set_pull_request_states",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PullRequestStates"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequestStates"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team nor an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A state is not one of this team, or `merged` goes with `merged_completes`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams/{team}/recurring-tasks": {
       "get": {
         "tags": [
@@ -16479,6 +16626,328 @@
           },
           "404": {
             "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Add a state to a team",
+        "description": "It goes last of its category.",
+        "operationId": "create_state",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWorkflowState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Added: the states, in order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowState"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken in the team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name or the color is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/teams/{team}/states/{state}": {
+      "delete": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Delete a state of a team",
+        "description": "Its issues go to another state of the team, and the saved views that name it name that one. What it did for Bento,\nits role, goes there too, or else to another state of its category.",
+        "operationId": "delete_state",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "path",
+            "description": "Id of the state",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Id of the state its issues go to",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: the states left, in order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowState"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team or state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The only state of its category",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`to` is not another state of the team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Change a state of a team",
+        "description": "Its category stays. The saved views of the team that name it follow its new name.",
+        "operationId": "change_state",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "path",
+            "description": "Id of the state",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowStateChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed: the states, in order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowState"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this team nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team or state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken in the team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid, or the role is not for its category",
             "content": {
               "application/json": {
                 "schema": {
@@ -17537,6 +18006,17 @@
           },
           "id": {
             "type": "string"
+          },
+          "pull_request": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MovedBy",
+                "description": "The pull request it followed."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -18623,6 +19103,27 @@
             "enum": [
               "docs"
             ]
+          },
+          {
+            "type": "object",
+            "description": "The states of a team changed: read them again.",
+            "required": [
+              "states"
+            ],
+            "properties": {
+              "states": {
+                "type": "object",
+                "description": "The states of a team changed: read them again.",
+                "required": [
+                  "team"
+                ],
+                "properties": {
+                  "team": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         ]
       },
@@ -21456,6 +21957,13 @@
               "null"
             ]
           },
+          "closes": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A merge request moves the issue as its team chose, and this says whether its merge closes the issue. None: the\nissue stays where it is, as for one merged long ago."
+          },
           "commits": {
             "type": "array",
             "items": {
@@ -22130,6 +22638,28 @@
           }
         },
         "additionalProperties": false
+      },
+      "MovedBy": {
+        "type": "object",
+        "description": "The pull request that moved an issue, as it was then.",
+        "required": [
+          "url",
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/LinkState"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        }
       },
       "NamedTemplate": {
         "type": "object",
@@ -22956,6 +23486,30 @@
             "description": "`https://` or `http://`, outside of any private network."
           }
         }
+      },
+      "NewWorkflowState": {
+        "type": "object",
+        "description": "A state to add to a team, last of its category.",
+        "required": [
+          "name",
+          "category",
+          "color"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/StateCategory",
+            "description": "It does not change afterwards."
+          },
+          "color": {
+            "type": "string",
+            "description": "`#rrggbb`."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 64 characters, unique in the team whatever its case."
+          }
+        },
+        "additionalProperties": false
       },
       "NotSentBack": {
         "type": "string",
@@ -23785,6 +24339,39 @@
             "description": "A page or a CI run, http or https."
           }
         }
+      },
+      "PullRequestStates": {
+        "type": "object",
+        "description": "Where the issues of a team go along with the pull requests linked to them: ids of its states. None: they stay. An\nissue never goes back, nor moves once completed or canceled.",
+        "required": [
+          "merged_completes"
+        ],
+        "properties": {
+          "draft": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "merged": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Once the last pull request of the issue is over, if one of them was merged."
+          },
+          "merged_completes": {
+            "type": "boolean",
+            "description": "In place of `merged`: a merge that says it closes the issue moves it to the first completed state. So it is for a\nteam that chose nothing."
+          },
+          "open": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "ReadChange": {
         "type": "object",
@@ -25134,6 +25721,14 @@
         },
         "additionalProperties": false
       },
+      "StateRole": {
+        "type": "string",
+        "description": "What Bento itself does with a state, whatever its name and its place.",
+        "enum": [
+          "review",
+          "done"
+        ]
+      },
       "Storage": {
         "type": "object",
         "description": "Where uploaded files are kept.",
@@ -26105,8 +26700,63 @@
           },
           "name": {
             "type": "string"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StateRole",
+                "description": "One state of the team has each."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
+      },
+      "WorkflowStateChange": {
+        "type": "object",
+        "description": "Fields left out keep their value.",
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The saved views of the team that name the state follow.",
+            "default": null
+          },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Its place among the states of its category, from 0. Past the end: last.",
+            "default": null,
+            "minimum": 0
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StateRole",
+                "description": "Taken from the state that had it."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
       },
       "Workspace": {
         "type": "object",
