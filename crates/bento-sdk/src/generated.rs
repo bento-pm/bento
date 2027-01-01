@@ -943,6 +943,19 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Set a reminder on an issue
+    ///
+    /// A notification about it arrives in one's inbox within a minute of that time, if they may still see the issue.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/reminders`
+    pub async fn set_reminder(&self, id: &str, issue: &str, body: &bento_api::Snooze) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/reminders", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
     /// Take an issue out of the trash
     ///
     /// - `id`: Id of the workspace
@@ -1223,6 +1236,18 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read what one snoozed
+    ///
+    /// The notifications put off, and the reminders to come.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/notifications/snoozed`
+    pub async fn read_snoozed(&self, id: &str) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/notifications/snoozed", id = segment(id)));
+        Self::json(request).await
+    }
+
     /// Take a notification out of one's inbox
     ///
     /// - `id`: Id of the workspace
@@ -1242,6 +1267,57 @@ impl Client {
     /// `PATCH /api/v1/workspaces/{id}/notifications/{notification}`
     pub async fn change_notification(&self, id: &str, notification: &str, body: &bento_api::ReadChange) -> Result<Vec<bento_api::Notification>> {
         let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/notifications/{notification}", id = segment(id), notification = segment(notification))).json(body);
+        Self::json(request).await
+    }
+
+    /// Bring a snoozed notification back now
+    ///
+    /// It is unread in the inbox. To cancel a reminder, take the notification out of the inbox instead.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `notification`: Id of the notification
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/notifications/{notification}/snooze`
+    pub async fn unsnooze_notification(&self, id: &str, notification: &str) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/notifications/{notification}/snooze", id = segment(id), notification = segment(notification)));
+        Self::json(request).await
+    }
+
+    /// Snooze a notification
+    ///
+    /// It leaves the inbox, and comes back unread within a minute of that time. Until then it is not sent by email. One
+    /// already snoozed, or a reminder, is moved to that time.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `notification`: Id of the notification
+    ///
+    /// `PUT /api/v1/workspaces/{id}/notifications/{notification}/snooze`
+    pub async fn snooze_notification(&self, id: &str, notification: &str, body: &bento_api::Snooze) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/notifications/{notification}/snooze", id = segment(id), notification = segment(notification))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete one's update
+    ///
+    /// For good. The one before gives the health of the project again.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `update`: Id of the update
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/project-updates/{update}`
+    pub async fn delete_project_update(&self, id: &str, update: &str) -> Result<Vec<bento_api::ProjectUpdate>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/project-updates/{update}", id = segment(id), update = segment(update)));
+        Self::json(request).await
+    }
+
+    /// Change one's update
+    ///
+    /// - `id`: Id of the workspace
+    /// - `update`: Id of the update
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/project-updates/{update}`
+    pub async fn change_project_update(&self, id: &str, update: &str, body: &bento_api::ProjectUpdateChange) -> Result<bento_api::ProjectUpdate> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/project-updates/{update}", id = segment(id), update = segment(update))).json(body);
         Self::json(request).await
     }
 
@@ -1267,7 +1343,7 @@ impl Client {
 
     /// Delete a project
     ///
-    /// Its issues stay, out of any project. Its milestones go.
+    /// Its issues stay, out of any project. Its milestones, its updates and its docs go.
     ///
     /// - `id`: Id of the workspace
     /// - `project`: Id of the project
@@ -1337,6 +1413,30 @@ impl Client {
     /// `POST /api/v1/workspaces/{id}/projects/{project}/milestones`
     pub async fn create_milestone(&self, id: &str, project: &str, body: &bento_api::NewMilestone) -> Result<bento_api::Project> {
         let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/projects/{project}/milestones", id = segment(id), project = segment(project))).json(body);
+        Self::json(request).await
+    }
+
+    /// List the updates of a project
+    ///
+    /// - `id`: Id of the workspace
+    /// - `project`: Id of the project
+    ///
+    /// `GET /api/v1/workspaces/{id}/projects/{project}/updates`
+    pub async fn read_project_updates(&self, id: &str, project: &str) -> Result<Vec<bento_api::ProjectUpdate>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/projects/{project}/updates", id = segment(id), project = segment(project)));
+        Self::json(request).await
+    }
+
+    /// Post an update on a project
+    ///
+    /// How it goes: a health, which becomes that of the project, and a text. For its lead, and the members who may change it.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `project`: Id of the project
+    ///
+    /// `POST /api/v1/workspaces/{id}/projects/{project}/updates`
+    pub async fn create_project_update(&self, id: &str, project: &str, body: &bento_api::NewProjectUpdate) -> Result<bento_api::ProjectUpdate> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/projects/{project}/updates", id = segment(id), project = segment(project))).json(body);
         Self::json(request).await
     }
 

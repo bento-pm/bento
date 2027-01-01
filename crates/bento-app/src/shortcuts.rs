@@ -7,7 +7,7 @@ use crate::theme::{HAIRLINE, MINI_MEDIUM, SECTION, Theme, UI, radius};
 use crate::ui::{Tone, button, label};
 
 /// What each key does, in the order they are shown.
-fn shortcuts() -> [(&'static str, &'static str); 23] {
+fn shortcuts() -> [(&'static str, &'static str); 25] {
     [
         ("⌘ K", t!("shortcuts.open-palette")),
         ("/", t!("shortcuts.search")),
@@ -24,6 +24,8 @@ fn shortcuts() -> [(&'static str, &'static str); 23] {
         ("P", t!("shortcuts.change-priority")),
         ("A", t!("shortcuts.change-assignee")),
         ("L", t!("shortcuts.change-labels")),
+        ("H", t!("shortcuts.snooze")),
+        ("⇧ H", t!("shortcuts.remind")),
         ("F", t!("shortcuts.filter")),
         ("⇧ V", t!("shortcuts.display")),
         ("⌘ B", t!("shortcuts.board")),
@@ -83,6 +85,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
                 .px(16.0)
                 .py(8.0)
                 .min_h(0.0)
+                .shrink()
                 .role("list")
                 .scroll(rune::ScrollSpec { stick_bottom: false })
                 .children(lines),

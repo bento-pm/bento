@@ -21,7 +21,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::agent_sessions::owner;
-use crate::{Postgres, attention, error, log};
+use crate::{Postgres, attention, error, log, snoozes};
 
 /// Whether `m`, a row of `workspace_members`, may see the issue `i` of team `t`; `x` is `m` in `team_members`.
 macro_rules! sees {
@@ -38,7 +38,8 @@ macro_rules! select {
         concat!(
             "SELECT n.id, n.kind, n.actor_id AS actor, a.user_id AS user, coalesce(u.name, a.name) AS name,
                 u.avatar_key, i.id AS issue, t.key, i.number, i.title, s.name AS state, s.category, s.color,
-                CASE WHEN c.deleted_at IS NULL THEN c.body END AS comment, n.payload, n.created_at, n.read_at",
+                CASE WHEN c.deleted_at IS NULL THEN c.body END AS comment, n.payload, n.created_at, n.read_at,
+                n.snoozed_until, n.returned_at",
             $extra,
             " FROM notifications n
          JOIN workspace_members m ON m.id = n.recipient_id
@@ -53,6 +54,8 @@ macro_rules! select {
     };
 }
 
+pub(crate) use select;
+
 /// Whether `m` may still see what `n` is about.
 macro_rules! in_sight {
     () => {
@@ -60,12 +63,15 @@ macro_rules! in_sight {
     };
 }
 
-/// Whether `n` waits to be mailed at `$1`: neither read nor mailed, of the last two days, and old enough that
-/// someone in the app would have read it.
+pub(crate) use in_sight;
+
+/// Whether `n` waits to be mailed at `$1`: neither read, mailed nor snoozed, of the last two days or back since, and
+/// old enough that someone in the app would have read it.
 macro_rules! unmailed {
     () => {
-        "n.mailed_at IS NULL AND n.read_at IS NULL AND n.archived_at IS NULL
-         AND n.created_at > $1 - interval '2 days' AND n.created_at <= $1 - interval '2 minutes'"
+        "n.mailed_at IS NULL AND n.read_at IS NULL AND n.archived_at IS NULL AND n.snoozed_until IS NULL
+         AND coalesce(n.returned_at, n.created_at) > $1 - interval '2 days'
+         AND coalesce(n.returned_at, n.created_at) <= $1 - interval '2 minutes'"
     };
 }
 
@@ -97,8 +103,9 @@ pub async fn reach(
         seen.push(member);
         let id = NotificationId::new();
         let told = sqlx::query(concat!(
-            "INSERT INTO notifications (id, workspace_id, recipient_id, actor_id, kind, issue_id, comment_id, payload)
-             SELECT $1, $2, m.id, $4, $5, $6, $7, $8 FROM workspace_members m
+            "INSERT INTO notifications (id, workspace_id, recipient_id, actor_id, kind, issue_id, comment_id, payload,
+                                        snoozed_until)
+             SELECT $1, $2, m.id, $4, $5, $6, $7, $8, $9 FROM workspace_members m
              WHERE m.workspace_id = $2 AND m.id = $3 AND m.kind = 'user' AND m.deactivated_at IS NULL
                AND ($6::uuid IS NULL OR EXISTS (
                    SELECT 1 FROM issues i JOIN teams t ON t.id = i.team_id
@@ -115,6 +122,7 @@ pub async fn reach(
         .bind(what.issue.map(|issue| issue.0))
         .bind(what.comment.map(|comment| comment.0))
         .bind(&what.payload)
+        .bind(what.snoozed_until)
         .execute(&mut *tx)
         .await
         .map_err(error)?;
@@ -166,7 +174,7 @@ async fn subscribers(tx: &mut PgConnection, issue: IssueId) -> Result<Vec<Member
 }
 
 /// Only its recipient is sent the change, which says nothing but that their inbox moved.
-async fn changed(
+pub(crate) async fn changed(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
     member: MemberId,
@@ -177,7 +185,7 @@ async fn changed(
 }
 
 #[derive(Clone, sqlx::FromRow)]
-struct Row {
+pub(crate) struct Row {
     id: Uuid,
     kind: String,
     actor: Option<Uuid>,
@@ -195,9 +203,11 @@ struct Row {
     payload: Value,
     created_at: DateTime<Utc>,
     read_at: Option<DateTime<Utc>>,
+    snoozed_until: Option<DateTime<Utc>>,
+    returned_at: Option<DateTime<Utc>>,
 }
 
-fn notification(row: Row) -> Result<Notification> {
+pub(crate) fn notification(row: Row) -> Result<Notification> {
     let kind = Kind::parse(&row.kind).ok_or_else(|| StoreError::backend(format!("unknown kind {}", row.kind)))?;
     let actor = row.actor.map(|member| Actor {
         member: MemberId(member),
@@ -222,6 +232,8 @@ fn notification(row: Row) -> Result<Notification> {
         payload: row.payload,
         created_at: row.created_at,
         read_at: row.read_at,
+        snoozed_until: row.snoozed_until,
+        returned_at: row.returned_at,
     })
 }
 
@@ -239,9 +251,10 @@ impl InboxStore for Postgres {
         let mut tx = self.tenant(workspace).await?;
         let rows: Vec<Row> = sqlx::query_as(concat!(
             select!(""),
-            " WHERE n.workspace_id = $1 AND n.recipient_id = $2 AND n.archived_at IS NULL AND ",
+            " WHERE n.workspace_id = $1 AND n.recipient_id = $2 AND n.archived_at IS NULL AND n.snoozed_until IS NULL
+                AND ",
             in_sight!(),
-            " ORDER BY n.created_at DESC, n.id DESC LIMIT $3"
+            " ORDER BY coalesce(n.returned_at, n.created_at) DESC, n.id DESC LIMIT $3"
         ))
         .bind(workspace.0)
         .bind(member.0)
@@ -256,7 +269,8 @@ impl InboxStore for Postgres {
         let mut tx = self.tenant(workspace).await?;
         let done = sqlx::query(
             "UPDATE notifications SET read_at = CASE WHEN $4 THEN coalesce(read_at, now()) END
-             WHERE workspace_id = $1 AND recipient_id = $2 AND id = $3 AND archived_at IS NULL",
+             WHERE workspace_id = $1 AND recipient_id = $2 AND id = $3 AND archived_at IS NULL
+               AND snoozed_until IS NULL",
         )
         .bind(workspace.0)
         .bind(member.0)
@@ -298,7 +312,8 @@ impl InboxStore for Postgres {
         let mut tx = self.tenant(workspace).await?;
         let read: Vec<Uuid> = sqlx::query_scalar(
             "UPDATE notifications SET read_at = now()
-             WHERE workspace_id = $1 AND recipient_id = $2 AND read_at IS NULL AND archived_at IS NULL RETURNING id",
+             WHERE workspace_id = $1 AND recipient_id = $2 AND read_at IS NULL AND archived_at IS NULL
+               AND snoozed_until IS NULL RETURNING id",
         )
         .bind(workspace.0)
         .bind(member.0)
@@ -311,6 +326,28 @@ impl InboxStore for Postgres {
         // One change is enough for their clients to load the inbox again.
         changed(&mut tx, workspace, member, NotificationId(last), ChangeOp::Upsert).await?;
         tx.commit().await.map_err(error)
+    }
+
+    async fn snoozed(&self, workspace: WorkspaceId, member: MemberId, limit: u16) -> Result<Vec<Notification>> {
+        snoozes::list(self, workspace, member, limit).await
+    }
+
+    async fn snooze(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: NotificationId,
+        until: Option<DateTime<Utc>>,
+    ) -> Result<()> {
+        snoozes::snooze(self, workspace, member, id, until).await
+    }
+
+    async fn remind(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId, at: DateTime<Utc>) -> Result<()> {
+        snoozes::remind(self, workspace, member, issue, at).await
+    }
+
+    async fn wake(&self, now: DateTime<Utc>) -> Result<u64> {
+        snoozes::wake(self, now).await
     }
 
     async fn subscribed(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId) -> Result<bool> {

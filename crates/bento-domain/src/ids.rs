@@ -50,6 +50,7 @@ ids!(
     NotificationId,
     OAuthGrantId,
     ProjectId,
+    ProjectUpdateId,
     RecurringTaskId,
     ReviewId,
     MergeRuleId,

@@ -1,6 +1,6 @@
 //! The inbox: what the signed-in person is told about, in the style of Linear. The list on the left, the one
-//! selected on the right. Selecting one marks it read; U marks it unread again, Backspace archives it, Return opens
-//! its issue.
+//! selected on the right. Selecting one marks it read; U marks it unread again, H snoozes it, Backspace archives
+//! it, Return opens its issue.
 
 use bento_api::{Notification, NotificationKind, ReadChange, Subscription};
 use rune::{El, Key, KeyEvent, Mods, ScrollSpec, Tx, col, el, row, spacer};
@@ -8,9 +8,9 @@ use rune_kit::{MenuItem, MenuState};
 
 use crate::client::{Body, Failure};
 use crate::icons;
-use crate::issue::moment;
-use crate::list::{day, state_icon};
+use crate::list::state_icon;
 use crate::route::Route;
+use crate::snooze::{self, local_day, local_moment};
 use crate::state::{State, request};
 use crate::theme::{HAIRLINE, MINI, TITLE, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{Tone, button, empty_state, icon_button, label, notice, small_button, small_photo};
@@ -27,6 +27,7 @@ pub struct Inbox {
     /// Read ones are hidden.
     pub unread_only: bool,
     pub menu: MenuState,
+    pub snoozes: snooze::Snoozes,
     /// Goes up each time the inbox is asked for: older answers are ignored.
     asked: u64,
 }
@@ -82,10 +83,11 @@ pub fn sentence(n: &Notification) -> String {
         NotificationKind::BudgetNear => t!("inbox.budget-near").to_owned(),
         NotificationKind::SlaMissed => t!("inbox.sla-missed").to_owned(),
         NotificationKind::Mentioned => t!("inbox.mentioned").to_owned(),
+        NotificationKind::Reminder => t!("inbox.reminder").to_owned(),
     }
 }
 
-fn actor_name(n: &Notification) -> &str {
+pub fn actor_name(n: &Notification) -> &str {
     n.actor.as_ref().map_or("Bento", |actor| actor.name.as_str())
 }
 
@@ -132,22 +134,33 @@ impl State {
                 self.inbox.error = None;
                 self.inbox.list = Some(list);
                 self.tell_inbox();
+                if self.inbox.snoozes.shown {
+                    self.load_snoozed();
+                }
             }
             Err(failure) => self.inbox.error = Some(failure.message),
         }
     }
 
-    /// Sends a change of the inbox; the server answers with the whole of it.
-    fn change_inbox(&mut self, method: &'static str, path: &str, body: Body) {
+    /// Sends a change of the inbox, and says `said` once it is done; the server answers with the whole of it.
+    fn change_inbox(&mut self, method: &'static str, path: &str, body: Body, said: Option<String>) {
         self.inbox.asked = self.inbox.asked.wrapping_add(1);
         let asked = self.inbox.asked;
         self.client.call(request(method, path, body), move |s, list: Result<Vec<Notification>, Failure>, _| {
-            if s.inbox.asked != asked {
-                return;
-            }
             match list {
-                Ok(list) => s.got_inbox(Ok(list)),
-                Err(failure) => s.fail(failure.message),
+                Ok(list) => {
+                    if let Some(said) = said {
+                        s.done(said);
+                    }
+                    if s.inbox.asked == asked {
+                        s.got_inbox(Ok(list));
+                    }
+                }
+                Err(failure) => {
+                    s.fail(failure.message);
+                    // What was changed here at once did not happen.
+                    s.load_inbox();
+                }
             }
         });
     }
@@ -167,7 +180,7 @@ impl State {
         for n in self.inbox.list.iter_mut().flatten().filter(|n| n.id == id) {
             n.read_at = read.then(|| "now".to_owned());
         }
-        self.change_inbox("PATCH", &format!("{path}/{id}"), Body::json(&ReadChange { read }));
+        self.change_inbox("PATCH", &format!("{path}/{id}"), Body::json(&ReadChange { read }), None);
     }
 
     fn toggle_read(&mut self) {
@@ -178,16 +191,25 @@ impl State {
 
     /// Out of the inbox; the next one is selected.
     fn archive_selected(&mut self) {
-        let (Some(path), Some(id)) = (self.inbox_path(), self.inbox.selected.clone()) else { return };
+        let Some(id) = self.inbox.selected.clone() else { return };
+        self.take_out(&id, "DELETE", "", Body::None, None);
+    }
+
+    /// Takes it out of the list at once, and sends why to its path and `then`. The next one is selected.
+    pub fn take_out(&mut self, id: &str, method: &'static str, then: &str, body: Body, said: Option<String>) {
+        let Some(path) = self.inbox_path() else { return };
+        let selected = self.inbox.selected.as_deref() == Some(id);
         let next = self.inbox.beside(true).or_else(|| self.inbox.beside(false));
         if let Some(list) = &mut self.inbox.list {
             list.retain(|n| n.id != id);
         }
-        self.inbox.selected = None;
-        if let Some(next) = next {
-            self.select_notification(next);
+        if selected {
+            self.inbox.selected = None;
+            if let Some(next) = next {
+                self.select_notification(next);
+            }
         }
-        self.change_inbox("DELETE", &format!("{path}/{id}"), Body::None);
+        self.change_inbox(method, &format!("{path}/{id}{then}"), body, said);
     }
 
     fn read_all(&mut self) {
@@ -195,7 +217,7 @@ impl State {
         for n in self.inbox.list.iter_mut().flatten().filter(|n| n.read_at.is_none()) {
             n.read_at = Some("now".to_owned());
         }
-        self.change_inbox("PUT", &format!("{path}/read"), Body::None);
+        self.change_inbox("PUT", &format!("{path}/read"), Body::None, None);
     }
 
     /// The issue of the selected one.
@@ -261,6 +283,7 @@ impl State {
             Key::Backspace | Key::Delete => self.archive_selected(),
             Key::Text(text) if text == "j" || text == "k" => self.step_inbox(text == "j", tx),
             Key::Text(text) if text == "u" => self.toggle_read(),
+            Key::Text(text) if text == "h" => self.snooze_selected(tx),
             _ => return false,
         }
         true
@@ -280,11 +303,14 @@ pub fn view(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
     if unread > 0 {
         header = header.child(label(unread.to_string(), MINI, t.text_secondary).key("inbox-unread"));
     }
-    header = header.child(spacer()).child(more_menu(s, t, layer));
+    header = header.child(spacer()).child(snooze::toggle(s, t)).child(more_menu(s, t, layer));
     let line = |key| el().key(key).h(HAIRLINE).fill(t.border);
     let mut page = col().key("inbox").child(header).child(line("inbox-line"));
     if let Some(message) = &s.notice {
         page = page.child(col().px(16.0).pt(16.0).child(notice(t, message)));
+    }
+    if inbox.snoozes.shown {
+        return page.child(snooze::list(s, t));
     }
     let body = match &inbox.list {
         _ if inbox.error.is_some() => {
@@ -329,6 +355,13 @@ fn more_menu(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
                 .checked(s.inbox.unread_only)
                 .on_select(|s: &mut State| s.inbox.unread_only = !s.inbox.unread_only),
         );
+    // A narrow page has no other button for it.
+    let menu = if s.inbox.current().is_some() && !s.inbox.snoozes.shown {
+        let snooze = MenuItem::new(t!("inbox.snooze")).key("inbox-more-snooze").shortcut("H");
+        menu.item(snooze.on_select_tx(State::snooze_selected))
+    } else {
+        menu
+    };
     let trigger =
         icon_button(t, &icons::MORE, t!("inbox.actions")).key("inbox-more-button").hover_fill(t.tertiary_hover);
     menu.trigger(trigger.help(t!("inbox.actions"))).build(&t.kit, layer)
@@ -365,8 +398,7 @@ fn line(s: &State, t: &Theme, n: &Notification, narrow: bool) -> El {
         row().gap(6.0).center_y().min_w(0.0).child(
             label(title.clone(), if unread { UI_MEDIUM } else { UI }, title_ink).truncate().grow(1.0).min_w(0.0),
         );
-    let when = n.created_at.get(..10).map(day).unwrap_or_default();
-    let when = when.rsplit_once(',').map_or(when.clone(), |(month_day, _)| month_day.to_owned());
+    let when = local_day(n.returned_at.as_ref().unwrap_or(&n.created_at));
     let top = top.child(label(when.clone(), MINI, t.text_tertiary));
     let mut bottom = row().gap(6.0).center_y().min_w(0.0);
     if !narrow && !identifier.is_empty() {
@@ -427,6 +459,11 @@ fn preview(s: &State, t: &Theme) -> El {
             .child(label(issue.identifier.clone(), UI, t.text_secondary));
         body = body.child(crumb).child(label(issue.title.clone(), TITLE, t.title).wrap().role("heading").level(2));
     }
+    // A reminder arrives once: the day it was asked for says nothing.
+    let (at, returned) = match &n.returned_at {
+        Some(at) if n.kind == NotificationKind::Reminder => (at, None),
+        returned => (&n.created_at, returned.as_ref()),
+    };
     let who = row()
         .gap(8.0)
         .center_y()
@@ -434,8 +471,12 @@ fn preview(s: &State, t: &Theme) -> El {
         .child(small_photo(actor_name(n), image))
         .child(label(actor_name(n).to_owned(), UI_MEDIUM, t.text))
         .child(label(sentence(n), UI, t.text_secondary))
-        .child(label(moment(&n.created_at), MINI, t.text_tertiary));
+        .child(label(local_moment(at), MINI, t.text_tertiary));
     body = body.child(who);
+    if let Some(at) = returned {
+        let back = t!("inbox.returned", when = local_moment(at));
+        body = body.child(label(back, MINI, t.text_secondary).key("inbox-returned"));
+    }
     if let Some(comment) = &n.comment {
         let card = col()
             .key("inbox-comment")
@@ -458,10 +499,12 @@ fn preview(s: &State, t: &Theme) -> El {
     let toggle = button(t, toggle, Tone::Secondary, true)
         .key("inbox-toggle-read")
         .help(t!("inbox.toggle-help", toggle = toggle));
+    let snooze = button(t, t!("inbox.snooze"), Tone::Secondary, true).key("inbox-snooze").help(t!("inbox.snooze-help"));
     let archive =
         button(t, t!("common.archive"), Tone::Ghost, true).key("inbox-archive").help(t!("inbox.archive-help"));
     actions = actions
         .child(toggle.on_press(|s: &mut State| s.toggle_read()))
+        .child(snooze.on_press(State::snooze_selected))
         .child(archive.on_press(|s: &mut State| s.archive_selected()));
     pane.px(32.0).pt(28.0).pb(24.0).scroll(ScrollSpec { stick_bottom: false }).child(body.child(actions))
 }

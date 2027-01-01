@@ -8,7 +8,7 @@ use rune::{App, El, Tx};
 use rune_kit::Switch;
 use rune_notify::Permission;
 
-use crate::inbox::{sentence, summary};
+use crate::inbox::{actor_name, sentence, summary};
 use crate::preference;
 use crate::route::Route;
 use crate::state::{Session, State};
@@ -57,9 +57,9 @@ impl Default for Notify {
     }
 }
 
-/// When it came into the inbox.
+/// When it came into the inbox, or came back into it: one that was snoozed is told again.
 fn arrived(n: &Notification) -> &String {
-    &n.created_at
+    n.returned_at.as_ref().unwrap_or(&n.created_at)
 }
 
 /// Gives the app its name in the system's notifications, and hears their presses.
@@ -140,8 +140,7 @@ impl State {
                     self.post(&n.id, &title, &summary(n), &Route::Issue { workspace, identifier });
                 }
                 None => {
-                    let who = n.actor.as_ref().map_or("Bento", |actor| actor.name.as_str());
-                    self.post(&n.id, who, &sentence(n), &Route::Inbox);
+                    self.post(&n.id, actor_name(n), &sentence(n), &Route::Inbox);
                 }
             }
         }
@@ -158,11 +157,11 @@ impl State {
     /// Another inbox, or none: what was told of the last one goes.
     pub fn forget_told(&mut self) {
         self.notify.known = None;
-        self.take_back();
+        self.remove_told();
         self.badge(0);
     }
 
-    fn take_back(&mut self) {
+    fn remove_told(&mut self) {
         let posted: Vec<String> = self.notify.posted.drain().collect();
         system::remove(&posted);
     }
@@ -205,7 +204,7 @@ impl State {
             return;
         }
         self.keep_notify(false);
-        self.take_back();
+        self.remove_told();
     }
 
     fn keep_notify(&mut self, on: bool) {

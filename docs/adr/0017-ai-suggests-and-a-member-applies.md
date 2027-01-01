@@ -37,8 +37,8 @@ directly, with no runner. Each workspace and each team chooses.
   draft shows beside what it is about, and the member takes it, copies it or dismisses it. Only in `llm` mode: a runner
   takes minutes to do what one waits for. Only for people signed in, 60 an hour each.
 - **A draft reads what its reader may see**: the issue's team must be theirs, and its choice of AI counts. A text that is
-  of no issue goes by the workspace's choice. The update of a project becomes a doc that everyone who sees the project
-  reads, so the issues of a private team are left out of it when the project has other teams, as are those of a team
+  of no issue goes by the workspace's choice. Everyone who sees a project reads its updates (ADR-0056), so
+  the issues of a private team are left out of the draft of one when it has other teams, as are those of a team
   that turned AI off. The update says that some are missing.
 - **What a draft must not do**: say whether to approve a merge request, or judge people or agents by their numbers
   (ADR-0038). The charts are sent without the results of agents.

@@ -63,7 +63,8 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 16] = [
+const SIDE: [&str; 17] = [
+    "/updates",
     "/extension-actions",
     "/merge-rules",
     "/budget",
@@ -1827,6 +1828,8 @@ fn told(id: &str, kind: NotificationKind, read: bool) -> Notification {
         to: Some("In Progress".into()),
         created_at: "2026-12-20T10:00:00.000Z".into(),
         read_at: read.then(|| "2026-12-20T11:00:00.000Z".into()),
+        snoozed_until: None,
+        returned_at: None,
     }
 }
 
@@ -1978,6 +1981,121 @@ fn a_mention_says_so_with_the_comment_if_it_is_in_one() {
 }
 
 #[test]
+fn a_notification_is_snoozed_with_h_and_found_in_the_list_of_what_is() {
+    let list = [told("n2", NotificationKind::Commented, true), told("n1", NotificationKind::Assigned, true)];
+    let mut app = App::signed_in_told(Route::Inbox, account(false), &list);
+    let inbox = "/api/v1/workspaces/a/notifications";
+    app.0.state.client.sent.clear();
+    app.press(Key::Text("j".into()));
+    assert_eq!(app.0.state.inbox.selected.as_deref(), Some("n2"));
+
+    // H asks when, on its first answer; Escape leaves it where it is.
+    app.press(Key::Text("h".into()));
+    assert!(app.0.find("snooze-panel").is_some());
+    app.press(Key::Escape);
+    assert!(app.0.find("snooze-panel").is_none() && app.0.state.client.sent.is_empty());
+
+    app.press(Key::Text("h".into()));
+    app.click("snooze-tomorrow");
+    assert_eq!(app.0.state.inbox.selected.as_deref(), Some("n1"), "the next one");
+    let sent = app.answer(&format!("PUT {inbox}/n2/snooze"), Ok(&json(&[list[1].clone()])));
+    assert!(sent.starts_with(r#"{"until":"20"#) && sent.ends_with(r#"Z"}"#), "{sent}");
+    assert_eq!(app.0.state.inbox.list.as_ref().map(Vec::len), Some(1));
+    assert!(matches!(&app.0.state.notice, Some(Notice::Done(said)) if said.starts_with("Snoozed until ")));
+
+    // The list says when it comes back; the time changes there.
+    app.click("inbox-snoozed");
+    let until = Some("2999-07-14T12:00:00.000Z".to_owned());
+    let snoozed = Notification { snoozed_until: until.clone(), ..list[0].clone() };
+    let reminder = Notification {
+        snoozed_until: until,
+        actor: None,
+        comment: None,
+        ..told("n3", NotificationKind::Reminder, false)
+    };
+    app.answer(&format!("GET {inbox}/snoozed"), Ok(&json(&[snoozed, reminder.clone()])));
+    assert_eq!(app.0.state.inbox.unread(), 0, "a reminder to come is not unread");
+    app.click("snoozed-change-n2");
+    app.type_in("snooze-day", "2001-01-01");
+    app.click("snooze-set");
+    assert!(app.0.find("snooze-error").is_some() && app.field_state("snooze-day").0);
+    app.type_in("snooze-day", "2999-01-31");
+    app.type_in("snooze-time", "08:15");
+    app.press(Key::Enter);
+    let sent = app.answer(&format!("PUT {inbox}/n2/snooze"), Ok(&json(&[list[1].clone()])));
+    assert!(sent.starts_with(r#"{"until":"2999-01-3"#), "{sent}");
+    let snoozed = Notification { snoozed_until: Some("2999-01-31T08:15:00.000Z".into()), ..list[0].clone() };
+    app.answer(&format!("GET {inbox}/snoozed"), Ok(&json(&[snoozed, reminder.clone()])));
+
+    // Taken back: a notification returns to the inbox, a reminder is cancelled.
+    app.click("snoozed-undo-n2");
+    app.answer(&format!("DELETE {inbox}/n2/snooze"), Ok(&json(&list)));
+    app.answer(&format!("GET {inbox}/snoozed"), Ok(&json(&[reminder])));
+    app.click("snoozed-undo-n3");
+    app.answer(&format!("DELETE {inbox}/n3"), Ok(&json(&list)));
+    app.answer(&format!("GET {inbox}/snoozed"), Ok("[]"));
+    assert!(app.0.find("empty-state").is_some());
+    app.click("inbox-snoozed");
+    assert!(app.0.find("inbox-list").is_some());
+    app.click("inbox-snoozed");
+    app.answer(&format!("GET {inbox}/snoozed"), Ok("[]"));
+    app.click("nav-inbox");
+    assert!(app.0.find("inbox-list").is_some(), "the sidebar leads to the inbox itself");
+}
+
+#[test]
+fn a_snooze_that_is_refused_puts_the_notification_back() {
+    let list = [told("n1", NotificationKind::Assigned, true)];
+    let mut app = App::signed_in_told(Route::Inbox, account(false), &list);
+    let inbox = "/api/v1/workspaces/a/notifications";
+    app.0.state.client.sent.clear();
+    app.press(Key::Text("j".into()));
+    app.click("inbox-snooze");
+    app.click("snooze-next-week");
+    assert_eq!(app.0.state.inbox.list.as_ref().map(Vec::len), Some(0));
+    app.answer(&format!("PUT {inbox}/n1/snooze"), Err(500));
+    app.answer(&format!("GET {inbox}"), Ok(&json(&list)));
+    assert_eq!(app.0.state.inbox.list.as_ref().map(Vec::len), Some(1));
+}
+
+#[test]
+fn what_came_back_says_since_when() {
+    let back =
+        |id: &str, kind| Notification { returned_at: Some("2027-01-05T09:00:00.000Z".into()), ..told(id, kind, false) };
+    let reminder = Notification { actor: None, ..back("n2", NotificationKind::Reminder) };
+    assert_eq!(crate::inbox::summary(&reminder), "Bento reminds you of this issue");
+    let snoozed = back("n1", NotificationKind::Assigned);
+    let list = [snoozed, reminder, told("n0", NotificationKind::Assigned, true)];
+    let mut app = App::signed_in_told(Route::Inbox, account(false), &list);
+    for (shown, why) in [(true, "snoozed"), (false, "a reminder arrives once"), (false, "never snoozed")] {
+        app.press(Key::Text("j".into()));
+        assert_eq!(app.0.find("inbox-returned").is_some(), shown, "{why}");
+    }
+}
+
+#[test]
+fn a_reminder_is_set_on_an_issue_with_shift_h_or_its_menu() {
+    let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
+    app.0.state.client.sent.clear();
+    app.shortcut("H", true);
+    app.frame();
+    app.shortcut("c", false);
+    assert!(!app.0.state.compose.open, "keys wait while it asks when");
+    app.click("snooze-tomorrow");
+    let sent = app.answer(&format!("POST {ISSUE}/reminders"), Ok("[]"));
+    assert!(sent.starts_with(r#"{"until":"20"#), "{sent}");
+    app.click("issue-more-button");
+    app.click("issue-remind");
+    assert!(app.0.find("snooze-panel").is_some());
+
+    // Both keys are listed under ?.
+    app.press(Key::Escape);
+    app.shortcut("?", false);
+    let listed = format!("{:?}", app.0.accessibility_tree());
+    assert!(listed.contains("H: Snooze the notification") && listed.contains("⇧ H: Remind me of the issue"));
+}
+
+#[test]
 fn what_needs_them_is_answered_dismissed_and_opened_with_the_keyboard() {
     use bento_api::{AttentionItem, AttentionKind, AttentionPage, ToReview};
     let item = |id: &str, kind| {
@@ -2092,6 +2210,7 @@ fn project(id: &str, name: &str) -> bento_api::Project {
         repositories: vec![],
         creator: Some("m1".into()),
         progress: bento_api::Progress { issues: 10, started: 2, completed: 3 },
+        health: None,
         description: None,
         description_version: None,
         milestones: None,
@@ -2519,6 +2638,11 @@ fn question_mark_lists_the_shortcuts_and_slash_searches() {
     let mut app = App::with_issues(vec![issue("1", "eng-todo", Priority::None)]);
     app.shortcut("?", true);
     assert!(app.0.find("shortcuts").is_some() && app.focused().contains("shortcuts-close"), "{}", app.focused());
+    let bottom = |key: &str| {
+        let shown = app.0.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+        shown.rect[1] + shown.rect[3]
+    };
+    assert!(bottom("shortcuts-list") <= bottom("shortcuts") + 0.5, "it scrolls rather than leave the panel");
     app.shortcut("c", false);
     assert!(!app.0.state.compose.open, "keys wait while the list is open");
     app.press(Key::Escape);
@@ -6016,4 +6140,5 @@ fn a_page_is_kept_as_a_favorite_and_an_issue_is_peeked_at() {
 }
 
 mod notify;
+mod project_updates;
 mod states;

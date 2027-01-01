@@ -82,6 +82,35 @@ fn what_is_read_already_or_older_than_the_first_read_is_not_told() {
 }
 
 #[test]
+fn what_was_snoozed_comes_back_once_and_a_reminder_arrives_once() {
+    let mut app = App::signed_in_told(Route::Issues, account(false), &[at("n2", 2), at("n1", 1)]);
+    // Snoozed on any device: out of the inbox, and of the count.
+    app.inbox_moves(&[at("n1", 1)]);
+    assert_eq!((asked(), BADGE.get()), (vec![], 1));
+
+    let back = Notification { returned_at: Some("2026-12-20T10:30:00.000Z".into()), ..at("n2", 2) };
+    let reminder = Notification {
+        kind: NotificationKind::Reminder,
+        actor: None,
+        comment: None,
+        returned_at: Some("2026-12-20T10:31:00.000Z".into()),
+        // Asked for before the app opened.
+        ..at("n0", 0)
+    };
+    let list = [reminder, back, at("n1", 1)];
+    app.inbox_moves(&list);
+    assert_eq!((ids(&asked()), BADGE.get()), (vec!["n2", "n0"], 3));
+    app.inbox_moves(&list);
+    assert_eq!(asked(), [], "once");
+    // Snoozed again, and back again.
+    app.inbox_moves(&list[2..]);
+    assert_eq!(asked(), [Told::Remove(vec!["n0".into(), "n2".into()])]);
+    let again = Notification { returned_at: Some("2026-12-20T10:45:00.000Z".into()), ..at("n2", 2) };
+    app.inbox_moves(&[again, at("n1", 1)]);
+    assert_eq!(ids(&asked()), ["n2"]);
+}
+
+#[test]
 fn many_at_once_are_told_as_one() {
     let mut app = App::signed_in_told(Route::Issues, account(false), &[]);
     let five: Vec<_> = (1..=5).rev().map(|n| at(&format!("n{n}"), n)).collect();
