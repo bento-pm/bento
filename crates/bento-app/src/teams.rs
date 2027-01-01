@@ -100,6 +100,7 @@ impl State {
         self.inbox = crate::inbox::Inbox::default();
         self.attention = crate::attention::Attention::default();
         self.projects = crate::projects::Projects::default();
+        self.search = crate::search::Search::default();
         self.views = crate::views::Views::default();
         self.steps = crate::first_steps::Steps::default();
         self.follow(last);
@@ -143,6 +144,7 @@ impl State {
                             | Route::Initiative { .. }
                             | Route::Docs
                             | Route::Doc { .. }
+                            | Route::Search(_)
                     ) {
                         // The leads are people of the workspace, read through a team.
                         if s.issues.people().is_empty() {

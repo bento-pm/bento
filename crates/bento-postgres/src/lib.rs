@@ -35,6 +35,7 @@ mod recurring_tasks;
 mod results;
 mod reviews;
 mod runners;
+mod search;
 mod snoozes;
 mod states;
 mod suggestions;

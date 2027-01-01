@@ -40,6 +40,8 @@ pub fn view(
         crate::initiatives::list(s, t)
     } else if s.route == Route::Docs {
         crate::initiatives::docs(s, t)
+    } else if matches!(s.route, Route::Search(_)) {
+        crate::search::view(s, t)
     } else if matches!(s.route, Route::Initiative { .. }) {
         crate::initiatives::page(s, t, window, layer)
     } else if matches!(s.route, Route::Doc { .. }) {
@@ -121,6 +123,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         "/" => s.open_palette(tx),
         "?" => {
             s.shortcuts = true;
+            s.drawer = false;
             tx.focus_when_shown("shortcuts-close", true);
         }
         "f" if listing(&s.route) => {

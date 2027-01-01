@@ -1265,6 +1265,7 @@ impl IssueStore for Memory {
                 && before.is_none_or(|before| i.id.0 < before.0)
                 && f.parent.is_none_or(|parent| i.parent == Some(parent))
                 && f.triage.is_none_or(|triage| i.triage == triage)
+                && f.among.as_ref().is_none_or(|ids| ids.contains(&i.id))
                 // `filters` tests them, on Postgres.
                 && f.conditions.groups.is_empty()
                 && text.as_deref().is_none_or(|text| {
@@ -1993,6 +1994,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         project_updates: memory.clone(),
         initiatives: memory.clone(),
         docs: memory.clone(),
+        search: memory.clone(),
         cycles: memory.clone(),
         recurring: memory.clone(),
         templates: memory.clone(),
@@ -6435,6 +6437,7 @@ mod project_updates;
 mod pull_requests;
 mod reviews;
 mod rounds;
+mod search;
 mod states;
 mod why;
 
