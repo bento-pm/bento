@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, agent_sessions, documents, error, inbox, log, projects, suggestions};
+use crate::{Postgres, agent_sessions, documents, error, inbox, log, mentions, projects, suggestions};
 
 const PURGE_BATCH: i64 = 100;
 
@@ -270,7 +270,7 @@ pub(crate) async fn lock_open(tx: &mut PgConnection, workspace: WorkspaceId, id:
 }
 
 /// Reads an issue and keeps others from changing it until the end of the transaction.
-async fn lock(tx: &mut PgConnection, workspace: WorkspaceId, id: IssueId) -> Result<Issue> {
+pub(crate) async fn lock(tx: &mut PgConnection, workspace: WorkspaceId, id: IssueId) -> Result<Issue> {
     sqlx::query_as::<_, Row>(select!("WHERE i.workspace_id = $1 AND i.id = $2 FOR UPDATE OF i"))
         .bind(workspace.0)
         .bind(id.0)
@@ -653,14 +653,15 @@ pub(crate) async fn insert(
 }
 
 /// Changes an issue, with its events, notifications and agent sessions, in the caller's transaction. Those who
-/// follow it hear of it, but `quiet`, whom the caller tells otherwise.
+/// follow it hear of it, but `quiet`, whom the caller tells otherwise. Returns the description before, if it changed:
+/// telling those it newly mentions is up to the caller.
 pub(crate) async fn change(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
     by: MemberId,
     (id, change): (IssueId, &IssueChange),
     quiet: &[MemberId],
-) -> Result<()> {
+) -> Result<Option<String>> {
     if let Some(team) = change.team {
         // Teams before issues, as everywhere else, and always in the same order: no deadlock.
         sqlx::query(
@@ -708,12 +709,14 @@ pub(crate) async fn change(
     let rewritten = match &change.description {
         Some(description) => {
             let document = document(tx, workspace, id).await?;
-            documents::rewrite(tx, workspace, document, description).await?
+            // The issue is held, and every writer holds it first: no one else changes the text meanwhile.
+            let before = mentions::text(tx, id).await?;
+            documents::rewrite(tx, workspace, document, description).await?.then_some(before)
         }
-        None => false,
+        None => None,
     };
-    if new == old && !rewritten {
-        return Ok(());
+    if new == old && rewritten.is_none() {
+        return Ok(None);
     }
     if new.team != old.team {
         new.number = next_number(tx, workspace, new.team).await?;
@@ -810,7 +813,7 @@ pub(crate) async fn change(
             *value = json!(identifier(tx, parent).await?);
         }
     }
-    if rewritten {
+    if rewritten.is_some() {
         // The texts are too long to keep twice here.
         before.insert("description".into(), Value::Null);
         after.insert("description".into(), Value::Null);
@@ -820,7 +823,7 @@ pub(crate) async fn change(
     tell(tx, workspace, by, (&old, &new), quiet).await?;
     agent_sessions::assigned(tx, workspace, by, id, (old.assignee, new.assignee)).await?;
     log_change(tx, workspace, &new, (new.team != old.team).then_some(old.team)).await?;
-    Ok(())
+    Ok(rewritten)
 }
 
 #[async_trait]
@@ -828,6 +831,7 @@ impl IssueStore for Postgres {
     async fn create(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &NewIssue) -> Result<IssueId> {
         let mut tx = self.tenant(workspace).await?;
         let id = insert(&mut tx, workspace, Some(by), team, new).await?;
+        mentions::described(&mut tx, workspace, Some(by), id, "").await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
     }
@@ -974,7 +978,9 @@ impl IssueStore for Postgres {
 
     async fn change(&self, workspace: WorkspaceId, by: MemberId, id: IssueId, change: &IssueChange) -> Result<()> {
         let mut tx = self.tenant(workspace).await?;
-        self::change(&mut tx, workspace, by, (id, change), &[]).await?;
+        if let Some(before) = self::change(&mut tx, workspace, by, (id, change), &[]).await? {
+            mentions::described(&mut tx, workspace, Some(by), id, &before).await?;
+        }
         tx.commit().await.map_err(error)
     }
 
@@ -988,9 +994,11 @@ impl IssueStore for Postgres {
             return Err(StoreError::NotFound);
         }
         let document = document(&mut tx, workspace, id).await?;
+        let before = mentions::text(&mut tx, id).await?;
         if !documents::edit(&mut tx, workspace, document, update).await? {
             return Ok(());
         }
+        mentions::note(&mut tx, workspace, Some(by), id, &before).await?;
         let told: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM events WHERE workspace_id = $1 AND subject_id = $2 AND actor_id = $3
                             AND name = 'issue.updated' AND payload->'after' ? 'description'
@@ -1012,6 +1020,7 @@ impl IssueStore for Postgres {
 
     async fn settle(&self, workspace: WorkspaceId, id: IssueId) -> Result<()> {
         let mut tx = self.tenant(workspace).await?;
+        mentions::tell(&mut tx, workspace, id).await?;
         touch(&mut tx, workspace, id, "i.updated_at < d.updated_at").await?;
         tx.commit().await.map_err(error)
     }

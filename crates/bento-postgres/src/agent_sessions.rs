@@ -611,7 +611,7 @@ async fn to_review(
     .map_err(error)?;
     let Some(review) = review else { return Ok(()) };
     let change = IssueChange { state: Some(WorkflowStateId(review)), ..IssueChange::default() };
-    issues::change(tx, workspace, agent, (issue, &change), owner).await
+    issues::change(tx, workspace, agent, (issue, &change), owner).await.map(drop)
 }
 
 async fn add_usage(tx: &mut PgConnection, session: AgentSessionId, usage: &Usage) -> Result<()> {

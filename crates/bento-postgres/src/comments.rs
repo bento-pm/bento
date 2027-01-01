@@ -6,7 +6,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Postgres, error, inbox, links, log};
+use crate::{Postgres, error, inbox, links, log, mentions};
 
 type Row = (Uuid, Uuid, Option<Uuid>, Uuid, String, DateTime<Utc>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
 
@@ -171,15 +171,25 @@ impl CommentStore for Postgres {
             }
         }
         let id = insert(&mut tx, workspace, by, issue, parent, body).await?;
+        let mentioned = mentions::commented(&mut tx, workspace, by, (issue, id), ("", body)).await?;
         let what = NewNotification::about_comment(Kind::Commented, issue, id);
-        inbox::notify_subscribers(&mut tx, workspace, Some(by), &what, &[]).await?;
+        inbox::notify_subscribers(&mut tx, workspace, Some(by), &what, &mentioned).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
     }
 
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: CommentId, body: &str) -> Result<()> {
         let mut tx = self.tenant(workspace).await?;
+        // Held until the commit: of two edits at once, the second compares with the first.
+        let (issue, before): (Uuid, String) =
+            sqlx::query_as("SELECT issue_id, body FROM comments WHERE workspace_id = $1 AND id = $2 FOR UPDATE")
+                .bind(workspace.0)
+                .bind(id.0)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(error)?;
         rewrite(&mut tx, workspace, by, id, body).await?;
+        mentions::commented(&mut tx, workspace, by, (IssueId(issue), id), (&before, body)).await?;
         tx.commit().await.map_err(error)
     }
 

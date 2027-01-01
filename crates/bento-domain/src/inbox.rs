@@ -30,10 +30,12 @@ pub enum Kind {
     SlaMissed,
     /// Most of what agents may spend this month is spent. The issue is the one whose session went past it.
     BudgetNear,
+    /// Someone named them, with `@`, in the description of an issue or in a comment, which then says what.
+    Mentioned,
 }
 
 impl Kind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Assigned,
         Self::Commented,
         Self::StateChanged,
@@ -44,6 +46,7 @@ impl Kind {
         Self::SlaNear,
         Self::SlaMissed,
         Self::BudgetNear,
+        Self::Mentioned,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -58,6 +61,7 @@ impl Kind {
             Self::SlaNear => "sla_near",
             Self::SlaMissed => "sla_missed",
             Self::BudgetNear => "budget_near",
+            Self::Mentioned => "mentioned",
         }
     }
 
