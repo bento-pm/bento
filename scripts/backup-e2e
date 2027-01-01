@@ -40,7 +40,7 @@ unfiltered() { pg psql "$DB_URL" -qAt -c "SET ROLE bento_tenant" -c "SELECT coun
 stop() { kill "$BENTO_PID"; wait "$BENTO_PID" 2>/dev/null || true; BENTO_PID=; }
 bento() { local method=$1 path=$2; shift 2; curl -sf -b "$WORK/jar" -X "$method" -H 'content-type: application/json' "$BENTO/api/v1$path" "$@"; }
 
-cargo build -q --locked -p bento-server
+[ -n "${E2E_BUILT:-}" ] || cargo build -q --locked -p bento-server
 pg psql "$DATABASE_URL" -qc "SET client_min_messages = warning" -c "DROP DATABASE IF EXISTS bento_backup_e2e" -c "CREATE DATABASE bento_backup_e2e"
 
 echo "An issue and its attachment…"

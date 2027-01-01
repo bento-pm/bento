@@ -29,6 +29,7 @@ tasks:
 
   app:web:size:
     desc: Compile the smallest client and fail when it is over 5.08 MB compressed (4.94 MB measured, and 3%)
+    env: { APP_WEB_MEASURE: "1" }
     cmds:
       - scripts/app-web --split
       - |

@@ -1,7 +1,7 @@
 name: Guest
 
 # The Linux that agent sessions boot in the browser (#293): built, then booted once to check its tools. Only when what it
-# is made of changes: it takes several minutes. image.yaml publishes it, in bento-shell's image.
+# is made of changes: it takes a few minutes. image.yaml publishes it, in bento-shell's image.
 on:
   pull_request:
     paths: [crates/bento-shell/guest/**, Dockerfile, .github/workflows/guest.yaml]
@@ -24,6 +24,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: docker build --target guest -t guest .
-      # Two replicas on different machines serve one image: these must be the same on both.
-      - run: docker run --rm guest sh -c 'cat /out/web/image.json; sha256sum /out/images/*/*'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Two replicas on different machines serve one image: these must be the same on both. A stage of the build reads
+      # them: loading the image into Docker to do so takes 16 s more.
+      - run: |
+          cp Dockerfile "$RUNNER_TEMP/Dockerfile"
+          printf '\nFROM guest AS sums\nRUN cat /out/web/image.json && sha256sum /out/images/*/*\n' >> "$RUNNER_TEMP/Dockerfile"
+      # From the cache of image.yaml, unless this changes the guest. Read only: the repository's caches are over their limit.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ runner.temp }}/Dockerfile
+          target: sums
+          cache-from: type=gha,scope=shell-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}

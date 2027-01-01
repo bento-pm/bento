@@ -18,22 +18,18 @@ concurrency:
   group: image-${{ github.ref }}
 
 jobs:
-  # Each architecture on a machine of its own: under emulation, the build takes hours.
+  # Each architecture on a machine of its own: under emulation, the build takes hours. Its five images are built together:
+  # they share one compilation.
   build:
     strategy:
       fail-fast: false
       matrix:
-        image:
-          - { name: server, target: "", suffix: "" }
-          - { name: git, target: bento-git, suffix: "-git" }
-          - { name: slack, target: bento-slack, suffix: "-slack" }
-          - { name: discord, target: bento-discord, suffix: "-discord" }
-          - { name: shell, target: bento-shell, suffix: "-shell" }
         arch:
           - { name: amd64, runner: ubuntu-24.04 }
           - { name: arm64, runner: ubuntu-24.04-arm }
     env:
-      IMAGE: ghcr.io/${{ github.repository }}${{ matrix.image.suffix }}
+      ARCH: ${{ matrix.arch.name }}
+      IMAGE: ghcr.io/${{ github.repository }}
     runs-on: ${{ matrix.arch.runner }}
     timeout-minutes: 90
     permissions:
@@ -50,46 +46,73 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
+      # Without PUSH, the images are loaded as bento:<name> and the cache is written. With it, they go out by digest.
+      # The caches have a name per image: ci.yaml and chart.yaml read them too.
+      - run: |
+          cat > "$RUNNER_TEMP/bake.hcl" <<'EOF'
+          variable "ARCH" {}
+          variable "IMAGE" {}
+          variable "PUSH" { default = "" }
+          variable "NAMES" { default = ["server", "git", "slack", "discord", "shell"] }
+          group "default" { targets = NAMES }
+          target "docker-metadata-action" {}
+          target "image" {
+            matrix = { image = NAMES }
+            name = image
+            inherits = ["docker-metadata-action"]
+            context = "."
+            target = image == "server" ? "" : "bento-${image}"
+            tags = PUSH == "" ? ["bento:${image}"] : []
+            output = [PUSH == "" ? "type=docker" : "type=image,name=${IMAGE}${image == "server" ? "" : "-${image}"},push-by-digest=true,name-canonical=true,push=true"]
+            cache-from = [for name in NAMES : "type=gha,scope=${name}-${ARCH}"]
+            cache-to = PUSH == "" ? ["type=gha,mode=max,scope=${image}-${ARCH}"] : []
+          }
+          EOF
 
       # Built once and loaded, so that nothing is pushed before the scan passes.
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:
-          context: .
-          target: ${{ matrix.image.target }}
-          load: true
-          tags: bento:scan
-          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.arch.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.arch.name }}
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: bento:scan
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
+          source: .
+          files: |
+            ${{ runner.temp }}/bake.hcl
+            ${{ steps.meta.outputs.bake-file-labels }}
+          provenance: false
+      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with: { version: v0.70.0, cache: true }
+      # All five at once. Nothing is written to the checkout: that would make the next build another one.
+      - run: |
+          trivy image --download-db-only --no-progress
+          printf '%s\n' server git slack discord shell | xargs -P 5 -I{} \
+            trivy image --skip-db-update --cache-backend memory --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 bento:{}
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # The same build, from the cache. Without a tag: no one gets it until both architectures are there.
+      # The same build, still in the builder. Without a tag: no one gets it until both architectures are there.
       - id: push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        # The digests are read from the metadata, in a variable: the provenance, which the image has, would not fit.
+        env: { PUSH: "1", BUILDX_METADATA_PROVENANCE: disabled }
         with:
-          context: .
-          target: ${{ matrix.image.target }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.arch.name }}
+          source: .
+          files: |
+            ${{ runner.temp }}/bake.hcl
+            ${{ steps.meta.outputs.bake-file-labels }}
           provenance: mode=max
           sbom: true
-      - run: mkdir -p .task/digests && touch ".task/digests/${DIGEST#sha256:}"
+      - run: |
+          for name in server git slack discord shell; do
+            digest=$(jq -re --arg name "$name" '.[$name]["containerimage.digest"]' <<<"$METADATA")
+            mkdir -p ".task/digests/$name" && touch ".task/digests/$name/${digest#sha256:}"
+          done
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          METADATA: ${{ steps.push.outputs.metadata }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digest-${{ matrix.image.name }}-${{ matrix.arch.name }}
-          path: .task/digests/*
+          name: digests-${{ matrix.arch.name }}
+          path: .task/digests
           if-no-files-found: error
           retention-days: 1
 
@@ -106,6 +129,7 @@ jobs:
           - { name: discord, suffix: "-discord" }
           - { name: shell, suffix: "-shell" }
     env:
+      NAME: ${{ matrix.name }}
       IMAGE: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -116,7 +140,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: digest-${{ matrix.name }}-*
+          pattern: digests-*
           path: digests
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -136,7 +160,7 @@ jobs:
       - id: push
         run: |
           images=()
-          for file in digests/*; do images+=("$IMAGE@sha256:$(basename "$file")"); done
+          for file in "digests/$NAME"/*; do images+=("$IMAGE@sha256:$(basename "$file")"); done
           [ "${#images[@]}" = 2 ] || { echo "::error::${#images[@]} architectures, not 2"; exit 1; }
           tags=()
           while read -r tag; do tags+=(-t "$tag"); done < <(jq -r '.tags[]' <<<"$DOCKER_METADATA_OUTPUT_JSON")

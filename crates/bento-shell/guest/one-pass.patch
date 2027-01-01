@@ -1,0 +1,36 @@
+For unkernel's build: compress the image with METADATA_BLOCKS reserved for its metadata, and a second time only if it
+takes another number. mkfs.erofs refuses too many blocks as it does too few, so the image is the same either way.
+
+--- a/guest/lib/image.sh
++++ b/guest/lib/image.sh
+@@ -227,15 +227,16 @@ distro_erofs() {
+ 		order=(--sort=tar --nofrag-first="$n" --MZ)
+ 		log="$out.log"
+ 		rm -f "$out"
+-		if "${mkfs[@]}" "${z[@]}" "${order[@]}" --MZ-front=1 "$out" "$tar" 2>"$log"; then
+-			mzblocks=1
++		if "${mkfs[@]}" "${z[@]}" "${order[@]}" --MZ-front="$METADATA_BLOCKS" "$out" "$tar" 2>"$log"; then
++			mzblocks=$METADATA_BLOCKS
+ 		else
+ 			mzblocks=$(sed -n 's/.*the metazone needs \([0-9]*\) blocks.*/\1/p' "$log")
+ 			[ -n "$mzblocks" ] || { cat "$log" >&2; exit 1; }
+ 			order+=(--MZ-front="$mzblocks")
++			echo "compressed twice: METADATA_BLOCKS is now $mzblocks" >&2
+ 		fi
+ 		rm -f "$log"
+-		if [ "$mzblocks" = 1 ]; then return; fi
++		if [ "$mzblocks" = "$METADATA_BLOCKS" ]; then return; fi
+ 		rm -f "$out"
+ 	fi
+ 	"${mkfs[@]}" "${z[@]}" "${order[@]}" "$out" "$tar"
+--- a/guest/tools/erofs-utils-patches/0001-mkfs.erofs-lay-out-file-data-in-tar-stream-order.patch
++++ b/guest/tools/erofs-utils-patches/0001-mkfs.erofs-lay-out-file-data-in-tar-stream-order.patch
+@@ -232,7 +232,7 @@ MIT (mkfs/main.c).
+ -	if (ret < 0)
+ -		return ret;
+ +	if (!bh) {
+-+		if (length > erofs_pos(sbi, sbi->metazone_rsvblks)) {
+++		if (length != erofs_pos(sbi, sbi->metazone_rsvblks)) {
+ +			erofs_err("the metazone needs %llu blocks, %u reserved (--MZ-front)",
+ +				  (length >> sbi->blkszbits) | 0ULL,
+ +				  sbi->metazone_rsvblks);

@@ -16,13 +16,15 @@ PIDS=()
 
 cleanup() {
     for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
+    # The next suite listens on the same ports.
+    for pid in "${PIDS[@]}"; do wait "$pid" 2>/dev/null || true; done
     if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
 }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; tail -20 "$WORK/out" >&2 || true; exit 1; }
 has() { grep -qF -- "$2" <<<"$1" || fail "expected « $2 » in: $1"; }
 
-cargo build -q --locked -p bento-server -p bento-cli
+[ -n "${E2E_BUILT:-}" ] || cargo build -q --locked -p bento-server -p bento-cli
 
 serve() { # name, port
     local db=bento_bt_$1

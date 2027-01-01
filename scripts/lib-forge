@@ -21,6 +21,8 @@ cleanup() {
     [ -n "${GIT_PID:-}" ] && kill "$GIT_PID" 2>/dev/null
     [ -n "${BENTO_PID:-}" ] && kill "$BENTO_PID" 2>/dev/null
     "$ENGINE" rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    # The next suite listens on the same ports.
+    for pid in "${GIT_PID:-}" "${BENTO_PID:-}"; do [ -z "$pid" ] || wait "$pid" 2>/dev/null || true; done
     if [ "${KEEP_LOGS:-}" != 1 ]; then rm -rf "${WORK:?}"; else echo "logs in $WORK"; fi
 }
 trap cleanup EXIT
@@ -28,7 +30,8 @@ fail() { echo "FAIL: $*" >&2; echo "--- bento-git" >&2; tail -30 "$WORK/git.log"
 # Waits up to 60 s for a command to succeed.
 until_ok() { for _ in $(seq 60); do if eval "$1" >/dev/null 2>&1; then return 0; fi; sleep 1; done; fail "$2"; }
 
-cargo build -q --locked -p bento-server -p bento-git
+# E2E_BUILT: every binary is there already, as on CI.
+[ -n "${E2E_BUILT:-}" ] || cargo build -q --locked -p bento-server -p bento-git
 
 echo "Forgejo…"
 "$ENGINE" run -d --name "$CONTAINER" --network host \
