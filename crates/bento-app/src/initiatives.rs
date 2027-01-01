@@ -329,7 +329,6 @@ impl State {
         self.change(request("POST", &path, Body::json(new)), |s, made: Result<Doc, Failure>, tx| match made {
             Ok(made) => {
                 // Made from a draft, it is in the doc now.
-                s.drop_draft(&Place::Project);
                 s.drop_draft(&Place::Cycle);
                 s.load_docs();
                 if let Some(to) = s.doc_route(&made.id) {

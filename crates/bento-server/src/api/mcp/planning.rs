@@ -1,16 +1,16 @@
 //! What issues are planned with: projects and their milestones, initiatives, labels and relations.
 
 use bento_api::{
-    Initiative, InitiativeChange, MilestoneChange, NewInitiative, NewLabel, NewMilestone, NewProject, NewRelation,
-    Project, ProjectChange, RelationKind,
+    Health, Initiative, InitiativeChange, MilestoneChange, NewInitiative, NewLabel, NewMilestone, NewProject,
+    NewProjectUpdate, NewRelation, Project, ProjectChange, ProjectUpdate, ProjectUpdateChange, RelationKind,
 };
-use bento_domain::{InitiativeId, MilestoneId, ProjectId};
+use bento_domain::{InitiativeId, MilestoneId, ProjectId, ProjectUpdateId};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::work::{DAY, ISSUE, args, done, lines, me, related, required, take, team, text_of};
+use super::work::{DAY, ISSUE, args, done, lines, listed, me, related, required, take, team, text_of};
 use super::{Ctx, Done, Tool};
-use crate::api::{Refusal, initiatives, issues, labels, projects};
+use crate::api::{Refusal, initiatives, issues, labels, project_updates, projects};
 
 const PROJECT: &str = "Id of the project, from list_projects.";
 const INITIATIVE: &str = "Id of an initiative, from list_initiatives.";
@@ -22,12 +22,14 @@ const ALL_REPOSITORIES: &str = "Addresses of all its git repositories, by HTTPS 
                                 has. To add one, send those of get_project too; [] takes them all off.";
 const ONE_OF: &str = "Give `project` to add a milestone to it, or `milestone` to change that one: not both.";
 
+const ONE_UPDATE: &str = "Give `project` to post an update on it, or `update` to change that one: not both.";
+
 pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "get_project",
-            description: "Read a project: its description in Markdown, its git repositories, and its milestones, in order, \
-                          with their ids.",
+            description: "Read a project: its health, its description in Markdown, its git repositories, and its \
+                          milestones, in order, with their ids. list_project_updates says how it goes.",
             writes: false,
             input: || required(json!({ "project": { "type": "string", "description": PROJECT } }), &["project"]),
             run: |ctx, args| Box::pin(get_project(ctx, args)),
@@ -103,6 +105,30 @@ pub fn tools() -> Vec<Tool> {
                 }))
             },
             run: |ctx, args| Box::pin(save_milestone(ctx, args)),
+        },
+        Tool {
+            name: "list_project_updates",
+            description: "What people said of how a project goes, the latest first: a health and a text in Markdown.",
+            writes: false,
+            input: || required(json!({ "project": { "type": "string", "description": PROJECT } }), &["project"]),
+            run: |ctx, args| Box::pin(list_updates(ctx, args)),
+        },
+        Tool {
+            name: "save_project_update",
+            description: "Post an update on a project, in this member's name: give `project`, `health` and `body`. \
+                          Everyone who sees the project reads it, so show it to the person first. Or change one they \
+                          posted: give `update` and what changes. For the lead, and who may change the project.",
+            writes: true,
+            input: || {
+                super::work::object(json!({
+                    "project": { "type": "string", "description": "To post one: id of the project." },
+                    "update": { "type": "string",
+                        "description": "To change one: its id, from list_project_updates." },
+                    "health": { "enum": Health::ALL },
+                    "body": { "type": "string", "description": "Markdown." },
+                }))
+            },
+            run: |ctx, args| Box::pin(save_update(ctx, args)),
         },
         Tool {
             name: "create_initiative",
@@ -208,9 +234,10 @@ fn target(day: Option<&str>) -> String {
 
 fn project_done(verb: &str, project: Project) -> Result<Done, Refusal> {
     let head = format!(
-        "{verb}{}, {}{}, {}% done (id {}).",
+        "{verb}{}, {}{}{}, {}% done (id {}).",
         project.name,
         project.status.name(),
+        project.health.map(|health| format!(", {}", health.name().to_lowercase())).unwrap_or_default(),
         target(project.target_date.as_deref()),
         project.progress.percent(),
         project.id
@@ -268,6 +295,34 @@ async fn save_milestone(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
         _ => return Err(Refusal::invalid(ONE_OF)),
     };
     project_done("Saved a milestone of ", project)
+}
+
+fn said(update: &ProjectUpdate) -> String {
+    format!("{} by {} at {}, {}: {}", update.id, update.author, update.created_at, update.health.name(), update.body)
+}
+
+async fn list_updates(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
+    let project: ProjectId = id(&mut given, "project", PROJECT)?;
+    let list = project_updates::list(&ctx.stores, &ctx.workspace, project).await?.0;
+    let text = lines(format!("{} updates.", list.len()), list.iter().map(said));
+    listed("updates", list, text)
+}
+
+async fn save_update(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {
+    let (stores, workspace) = (&ctx.stores, &ctx.workspace);
+    let update = match (take(&mut given, "project"), take(&mut given, "update")) {
+        (Some(project), None) => {
+            let new: NewProjectUpdate = args(given)?;
+            project_updates::create(stores, workspace, args(project)?, &new).await?.0
+        }
+        (None, Some(update)) => {
+            let update: ProjectUpdateId = args(update)?;
+            let change: ProjectUpdateChange = args(given)?;
+            project_updates::change_one(stores, workspace, update, &change).await?.0
+        }
+        _ => return Err(Refusal::invalid(ONE_UPDATE)),
+    };
+    done(format!("Saved the update {}", said(&update)), update)
 }
 
 async fn create_initiative(ctx: &Ctx, mut given: Value) -> Result<Done, Refusal> {

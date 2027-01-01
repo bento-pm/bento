@@ -1297,6 +1297,30 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Delete one's update
+    ///
+    /// For good. The one before gives the health of the project again.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `update`: Id of the update
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/project-updates/{update}`
+    pub async fn delete_project_update(&self, id: &str, update: &str) -> Result<Vec<bento_api::ProjectUpdate>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/project-updates/{update}", id = segment(id), update = segment(update)));
+        Self::json(request).await
+    }
+
+    /// Change one's update
+    ///
+    /// - `id`: Id of the workspace
+    /// - `update`: Id of the update
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/project-updates/{update}`
+    pub async fn change_project_update(&self, id: &str, update: &str, body: &bento_api::ProjectUpdateChange) -> Result<bento_api::ProjectUpdate> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/project-updates/{update}", id = segment(id), update = segment(update))).json(body);
+        Self::json(request).await
+    }
+
     /// List the projects
     ///
     /// - `id`: Id of the workspace
@@ -1319,7 +1343,7 @@ impl Client {
 
     /// Delete a project
     ///
-    /// Its issues stay, out of any project. Its milestones go.
+    /// Its issues stay, out of any project. Its milestones, its updates and its docs go.
     ///
     /// - `id`: Id of the workspace
     /// - `project`: Id of the project
@@ -1389,6 +1413,30 @@ impl Client {
     /// `POST /api/v1/workspaces/{id}/projects/{project}/milestones`
     pub async fn create_milestone(&self, id: &str, project: &str, body: &bento_api::NewMilestone) -> Result<bento_api::Project> {
         let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/projects/{project}/milestones", id = segment(id), project = segment(project))).json(body);
+        Self::json(request).await
+    }
+
+    /// List the updates of a project
+    ///
+    /// - `id`: Id of the workspace
+    /// - `project`: Id of the project
+    ///
+    /// `GET /api/v1/workspaces/{id}/projects/{project}/updates`
+    pub async fn read_project_updates(&self, id: &str, project: &str) -> Result<Vec<bento_api::ProjectUpdate>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/projects/{project}/updates", id = segment(id), project = segment(project)));
+        Self::json(request).await
+    }
+
+    /// Post an update on a project
+    ///
+    /// How it goes: a health, which becomes that of the project, and a text. For its lead, and the members who may change it.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `project`: Id of the project
+    ///
+    /// `POST /api/v1/workspaces/{id}/projects/{project}/updates`
+    pub async fn create_project_update(&self, id: &str, project: &str, body: &bento_api::NewProjectUpdate) -> Result<bento_api::ProjectUpdate> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/projects/{project}/updates", id = segment(id), project = segment(project))).json(body);
         Self::json(request).await
     }
 

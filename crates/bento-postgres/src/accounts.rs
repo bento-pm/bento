@@ -1,14 +1,16 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AccountStore, Result, StoreError};
 use bento_domain::{
-    Credentials, EmailNotifications, MemberId, StoredImage, TeamDetails, TeamKey, User, UserId, WorkspaceId,
+    Credentials, Device, EmailNotifications, MemberId, OpenSession, SessionId, StoredImage, TeamDetails, TeamKey, User,
+    UserId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Postgres, error, members, teams};
+use crate::{Postgres, error, log, members, teams};
 
+type OpenRow = (Uuid, Option<String>, Option<String>, Option<DateTime<Utc>>, Option<DateTime<Utc>>, bool);
 type UserRow = (Uuid, String, String, Option<Uuid>, bool, Option<String>, String, Option<String>);
 
 /// The accounts `u` of an email that may sign in with a password: not when a provider of theirs turned passwords off.
@@ -60,10 +62,18 @@ impl AccountStore for Postgres {
         Ok(row.map(|(id, _, password_hash, _)| Credentials { user: UserId(id), password_hash }))
     }
 
-    async fn open_session(&self, token_hash: &str, user: UserId, expires_at: DateTime<Utc>) -> Result<()> {
-        sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)")
+    async fn open_session(
+        &self,
+        token_hash: &str,
+        user: UserId,
+        device: &Device,
+        expires_at: DateTime<Utc>,
+    ) -> Result<()> {
+        sqlx::query("INSERT INTO sessions (token_hash, user_id, app, system, expires_at) VALUES ($1, $2, $3, $4, $5)")
             .bind(token_hash)
             .bind(user.0)
+            .bind(&device.app)
+            .bind(&device.system)
             .bind(expires_at)
             .execute(self.everywhere())
             .await
@@ -72,11 +82,16 @@ impl AccountStore for Postgres {
     }
 
     async fn session_user(&self, token_hash: &str) -> Result<Option<User>> {
+        // Once in five minutes at most, so that reading does not write each time.
         let row: Option<UserRow> = sqlx::query_as(
-            "SELECT u.id, u.email, u.name, u.current_workspace_id, u.is_admin, u.avatar_key, u.email_notifications,
+            "WITH s AS (SELECT token_hash, user_id FROM sessions WHERE token_hash = $1 AND expires_at > now()),
+             used AS (
+                 UPDATE sessions a SET last_used_at = now() FROM s
+                 WHERE a.token_hash = s.token_hash
+                   AND (a.last_used_at IS NULL OR a.last_used_at < now() - interval '5 minutes'))
+             SELECT u.id, u.email, u.name, u.current_workspace_id, u.is_admin, u.avatar_key, u.email_notifications,
                     u.language
-             FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = $1 AND s.expires_at > now()",
+             FROM s JOIN users u ON u.id = s.user_id",
         )
         .bind(token_hash)
         .fetch_optional(self.everywhere())
@@ -95,12 +110,64 @@ impl AccountStore for Postgres {
     }
 
     async fn close_session(&self, token_hash: &str) -> Result<()> {
-        sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
+        let user: Option<Uuid> = sqlx::query_scalar("DELETE FROM sessions WHERE token_hash = $1 RETURNING user_id")
             .bind(token_hash)
-            .execute(self.everywhere())
+            .fetch_optional(&mut *tx)
             .await
             .map_err(error)?;
-        Ok(())
+        if let Some(user) = user {
+            log::signed_out(&mut tx, user).await?;
+        }
+        tx.commit().await.map_err(error)
+    }
+
+    async fn open_sessions(&self, user: UserId, current: &str) -> Result<Vec<OpenSession>> {
+        let rows: Vec<OpenRow> = sqlx::query_as(
+            "SELECT id, app, system, opened_at, last_used_at, token_hash = $2 FROM sessions
+             WHERE user_id = $1 AND expires_at > now()
+             ORDER BY token_hash = $2 DESC, last_used_at DESC NULLS LAST, opened_at DESC NULLS LAST, id",
+        )
+        .bind(user.0)
+        .bind(current)
+        .fetch_all(self.everywhere())
+        .await
+        .map_err(error)?;
+        let session = |(id, app, system, opened_at, last_used_at, current): OpenRow| OpenSession {
+            id: SessionId(id),
+            device: Device { app, system },
+            opened_at,
+            last_used_at,
+            current,
+        };
+        Ok(rows.into_iter().map(session).collect())
+    }
+
+    async fn close_open_session(&self, user: UserId, id: SessionId) -> Result<()> {
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
+        let closed = sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND id = $2")
+            .bind(user.0)
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        if closed.rows_affected() == 0 {
+            return Err(StoreError::NotFound);
+        }
+        log::signed_out(&mut tx, user.0).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn close_other_sessions(&self, user: UserId, current: &str) -> Result<()> {
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2")
+            .bind(user.0)
+            .bind(current)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        log::signed_out(&mut tx, user.0).await?;
+        tx.commit().await.map_err(error)
     }
 
     async fn ask_reset(&self, email: &str, token_hash: &str) -> Result<Option<(String, Option<String>)>> {
@@ -158,6 +225,7 @@ impl AccountStore for Postgres {
             .await
             .map_err(error)?;
         sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(user).execute(&mut *tx).await.map_err(error)?;
+        log::signed_out(&mut tx, user).await?;
         tx.commit().await.map_err(error)?;
         Ok(UserId(user))
     }
@@ -348,12 +416,125 @@ mod tests {
         let pg = Postgres(pool);
         let user = new_user(&pg, "a@b.c").await;
         let at = |hours| Utc::now().checked_add_signed(TimeDelta::hours(hours)).unwrap();
-        pg.open_session("live", user, at(1)).await.unwrap();
-        pg.open_session("old", user, at(-1)).await.unwrap();
+        pg.open_session("live", user, &Device::default(), at(1)).await.unwrap();
+        pg.open_session("old", user, &Device::default(), at(-1)).await.unwrap();
         assert_eq!(pg.session_user("live").await.unwrap().unwrap().id, user);
         assert_eq!(pg.session_user("old").await.unwrap(), None);
         pg.close_session("live").await.unwrap();
         assert_eq!(pg.session_user("live").await.unwrap(), None);
+    }
+
+    #[sqlx::test]
+    async fn someone_sees_and_closes_only_their_own_sessions(pool: PgPool) {
+        let pg = Postgres(pool);
+        let [ann, bob] = [new_user(&pg, "ann@b.c").await, new_user(&pg, "bob@b.c").await];
+        let at = |hours| Utc::now().checked_add_signed(TimeDelta::hours(hours)).unwrap();
+        let phone = Device { app: Some("Safari".into()), system: Some("iPhone".into()) };
+        pg.open_session("laptop", ann, &Device::default(), at(1)).await.unwrap();
+        pg.open_session("phone", ann, &phone, at(1)).await.unwrap();
+        pg.open_session("over", ann, &phone, at(-1)).await.unwrap();
+        pg.open_session("bobs", bob, &phone, at(1)).await.unwrap();
+
+        let list = pg.open_sessions(ann, "laptop").await.unwrap();
+        assert_eq!(list.iter().map(|s| s.current).collect::<Vec<_>>(), [true, false], "the one in use, then the rest");
+        assert_eq!((&list[0].device, &list[1].device), (&Device::default(), &phone));
+        assert!(list.iter().all(|s| s.opened_at.is_some() && s.last_used_at.is_some()));
+        let bobs = pg.open_sessions(bob, "bobs").await.unwrap();
+        assert_eq!(bobs.len(), 1);
+
+        assert!(matches!(pg.close_open_session(ann, bobs[0].id).await, Err(StoreError::NotFound)), "not hers");
+        pg.close_open_session(ann, list[1].id).await.unwrap();
+        assert!(matches!(pg.close_open_session(ann, list[1].id).await, Err(StoreError::NotFound)), "closed");
+        assert_eq!(pg.session_user("phone").await.unwrap(), None);
+        pg.open_session("tablet", ann, &phone, at(1)).await.unwrap();
+        pg.close_other_sessions(ann, "laptop").await.unwrap();
+        assert_eq!(pg.session_user("tablet").await.unwrap(), None);
+        assert!(pg.session_user("laptop").await.unwrap().is_some(), "the one in use");
+        assert!(pg.session_user("bobs").await.unwrap().is_some(), "bob stays");
+    }
+
+    #[sqlx::test]
+    async fn the_last_use_is_written_once_in_a_while(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ann = new_user(&pg, "ann@b.c").await;
+        let later = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
+        pg.open_session("s", ann, &Device::default(), later).await.unwrap();
+        let used_after = async |ago: &str| {
+            let set = "UPDATE sessions SET last_used_at = now() - $1::interval RETURNING last_used_at";
+            let before: Option<DateTime<Utc>> = sqlx::query_scalar(set).bind(ago).fetch_one(&pg.0).await.unwrap();
+            pg.session_user("s").await.unwrap().unwrap();
+            pg.open_sessions(ann, "s").await.unwrap()[0].last_used_at != before
+        };
+        assert!(!used_after("4 minutes").await);
+        assert!(used_after("6 minutes").await);
+        sqlx::query("UPDATE sessions SET last_used_at = NULL").execute(&pg.0).await.unwrap();
+        pg.session_user("s").await.unwrap().unwrap();
+        assert!(pg.open_sessions(ann, "s").await.unwrap()[0].last_used_at.is_some(), "one opened before the update");
+    }
+
+    /// The migrations up to the one before, a session, then the rest: what an update does.
+    #[sqlx::test(migrations = false)]
+    async fn the_update_signs_nobody_out(pool: PgPool) {
+        let mut migrator = sqlx::migrate!();
+        let all = migrator.migrations.clone();
+        migrator.migrations = all.iter().filter(|m| m.version < 72).cloned().collect::<Vec<_>>().into();
+        migrator.run(&pool).await.unwrap();
+        let ann: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (email, name, password_hash) VALUES ('ann@b.c', 'Ann', 'x') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let old = "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '1 day')";
+        for token in ["one", "two"] {
+            sqlx::query(old).bind(token).bind(ann).execute(&pool).await.unwrap();
+        }
+        migrator.migrations = all;
+        migrator.run(&pool).await.unwrap();
+
+        let (pg, ann) = (Postgres(pool), UserId(ann));
+        let list = pg.open_sessions(ann, "one").await.unwrap();
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().all(|s| (s.opened_at, s.last_used_at, &s.device) == (None, None, &Device::default())));
+        assert!(pg.session_user("one").await.unwrap().is_some() && pg.session_user("two").await.unwrap().is_some());
+        pg.close_open_session(ann, list[1].id).await.unwrap();
+        assert!(pg.session_user("one").await.unwrap().is_some() && pg.session_user("two").await.unwrap().is_none());
+        // A server not updated yet still opens some, while the others are.
+        sqlx::query(old).bind("three").bind(ann.0).execute(&pg.0).await.unwrap();
+        assert!(pg.open_sessions(ann, "one").await.unwrap()[1].opened_at.is_some());
+    }
+
+    #[sqlx::test]
+    async fn every_server_hears_of_a_session_closed(pool: PgPool) {
+        use bento_domain::Notice;
+        use bento_domain::ports::ChangeLog;
+        let pg = Postgres(pool);
+        let ann = new_user(&pg, "ann@b.c").await;
+        let later = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
+        let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let heard = move |notice| drop(tell.send(notice));
+        let check = async {
+            assert_eq!(told.recv().await.unwrap(), Notice::Missed, "listening");
+            for how in ["sign out", "one", "others", "reset"] {
+                pg.open_session("here", ann, &Device::default(), later).await.unwrap();
+                match how {
+                    "sign out" => pg.close_session("here").await.unwrap(),
+                    "one" => {
+                        let id = pg.open_sessions(ann, "here").await.unwrap()[0].id;
+                        pg.close_open_session(ann, id).await.unwrap();
+                    }
+                    "others" => pg.close_other_sessions(ann, "elsewhere").await.unwrap(),
+                    _ => {
+                        pg.ask_reset("ann@b.c", "link").await.unwrap();
+                        pg.reset_password("link", "new").await.unwrap();
+                    }
+                }
+                let next = tokio::time::timeout(std::time::Duration::from_secs(5), told.recv()).await;
+                assert_eq!(next.expect(how), Some(Notice::SignedOut(ann)), "{how}");
+                assert_eq!(pg.session_user("here").await.unwrap(), None, "{how}");
+            }
+        };
+        tokio::select! { ended = pg.watch(&heard) => panic!("{ended:?}"), () = check => {} }
     }
 
     #[sqlx::test]
@@ -366,7 +547,7 @@ mod tests {
         assert_eq!(pg.reset_email("first").await.unwrap(), None, "the last link replaces the others");
         assert_eq!(pg.reset_email("second").await.unwrap(), Some("ann@b.c".into()));
         let later = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
-        pg.open_session("phone", ann, later).await.unwrap();
+        pg.open_session("phone", ann, &Device::default(), later).await.unwrap();
 
         assert!(matches!(pg.reset_password("first", "new").await, Err(StoreError::NotFound)));
         assert_eq!(pg.reset_password("second", "new").await.unwrap(), ann);
@@ -419,8 +600,8 @@ mod tests {
         let pg = Postgres(pool);
         let user = new_user(&pg, "a@b.c").await;
         let at = |hours| Utc::now().checked_add_signed(TimeDelta::hours(hours)).unwrap();
-        pg.open_session("live", user, at(1)).await.unwrap();
-        pg.open_session("old", user, at(-1)).await.unwrap();
+        pg.open_session("live", user, &Device::default(), at(1)).await.unwrap();
+        pg.open_session("old", user, &Device::default(), at(-1)).await.unwrap();
         assert_eq!(pg.purge_sessions(Utc::now()).await.unwrap(), 1);
         assert_eq!(pg.session_user("live").await.unwrap().unwrap().id, user);
         assert_eq!(pg.purge_sessions(Utc::now()).await.unwrap(), 0);

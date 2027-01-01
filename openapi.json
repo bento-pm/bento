@@ -1167,6 +1167,145 @@
         ]
       }
     },
+    "/api/v1/me/sessions": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "List your open sessions",
+        "description": "Where you are signed in: the one that asks first, then the last used.",
+        "operationId": "read_open_sessions",
+        "responses": {
+          "200": {
+            "description": "Your open sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OpenSession"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign out of your other sessions",
+        "description": "Only the one that asks stays open. The others stop working at once, and their live connections are closed.",
+        "operationId": "close_other_sessions",
+        "responses": {
+          "200": {
+            "description": "Signed out: the session left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OpenSession"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign out of one of your sessions",
+        "description": "It stops working at once, and its live connections are closed.",
+        "operationId": "close_open_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed out: the sessions left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OpenSession"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/oauth/requests/{token}": {
       "get": {
         "tags": [
@@ -13103,6 +13242,166 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/project-updates/{update}": {
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Delete one's update",
+        "description": "For good. The one before gives the health of the project again.",
+        "operationId": "delete_project_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "update",
+            "in": "path",
+            "description": "Id of the update",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: those left, the latest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectUpdate"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Someone else's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such update",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Change one's update",
+        "operationId": "change_project_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "update",
+            "in": "path",
+            "description": "Id of the update",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectUpdateChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectUpdate"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Someone else's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such update",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A text that is empty or too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/projects": {
       "get": {
         "tags": [
@@ -13297,7 +13596,7 @@
           "projects"
         ],
         "summary": "Delete a project",
-        "description": "Its issues stay, out of any project. Its milestones go.",
+        "description": "Its issues stay, out of any project. Its milestones, its updates and its docs go.",
         "operationId": "delete_project",
         "parameters": [
           {
@@ -13916,6 +14215,156 @@
           },
           "422": {
             "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/projects/{project}/updates": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List the updates of a project",
+        "operationId": "read_project_updates",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Id of the project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The latest first: its health is that of the project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectUpdate"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Post an update on a project",
+        "description": "How it goes: a health, which becomes that of the project, and a text. For its lead, and the members who may change it.",
+        "operationId": "create_project_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Id of the project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewProjectUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Posted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectUpdate"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A guest who does not lead it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A text that is empty or too long",
             "content": {
               "application/json": {
                 "schema": {
@@ -21389,6 +21838,15 @@
           }
         }
       },
+      "Health": {
+        "type": "string",
+        "description": "How a project goes, as its people see it.",
+        "enum": [
+          "on_track",
+          "at_risk",
+          "off_track"
+        ]
+      },
       "IdentityProvider": {
         "type": "object",
         "description": "An OpenID Connect provider. Its secret is never sent back.",
@@ -23922,6 +24380,23 @@
         },
         "additionalProperties": false
       },
+      "NewProjectUpdate": {
+        "type": "object",
+        "required": [
+          "health",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Markdown, 1 to 10,000 characters."
+          },
+          "health": {
+            "$ref": "#/components/schemas/Health"
+          }
+        },
+        "additionalProperties": false
+      },
       "NewRecurringTask": {
         "type": "object",
         "required": [
@@ -24478,6 +24953,51 @@
           "deactivate"
         ]
       },
+      "OpenSession": {
+        "type": "object",
+        "description": "Where the signed-in person is signed in. Not a session of an agent.",
+        "required": [
+          "id",
+          "current"
+        ],
+        "properties": {
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The browser it was opened with, such as `Firefox`, or `Bento` for its app. None: not known."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "The one that asks."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, in UTC, to within five minutes. None: not used since this is recorded."
+          },
+          "opened_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, in UTC. None: opened before this was recorded."
+          },
+          "system": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Such as `Windows` or `iPhone`. None: not known."
+          }
+        }
+      },
       "Operator": {
         "type": "string",
         "enum": [
@@ -24677,6 +25197,17 @@
               "null"
             ],
             "format": "int64"
+          },
+          "health": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Health",
+                "description": "That of its latest update. None: nobody posted one."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "type": "string"
@@ -24911,6 +25442,74 @@
           "completed",
           "canceled"
         ]
+      },
+      "ProjectUpdate": {
+        "type": "object",
+        "description": "What someone said of how a project goes, on a day.",
+        "required": [
+          "id",
+          "project",
+          "author",
+          "health",
+          "body",
+          "created_at"
+        ],
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Id of a membership in the workspace."
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339, in UTC."
+          },
+          "edited_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "health": {
+            "$ref": "#/components/schemas/Health"
+          },
+          "id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string",
+            "description": "Id of the project."
+          }
+        }
+      },
+      "ProjectUpdateChange": {
+        "type": "object",
+        "description": "Fields left out keep their value.",
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown, 1 to 10,000 characters.",
+            "default": null
+          },
+          "health": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Health"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
       },
       "Proof": {
         "type": "object",
@@ -27773,7 +28372,7 @@
     },
     {
       "name": "projects",
-      "description": "Projects across teams, and their milestones"
+      "description": "Projects across teams, their milestones and their updates"
     },
     {
       "name": "initiatives",

@@ -204,6 +204,23 @@ pub struct Account {
     pub language: Option<String>,
 }
 
+/// Where the signed-in person is signed in. Not a session of an agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OpenSession {
+    pub id: String,
+    /// The browser it was opened with, such as `Firefox`, or `Bento` for its app. None: not known.
+    pub app: Option<String>,
+    /// Such as `Windows` or `iPhone`. None: not known.
+    pub system: Option<String>,
+    /// RFC 3339, in UTC. None: opened before this was recorded.
+    pub opened_at: Option<String>,
+    /// RFC 3339, in UTC, to within five minutes. None: not used since this is recorded.
+    pub last_used_at: Option<String>,
+    /// The one that asks.
+    pub current: bool,
+}
+
 /// How often what lands in someone's inbox is sent to them by email, when the server sends email. Nothing already
 /// read in the app is sent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -3933,6 +3950,9 @@ pub struct Project {
     /// Id of the membership of who created it.
     pub creator: Option<String>,
     pub progress: Progress,
+    /// That of its latest update. None: nobody posted one.
+    #[serde(default)]
+    pub health: Option<Health>,
     /// Markdown. Only with one project.
     pub description: Option<String>,
     pub description_version: Option<i64>,
@@ -4072,6 +4092,67 @@ pub struct MilestoneChange {
     /// Where it goes, from 0. The others make room.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<u32>,
+}
+
+/// How a project goes, as its people see it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Health {
+    #[default]
+    OnTrack,
+    AtRisk,
+    OffTrack,
+}
+
+impl Health {
+    pub const ALL: [Self; 3] = [Self::OnTrack, Self::AtRisk, Self::OffTrack];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::OnTrack => "On track",
+            Self::AtRisk => "At risk",
+            Self::OffTrack => "Off track",
+        }
+    }
+}
+
+/// What someone said of how a project goes, on a day.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProjectUpdate {
+    pub id: String,
+    /// Id of the project.
+    pub project: String,
+    /// Id of a membership in the workspace.
+    pub author: String,
+    pub health: Health,
+    /// Markdown.
+    pub body: String,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+    pub edited_at: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewProjectUpdate {
+    pub health: Health,
+    /// Markdown, 1 to 10,000 characters.
+    pub body: String,
+}
+
+/// Fields left out keep their value.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct ProjectUpdateChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health: Option<Health>,
+    /// Markdown, 1 to 10,000 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
 }
 
 /// Where an initiative is.

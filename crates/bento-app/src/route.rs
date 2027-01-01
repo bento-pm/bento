@@ -104,6 +104,8 @@ pub enum Route {
     ApiKeys,
     /// The applications the signed-in member let act as them over OAuth, in the current workspace.
     ConnectedApps,
+    /// Where they are signed in. Not the sessions of agents.
+    OpenSessions,
     /// `/oauth/consent?request={token}`: an application asks to act as the signed-in person.
     Consent(String),
     /// Where the events of the current workspace are sent.
@@ -196,6 +198,7 @@ impl Route {
             ["settings", "members"] => Self::Members,
             ["settings", "api-keys"] => Self::ApiKeys,
             ["settings", "connected-apps"] => Self::ConnectedApps,
+            ["settings", "open-sessions"] => Self::OpenSessions,
             ["oauth", "consent"] => Self::Consent(query_value(url, "request").unwrap_or_default()),
             ["settings", "webhooks"] => Self::Webhooks,
             ["settings", "github"] => Self::GitHub,
@@ -363,6 +366,7 @@ impl Route {
             Self::Members => "/settings/members",
             Self::ApiKeys => "/settings/api-keys",
             Self::ConnectedApps => "/settings/connected-apps",
+            Self::OpenSessions => "/settings/open-sessions",
             Self::Consent(token) => return format!("/oauth/consent?request={}", encode(token)),
             Self::Webhooks => "/settings/webhooks",
             Self::GitHub => "/settings/github",
@@ -419,6 +423,7 @@ impl Route {
             Self::Members => t!("common.members"),
             Self::ApiKeys => t!("route.api-keys"),
             Self::ConnectedApps => t!("route.connected-apps"),
+            Self::OpenSessions => t!("route.open-sessions"),
             Self::Consent(_) => t!("route.allow-an-application"),
             Self::Webhooks => t!("route.webhooks"),
             Self::GitHub => "GitHub",
@@ -550,6 +555,7 @@ mod tests {
             Route::Members,
             Route::ApiKeys,
             Route::ConnectedApps,
+            Route::OpenSessions,
             Route::Webhooks,
             Route::GitHub,
             Route::Ai,

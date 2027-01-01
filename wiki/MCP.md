@@ -57,9 +57,11 @@ in the app, no more. `search_issues` lists issues only, with filters.
 
 | Tool | What it does | Needs |
 |---|---|---|
-| `get_project` | One project: its description and its milestones, with their ids | read |
+| `get_project` | One project: its health, its description and its milestones, with their ids | read |
 | `create_project`, `update_project` | Its name, summary, status, lead, teams, initiative, dates, color and git repositories | write |
 | `save_milestone` | Adds a milestone to a project, or changes one | write |
+| `list_project_updates` | What people said of how a project goes, the latest first | read |
+| `save_project_update` | Posts an update on a project, with its health, or changes one of yours | write |
 | `create_initiative`, `update_initiative` | Its name, status, owner and target date | write |
 | `create_issue`, `update_issue` | Also the due date, the estimate, the parent and the milestone. `update_issue` moves an issue to another of your teams too: it gets a new identifier, and the old one still works | write |
 | `get_issue` | Also the parent, the sub-issues and the relations | read |
@@ -67,7 +69,7 @@ in the app, no more. `search_issues` lists issues only, with filters.
 | `create_label` | A label of a team, or a shared one if you are an admin | write |
 
 The rights are those of the app. `edit_document` changes a description once it is written. An assistant deletes no
-project, milestone, initiative or label: that stays in the app.
+project, milestone, project update, initiative or label: that stays in the app.
 
 ## Steer your agents
 

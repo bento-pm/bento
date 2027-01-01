@@ -3,6 +3,7 @@ mod api;
 #[rustfmt::skip]
 mod auth;
 mod config;
+mod device;
 mod export;
 mod github;
 mod github_sync;
@@ -38,8 +39,8 @@ use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocStore, DocumentStore, EventStore, ExportStore, ExtensionStore, GitHubStore, IdentityStore, InboxStore,
     InitiativeStore, InstanceStore, IssueStore, IssueTemplateStore, LabelStore, LinkStore, MemberStore, MergeRuleStore,
-    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore, SearchStore,
-    SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
+    OAuthStore, OpenIdClient, ProjectStore, ProjectUpdateStore, RecurringTaskStore, ReviewStore, RunnerStore,
+    SavedViewStore, SearchStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -64,6 +65,7 @@ pub struct Stores {
     pub labels: Arc<dyn LabelStore>,
     pub views: Arc<dyn SavedViewStore>,
     pub projects: Arc<dyn ProjectStore>,
+    pub project_updates: Arc<dyn ProjectUpdateStore>,
     pub initiatives: Arc<dyn InitiativeStore>,
     pub docs: Arc<dyn DocStore>,
     pub search: Arc<dyn SearchStore>,
@@ -106,6 +108,7 @@ impl Stores {
             labels: postgres.clone(),
             views: postgres.clone(),
             projects: postgres.clone(),
+            project_updates: postgres.clone(),
             initiatives: postgres.clone(),
             docs: postgres.clone(),
             search: postgres.clone(),

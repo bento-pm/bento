@@ -96,6 +96,7 @@ fn body(project: bento_domain::Project, forges: &[Forge]) -> Result<Project, Ref
         teams: details.teams.iter().map(ToString::to_string).collect(),
         creator: project.creator.map(|member| member.to_string()),
         progress: progress(project.progress),
+        health: project.health.map(super::project_updates::health_of),
         description: None,
         description_version: None,
         milestones: None,
@@ -205,7 +206,7 @@ pub(super) async fn visible(
 }
 
 /// The guests only read.
-fn may_change(workspace: &Workspace) -> Result<(), Refusal> {
+pub(super) fn may_change(workspace: &Workspace) -> Result<(), Refusal> {
     if workspace.is_guest() {
         Err(Refusal::new(StatusCode::FORBIDDEN, "Guests cannot change projects."))
     } else {
@@ -378,7 +379,7 @@ pub(super) async fn change(
 
 /// Delete a project
 ///
-/// Its issues stay, out of any project. Its milestones go.
+/// Its issues stay, out of any project. Its milestones, its updates and its docs go.
 #[utoipa::path(tag = "projects", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("project" = String, Path, description = "Id of the project"),

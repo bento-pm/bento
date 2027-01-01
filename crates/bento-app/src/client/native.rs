@@ -71,6 +71,8 @@ static AGENT: LazyLock<Agent> = LazyLock::new(|| {
     // The platform's certificates, so a company or home authority works as it does in a browser.
     let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build();
     Agent::config_builder()
+        // What the list of open sessions calls this app.
+        .user_agent(concat!("Bento/", env!("CARGO_PKG_VERSION"), " (").to_owned() + std::env::consts::OS + ")")
         .tls_config(tls)
         .http_status_as_error(false)
         // A redirect would take the session cookie somewhere else.
