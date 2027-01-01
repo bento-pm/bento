@@ -2,6 +2,7 @@
 //! Both complete while typed: `@` and a name, or a team's key and a dash, in a description or a comment.
 
 use bento_api::IssuePage;
+use bento_collab::{Names, mention, replace};
 use rune::{El, Key, KeyEvent, Tx, col, row};
 
 use crate::client::Failure;
@@ -13,66 +14,20 @@ use crate::ui::label;
 
 const SHOWN: usize = 6;
 
-/// Who can be named: a member's id and name.
-pub type Names<'a> = [(&'a str, &'a str)];
-
 /// `text` with each identifier of a team in `keys` made a link to its issue in `workspace`, and each `@` and a name in
 /// `names` a link to their page, outside code and links.
 pub fn linked(text: &str, workspace: &str, keys: &[String], names: &Names) -> String {
     if keys.is_empty() && names.is_empty() {
         return text.to_owned();
     }
-    let mut out = String::with_capacity(text.len());
-    let mut fence: Option<&str> = None;
-    for line in text.split_inclusive('\n') {
-        let marker = line.trim_start().get(..3).filter(|start| matches!(*start, "```" | "~~~"));
-        match (fence, marker) {
-            (None, Some(start)) => fence = Some(start),
-            (Some(open), Some(start)) if open == start => fence = None,
-            _ if fence.is_none() => {
-                out.push_str(&linked_line(line, workspace, keys, names));
-                continue;
-            }
-            _ => {}
+    replace(text, |rest| {
+        if let Some((id, name)) = mention(rest, names) {
+            let link = format!("[@{}](/{workspace}/people/{id})", name.replace(['[', ']'], ""));
+            return Some((name.len().saturating_add(1), link));
         }
-        out.push_str(line);
-    }
-    out
-}
-
-fn linked_line(line: &str, workspace: &str, keys: &[String], names: &Names) -> String {
-    let mut out = String::with_capacity(line.len());
-    let (mut code, mut at) = (false, 0);
-    while let Some(c) = line.get(at..).and_then(|rest| rest.chars().next()) {
-        if c == '`' {
-            code = !code;
-        }
-        let before = line.get(..at).and_then(|done| done.chars().next_back());
-        let starts = !code && before.is_none_or(|b| !(b.is_alphanumeric() || matches!(b, '-' | '/' | '[' | '_' | '@')));
-        let rest = line.get(at..).unwrap_or_default();
-        if starts && let Some((id, name)) = mention(rest, names) {
-            out.push_str(&format!("[@{}](/{workspace}/people/{id})", name.replace(['[', ']'], "")));
-            at = at.saturating_add(name.len()).saturating_add(1);
-            continue;
-        }
-        if starts && let Some(found) = identifier(rest, keys) {
-            out.push_str(&format!("[{found}](/{workspace}/issue/{found})"));
-            at = at.saturating_add(found.len());
-            continue;
-        }
-        out.push(c);
-        at = at.saturating_add(c.len_utf8());
-    }
-    out
-}
-
-/// The member whose name follows `@` at the start of `rest`, the longest if several do.
-fn mention<'a>(rest: &str, names: &Names<'a>) -> Option<(&'a str, &'a str)> {
-    let after = rest.strip_prefix('@')?;
-    let ends =
-        |name: &str| after.get(name.len()..).and_then(|tail| tail.chars().next()).is_none_or(|c| !c.is_alphanumeric());
-    let fits = names.iter().filter(|(_, name)| !name.is_empty() && after.starts_with(name) && ends(name));
-    fits.max_by_key(|(_, name)| name.len()).copied()
+        let found = identifier(rest, keys)?;
+        Some((found.len(), format!("[{found}](/{workspace}/issue/{found})")))
+    })
 }
 
 /// `ENG-123` at the start of `rest`, for a team key in `keys`, not followed by a letter or digit.

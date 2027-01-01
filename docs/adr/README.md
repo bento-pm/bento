@@ -48,4 +48,5 @@
 | [0047](0047-the-groups-of-a-provider-give-roles-from-the-configuration-file.md) | The groups of a provider give roles, from the configuration file | 2026-12-30 |
 | [0048](0048-the-configuration-file-makes-workspaces-and-does-not-manage-them.md) | The configuration file makes workspaces, and does not manage them | 2026-12-31 |
 | [0049](0049-github-issues-come-in-through-an-app-of-the-workspace.md) | GitHub issues come in through an app of the workspace, read by the server | 2026-12-31 |
+| [0050](0050-a-mention-in-a-description-is-told-once-its-writer-stops.md) | A mention in a description is told once its writer stops | 2027-01-01 |
 | [0053](0053-a-template-writes-only-what-nobody-typed.md) | A template writes only what nobody typed, and what it names may be gone | 2027-01-01 |
