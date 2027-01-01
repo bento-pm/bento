@@ -58,6 +58,7 @@ pub mod recurring_tasks;
 pub mod reviews;
 pub mod runners;
 pub mod sign_up;
+pub mod snoozes;
 pub mod states;
 pub mod teams;
 pub mod views;

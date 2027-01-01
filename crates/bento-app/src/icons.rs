@@ -60,6 +60,7 @@ icons! {
     MORE = r#"<circle cx="3.5" cy="8" r=".9" fill="currentColor"/><circle cx="8" cy="8" r=".9" fill="currentColor"/><circle cx="12.5" cy="8" r=".9" fill="currentColor"/>"#;
     CHEVRON_UP = r#"<path d="m5 9.5 3-3 3 3"/>"#;
     REPLY = r#"<path d="M6.5 4 3 7.5 6.5 11M3.5 7.5H9a4 4 0 0 1 4 4v1"/>"#;
+    SNOOZE = r#"<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.500"/>"#;
     CLOSE = r#"<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>"#;
     CALENDAR = r#"<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3"/>"#;
     ESTIMATE = r#"<path d="M8 2.5 13.5 12.5h-11z"/>"#;

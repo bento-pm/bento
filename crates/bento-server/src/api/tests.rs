@@ -737,7 +737,10 @@ impl MemberStore for Memory {
 impl InboxStore for Memory {
     async fn notifications(&self, _: WorkspaceId, member: MemberId, _: u16) -> Result<Vec<bento_domain::Notification>> {
         let data = self.data();
-        Ok(data.inbox.iter().rev().filter(|(to, _, gone)| *to == member && !gone).map(|(_, n, _)| n.clone()).collect())
+        let here = |(to, n, gone): &&(MemberId, bento_domain::Notification, bool)| {
+            *to == member && !gone && n.snoozed_until.is_none()
+        };
+        Ok(data.inbox.iter().rev().filter(here).map(|(_, n, _)| n.clone()).collect())
     }
     async fn set_read(
         &self,
@@ -778,6 +781,58 @@ impl InboxStore for Memory {
             n.read_at = Some(Utc::now());
         });
         Ok(())
+    }
+    async fn snoozed(&self, _: WorkspaceId, member: MemberId, _: u16) -> Result<Vec<bento_domain::Notification>> {
+        let data = self.data();
+        let mut list: Vec<_> = data.inbox.iter().filter(|(to, _, gone)| *to == member && !gone).collect();
+        list.retain(|(_, n, _)| n.snoozed_until.is_some());
+        list.sort_by_key(|(_, n, _)| n.snoozed_until);
+        Ok(list.into_iter().map(|(_, n, _)| n.clone()).collect())
+    }
+    async fn snooze(
+        &self,
+        _: WorkspaceId,
+        member: MemberId,
+        id: bento_domain::NotificationId,
+        until: Option<DateTime<Utc>>,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let found = data.inbox.iter_mut().find(|(to, n, gone)| *to == member && n.id == id && !gone);
+        let (_, n, _) = found.ok_or(StoreError::NotFound)?;
+        if until.is_none() && n.snoozed_until.is_none() {
+            return Err(StoreError::NotFound);
+        }
+        n.snoozed_until = until;
+        Ok(())
+    }
+    async fn remind(&self, _: WorkspaceId, member: MemberId, issue: IssueId, at: DateTime<Utc>) -> Result<()> {
+        let mut data = self.data();
+        let (_, issue, _) = data.issues.iter().find(|(_, i, _)| i.id == issue).ok_or(StoreError::NotFound)?;
+        let about = bento_domain::IssueSummary {
+            id: issue.id,
+            identifier: "COR-1".into(),
+            title: issue.title.clone(),
+            state: "Doing".into(),
+            category: StateCategory::Started,
+            color: "#f2c94c".into(),
+        };
+        let reminder = bento_domain::Notification {
+            id: bento_domain::NotificationId::new(),
+            kind: bento_domain::Kind::Reminder,
+            actor: None,
+            issue: Some(about),
+            comment: None,
+            payload: json!({}),
+            created_at: Utc::now(),
+            read_at: None,
+            snoozed_until: Some(at),
+            returned_at: None,
+        };
+        data.inbox.push((member, reminder, false));
+        Ok(())
+    }
+    async fn wake(&self, _: DateTime<Utc>) -> Result<u64> {
+        Ok(0)
     }
     async fn subscribed(&self, _: WorkspaceId, member: MemberId, issue: IssueId) -> Result<bool> {
         Ok(self.data().subscriptions.contains(&(member, issue)))
@@ -3766,6 +3821,8 @@ async fn each_person_reads_and_clears_their_own_inbox() {
         payload: json!({ "from": "Todo", "to": "Doing" }),
         created_at: DateTime::UNIX_EPOCH,
         read_at: None,
+        snoozed_until: None,
+        returned_at: None,
     };
     let first = told(0, bento_domain::Kind::Assigned);
     let second = told(1, bento_domain::Kind::Commented);
@@ -3790,6 +3847,32 @@ async fn each_person_reads_and_clears_their_own_inbox() {
     assert!(list[2]["read_at"].is_string());
     let (_, list) = bob.json(Method::PUT, &format!("{inbox}/read"), json!({})).await;
     assert!(list.as_array().unwrap().iter().all(|n| n["read_at"].is_string()));
+
+    // Snoozed: out of the inbox, in the list of what is, until it is moved or taken back.
+    let snooze = format!("{one}/snooze");
+    let snoozed = format!("{inbox}/snoozed");
+    let until = json!({ "until": "2999-03-28T09:00:00+02:00" });
+    assert_eq!(ann.json(Method::PUT, &snooze, until.clone()).await.0, 404, "not hers");
+    for wrong in ["2001-01-01T00:00:00Z", "2999-03-28T09:00:00", "tomorrow", ""] {
+        assert_eq!(bob.json(Method::PUT, &snooze, json!({ "until": wrong })).await.0, 422, "{wrong}");
+    }
+    assert_eq!(bob.json(Method::DELETE, &snooze, json!({})).await.0, 404, "not snoozed");
+    let (status, list) = bob.json(Method::PUT, &snooze, until).await;
+    assert_eq!((status, list.as_array().unwrap().len()), (200, 2));
+    let (_, list) = bob.send(TestRequest::with_uri(&snoozed)).await;
+    assert_eq!((&list[0]["id"], &list[0]["snoozed_until"]), (&json!(first.id), &json!("2999-03-28T07:00:00.000Z")));
+    assert_eq!(ann.send(TestRequest::with_uri(&snoozed)).await.1, json!([]), "only their own");
+    let (_, list) = bob.json(Method::DELETE, &snooze, json!({})).await;
+    assert_eq!(list.as_array().unwrap().len(), 3);
+
+    // A reminder, on an issue they may see.
+    let reminders = format!("{ws}/issues/COR-1/reminders");
+    let (status, list) = bob.json(Method::POST, &reminders, json!({ "until": "2999-01-01T09:00:00Z" })).await;
+    assert_eq!((status, &list[0]["kind"], &list[0]["issue"]["title"]), (200, &json!("reminder"), &json!("Ship")));
+    assert_eq!(bob.json(Method::POST, &reminders, json!({ "until": "2001-01-01T09:00:00Z" })).await.0, 422);
+    let nowhere = format!("{ws}/issues/NOPE-9/reminders");
+    assert_eq!(bob.json(Method::POST, &nowhere, json!({ "until": "2999-01-01T09:00:00Z" })).await.0, 404);
+
     let (_, list) = bob.json(Method::DELETE, &one, json!({})).await;
     assert_eq!(list.as_array().unwrap().len(), 2);
     assert_eq!(bob.json(Method::DELETE, &one, json!({})).await.0, 404);

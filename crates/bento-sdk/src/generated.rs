@@ -943,6 +943,19 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Set a reminder on an issue
+    ///
+    /// A notification about it arrives in one's inbox within a minute of that time, if they may still see the issue.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `issue`: Id or identifier of the issue, such as `ENG-123`
+    ///
+    /// `POST /api/v1/workspaces/{id}/issues/{issue}/reminders`
+    pub async fn set_reminder(&self, id: &str, issue: &str, body: &bento_api::Snooze) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issues/{issue}/reminders", id = segment(id), issue = segment(issue))).json(body);
+        Self::json(request).await
+    }
+
     /// Take an issue out of the trash
     ///
     /// - `id`: Id of the workspace
@@ -1223,6 +1236,18 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Read what one snoozed
+    ///
+    /// The notifications put off, and the reminders to come.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/notifications/snoozed`
+    pub async fn read_snoozed(&self, id: &str) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/notifications/snoozed", id = segment(id)));
+        Self::json(request).await
+    }
+
     /// Take a notification out of one's inbox
     ///
     /// - `id`: Id of the workspace
@@ -1242,6 +1267,33 @@ impl Client {
     /// `PATCH /api/v1/workspaces/{id}/notifications/{notification}`
     pub async fn change_notification(&self, id: &str, notification: &str, body: &bento_api::ReadChange) -> Result<Vec<bento_api::Notification>> {
         let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/notifications/{notification}", id = segment(id), notification = segment(notification))).json(body);
+        Self::json(request).await
+    }
+
+    /// Bring a snoozed notification back now
+    ///
+    /// It is unread in the inbox. To cancel a reminder, take the notification out of the inbox instead.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `notification`: Id of the notification
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/notifications/{notification}/snooze`
+    pub async fn unsnooze_notification(&self, id: &str, notification: &str) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/notifications/{notification}/snooze", id = segment(id), notification = segment(notification)));
+        Self::json(request).await
+    }
+
+    /// Snooze a notification
+    ///
+    /// It leaves the inbox, and comes back unread within a minute of that time. Until then it is not sent by email. One
+    /// already snoozed, or a reminder, is moved to that time.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `notification`: Id of the notification
+    ///
+    /// `PUT /api/v1/workspaces/{id}/notifications/{notification}/snooze`
+    pub async fn snooze_notification(&self, id: &str, notification: &str, body: &bento_api::Snooze) -> Result<Vec<bento_api::Notification>> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/notifications/{notification}/snooze", id = segment(id), notification = segment(notification))).json(body);
         Self::json(request).await
     }
 

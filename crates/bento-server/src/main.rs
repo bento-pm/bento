@@ -219,6 +219,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
     tokio::spawn(jobs::roll_cycles(stores.clone()));
     tokio::spawn(jobs::alert_slas(stores.clone()));
+    tokio::spawn(jobs::wake_snoozed(stores.clone()));
     tokio::spawn(jobs::release_sessions(stores.clone()));
     tokio::spawn(jobs::read_extensions(stores.clone()));
     tokio::spawn(jobs::fire_recurring(stores.recurring.clone()));

@@ -12,7 +12,7 @@ use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, budgets, comments, cycles, drafts, exports,
     extension_actions, extensions, first_steps, flow, github, identity, inbox, initiatives, insights, issue_templates,
     issues, labels, links, live, mail, members, merge_rules, oauth, project_updates, projects, pull_requests,
-    recurring_tasks, reviews, runners, sign_up, states, teams, views, webhooks, why,
+    recurring_tasks, reviews, runners, sign_up, snoozes, states, teams, views, webhooks, why,
 };
 
 #[derive(OpenApi)]
@@ -330,6 +330,10 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(inbox::read_all)
         .service(inbox::change_notification)
         .service(inbox::archive_notification)
+        .service(snoozes::read_snoozed)
+        .service(snoozes::snooze_notification)
+        .service(snoozes::unsnooze_notification)
+        .service(snoozes::set_reminder)
         .service(inbox::read_subscription)
         .service(inbox::change_subscription);
 }

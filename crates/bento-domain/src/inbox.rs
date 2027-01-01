@@ -32,10 +32,12 @@ pub enum Kind {
     BudgetNear,
     /// Someone named them, with `@`, in the description of an issue or in a comment, which then says what.
     Mentioned,
+    /// They asked to be reminded of the issue (ADR-0058).
+    Reminder,
 }
 
 impl Kind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Assigned,
         Self::Commented,
         Self::StateChanged,
@@ -47,6 +49,7 @@ impl Kind {
         Self::SlaMissed,
         Self::BudgetNear,
         Self::Mentioned,
+        Self::Reminder,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -62,6 +65,7 @@ impl Kind {
             Self::SlaMissed => "sla_missed",
             Self::BudgetNear => "budget_near",
             Self::Mentioned => "mentioned",
+            Self::Reminder => "reminder",
         }
     }
 
@@ -77,11 +81,14 @@ pub struct NewNotification {
     pub issue: Option<IssueId>,
     pub comment: Option<CommentId>,
     pub payload: Value,
+    /// Only in the inbox from then on.
+    pub snoozed_until: Option<DateTime<Utc>>,
 }
 
 impl NewNotification {
     pub fn about_issue(kind: Kind, issue: IssueId) -> Self {
-        Self { kind, issue: Some(issue), comment: None, payload: Value::Object(serde_json::Map::new()) }
+        let payload = Value::Object(serde_json::Map::new());
+        Self { kind, issue: Some(issue), comment: None, payload, snoozed_until: None }
     }
 
     pub fn about_comment(kind: Kind, issue: IssueId, comment: CommentId) -> Self {
@@ -91,6 +98,12 @@ impl NewNotification {
     #[must_use]
     pub fn with(mut self, payload: Value) -> Self {
         self.payload = payload;
+        self
+    }
+
+    #[must_use]
+    pub fn until(mut self, at: DateTime<Utc>) -> Self {
+        self.snoozed_until = Some(at);
         self
     }
 }
@@ -107,6 +120,10 @@ pub struct Notification {
     pub payload: Value,
     pub created_at: DateTime<Utc>,
     pub read_at: Option<DateTime<Utc>>,
+    /// Out of the inbox until then.
+    pub snoozed_until: Option<DateTime<Utc>>,
+    /// When it last came back from being snoozed.
+    pub returned_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
