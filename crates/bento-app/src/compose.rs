@@ -1,6 +1,6 @@
 //! The dialog that creates an issue.
 
-use bento_api::{Issue, NewIssue, Priority, Team, TeamPerson, rules};
+use bento_api::{Issue, IssueTemplate, NewIssue, Priority, Team, TeamPerson, rules};
 use rune::{Autofill, El, Icon, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, spacer, text_input};
 use rune_kit::{Menu, MenuItem, MenuState, Switch};
 
@@ -11,7 +11,8 @@ use crate::issues::{Trait, priority_key, priority_name};
 use crate::list::{priority_icon, state_icon};
 use crate::route::Route;
 use crate::state::{State, request};
-use crate::theme::{BODY, HAIRLINE, LARGE, MINI, MINI_MEDIUM, NARROW, Theme, radius};
+use crate::templates::{self, Filling, criteria_of, valid_criteria};
+use crate::theme::{BODY, HAIRLINE, LARGE, MINI, MINI_MEDIUM, Theme, radius};
 use crate::ui::{Tone, button, icon_button, label, opens_on, small_button, small_photo, team_mark};
 
 const TITLE: &str = "compose-title";
@@ -23,18 +24,22 @@ const PADDING: f32 = 20.0;
 pub struct Compose {
     pub open: bool,
     /// Id of the team.
-    team: String,
+    pub team: String,
     pub title: TextEdit,
     pub description: TextEdit,
     /// None: the first state of the team.
     state: Option<String>,
     priority: Priority,
     /// Id of a membership.
-    assignee: Option<String>,
+    pub assignee: Option<String>,
+    labels: Vec<String>,
+    /// One per line. Shown only when a template brought some.
+    criteria: TextEdit,
+    pub filling: Filling,
     due_date: TextEdit,
     estimate: TextEdit,
     /// The members of the team.
-    people: Vec<TeamPerson>,
+    pub people: Vec<TeamPerson>,
     /// Id of a project; its team joins it.
     pub project: Option<String>,
     /// The team and id of the cycle whose page it was opened on.
@@ -44,6 +49,7 @@ pub struct Compose {
     state_menu: MenuState,
     priority_menu: MenuState,
     assignee_menu: MenuState,
+    label_menu: MenuState,
     /// Stays open after creating, for the next issue.
     more: bool,
     /// Id and identifier of the issue it will be a sub-issue of.
@@ -53,14 +59,44 @@ pub struct Compose {
 }
 
 impl Compose {
+    /// Nothing was typed: what a template wrote does not count.
     fn is_blank(&self) -> bool {
-        self.title.text.trim().is_empty() && self.description.text.trim().is_empty()
+        let (now, from) = (self.content(), &self.filling.from);
+        (now.title.trim().is_empty() || now.title == from.title)
+            && (now.description.trim().is_empty() || now.description == from.description)
+            && (now.criteria.is_empty() || now.criteria == from.criteria)
+    }
+
+    /// What of it a template may write.
+    pub fn content(&self) -> IssueTemplate {
+        IssueTemplate {
+            title: self.title.text.clone(),
+            description: self.description.text.clone(),
+            labels: self.labels.clone(),
+            priority: self.priority,
+            assignee: self.assignee.clone(),
+            criteria: criteria_of(&self.criteria.text),
+        }
+    }
+
+    pub fn write(&mut self, new: IssueTemplate) {
+        let old = self.content();
+        for (field, old, new) in [
+            (&mut self.title, old.title, new.title),
+            (&mut self.description, old.description, new.description),
+            (&mut self.criteria, old.criteria.join("\n"), new.criteria.join("\n")),
+        ] {
+            if old != new {
+                drafts::replace(field, &new);
+            }
+        }
+        (self.labels, self.priority, self.assignee) = (new.labels, new.priority, new.assignee);
     }
 
     /// Its team, title and description, once there is something written.
     pub fn written(&self) -> Option<(String, String, String)> {
-        let written = || (self.team.clone(), self.title.text.clone(), self.description.text.clone());
-        (!self.is_blank()).then(written)
+        let empty = self.title.text.trim().is_empty() && self.description.text.trim().is_empty();
+        (!empty).then(|| (self.team.clone(), self.title.text.clone(), self.description.text.clone()))
     }
 
     /// What the server would refuse is refused here first, when it is simple to tell.
@@ -68,6 +104,10 @@ impl Compose {
         let title = self.title.text.trim().to_owned();
         if !rules::valid_title(&title) {
             return Err(rules::TITLE_INVALID);
+        }
+        let criteria = criteria_of(&self.criteria.text);
+        if !valid_criteria(&criteria) {
+            return Err(rules::CRITERIA_INVALID);
         }
         let filled = |field: &TextEdit| Some(field.text.trim().to_owned()).filter(|text| !text.is_empty());
         Ok(NewIssue {
@@ -78,13 +118,14 @@ impl Compose {
             estimate: estimate(&self.estimate.text)?,
             due_date: filled(&self.due_date),
             assignee: self.assignee.clone(),
-            labels: Vec::new(),
+            labels: self.labels.clone(),
             parent: self.parent.as_ref().map(|parent| parent.0.clone()),
             project: self.project.clone(),
             milestone: None,
             // A cycle is of one team: in another, the issue is in none.
             cycle: self.cycle.as_ref().filter(|(team, _)| *team == self.team).map(|(_, cycle)| cycle.clone()),
-            criteria: Vec::new(),
+            criteria,
+            template: None,
         })
     }
 }
@@ -117,6 +158,7 @@ impl State {
             }
             // In a cycle, of it.
             self.compose.cycle = self.open_cycle().map(|cycle| (cycle.team.clone(), cycle.id.clone()));
+            self.compose.filling.due = true;
         }
 
         if !self.own_teams().any(|team| team.id == self.compose.team) {
@@ -163,6 +205,11 @@ impl State {
         self.compose.state = None;
         self.compose.assignee = None;
         self.compose.people.clear();
+        let (labels, form) = (&self.labels, &mut self.compose);
+        let ours = |id: &String| labels.for_team(&form.team).any(|label| label.id == *id);
+        form.labels.retain(ours);
+        form.filling.from.labels.retain(ours);
+        form.filling.due = true;
         self.load_compose_team();
     }
 
@@ -171,6 +218,7 @@ impl State {
         let team = self.compose.team.clone();
         self.load_ai(Some(&team));
         self.load_states([team.clone()]);
+        self.load_templates();
         self.get(
             &format!("{workspace}/teams/{team}/members"),
             move |s, people: Result<Vec<TeamPerson>, Failure>, _| {
@@ -178,7 +226,10 @@ impl State {
                     return;
                 }
                 match people {
-                    Ok(people) => s.compose.people = people.into_iter().filter(|person| person.joined).collect(),
+                    Ok(people) => {
+                        s.compose.people = people.into_iter().filter(|person| person.joined).collect();
+                        s.check_compose_assignee();
+                    }
                     Err(failure) => s.compose.error = Some(failure.message),
                 }
             },
@@ -187,6 +238,9 @@ impl State {
 
     fn create_issue(&mut self, tx: &mut Tx) {
         let Some(workspace) = self.workspace_path().filter(|_| !self.compose.sending) else { return };
+        // One deleted meanwhile is no longer on screen.
+        let labels = &self.labels;
+        self.compose.labels.retain(|id| labels.get(id).is_some());
         let issue = match self.compose.issue() {
             Ok(issue) => issue,
             Err(message) => {
@@ -213,7 +267,9 @@ impl State {
                         // The next issue keeps the team and the properties chosen.
                         let form = &mut s.compose;
                         (form.title, form.description, form.due_date, form.estimate) = Default::default();
+                        form.criteria = TextEdit::default();
                         form.sending = false;
+                        s.use_template_again();
                         tx.focus(TITLE, true);
                     } else {
                         s.compose = Compose::default();
@@ -258,6 +314,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.text_tertiary).a11y_hidden())
         .child(label(heading, MINI, t.text_secondary).role("heading").level(2))
         .child(spacer())
+        .children(templates::compose_menu(s, t, &mut menus))
         .child(
             icon_button(t, &icons::CLOSE, t!("common.close"))
                 .help(t!("compose.close-help"))
@@ -302,8 +359,27 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .placeholder(t!("compose.add-description"), t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.compose.description)
         .on_submit(State::create_issue);
+    let asked = !form.criteria.text.is_empty() || !form.filling.from.criteria.is_empty();
+    let criteria = asked.then(|| {
+        let name = t!("criteria.done-when");
+        let typed = text_input(&form.criteria, BODY)
+            .return_inserts_newline(true)
+            .indent_with_tab(false)
+            .wrap_anywhere()
+            .key("compose-criteria")
+            .min_h(24.0)
+            .label(name)
+            .description(t!("compose.criteria-help"))
+            .w_full()
+            .color(t.text)
+            .caret_color(t.text)
+            .placeholder(t!("compose.criteria-help"), t.text_tertiary)
+            .on_edit(|s: &mut State| &mut s.compose.criteria)
+            .on_submit(State::create_issue);
+        col().gap(2.0).child(label(name, MINI_MEDIUM, t.text_secondary).a11y_hidden()).child(typed)
+    });
     let writing = col().key("compose-fields").min_h(0.0).shrink().scroll(ScrollSpec { stick_bottom: false }).child(
-        col().px(PADDING).pt(6.0).gap(10.0).child(title).child(description).children(drafts::panel(
+        col().px(PADDING).pt(6.0).gap(10.0).child(title).child(description).children(criteria).children(drafts::panel(
             s,
             t,
             &Place::Compose,
@@ -315,6 +391,16 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         priority_menu(s, t).trigger(priority_chip(s, t)).build(&t.kit, &mut menus),
         assignee_menu(s, t).trigger(assignee_chip(s, t)).build(&t.kit, &mut menus),
         project_menu(s, t).trigger(project_chip(s, t)).build(&t.kit, &mut menus),
+        templates::label_menu(
+            &s.labels,
+            ("compose-labels", &form.team),
+            &form.labels,
+            &form.label_menu,
+            |s| &mut s.compose.label_menu,
+            |s| Some(&mut s.compose.labels),
+        )
+        .trigger(templates::label_chip(t, &s.labels, &form.labels))
+        .build(&t.kit, &mut menus),
         typed_chip(t, &icons::ESTIMATE, "compose-estimate", t!("compose.estimate"), &form.estimate, 3, 60.0, |input| {
             input.on_edit(|s: &mut State| &mut s.compose.estimate).on_submit(State::create_issue)
         }),
@@ -334,12 +420,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
             },
         ),
     ];
-    let mut chips = chips.into_iter();
-    let per_line = if window.0 <= NARROW { 3 } else { 6 };
-    let mut properties = col().key("compose-properties").px(PADDING).pt(12.0).pb(16.0).gap(6.0);
-    while chips.len() > 0 {
-        properties = properties.child(row().gap(6.0).children(chips.by_ref().take(per_line)));
-    }
+    let properties = row().key("compose-properties").px(PADDING).pt(12.0).pb(16.0).gap(6.0).flex_wrap().children(chips);
 
     let more = Switch::new(form.more)
         .key("compose-more")
@@ -390,6 +471,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
             send
         })
         .child(header)
+        .children(templates::compose_question(s, t))
         .child(writing)
         .child(properties)
         .child(el().w_full().h(HAIRLINE).fill(t.border).a11y_hidden())
@@ -410,7 +492,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
 }
 
 /// A property of the issue in its small rounded box, which opens its menu.
-fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
+pub fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
     row()
         .h(26.0)
         .px(8.0)
@@ -462,7 +544,13 @@ fn typed_chip(
         .child(wire(input))
 }
 
-fn menu(key: &str, name: &str, current: String, state: &MenuState, access: fn(&mut State) -> &mut MenuState) -> Menu {
+pub fn menu(
+    key: &str,
+    name: &str,
+    current: String,
+    state: &MenuState,
+    access: fn(&mut State) -> &mut MenuState,
+) -> Menu {
     opens_on(key, current).label(name).gutter(4.0).min_width(200.0).open_state(state, access)
 }
 

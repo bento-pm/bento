@@ -477,6 +477,54 @@ impl Client {
         Self::json(request).await
     }
 
+    /// List the templates of issues
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `GET /api/v1/workspaces/{id}/issue-templates`
+    pub async fn read_issue_templates(&self, id: &str) -> Result<Vec<bento_api::NamedTemplate>> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/issue-templates", id = segment(id)));
+        Self::json(request).await
+    }
+
+    /// Create a template of issues
+    ///
+    /// To create an issue from it, give its id as the `template` of the new issue.
+    ///
+    /// - `id`: Id of the workspace
+    ///
+    /// `POST /api/v1/workspaces/{id}/issue-templates`
+    pub async fn create_issue_template(&self, id: &str, body: &bento_api::NewNamedTemplate) -> Result<bento_api::NamedTemplate> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/issue-templates", id = segment(id))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete a template of issues
+    ///
+    /// The issues made from it stay. A team that started from it starts from an empty issue.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `template`: Id of the template
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/issue-templates/{template}`
+    pub async fn delete_issue_template(&self, id: &str, template: &str) -> Result<Vec<bento_api::NamedTemplate>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/issue-templates/{template}", id = segment(id), template = segment(template)));
+        Self::json(request).await
+    }
+
+    /// Change a template of issues
+    ///
+    /// The issues made from it stay as they are.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `template`: Id of the template
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/issue-templates/{template}`
+    pub async fn change_issue_template(&self, id: &str, template: &str, body: &bento_api::NamedTemplateChange) -> Result<bento_api::NamedTemplate> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/issue-templates/{template}", id = segment(id), template = segment(template))).json(body);
+        Self::json(request).await
+    }
+
     /// Put an issue in the trash
     ///
     /// It can be restored for 30 days, then it is deleted with its files.
@@ -1396,6 +1444,19 @@ impl Client {
     /// `PUT /api/v1/workspaces/{id}/teams/{team}/cycles`
     pub async fn set_cycles(&self, id: &str, team: &str, body: Option<&bento_api::CycleSettings>) -> Result<bento_api::TeamCycles> {
         let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/cycles", id = segment(id), team = segment(team))).json(&body);
+        Self::json(request).await
+    }
+
+    /// Choose the template new issues of a team start from
+    ///
+    /// The app fills its form with it. An issue the API creates takes a template only when it names one.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `PUT /api/v1/workspaces/{id}/teams/{team}/default-template`
+    pub async fn set_default_template(&self, id: &str, team: &str, body: &bento_api::DefaultTemplate) -> Result<Vec<bento_api::NamedTemplate>> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/default-template", id = segment(id), team = segment(team))).json(body);
         Self::json(request).await
     }
 

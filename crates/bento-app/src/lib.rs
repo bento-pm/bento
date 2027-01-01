@@ -72,6 +72,7 @@ mod shortcuts;
 mod state;
 mod states;
 mod teams;
+mod templates;
 #[cfg(test)]
 mod tests;
 mod theme;

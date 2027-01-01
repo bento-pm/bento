@@ -324,7 +324,7 @@ pub(crate) fn sorted(labels: &[LabelId]) -> Vec<LabelId> {
 pub(crate) async fn check_labels(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
-    team: TeamId,
+    team: impl Into<Option<TeamId>>,
     labels: &[LabelId],
 ) -> Result<()> {
     let ids: Vec<Uuid> = labels.iter().map(|label| label.0).collect();
@@ -333,7 +333,7 @@ pub(crate) async fn check_labels(
          FROM labels WHERE workspace_id = $1 AND id = ANY($3) AND (team_id IS NULL OR team_id = $2)",
     )
     .bind(workspace.0)
-    .bind(team.0)
+    .bind(team.into().map(|team| team.0))
     .bind(&ids)
     .fetch_one(&mut *tx)
     .await
