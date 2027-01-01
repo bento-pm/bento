@@ -13,7 +13,8 @@ login screen offers **Forgot password?**, which sends a link that works once, fo
 whether an email has an account. Wrong passwords are limited to 10 per account and 50 per address in 15 minutes, and
 reset links to 3 per account in an hour. What lands in someone's inbox and stays unread is also mailed to them, as they
 choose in **Settings → Preferences**: each notification, an hourly digest (the default), a daily one, or none; each
-email has a one-click unsubscribe. Without email, an instance admin prints such a link on the server and
+email has a one-click unsubscribe. Naming someone with `@`, in a comment or the description of an issue, puts it in their
+inbox if they may see the issue, and they follow it from then on. Without email, an instance admin prints such a link on the server and
 hands it over:
 
 ```bash

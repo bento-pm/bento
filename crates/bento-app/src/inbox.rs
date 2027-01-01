@@ -81,6 +81,7 @@ pub fn sentence(n: &Notification) -> String {
         NotificationKind::SlaNear => t!("inbox.sla-near").to_owned(),
         NotificationKind::BudgetNear => t!("inbox.budget-near").to_owned(),
         NotificationKind::SlaMissed => t!("inbox.sla-missed").to_owned(),
+        NotificationKind::Mentioned => t!("inbox.mentioned").to_owned(),
     }
 }
 
@@ -90,10 +91,15 @@ fn actor_name(n: &Notification) -> &str {
 
 /// One line under the title: the comment itself, or what happened.
 fn summary(n: &Notification) -> String {
+    let first = |comment: &str| -> String {
+        comment.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_owned()
+    };
     match (&n.kind, &n.comment) {
         (NotificationKind::Commented, Some(comment)) => {
-            let line = comment.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
-            t!("inbox.comment-summary", actor = actor_name(n), line = line)
+            t!("inbox.comment-summary", actor = actor_name(n), line = first(comment))
+        }
+        (NotificationKind::Mentioned, Some(comment)) => {
+            t!("inbox.mention-summary", actor = actor_name(n), line = first(comment))
         }
         _ => format!("{} {}", actor_name(n), sentence(n)),
     }

@@ -566,6 +566,7 @@ mod tests {
 
     use super::*;
     use crate::schema_tests::{first_workspace, other_tenant};
+    use crate::teams::tests::new_member;
 
     #[sqlx::test]
     async fn a_workspace_has_one_app_that_no_other_sees(pool: PgPool) {
@@ -627,6 +628,10 @@ mod tests {
         let sync = pg.take_github_sync(600).await.unwrap().unwrap();
         assert!(pg.take_github_sync(600).await.unwrap().is_none(), "one server reads it");
 
+        // A name after `@` is an account of GitHub there, even if a member here has the same.
+        new_member(&pg, ws, "octo@b.c").await;
+        sqlx::query("UPDATE users SET name = 'octocat' WHERE email = 'octo@b.c'").execute(&pg.0).await.unwrap();
+
         let at = |day: u32| Utc.with_ymd_and_hms(2026, 1, day, 0, 0, 0).unwrap();
         let mut one = GitHubIssue {
             number: 3,
@@ -654,12 +659,15 @@ mod tests {
         // What people change here stays, until the same field changes there.
         let mine = IssueChange { title: Some("Mine".into()), labels: Some(vec![]), ..IssueChange::default() };
         IssueStore::change(&pg, ws, by, issue.id, &mine).await.unwrap();
-        one.description = "It burns a lot.".into();
+        one.description = "It burns a lot, @octocat.".into();
         one.state = StateCategory::Unstarted;
         one.closed_at = None;
         pg.take_github_issue(&sync, &one).await.unwrap();
         let (issue, text) = read().await;
-        assert_eq!((issue.title.as_str(), text.text.as_str(), issue.labels.len()), ("Mine", "It burns a lot.", 0));
+        assert_eq!(
+            (issue.title.as_str(), text.text.as_str(), issue.labels.len()),
+            ("Mine", "It burns a lot, @octocat.", 0)
+        );
         assert!(issue.completed_at.is_none(), "open again");
         one.title = "Far too hot".into();
         one.labels.pop();
@@ -678,7 +686,7 @@ mod tests {
         };
         pg.take_github_comment(&sync, &said).await.unwrap();
         pg.take_github_comment(&sync, &said).await.unwrap();
-        said.body = said.body.replace("Yes", "No");
+        said.body = said.body.replace("Yes", "No, @octocat");
         said.updated_at = at(4);
         pg.take_github_comment(&sync, &said).await.unwrap();
         pg.take_github_comment(&sync, &GitHubComment { id: 91, issue: 4, ..said.clone() }).await.unwrap();

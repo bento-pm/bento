@@ -1,10 +1,12 @@
 //! Markdown text that several people edit at once (ADR-0005). Compiles to wasm: the server and
 //! the clients run this same code.
 
+mod mentions;
 mod passage;
 
 use std::ops::Range;
 
+pub use mentions::{Names, mention, mentioned, replace};
 pub use passage::{Passage, Place};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;

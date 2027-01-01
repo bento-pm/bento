@@ -12,6 +12,8 @@
   "an-issue": "an issue",
   "assigned": "{{who}} assigned {{what}} to you",
   "commented": "{{who}} commented on {{what}}: {{first}}",
+  "mentioned": "{{who}} mentioned you in {{what}}",
+  "mentioned-comment": "{{who}} mentioned you in a comment on {{what}}: {{first}}",
   "state-changed": "{{who}} moved {{what}} from {{from}} to {{to}}",
   "auto-closed": "{{what}} was closed by itself: its run had nothing to do",
   "answer-wanted": "{{who}} waits for your answer on {{what}}",
