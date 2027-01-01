@@ -178,7 +178,7 @@ async fn forward(
         moved_by: Some(MovedBy { url: cause.url.clone(), title: cause.title.clone(), state }),
         ..IssueChange::default()
     };
-    issues::change(tx, workspace, by, (issue, &change), &[]).await
+    issues::change(tx, workspace, by, (issue, &change), &[]).await.map(drop)
 }
 
 #[cfg(test)]
