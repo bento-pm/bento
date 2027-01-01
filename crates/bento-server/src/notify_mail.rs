@@ -89,13 +89,16 @@ fn line(language: Option<&str>, n: &Notification) -> String {
     let what = n.issue.as_ref().map_or(an_issue.as_str(), |issue| issue.identifier.as_str());
     let payload = |key: &str| n.payload.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
     let say = |key: &str| words::text(language, key, &[("who", &who), ("what", &what)]);
+    let said = |key: &str| {
+        let comment = n.comment.as_deref().unwrap_or_default();
+        let first = comment.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        words::text(language, key, &[("who", &who), ("what", &what), ("first", &first)])
+    };
     match n.kind {
         Kind::Assigned => say("assigned"),
-        Kind::Commented => {
-            let comment = n.comment.as_deref().unwrap_or_default();
-            let first = comment.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-            words::text(language, "commented", &[("who", &who), ("what", &what), ("first", &first)])
-        }
+        Kind::Commented => said("commented"),
+        Kind::Mentioned if n.comment.is_some() => said("mentioned-comment"),
+        Kind::Mentioned => say("mentioned"),
         Kind::StateChanged => words::text(
             language,
             "state-changed",
@@ -182,6 +185,20 @@ mod tests {
 
         let one = emails(&mailing(EmailNotifications::Hourly, &[Kind::AnswerWanted]));
         assert_eq!(one[0].0, "ENG-1 Fix it", "a digest of one is the email of one");
+
+        let mut mention = mailing(EmailNotifications::All, &[Kind::Mentioned, Kind::Mentioned]);
+        mention.notifications[1].1.comment = None;
+        for (language, comment, description) in [
+            (None, "Ann mentioned you in a comment on ENG-1: On it\n", "Ann mentioned you in ENG-1\n"),
+            (
+                Some("fr".to_owned()),
+                "Ann vous a mentionné dans un commentaire sur ENG-1 : On it\n",
+                "Ann vous a mentionné dans ENG-1\n",
+            ),
+        ] {
+            let sent = emails(&Mailing { language, ..mention.clone() });
+            assert!(sent[0].1.starts_with(comment) && sent[1].1.starts_with(description), "{sent:?}");
+        }
 
         let french = Mailing {
             language: Some("fr".into()),

@@ -724,7 +724,8 @@ pub trait IssueStore: Send + Sync {
     /// Merges an update in the description. Called at each few letters: the logs are not told of each one.
     /// `NotFound` too when the issue is in the trash; `Invalid`: not an update, or the document gets too big.
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId, update: &[u8]) -> Result<()>;
-    /// Tells the log of changes about the edits it was not told of. Call it when someone stops writing.
+    /// Tells the log of changes about the edits it was not told of, and those they mention. Call it when someone stops
+    /// writing.
     async fn settle(&self, workspace: WorkspaceId, issue: IssueId) -> Result<()>;
     async fn trash(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()>;
     async fn restore(&self, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()>;

@@ -44,7 +44,7 @@ async fn to_work(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId, is
     .map_err(error)?;
     let Some(first) = first else { return Ok(()) };
     let change = IssueChange { state: Some(WorkflowStateId(first)), ..IssueChange::default() };
-    issues::change(tx, workspace, by, (issue, &change), &[]).await
+    issues::change(tx, workspace, by, (issue, &change), &[]).await.map(drop)
 }
 
 #[async_trait]
