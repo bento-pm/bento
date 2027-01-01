@@ -5,6 +5,7 @@ pub mod diff;
 mod issue_templates;
 pub mod net;
 pub mod rules;
+mod search;
 
 use std::collections::BTreeMap;
 
@@ -14,6 +15,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use conditions::{Condition, ConditionGroup, Conditions, FILTER_FORMAT, Join, Operator, Property};
 pub use issue_templates::{DefaultTemplate, NamedTemplate, NamedTemplateChange, NewNamedTemplate};
+pub use search::{SearchKind, SearchPage, SearchResult, SearchState};
 
 /// What a client needs to know before anyone signs in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

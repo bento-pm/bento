@@ -69,6 +69,7 @@ mod review;
 mod rounds;
 mod route;
 mod runners;
+mod search;
 mod sessions;
 mod settings;
 mod shell;

@@ -157,6 +157,8 @@ pub struct IssueFilter {
     pub recurring: bool,
     /// Only those whose identifier, title, description or a comment holds this text, whatever the case.
     pub text: Option<String>,
+    /// Only these, such as what a search found.
+    pub among: Option<Vec<IssueId>>,
     /// The trash instead of the issues.
     pub trashed: bool,
     /// Only those in triage (`true`), or only those out of it (`false`).

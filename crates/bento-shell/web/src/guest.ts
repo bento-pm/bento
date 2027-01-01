@@ -40,14 +40,6 @@ export function boot({ image, disk, network, command, onDiskError }: Guest): Pro
   });
 }
 
-/** Linux writes to its disk up to 30 seconds late: a page closed before that loses it. */
-export const save = (vm: KernelHandle): Promise<unknown> => vm.sync({ timeout: 30_000 }).catch(() => false);
-
-export async function stop(vm: KernelHandle): Promise<void> {
-  await save(vm);
-  await vm.stop();
-}
-
 export const clear = (disk: string): Promise<void> => resetDataDisk({ name: disk, backend: "opfs" });
 
 /** Keeps the disk for this page. While another has it, says for which issue, and waits. */

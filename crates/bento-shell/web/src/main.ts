@@ -4,8 +4,9 @@ import { checkSupport, type KernelHandle, opfsAvailable } from "unkernel";
 import { Auth, Lacking, REFRESH, SignedOut } from "./auth.ts";
 import { bento } from "./command.ts";
 import { docked, onDock, tell } from "./dock.ts";
-import { boot, clear, imageOf, lockDisk, save, stop } from "./guest.ts";
+import { boot, clear, imageOf, lockDisk } from "./guest.ts";
 import { type News, Over, Refused, Run } from "./run.ts";
+import { save, stop } from "./save.ts";
 import { clonePath, SETUP } from "./setup.ts";
 import { Terminals } from "./terminals.ts";
 import { language, t } from "./text.ts";
@@ -184,11 +185,12 @@ async function start(): Promise<void> {
   booted = true;
   tell({ bento: "state", title, running: true });
   run.beforeEnd = () => save(vm);
-  // The browser asks before it closes the page, which stops the programs. The disk is written meanwhile.
+  // The browser asks before it closes the page, which stops the programs. The disk is written meanwhile: `save` would
+  // need this page, which waits for the answer, and `vm.sync()` only its worker.
   addEventListener("beforeunload", (e) => {
     if (ended) return;
     e.preventDefault();
-    void save(vm);
+    void vm.sync({ timeout: 30_000 }).catch(() => {});
   });
   status(t("running"));
 
