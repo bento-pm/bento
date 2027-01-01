@@ -1,4 +1,4 @@
-//! The settings only admins open, or nearly: the agents, the way to a first one, and the recurring tasks of a team. In
+//! The settings only admins open, or nearly: the agents, the way to a first one, and the recurring tasks and templates of teams. In
 //! the browser their code is a file of its own, as `prose`: nobody else downloads it.
 
 use rune::split::SplitSlot;
@@ -23,6 +23,7 @@ impl Screens for All {
             Route::Storage => page.storage(),
             Route::Email => page.email(),
             Route::RecurringTasks(_) => page.recurring_tasks(),
+            Route::Templates => page.templates_page(),
             Route::SignIn => page.providers(),
             Route::Webhooks => page.webhooks(),
             Route::GitHub => page.github(),
@@ -79,6 +80,7 @@ pub fn is_admin(route: &Route) -> bool {
             | Route::MergeRules
             | Route::Extensions
             | Route::RecurringTasks(_)
+            | Route::Templates
     )
 }
 

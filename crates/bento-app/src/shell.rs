@@ -59,6 +59,7 @@ pub fn view(
     };
     compose::dialog(s, t, window, layer);
     crate::views::dialog(s, t, window, layer);
+    crate::filters::dialog(s, t, window, layer);
     crate::palette::dialog(s, t, window, layer);
     crate::shortcuts::dialog(s, t, window, layer);
     frame(s, t, window, sidebar, main, layer)
@@ -121,8 +122,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             tx.focus_when_shown("shortcuts-close", true);
         }
         "f" if listing(&s.route) => {
-            s.issues.filter_query = rune::TextEdit::default();
-            s.issues.filter_menu.open();
+            s.open_filters(None, tx);
             tx.focus_when_shown("filter-query", true);
         }
         "V" if listing(&s.route) => {

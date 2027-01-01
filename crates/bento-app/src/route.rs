@@ -94,6 +94,8 @@ pub enum Route {
     /// The recurring tasks of a team, by its id.
     RecurringTasks(String),
     Labels,
+    /// The templates of issues.
+    Templates,
     /// The people of the current workspace.
     Members,
     /// The keys programs use the current workspace with.
@@ -189,6 +191,7 @@ impl Route {
             ["settings", "teams", id] => Self::Team((*id).to_owned()),
             ["settings", "teams", id, "recurring-tasks"] => Self::RecurringTasks((*id).to_owned()),
             ["settings", "labels"] => Self::Labels,
+            ["settings", "templates"] => Self::Templates,
             ["settings", "members"] => Self::Members,
             ["settings", "api-keys"] => Self::ApiKeys,
             ["settings", "connected-apps"] => Self::ConnectedApps,
@@ -353,6 +356,7 @@ impl Route {
             Self::Team(id) => return format!("/settings/teams/{id}"),
             Self::RecurringTasks(id) => return format!("/settings/teams/{id}/recurring-tasks"),
             Self::Labels => "/settings/labels",
+            Self::Templates => "/settings/templates",
             Self::Members => "/settings/members",
             Self::ApiKeys => "/settings/api-keys",
             Self::ConnectedApps => "/settings/connected-apps",
@@ -408,6 +412,7 @@ impl Route {
             Self::Team(_) => t!("common.team"),
             Self::RecurringTasks(_) => t!("route.recurring-tasks"),
             Self::Labels => t!("common.labels"),
+            Self::Templates => t!("templates.templates"),
             Self::Members => t!("common.members"),
             Self::ApiKeys => t!("route.api-keys"),
             Self::ConnectedApps => t!("route.connected-apps"),
@@ -538,6 +543,7 @@ mod tests {
             Route::Team("0199".into()),
             Route::RecurringTasks("0199".into()),
             Route::Labels,
+            Route::Templates,
             Route::Members,
             Route::ApiKeys,
             Route::ConnectedApps,

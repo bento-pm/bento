@@ -50,5 +50,7 @@
 | [0049](0049-github-issues-come-in-through-an-app-of-the-workspace.md) | GitHub issues come in through an app of the workspace, read by the server | 2026-12-31 |
 | [0050](0050-a-mention-in-a-description-is-told-once-its-writer-stops.md) | A mention in a description is told once its writer stops | 2027-01-01 |
 | [0051](0051-teams-edit-their-states-and-mark-the-two-bento-uses.md) | Teams edit their states, and mark the two that Bento uses | 2027-01-01 |
+| [0052](0052-filters-are-two-levels-of-conditions.md) | Filters are two levels of conditions, the same in the app, the API and the views | 2027-01-01 |
+| [0053](0053-a-template-writes-only-what-nobody-typed.md) | A template writes only what nobody typed, and what it names may be gone | 2027-01-01 |
 | [0054](0054-the-server-moves-an-issue-along-with-its-pull-requests.md) | The server moves an issue along with its pull requests, and never back | 2027-01-01 |
 | [0059](0059-people-see-their-sessions-and-bento-keeps-no-address.md) | People see and close their own sessions, and Bento keeps no address | 2027-01-01 |

@@ -38,9 +38,9 @@ use bento_domain::GroupRules;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocStore, DocumentStore, EventStore, ExportStore, ExtensionStore, GitHubStore, IdentityStore, InboxStore,
-    InitiativeStore, InstanceStore, IssueStore, LabelStore, LinkStore, MemberStore, MergeRuleStore, OAuthStore,
-    OpenIdClient, ProjectStore, RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore, SuggestionStore,
-    TeamStore, WebhookStore, WorkspaceStore,
+    InitiativeStore, InstanceStore, IssueStore, IssueTemplateStore, LabelStore, LinkStore, MemberStore, MergeRuleStore,
+    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore,
+    SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -69,6 +69,7 @@ pub struct Stores {
     pub docs: Arc<dyn DocStore>,
     pub cycles: Arc<dyn CycleStore>,
     pub recurring: Arc<dyn RecurringTaskStore>,
+    pub templates: Arc<dyn IssueTemplateStore>,
     pub events: Arc<dyn EventStore>,
     pub changes: Arc<dyn ChangeLog>,
     pub documents: Arc<dyn DocumentStore>,
@@ -85,6 +86,49 @@ pub struct Stores {
     pub extensions: Arc<dyn ExtensionStore>,
     pub suggestions: Arc<dyn SuggestionStore>,
     pub openid: Arc<dyn OpenIdClient>,
+}
+
+impl Stores {
+    /// All of them on one database.
+    fn on(postgres: &Arc<Postgres>, openid: Arc<dyn OpenIdClient>) -> Self {
+        Self {
+            accounts: postgres.clone(),
+            workspaces: postgres.clone(),
+            members: postgres.clone(),
+            inbox: postgres.clone(),
+            teams: postgres.clone(),
+            issues: postgres.clone(),
+            comments: postgres.clone(),
+            attachments: postgres.clone(),
+            links: postgres.clone(),
+            reviews: postgres.clone(),
+            merge_rules: postgres.clone(),
+            labels: postgres.clone(),
+            views: postgres.clone(),
+            projects: postgres.clone(),
+            initiatives: postgres.clone(),
+            docs: postgres.clone(),
+            cycles: postgres.clone(),
+            recurring: postgres.clone(),
+            templates: postgres.clone(),
+            events: postgres.clone(),
+            changes: postgres.clone(),
+            documents: postgres.clone(),
+            instance: postgres.clone(),
+            identities: postgres.clone(),
+            keys: postgres.clone(),
+            oauth: postgres.clone(),
+            webhooks: postgres.clone(),
+            github: postgres.clone(),
+            exports: postgres.clone(),
+            agents: postgres.clone(),
+            sessions: postgres.clone(),
+            runners: postgres.clone(),
+            extensions: postgres.clone(),
+            suggestions: postgres.clone(),
+            openid,
+        }
+    }
 }
 
 /// Where the client compiled for the browser is.
@@ -145,42 +189,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     PUBLIC_URL.get_or_init(|| config.server.public_url);
 
     let postgres = Arc::new(Postgres::connect(&config.database.url).await?);
-    let stores = Data::new(Stores {
-        accounts: postgres.clone(),
-        workspaces: postgres.clone(),
-        members: postgres.clone(),
-        inbox: postgres.clone(),
-        teams: postgres.clone(),
-        issues: postgres.clone(),
-        comments: postgres.clone(),
-        attachments: postgres.clone(),
-        links: postgres.clone(),
-        reviews: postgres.clone(),
-        merge_rules: postgres.clone(),
-        labels: postgres.clone(),
-        views: postgres.clone(),
-        projects: postgres.clone(),
-        initiatives: postgres.clone(),
-        docs: postgres.clone(),
-        cycles: postgres.clone(),
-        recurring: postgres.clone(),
-        events: postgres.clone(),
-        changes: postgres.clone(),
-        documents: postgres.clone(),
-        instance: postgres.clone(),
-        identities: postgres.clone(),
-        keys: postgres.clone(),
-        oauth: postgres.clone(),
-        webhooks: postgres.clone(),
-        github: postgres.clone(),
-        exports: postgres.clone(),
-        agents: postgres.clone(),
-        sessions: postgres.clone(),
-        runners: postgres.clone(),
-        extensions: postgres.clone(),
-        suggestions: postgres.clone(),
-        openid: Arc::new(OpenId::new()?),
-    });
+    let stores = Data::new(Stores::on(&postgres, Arc::new(OpenId::new()?)));
     auth::ensure_admin(&stores).await?;
     if std::env::args().nth(1).as_deref() == Some("reset-password") {
         return reset_password(&stores, std::env::args().nth(2)).await;

@@ -177,7 +177,7 @@ def seed(me):
         "decisions": [{"what": "Update the sheet in place", "why": "Apple ends the payment when a new session starts",
                        "instead_of": "Opening the sheet again"}],
         "usage": {"input_tokens": 48210, "output_tokens": 3904, "cost_micros": 310000}})
-    me("POST", f"{at}/views", {"team": team, "name": "Board", "shared": True, "filter": {"board": True}})
+    me("POST", f"{at}/views?format=2", {"team": team, "name": "Board", "shared": True, "filter": {"board": True}})
     return ws
 
 
@@ -195,7 +195,7 @@ def main():
     ws = next((w["id"] for w in account["workspaces"] if w["url_key"] == KEY), None) or seed(me)
     me("PUT", "/me/current-workspace", {"id": ws})
     team = next(t["id"] for t in me("GET", f"/workspaces/{ws}/teams") if t["key"] == "APP")
-    board = next(v["id"] for v in me("GET", f"/workspaces/{ws}/views") if v["name"] == "Board")
+    board = next(v["id"] for v in me("GET", f"/workspaces/{ws}/views?format=2") if v["name"] == "Board")
     bug = next(i for i in me("GET", f"/workspaces/{ws}/teams/{team}/issues")["issues"] if i["title"].startswith("Apple Pay"))
     pages = [("board", f"/{KEY}/view/{board}", 640), ("issue", f"/{KEY}/issue/{bug['identifier']}", 980),
              ("review", f"/{KEY}/issue/{bug['identifier']}/review", 900)]

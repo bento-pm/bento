@@ -2,26 +2,53 @@
 //! by whoever sees the team. Sharing is for the members of the team and the admins; changing a view, for its owner
 //! and, once shared, the admins.
 
+use std::future::{Ready, ready};
+
+use actix_web::dev::Payload;
 use actix_web::http::StatusCode;
-use actix_web::web::{Data, Json, Path};
-use actix_web::{HttpRequest, delete, get, patch, post};
-use bento_api::{NewSavedView, Problem, SavedView, SavedViewChange, ViewFilter, rules};
+use actix_web::http::header::{AUTHORIZATION, COOKIE};
+use actix_web::web::{Data, Json, Path, Query};
+use actix_web::{FromRequest, HttpRequest, delete, get, patch, post};
+use bento_api::{FILTER_FORMAT, NewSavedView, Problem, SavedView, SavedViewChange, ViewFilter, rules};
 use bento_domain::ports::StoreError;
-use bento_domain::{RecurringTaskId, SavedViewDetails, SavedViewId, TeamId, Workspace, WorkspaceId};
+use bento_domain::{SavedViewDetails, SavedViewId, TeamId, Workspace, WorkspaceId};
+use serde::Deserialize;
 use uuid::Uuid;
 
+use super::conditions;
 use super::issues::date;
 use super::teams::{may_change, not_found, own_workspace, seen};
 use super::{Answer, Refusal};
 use crate::Stores;
 
-/// Values one list of a filter may hold.
-const VALUES_MAX: usize = 100;
-const TOO_MANY: &str = "A list of the filter holds more than 100 values.";
-const STATE_INVALID: &str = "A state of the filter is not one of the team's.";
-const ASSIGNEE_INVALID: &str = "An assignee of the filter is not a member of this workspace.";
-const LABEL_INVALID: &str = "A label of the filter is not shared nor one of the team's.";
-const TASK_INVALID: &str = "The recurring task of the filter is not `any` nor one of the team's.";
+/// What an app that reads another form of filters is told, which it shows as it is (ADR-0052).
+const APP_OLD: &str =
+    "This app is too old for the saved views of this server. Update Bento, or reload the page in a browser.";
+
+/// Refuses an app made before the filters had their present form: it would not read one view, and would show none. A
+/// key or an application is not asked: it follows the API. Extracted before the body, which such an app writes in the
+/// old form.
+pub struct ReadsFilters;
+
+impl FromRequest for ReadsFilters {
+    type Error = Refusal;
+    type Future = Ready<Result<Self, Refusal>>;
+
+    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
+        let reads = Query::<FormatQuery>::from_query(req.query_string()).ok().and_then(|query| query.format);
+        let app = req.headers().contains_key(COOKIE) && !req.headers().contains_key(AUTHORIZATION);
+        ready(if app && reads.is_none_or(|format| format < FILTER_FORMAT) {
+            Err(Refusal::new(StatusCode::UPGRADE_REQUIRED, APP_OLD))
+        } else {
+            Ok(Self)
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct FormatQuery {
+    format: Option<u8>,
+}
 
 fn refusal(e: &StoreError) -> Refusal {
     match e {
@@ -50,45 +77,8 @@ fn name(name: &str) -> Result<String, Refusal> {
     if rules::valid_name(name) { Ok(name.to_owned()) } else { Err(Refusal::invalid(rules::NAME_INVALID)) }
 }
 
-/// Every value names something of the team, so that nothing in it is left out unseen when the list applies it.
-async fn filter(stores: &Stores, workspace: &Workspace, team: TeamId, filter: &ViewFilter) -> Result<(), Refusal> {
-    let ViewFilter { states, priorities, assignees, labels, recurring_task, .. } = filter;
-    if [states.len(), priorities.len(), assignees.len(), labels.len()].into_iter().any(|n| n > VALUES_MAX) {
-        return Err(Refusal::invalid(TOO_MANY));
-    }
-    if !states.is_empty() {
-        let known = stores.teams.states(workspace.id, team).await.map_err(|e| refusal(&e))?;
-        let category = |state: &bento_domain::WorkflowState| super::teams::category(state.category);
-        if !states.iter().all(|s| known.iter().any(|k| k.name == s.name && category(k) == s.category)) {
-            return Err(Refusal::invalid(STATE_INVALID));
-        }
-    }
-    if assignees.iter().any(Option::is_some) {
-        let people = stores.teams.people(workspace.id, team).await.map_err(|e| refusal(&e))?;
-        let known = |id: &String| people.iter().any(|person| person.id.to_string() == *id);
-        if !assignees.iter().flatten().all(known) {
-            return Err(Refusal::invalid(ASSIGNEE_INVALID));
-        }
-    }
-    if !labels.is_empty() {
-        let (_, known) = stores.labels.labels(workspace.id, &[team]).await.map_err(|e| refusal(&e))?;
-        if !labels.iter().all(|id| known.iter().any(|label| label.id.to_string() == *id)) {
-            return Err(Refusal::invalid(LABEL_INVALID));
-        }
-    }
-    if let Some(task) = recurring_task.as_deref().filter(|task| *task != "any") {
-        let id = Uuid::try_parse(task).map_err(|_| Refusal::invalid(TASK_INVALID))?;
-        match stores.recurring.recurring_task(workspace.id, RecurringTaskId(id)).await {
-            Ok(task) if task.team == team => {}
-            Ok(_) | Err(StoreError::NotFound) => return Err(Refusal::invalid(TASK_INVALID)),
-            Err(e) => return Err(refusal(&e)),
-        }
-    }
-    Ok(())
-}
-
 fn stored(filter: &ViewFilter) -> Result<serde_json::Value, Refusal> {
-    serde_json::to_value(filter.clone().tidy()).map_err(|e| Refusal::failed(&StoreError::backend(e)))
+    serde_json::to_value(filter).map_err(|e| Refusal::failed(&StoreError::backend(e)))
 }
 
 /// A view they see: their own, or one shared in a team they see. Any other is a plain 404.
@@ -108,13 +98,27 @@ fn may_edit(workspace: &Workspace, view: &bento_domain::SavedView) -> Result<(),
 }
 
 /// Read the saved views
-#[utoipa::path(tag = "views", params(("id" = String, Path, description = "Id of the workspace")), responses(
+#[utoipa::path(tag = "views", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("format" = Option<u8>, Query, description = "The form of filters a signed-in app reads: 2. Not for a key"),
+), responses(
     (status = 200, description = "Their personal views and those shared in the teams they see, by name", body = Vec<SavedView>),
     (status = 404, description = "Not a member of this workspace", body = Problem),
+    (status = 426, description = "A signed-in app that does not say it reads this form of filters, with `format`", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/views")]
-pub async fn read_views(req: HttpRequest, stores: Data<Stores>, id: Path<WorkspaceId>) -> Answer<Vec<SavedView>> {
-    all(&stores, &own_workspace(&req, &stores, *id).await?).await
+pub async fn read_views(
+    req: HttpRequest,
+    reads: Result<ReadsFilters, Refusal>,
+    stores: Data<Stores>,
+    id: Path<WorkspaceId>,
+) -> Answer<Vec<SavedView>> {
+    let views = all(&stores, &own_workspace(&req, &stores, *id).await?).await?;
+    // Without a view, an old app misses nothing.
+    if !views.is_empty() {
+        reads?;
+    }
+    Ok(views)
 }
 
 async fn all(stores: &Stores, workspace: &Workspace) -> Answer<Vec<SavedView>> {
@@ -130,12 +134,19 @@ async fn all(stores: &Stores, workspace: &Workspace) -> Answer<Vec<SavedView>> {
 #[utoipa::path(tag = "views", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("view" = String, Path, description = "Id of the view"),
+    ("format" = Option<u8>, Query, description = "The form of filters a signed-in app reads: 2. Not for a key"),
 ), responses(
     (status = 200, description = "The view", body = SavedView),
     (status = 404, description = "No such view, or one they do not see", body = Problem),
+    (status = 426, description = "A signed-in app that does not say it reads this form of filters, with `format`", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
 #[get("/api/v1/workspaces/{id}/views/{view}")]
-pub async fn read_view(req: HttpRequest, stores: Data<Stores>, path: Path<(WorkspaceId, Uuid)>) -> Answer<SavedView> {
+pub async fn read_view(
+    req: HttpRequest,
+    _: ReadsFilters,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, Uuid)>,
+) -> Answer<SavedView> {
     let (workspace, view) = path.into_inner();
     let workspace = own_workspace(&req, &stores, workspace).await?;
     Ok(Json(body(visible(&stores, &workspace, view).await?)?))
@@ -143,16 +154,22 @@ pub async fn read_view(req: HttpRequest, stores: Data<Stores>, path: Path<(Works
 
 /// Save a view
 ///
-/// Its filter is checked against the team: an unknown state, assignee or label is refused.
-#[utoipa::path(tag = "views", params(("id" = String, Path, description = "Id of the workspace")), responses(
+/// Its filter is checked against the team: a condition on a state, a person, a label, a project, a milestone, a cycle or
+/// a recurring task it does not know is refused.
+#[utoipa::path(tag = "views", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("format" = Option<u8>, Query, description = "The form of filters a signed-in app reads: 2. Not for a key"),
+), responses(
     (status = 200, description = "Saved, theirs", body = SavedView),
     (status = 403, description = "Shared with a team they are not in, without being an admin", body = Problem),
     (status = 404, description = "No such team", body = Problem),
     (status = 422, description = "The name or the filter is not valid", body = Problem),
+    (status = 426, description = "A signed-in app that does not say it reads this form of filters, with `format`", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
 #[post("/api/v1/workspaces/{id}/views")]
 pub async fn create_view(
     req: HttpRequest,
+    _: ReadsFilters,
     stores: Data<Stores>,
     id: Path<WorkspaceId>,
     new: Json<NewSavedView>,
@@ -163,8 +180,9 @@ pub async fn create_view(
     if new.shared {
         may_change(&workspace, &team)?;
     }
-    let details = SavedViewDetails { name: name(&new.name)?, shared: new.shared, filter: stored(&new.filter)? };
-    filter(&stores, &workspace, team.id, &new.filter).await?;
+    let filter = new.filter.clone().tidy();
+    let details = SavedViewDetails { name: name(&new.name)?, shared: new.shared, filter: stored(&filter)? };
+    conditions::check(&stores, &workspace, team.id, &filter.conditions).await?;
     let view_id =
         stores.views.create_view(workspace.id, workspace.member, team.id, &details).await.map_err(|e| refusal(&e))?;
     Ok(Json(body(stores.views.view(workspace.id, view_id).await.map_err(|e| refusal(&e))?)?))
@@ -174,15 +192,18 @@ pub async fn create_view(
 #[utoipa::path(tag = "views", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("view" = String, Path, description = "Id of the view"),
+    ("format" = Option<u8>, Query, description = "The form of filters a signed-in app reads: 2. Not for a key"),
 ), responses(
     (status = 200, description = "Changed", body = SavedView),
     (status = 403, description = "Not who made it nor an admin, or shared with a team they are not in", body = Problem),
     (status = 404, description = "No such view, or one they do not see", body = Problem),
     (status = 422, description = "The name or the filter is not valid", body = Problem),
+    (status = 426, description = "A signed-in app that does not say it reads this form of filters, with `format`", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
 #[patch("/api/v1/workspaces/{id}/views/{view}")]
 pub async fn change_view(
     req: HttpRequest,
+    _: ReadsFilters,
     stores: Data<Stores>,
     path: Path<(WorkspaceId, Uuid)>,
     change: Json<SavedViewChange>,
@@ -197,8 +218,9 @@ pub async fn change_view(
     }
     let filter_json = match &change.filter {
         Some(new) => {
-            filter(&stores, &workspace, old.team, new).await?;
-            stored(new)?
+            let new = new.clone().tidy();
+            conditions::check(&stores, &workspace, old.team, &new.conditions).await?;
+            stored(&new)?
         }
         None => old.details.filter,
     };
@@ -212,14 +234,17 @@ pub async fn change_view(
 #[utoipa::path(tag = "views", params(
     ("id" = String, Path, description = "Id of the workspace"),
     ("view" = String, Path, description = "Id of the view"),
+    ("format" = Option<u8>, Query, description = "The form of filters a signed-in app reads: 2. Not for a key"),
 ), responses(
     (status = 200, description = "Deleted: the views left", body = Vec<SavedView>),
     (status = 403, description = "Not who made it nor an admin", body = Problem),
     (status = 404, description = "No such view, or one they do not see", body = Problem),
+    (status = 426, description = "A signed-in app that does not say it reads this form of filters, with `format`", body = Problem),
 ), security(("session" = []), ("api_key" = [])))]
 #[delete("/api/v1/workspaces/{id}/views/{view}")]
 pub async fn delete_view(
     req: HttpRequest,
+    _: ReadsFilters,
     stores: Data<Stores>,
     path: Path<(WorkspaceId, Uuid)>,
 ) -> Answer<Vec<SavedView>> {

@@ -1,6 +1,6 @@
 //! The statuses of a team, in its settings and in the lists that show them (#403).
 
-use bento_api::{StateName, StateRole, ViewFilter, WorkflowState};
+use bento_api::{Operator, Property, StateRole, WorkflowState};
 
 use super::*;
 
@@ -105,12 +105,10 @@ fn a_status_changed_by_someone_else_shows_at_once() {
 }
 
 #[test]
-fn an_open_view_follows_a_renamed_status() {
-    let on = |name: &str| ViewFilter {
-        states: vec![StateName { category: StateCategory::Started, name: name.into() }],
-        ..ViewFilter::default()
-    };
-    let view = |name: &str| json(&vec![saved_view("v1", "Mine", false, on(name))]);
+fn an_open_view_follows_a_renamed_and_a_deleted_status() {
+    let on = |id: &str| only(Property::State, Operator::Is, Some(id));
+    let view = |id: &str| json(&vec![saved_view("v1", "Mine", false, on(id))]);
+    // Doing is renamed, and Review, which the view names, was deleted for it.
     let mut renamed = states("eng");
     renamed[1].name = "Building".into();
     // The view and the states come back in either order; then, the same once they changed the menus themselves.
@@ -118,8 +116,8 @@ fn an_open_view_follows_a_renamed_status() {
         let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
         app.answer(TEAM_ISSUES, Ok(&two_issues()));
         app.answer(PEOPLE, Ok("[]"));
-        app.answer(STATES, Ok(&json(&states("eng"))));
-        app.0.update(|s, _| s.views.list = Some(serde_json::from_str(&view("Doing")).unwrap()));
+        app.answer(STATES, Ok(&json(&four())));
+        app.0.update(|s, _| s.views.list = Some(serde_json::from_str(&view("eng-review")).unwrap()));
         app.0.update(|s, tx| s.go(Route::View { workspace: "team-a".into(), id: "v1".into() }, tx));
         app.frame();
         app.0.state.client.sent.clear();
@@ -128,9 +126,9 @@ fn an_open_view_follows_a_renamed_status() {
         }
         app.changes(8, vec![Change::Views, Change::States { team: "eng".into() }]);
         let asked = std::mem::take(&mut app.0.state.client.sent);
-        let (views, states): (Vec<_>, Vec<_>) = asked.into_iter().partition(|(r, _)| r.path == VIEWS);
+        let (views, states): (Vec<_>, Vec<_>) = asked.into_iter().partition(|(r, _)| r.path.starts_with(VIEWS));
         assert_eq!((views.len(), states.len()), (1, 1));
-        let views = views.into_iter().map(|(_, then)| (then, view("Building")));
+        let views = views.into_iter().map(|(_, then)| (then, view("eng-doing")));
         let states = states.into_iter().map(|(_, then)| (then, json(&renamed)));
         let all: Vec<_> = if views_first { views.chain(states).collect() } else { states.chain(views).collect() };
         for (then, reply) in all {
@@ -138,9 +136,17 @@ fn an_open_view_follows_a_renamed_status() {
             app.frame();
         }
         let list = &app.0.state.issues;
-        assert_eq!(list.filter().states, on("Building").states, "{views_first}");
         assert_eq!(list.filter().reverse, touched, "what they changed stays");
         assert_eq!(app.0.state.view_changed(), touched);
+        if touched {
+            assert_eq!(list.filter().conditions, on("eng-review").conditions, "its conditions too");
+            continue;
+        }
+        assert_eq!(list.filter().conditions, on("eng-doing").conditions, "{views_first}");
         assert!(app.0.find("issue-2").is_some() && app.0.find("issue-1").is_none(), "it still finds its issues");
+        assert!(
+            app.0.elements().iter().any(|e| e.label.as_deref().is_some_and(|label| label.contains("Building"))),
+            "its chip says the new name"
+        );
     }
 }

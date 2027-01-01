@@ -16,6 +16,8 @@ use crate::route::Route;
 use crate::state::{Notice, State};
 use crate::view;
 
+mod templates;
+
 fn workspace(id: &str, role: Role) -> Workspace {
     Workspace {
         id: id.into(),
@@ -61,7 +63,7 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 15] = [
+const SIDE: [&str; 16] = [
     "/extension-actions",
     "/merge-rules",
     "/budget",
@@ -77,6 +79,7 @@ const SIDE: [&str; 15] = [
     "/docs",
     "/initiatives",
     "/external_links",
+    "/issue-templates",
 ];
 
 /// The app, the time of its last frame, and the agents it may not start: the others it may.
@@ -130,11 +133,12 @@ impl App {
     /// them, with no view.
     fn skip_labels(&mut self) {
         let skipped = |r: &crate::client::Request| {
-            r.method == "GET" && (r.path.ends_with("/labels") || r.path.ends_with("/views"))
+            r.method == "GET" && (r.path.ends_with("/labels") || r.path.ends_with("/views?format=2"))
         };
         while self.0.state.client.sent.first().is_some_and(|(r, _)| skipped(r)) {
             let (request, then) = self.0.state.client.sent.remove(0);
-            let reply = if request.path.ends_with("/views") { "[]".to_owned() } else { json(&labels()) }.into_bytes();
+            let reply =
+                if request.path.ends_with("/views?format=2") { "[]".to_owned() } else { json(&labels()) }.into_bytes();
             self.0.update(move |s, tx| then(s, Ok(reply), tx));
             self.frame();
         }
@@ -244,7 +248,7 @@ impl App {
 
     /// Answers the oldest request, after checking it is the expected one; returns what it carried.
     fn answer(&mut self, expected: &str, reply: Result<&str, u16>) -> String {
-        if !expected.ends_with("/labels") && !expected.ends_with("/views") {
+        if !expected.ends_with("/labels") && !expected.ends_with("/views?format=2") {
             self.skip_labels();
         }
         if !SIDE.iter().any(|side| expected.ends_with(side)) {
@@ -590,7 +594,7 @@ fn only_its_people_and_the_admins_change_a_team() {
     // Ada is a plain member of the workspace `b`, and not in `ops`.
     let plain = || Account { current_workspace: Some("b".into()), ..account(false) };
     let people = json(&vec![person("u1", false), person("u2", true)]);
-    let mut app = App::signed_in(Route::Team("ops".into()), plain());
+    let mut app = App::signed_in_at(App::open_sized(Route::Team("ops".into()), 1600.0), plain(), &[]);
     app.answer("GET /api/v1/workspaces/b/teams/ops/members", Ok(&people));
     app.answer("GET /api/v1/workspaces/b/teams/ops/states", Ok(&json(&states("ops"))));
     assert!(app.0.find("save").is_none() && app.0.find("member-m-u2").is_none());
@@ -4386,6 +4390,14 @@ fn saved_view(id: &str, name: &str, shared: bool, filter: bento_api::ViewFilter)
     }
 }
 
+/// Its one condition: `property` is `value`.
+fn only(property: bento_api::Property, op: bento_api::Operator, value: Option<&str>) -> bento_api::ViewFilter {
+    let one = bento_api::Condition { property, op, values: value.map(|v| Some(v.into())).into_iter().collect() };
+    let group = bento_api::ConditionGroup { join: bento_api::Join::And, conditions: vec![one] };
+    let conditions = bento_api::Conditions { join: bento_api::Join::And, groups: vec![group] };
+    bento_api::ViewFilter { conditions, ..bento_api::ViewFilter::default() }
+}
+
 fn two_issues() -> String {
     page(vec![issue("2", "eng-doing", Priority::High), issue("1", "eng-todo", Priority::Low)], None)
 }
@@ -4409,9 +4421,9 @@ fn the_filter_of_a_team_is_saved_as_a_view_that_opens_with_it() {
     app.press(Key::Text("Hot".into()));
     app.click("view-shared");
     app.click("view-save");
-    let filter = bento_api::ViewFilter { priorities: vec![Priority::High], ..bento_api::ViewFilter::default() };
+    let filter = only(bento_api::Property::Priority, bento_api::Operator::Is, Some("high"));
     let hot = saved_view("v1", "Hot", true, filter.clone());
-    let sent = app.answer(&format!("POST {VIEWS}"), Ok(&json(&hot)));
+    let sent = app.answer(&format!("POST {VIEWS}?format=2"), Ok(&json(&hot)));
     let sent: bento_api::NewSavedView = serde_json::from_str(&sent).unwrap();
     assert_eq!((sent.name.as_str(), sent.shared, &sent.team, &sent.filter), ("Hot", true, &"eng".into(), &filter));
     let view = Route::View { workspace: "team-a".into(), id: "v1".into() };
@@ -4432,11 +4444,10 @@ fn a_view_opens_from_its_link_and_its_owner_changes_renames_and_deletes_it() {
     app.answer("GET /api/v1/workspaces/a/notifications", Ok("[]"));
     app.answer("GET /api/v1/workspaces/a/labels", Ok(&json(&labels())));
     let filter = bento_api::ViewFilter {
-        priorities: vec![Priority::Low],
         group: bento_api::IssueGrouping::None,
-        ..bento_api::ViewFilter::default()
+        ..only(bento_api::Property::Priority, bento_api::Operator::Is, Some("low"))
     };
-    app.answer(&format!("GET {VIEWS}"), Ok(&json(&vec![saved_view("v1", "Calm", false, filter)])));
+    app.answer(&format!("GET {VIEWS}?format=2"), Ok(&json(&vec![saved_view("v1", "Calm", false, filter)])));
     app.answer(TEAM_ISSUES, Ok(&two_issues()));
     app.answer(PEOPLE, Ok("[]"));
     app.answer(STATES, Ok(&json(&states("eng"))));
@@ -4454,11 +4465,8 @@ fn a_view_opens_from_its_link_and_its_owner_changes_renames_and_deletes_it() {
         false,
         bento_api::ViewFilter { group: bento_api::IssueGrouping::None, ..Default::default() },
     );
-    let sent = app.answer(&format!("PATCH {VIEWS}/v1"), Ok(&json(&calm)));
-    assert_eq!(
-        sent,
-        r#"{"filter":{"states":[],"priorities":[],"assignees":[],"labels":[],"recurring_task":null,"tab":"all","hide_closed":false,"group":"none","order":"priority","board":false}}"#
-    );
+    let sent = app.answer(&format!("PATCH {VIEWS}/v1?format=2"), Ok(&json(&calm)));
+    assert_eq!(sent, r#"{"filter":{"tab":"all","hide_closed":false,"group":"none","order":"priority","board":false}}"#);
     assert!(app.0.find("save-view-changes").is_none());
 
     app.click("view-more-button");
@@ -4467,16 +4475,163 @@ fn a_view_opens_from_its_link_and_its_owner_changes_renames_and_deletes_it() {
     app.press(Key::Text("er".into()));
     app.press(Key::Enter);
     let calmer = saved_view("v1", "Calmer", false, calm.filter.clone());
-    let sent = app.answer(&format!("PATCH {VIEWS}/v1"), Ok(&json(&calmer)));
+    let sent = app.answer(&format!("PATCH {VIEWS}/v1?format=2"), Ok(&json(&calmer)));
     assert_eq!(sent, r#"{"name":"Calmer","shared":false}"#);
     assert!(app.0.state.views.form.is_none() && app.0.find("view-v1").is_some());
 
     app.click("view-more-button");
     app.click("view-delete");
     app.click("view-confirm-delete");
-    app.answer(&format!("DELETE {VIEWS}/v1"), Ok("[]"));
+    app.answer(&format!("DELETE {VIEWS}/v1?format=2"), Ok("[]"));
     assert_eq!(app.route(), &team_issues("team-a", "ENG"));
     assert!(app.0.find("view-v1").is_none());
+}
+
+/// The ids of the issues listed.
+fn listed(app: &App) -> Vec<String> {
+    app.0.state.issues.order().map(str::to_owned).collect()
+}
+
+#[test]
+fn groups_of_conditions_are_made_joined_and_removed_from_the_list() {
+    use bento_api::{Join, Operator};
+    let of = |id: &str, project: Option<&str>, assignee: Option<&str>, due: Option<&str>| Issue {
+        project: project.map(Into::into),
+        assignee: assignee.map(Into::into),
+        due_date: due.map(Into::into),
+        ..issue(id, "eng-todo", if id == "1" { Priority::Urgent } else { Priority::None })
+    };
+    let issues = vec![
+        of("5", Some("web"), Some("m2"), Some("2026-12-30")),
+        of("4", Some("web"), Some("m1"), Some("2026-12-30")),
+        of("3", Some("web"), None, Some("2026-12-31")),
+        of("2", Some("web"), None, None),
+        of("1", None, None, None),
+    ];
+    let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
+    app.answer(TEAM_ISSUES, Ok(&page(issues, None)));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    // Of a project, not assigned to someone, due before a date.
+    app.click("filter-menu-trigger");
+    let projects = "GET /api/v1/workspaces/a/projects";
+    let web = project("web", "Web");
+    app.answer_any(projects, &json(&vec![web]));
+    app.click("filter-project");
+    app.click("filter-project-web");
+    app.press(Key::Escape);
+    app.click("filter-assignee");
+    app.click("filter-assignee-m2");
+    app.press(Key::Escape);
+    app.press(Key::Escape);
+    assert_eq!(listed(&app), ["5"]);
+    app.click("filter-op-0-1");
+    assert_eq!(listed(&app), ["4", "3", "2"], "not them, nobody included");
+    app.click("filter-menu-trigger");
+    app.click("filter-due-date");
+    app.click("filter-due-date-before");
+    assert!(app.focused().contains("filter-day"), "{}", app.focused());
+    app.press(Key::Text("2026-02-30".into()));
+    app.press(Key::Enter);
+    assert!(app.0.find("filter-day-error").is_some(), "no such day");
+    app.type_in("filter-day", "2026-12-31");
+    app.press(Key::Enter);
+    assert_eq!(listed(&app), ["4"]);
+    // The day is changed from its chip, and how it compares.
+    app.click("filter-op-0-2");
+    app.click("filter-day-op-1");
+    app.click("filter-day-save");
+    assert!(listed(&app).is_empty(), "none after the last day");
+    app.click("filter-op-0-2");
+    app.click("filter-day-op-0");
+    app.click("filter-day-save");
+
+    // Or urgent: a second group.
+    app.click("filter-add-group");
+    app.click("filter-priority");
+    app.click("filter-priority-0");
+    app.press(Key::Escape);
+    app.press(Key::Escape);
+    assert_eq!(listed(&app), ["1", "4"]);
+    assert!(app.0.find("filter-group-0").is_some() && app.0.find("filter-group-1").is_some());
+    app.click("join-groups-1");
+    assert!(listed(&app).is_empty(), "both at once");
+    app.click("join-groups-1");
+    // A condition more in the first group, joined by or.
+    app.click("filter-group-add-0");
+    app.click("filter-state");
+    app.click("filter-state-1-Todo");
+    app.press(Key::Escape);
+    app.press(Key::Escape);
+    app.click("join-0-1");
+    assert_eq!(listed(&app).len(), 5);
+    let filter = app.0.state.issues.filter().conditions;
+    let shape: Vec<_> = filter.groups.iter().map(|group| (group.join, group.conditions.len())).collect();
+    assert_eq!((filter.join, shape), (Join::Or, vec![(Join::Or, 4), (Join::And, 1)]));
+    assert_eq!(
+        filter.all().map(|one| one.op).collect::<Vec<_>>()[..3],
+        [Operator::Is, Operator::IsNot, Operator::Before]
+    );
+
+    // Each chip lets its condition go; the last of a group takes the group with it.
+    app.click("unfilter-0-3");
+    app.click("unfilter-0-1");
+    app.click("unfilter-1-0");
+    assert!(app.0.find("filter-group-0").is_none(), "one group needs no frame");
+    app.click("unfilter-0-0");
+    app.click("unfilter-0-0");
+    assert!(app.0.find("filter-chips").is_none() && listed(&app).len() == 5);
+}
+
+#[test]
+fn a_view_made_by_another_program_shows_every_condition() {
+    use bento_api::{Condition, ConditionGroup, Conditions, Join, Operator, Property};
+    let one = |property, op, values: &[Option<&str>]| Condition {
+        property,
+        op,
+        values: values.iter().map(|value| value.map(Into::into)).collect(),
+    };
+    // What the menus do not make, or what is gone since, has its chip too: nothing filters unseen.
+    let conditions = vec![
+        one(Property::State, Operator::NoneOf, &[Some("gone"), Some("eng-done")]),
+        one(Property::Label, Operator::Is, &[Some("gone")]),
+        one(Property::Milestone, Operator::IsNot, &[Some("gone")]),
+        one(Property::Creator, Operator::AnyOf, &[Some("m1"), Some("gone"), None]),
+        one(Property::Estimate, Operator::NoneOf, &[Some("3"), None, Some("5")]),
+        one(Property::DueDate, Operator::Empty, &[]),
+        one(Property::Completed, Operator::IsNot, &[None]),
+        one(Property::Updated, Operator::NoneOf, &[Some("2026-12-31"), Some("2027-01-01")]),
+        one(Property::Ci, Operator::Is, &[Some("failure")]),
+        one(Property::RecurringTask, Operator::Is, &[Some("gone")]),
+    ];
+    let conditions = Conditions { join: Join::And, groups: vec![ConditionGroup { join: Join::Or, conditions }] };
+    let filter = bento_api::ViewFilter { conditions: conditions.clone(), ..Default::default() };
+    let mut app = App::signed_in(team_issues("team-a", "ENG"), account(false));
+    app.answer(TEAM_ISSUES, Ok(&two_issues()));
+    app.answer(PEOPLE, Ok("[]"));
+    app.answer(STATES, Ok(&json(&states("eng"))));
+    app.0.update(|s, _| s.views.list = Some(vec![saved_view("v1", "Api", false, filter)]));
+    app.0.update(|s, tx| s.go(Route::View { workspace: "team-a".into(), id: "v1".into() }, tx));
+    app.frame();
+    for at in 0..conditions.all().count() {
+        assert!(app.0.find(&format!("unfilter-0-{at}")).is_some(), "the condition {at}");
+    }
+    assert!(app.0.find("save-view-changes").is_none(), "as it was saved");
+    app.click("filter-op-0-5");
+    assert_eq!(app.0.state.issues.conditions.all().nth(5).unwrap().op, Operator::NotEmpty);
+}
+
+#[test]
+fn an_app_too_old_for_the_views_says_what_the_server_answers() {
+    let mut app = App::open(team_issues("team-a", "ENG"));
+    app.0.update(|s, tx| s.sign_in(account(false), tx));
+    app.frame();
+    app.answer("GET /api/v1/workspaces/a/teams", Ok(&json(&vec![team("eng", false, true)])));
+    app.answer("GET /api/v1/workspaces/a/notifications", Ok("[]"));
+    app.answer("GET /api/v1/workspaces/a/labels", Ok(&json(&labels())));
+    app.answer(&format!("GET {VIEWS}?format=2"), Err(426));
+    assert_eq!(app.0.state.issues.error.as_deref(), Some("refused with 426"));
+    assert!(app.0.find("retry").is_some());
 }
 
 #[test]
@@ -4566,10 +4721,10 @@ fn the_issues_of_any_recurring_task_are_saved_as_the_maintenance_view() {
     app.click("save-view");
     assert_eq!(app.0.state.views.form.as_ref().map(crate::views::ViewForm::name_text), Some("Maintenance"));
     app.click("view-save");
-    let filter = bento_api::ViewFilter { recurring_task: Some("any".into()), ..bento_api::ViewFilter::default() };
+    let filter = only(bento_api::Property::RecurringTask, bento_api::Operator::NotEmpty, None);
     let maintenance = saved_view("v1", "Maintenance", true, filter.clone());
     let sent: bento_api::NewSavedView =
-        serde_json::from_str(&app.answer(&format!("POST {VIEWS}"), Ok(&json(&maintenance)))).unwrap();
+        serde_json::from_str(&app.answer(&format!("POST {VIEWS}?format=2"), Ok(&json(&maintenance)))).unwrap();
     assert_eq!((sent.shared, &sent.filter), (true, &filter), "shared with the team");
 
     // Opened again, it keeps them only.
@@ -5853,11 +6008,10 @@ fn a_list_turns_upside_down_and_shows_the_states_no_issue_is_in() {
     assert!(app.focused().contains("filter-query"), "{}", app.focused());
     // What is filtered by shows as a chip, whose cross lets it go.
     app.press(Key::Escape);
-    let low = crate::issues::Trait::Priority(Priority::Low);
-    app.0.update(|s, _| s.issues.toggle(&low));
+    app.0.update(|s, _| s.issues.pick(bento_api::Property::Priority, &[Some("low".into())]));
     app.frame();
     assert_eq!(order(&app), ["2"]);
-    app.click(&format!("unfilter-{}", low.key()));
+    app.click("unfilter-0-0");
     assert!(app.0.find("filter-chips").is_none() && order(&app).len() == 2);
 }
 

@@ -30,6 +30,7 @@ mod drafts;
 mod evidence;
 mod exports;
 mod extensions;
+mod filters;
 mod first_steps;
 mod forges;
 mod forms;
@@ -73,6 +74,7 @@ mod shortcuts;
 mod state;
 mod states;
 mod teams;
+mod templates;
 #[cfg(test)]
 mod tests;
 mod theme;

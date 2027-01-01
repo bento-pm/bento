@@ -168,7 +168,7 @@ fn description(text: String) -> Result<String, Refusal> {
 }
 
 /// Ids of the teams they see.
-async fn seen_teams(stores: &Stores, workspace: &Workspace) -> Result<Vec<TeamId>, Refusal> {
+pub(super) async fn seen_teams(stores: &Stores, workspace: &Workspace) -> Result<Vec<TeamId>, Refusal> {
     let teams = stores.teams.list(workspace.id, workspace.member).await.map_err(|e| Refusal::failed(&e))?;
     Ok(teams.into_iter().map(|team| team.id).collect())
 }
@@ -409,6 +409,7 @@ pub struct RemovalQuery {
 pub struct IssuesQuery {
     pub(super) before: Option<IssueId>,
     pub(super) recurring_task: Option<super::issues::Occurrences>,
+    pub(super) filter: Option<String>,
 }
 
 /// List the issues of a project
@@ -417,6 +418,7 @@ pub struct IssuesQuery {
     ("project" = String, Path, description = "Id of the project"),
     ("before" = Option<String>, Query, description = "The `next` of the page before"),
     ("recurring_task" = Option<String>, Query, description = "Only those this recurring task created, or `any`: those of any recurring task"),
+    ("filter" = Option<String>, Query, description = "Only those that `Conditions`, in JSON, keep: `{\"groups\":[{\"conditions\":[{\"property\":\"due_date\",\"op\":\"before\",\"values\":[\"2026-12-31\"]}]}]}`. 422 when it is not valid"),
 ), responses(
     (status = 200, description = "Those of the teams one sees, the last created first", body = IssuePage),
     (status = 404, description = "No such project", body = Problem),
@@ -433,7 +435,8 @@ pub async fn read_project_issues(
     visible(&stores, &workspace, project).await?;
     let teams = seen_teams(&stores, &workspace).await?;
     let filter = IssueFilter { teams, project: Some(project), ..IssueFilter::default() };
-    let filter = super::issues::occurrences(filter, query.recurring_task);
+    let conditions = super::conditions::from_query(query.filter.as_deref())?;
+    let filter = IssueFilter { conditions, ..super::issues::occurrences(filter, query.recurring_task) };
     page(&stores, &workspace, &filter, query.before).await
 }
 
