@@ -112,7 +112,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         cx.reduced_motion(true);
     }
     cx.web_focus();
-    cx.focus_ring(2.0, 2.0, t.accent);
+    cx.focus_ring(2.0, 2.0, t.focus);
     // The hand over all that can be pressed, so it reads as a link; fields keep their caret.
     cx.press_cursor(Cursor::Pointer);
     let mut layer = Vec::new();

@@ -21,7 +21,7 @@ pub fn view(s: &State, t: &Theme) -> El {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let server = text_input(&s.login.server, UI).on_edit(|s: &mut State| &mut s.login.server);
-        let server = pill_field(t, server, "server", t!("login.server"), t!("login.server-address"));
+        let server = tall_field(t, server, "server", t!("login.server"), t!("login.server-address"));
         form = form.child(labelled(
             t,
             t!("login.server"),
@@ -43,13 +43,13 @@ pub fn view(s: &State, t: &Theme) -> El {
         .key("submit")
         .h(44.0)
         .w_full()
-        .radius(radius::PILL)
+        .radius(radius::FLOATING)
         .label(t!("login.continue-with-email"))
         .child(label(t!("login.continue-with-email"), UI_MEDIUM, t.primary_text));
     let submit = if s.busy { submit } else { submit.on_press(State::submit_login) };
-    let email = checked(s, "email", pill_field(t, email, "email", t!("common.email"), t!("login.email-placeholder")));
+    let email = checked(s, "email", tall_field(t, email, "email", t!("common.email"), t!("login.email-placeholder")));
     let password =
-        checked(s, "password", pill_field(t, password, "password", t!("common.password"), t!("common.password")));
+        checked(s, "password", tall_field(t, password, "password", t!("common.password"), t!("common.password")));
     form = form
         .child(labelled(
             t,
@@ -67,7 +67,7 @@ pub fn view(s: &State, t: &Theme) -> El {
     }
     if s.login.away.is_some() {
         let words = label(t!("login.finish-in-browser"), UI, t.text_secondary);
-        let cancel = button_box(t, Tone::Secondary, true).key("away-cancel").h(44.0).w_full().radius(radius::PILL);
+        let cancel = button_box(t, Tone::Secondary, true).key("away-cancel").h(44.0).w_full().radius(radius::FLOATING);
         form = form
             .child(words.wrap().align(Align::Center).key("away").role("status").live_region(LiveRegion::Polite))
             .child(
@@ -174,7 +174,7 @@ fn primary(s: &State, t: &Theme, key: &str, name: &str, then: fn(&mut State, &mu
         .key(key.to_owned())
         .h(44.0)
         .w_full()
-        .radius(radius::PILL)
+        .radius(radius::FLOATING)
         .label(name)
         .child(label(name, UI_MEDIUM, t.primary_text));
     if s.busy { button } else { button.on_press(then) }
@@ -193,7 +193,7 @@ pub fn forgot_view(s: &State, t: &Theme) -> El {
         );
     }
     let email = text_input(&s.login.email, UI).on_edit(|s: &mut State| &mut s.login.email);
-    let email = checked(s, "email", pill_field(t, email, "email", t!("common.email"), t!("login.email-placeholder")))
+    let email = checked(s, "email", tall_field(t, email, "email", t!("common.email"), t!("login.email-placeholder")))
         .on_submit(State::submit_forgot)
         .input_mode(InputMode::Email)
         .autofill(Autofill::Email)
@@ -224,9 +224,9 @@ pub fn reset_view(s: &State, t: &Theme) -> El {
     };
     // The email too, for password managers to save the new password with it.
     let account =
-        locked_field(t, "reset-email", t!("common.email"), email).w_full().h(44.0).px(18.0).radius(radius::PILL);
+        locked_field(t, "reset-email", t!("common.email"), email).w_full().h(44.0).px(14.0).radius(radius::FLOATING);
     let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
-    let password = pill_field(t, password, "new-password", t!("login.new-password"), t!("login.password-placeholder"));
+    let password = tall_field(t, password, "new-password", t!("login.new-password"), t!("login.password-placeholder"));
     let password = checked(s, "new-password", password).autofill(Autofill::NewPassword).on_submit(State::submit_reset);
     let form = col()
         .w_full()
@@ -254,10 +254,10 @@ pub fn sign_up_view(s: &State, t: &Theme) -> El {
         );
     }
     let name = text_input(&s.login.name, UI).on_edit(|s: &mut State| &mut s.login.name);
-    let name = checked(s, "name", pill_field(t, name, "name", t!("login.full-name"), t!("login.your-name")))
+    let name = checked(s, "name", tall_field(t, name, "name", t!("login.full-name"), t!("login.your-name")))
         .autofill(Autofill::Name);
     let email = text_input(&s.login.email, UI).on_edit(|s: &mut State| &mut s.login.email);
-    let email = checked(s, "email", pill_field(t, email, "email", t!("common.email"), t!("login.email-placeholder")))
+    let email = checked(s, "email", tall_field(t, email, "email", t!("common.email"), t!("login.email-placeholder")))
         .input_mode(InputMode::Email)
         .autofill(Autofill::Email);
     let form = col()
@@ -276,7 +276,7 @@ pub fn sign_up_view(s: &State, t: &Theme) -> El {
 /// `/sign-up/{token}`: the link sent to confirm a sign-up. Who opens it chooses the password, which signs in.
 pub fn confirm_view(s: &State, t: &Theme) -> El {
     let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
-    let password = pill_field(t, password, "new-password", t!("common.password"), t!("login.password-placeholder"));
+    let password = tall_field(t, password, "new-password", t!("common.password"), t!("login.password-placeholder"));
     let password = checked(s, "new-password", password).autofill(Autofill::NewPassword);
     let form = col()
         .w_full()
@@ -302,16 +302,19 @@ pub fn link_view(s: &State, t: &Theme) -> El {
         }
         Some(Ok(link)) => link,
     };
-    let cancel = button_box(t, Tone::Secondary, !s.busy).key("link-cancel").h(44.0).w_full().radius(radius::PILL);
+    let cancel = button_box(t, Tone::Secondary, !s.busy).key("link-cancel").h(44.0).w_full().radius(radius::FLOATING);
     let cancel = cancel.label(t!("common.cancel")).child(label(t!("common.cancel"), UI_MEDIUM, t.text));
     let cancel = if s.busy { cancel } else { cancel.on_press(State::refuse_link) };
     let mut form = col().w_full().gap(16.0).role("form").label(t!("login.link-your-account"));
     let help = if link.asks_password {
         // For password managers to find the password of this account.
-        let account =
-            locked_field(t, "email", t!("common.email"), &link.email).w_full().h(44.0).px(18.0).radius(radius::PILL);
+        let account = locked_field(t, "email", t!("common.email"), &link.email)
+            .w_full()
+            .h(44.0)
+            .px(14.0)
+            .radius(radius::FLOATING);
         let password = secret_input(&s.login.password, UI).on_secret_edit(|s: &mut State| &mut s.login.password);
-        let password = pill_field(t, password, "password", t!("common.password"), t!("common.password"))
+        let password = tall_field(t, password, "password", t!("common.password"), t!("common.password"))
             .autofill(Autofill::CurrentPassword)
             .on_submit(State::accept_link);
         form = form.child(labelled(t, t!("common.email"), account)).child(labelled(t, t!("common.password"), password));
@@ -341,8 +344,8 @@ fn providers(s: &State, t: &Theme) -> Vec<El> {
             .key(format!("provider-{id}"))
             .h(44.0)
             .w_full()
-            .px(18.0)
-            .radius(radius::PILL)
+            .px(14.0)
+            .radius(radius::FLOATING)
             .label(name.clone())
             .child(label(name, UI_MEDIUM, t.text).truncate());
         // A page of the server, not a screen: the browser leaves for it.
@@ -366,7 +369,7 @@ fn checked(s: &State, key: &str, field: El) -> El {
     }
 }
 
-pub fn pill_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str) -> El {
+pub fn tall_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str) -> El {
     field
         .single_line()
         .key(key.to_owned())
@@ -374,15 +377,15 @@ pub fn pill_field(t: &Theme, field: El, key: &str, name: &str, placeholder: &str
         .required(true)
         .w_full()
         .h(44.0)
-        .px(18.0)
+        .px(14.0)
         .align_y(Align::Center)
-        .radius(radius::PILL)
+        .radius(radius::FLOATING)
         .fill(t.base)
         .color(t.text)
         .caret_color(t.text)
         .border(HAIRLINE, t.field_border)
         .hover_border(t.field_border_hover)
-        .focus_within_ring(1.0, -1.0, t.accent)
+        .focus_within_ring(1.0, -1.0, t.focus)
         .placeholder(placeholder, t.text_tertiary)
         .enter_key_hint(EnterKeyHint::Go)
 }

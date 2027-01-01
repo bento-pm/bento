@@ -200,7 +200,7 @@ pub fn view(s: &State, t: &Theme, name: &str, text: &str, editable: bool) -> El 
         .cursor(Cursor::Text)
         .hover_group()
         .hover_fill(t.translucent)
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(if empty { words } else { words.group_opacity(0.0, 1.0) });
     page.child(add.on_press(|s: &mut State, tx: &mut Tx| s.edit_block(usize::MAX, "", tx)))
 }
@@ -283,7 +283,7 @@ fn editor(s: &State, t: &Theme, open: &Editing, shared: Option<&Shared>, here: O
         .py(6.0)
         .radius(radius::CONTROL)
         .fill(t.translucent)
-        .focus_within_ring(1.0, -1.0, t.accent)
+        .focus_within_ring(1.0, -1.0, t.focus)
         .on_key_preview(|s: &mut State, key: &KeyEvent, tx: &mut Tx| {
             if s.suggest_key(&Field::Block, key, tx) {
                 return true;

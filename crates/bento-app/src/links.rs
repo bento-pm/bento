@@ -244,7 +244,7 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut Vec
             .py(2.5)
             .autofill(Autofill::Off)
             .color(t.text)
-            .caret_color(t.accent)
+            .caret_color(t.text)
             .placeholder(t!("links.identifier-placeholder", kind = linking.name()), t.text_tertiary)
             .on_edit(|s: &mut State| &mut s.detail.links.typed)
             .on_submit(|s: &mut State, _: &mut Tx| s.save_link())
@@ -256,7 +256,7 @@ pub fn view(s: &State, t: &Theme, issue: &Issue, editable: bool, layer: &mut Vec
                 escape
             });
         let boxed =
-            row().h(32.0).px(8.0).radius(radius::CONTROL).border(1.0, t.border).focus_within_ring(1.0, -1.0, t.accent);
+            row().h(32.0).px(8.0).radius(radius::CONTROL).border(1.0, t.border).focus_within_ring(1.0, -1.0, t.focus);
         section = section.child(boxed.center_y().child(field));
     }
     section

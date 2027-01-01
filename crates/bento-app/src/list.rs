@@ -12,9 +12,7 @@ use crate::icons;
 use crate::issues::{Column, Content, GroupBy, Issues, SortBy, Trait, View, priority_key, priority_name};
 use crate::route::{PersonTab, Route};
 use crate::state::{Images, State};
-use crate::theme::{
-    GUTTER, HAIRLINE, LARGE, MINI, MINI_MEDIUM, SECTION, TAG, Theme, UI, UI_MEDIUM, UI_SEMIBOLD, hue, radius,
-};
+use crate::theme::{GUTTER, HAIRLINE, LARGE, MINI, MINI_MEDIUM, SECTION, TAG, Theme, UI, UI_MEDIUM, hue, radius};
 use crate::ui::{
     Tone, corners, empty_state, favorite_button, icon_button, icon_small_button, label, link, notice, opens_on,
     row_height, small_button, small_photo, tab, tile,
@@ -287,12 +285,12 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
         .label(t!("list.show-closed"))
         .web()
         .flat()
-        .track_on_color(t.accent)
+        .track_on_color(t.primary)
         .on_toggle(|s: &mut State| s.issues.toggle_closed())
         .build(&t.kit)
         .min_h(24.0);
     let switch = |on: bool, key: &'static str, name: &'static str| {
-        Switch::new(on).key(key).label(name).web().flat().track_on_color(t.accent)
+        Switch::new(on).key(key).label(name).web().flat().track_on_color(t.primary)
     };
     let reverse = switch(list.reverse, "reverse-order", t!("list.reverse-order"))
         .on_toggle(|s: &mut State| s.issues.toggle_reverse())
@@ -309,11 +307,7 @@ fn display_menu(s: &State, t: &Theme) -> Menu {
         let chip = if on {
             t.button_rim(chip.fill(t.tertiary_selected)).child(label(name, MINI_MEDIUM, t.title))
         } else {
-            chip.border(HAIRLINE, t.border).hover_fill(t.tertiary_hover).child(label(
-                name,
-                MINI_MEDIUM,
-                t.text_secondary,
-            ))
+            chip.hover_fill(t.tertiary_hover).child(label(name, MINI_MEDIUM, t.text_secondary))
         };
         chip.on_press(move |s: &mut State| s.issues.toggle_column(column))
     };
@@ -455,8 +449,9 @@ fn rows(s: &State, t: &Rc<Theme>, title: &str, narrow: bool) -> El {
             }
             open || s.issues.key(event)
         })
-        // Around the compartments, in the gutter: inside, the lines would cover it.
-        .focus_ring(1.0, 1.0, t.accent)
+        // Around the compartments, in the gutter: inside, the lines would cover it. Rounded as they are.
+        .radius(radius::CARD)
+        .focus_ring(1.0, 1.0, t.focus)
         .child(rows)
 }
 
@@ -537,12 +532,13 @@ fn line(s: &State, t: &Theme, at: usize, narrow: bool) -> El {
                 .pr(8.0)
                 .gap(8.0)
                 .center_y()
-                .fill(t.base)
+                // The lid of a tray: a tone under the lines it covers.
+                .fill(t.sub)
                 // Each issue says its state, priority and assignee itself.
                 .a11y_hidden()
                 .child(icon(glyph, 14.0).color(t.text_tertiary))
                 .child(mark(t, list, &s.images, of))
-                .child(label(group_name(s, of), UI_SEMIBOLD, t.title).truncate())
+                .child(label(group_name(s, of), UI_MEDIUM, t.title).truncate())
                 .child(label(count.to_string(), TAG, t.text_secondary))
                 .child(spacer())
                 // T folds it from the keyboard: Tab does not stop on what a reader is not told of.
@@ -568,7 +564,7 @@ fn line(s: &State, t: &Theme, at: usize, narrow: bool) -> El {
             .pl(34.0)
             .gap(8.0)
             .center_y()
-            .fill(t.base)
+            .fill(t.card)
             .a11y_hidden()
             .child(mark(t, list, &s.images, of))
             .child(label(group_name(s, of), MINI_MEDIUM, t.text_secondary).truncate())
@@ -581,7 +577,7 @@ fn line(s: &State, t: &Theme, at: usize, narrow: bool) -> El {
             );
             let (top, bottom) = (if at == 0 { round } else { 0.0 }, if last { round } else { 0.0 });
             let line = list.issue(*issue).map_or_else(el, |issue| issue_row(s, t, issue, narrow));
-            corners(line.fill(t.base), [top, top, bottom, bottom])
+            corners(line.fill(t.card), [top, top, bottom, bottom])
         }
         None => el(),
     }
@@ -634,7 +630,7 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
     if let Some(state) = state.filter(|_| shows(Column::Status)) {
         line = line.child(state_icon(t, state.category, &state.color));
     }
-    line = line.child(label(issue.title.clone(), UI_MEDIUM, t.text).truncate().grow(1.0).min_w(0.0));
+    line = line.child(label(issue.title.clone(), UI, t.text).truncate().grow(1.0).min_w(0.0));
     if !narrow && shows(Column::Labels) {
         // Three at most: the title keeps the room.
         for label in held.iter().take(3) {
@@ -655,10 +651,10 @@ fn issue_row(s: &State, t: &Theme, issue: &Issue, narrow: bool) -> El {
         line = line.child(mark(t, list, &s.images, &assignee));
     }
     if let Some(created) = issue.created_at.get(..10).filter(|_| !narrow && shows(Column::Created)) {
-        line = line.child(label(day(created), MINI, t.text_secondary).w(84.0).align(rune::Align::End));
+        line = line.child(label(recent_day(created), MINI, t.text_secondary).w(84.0).align(rune::Align::End));
     }
     let line = if is_checked {
-        line.fill(t.accent_tint)
+        line.fill(t.selected)
     } else if is_selected && list.keyboard {
         // The keyboard's line shows only once the keyboard moves in the list, not after a click.
         line.fill(t.translucent_strong)
@@ -776,6 +772,12 @@ pub fn day(date: &str) -> String {
     };
     let month = month.checked_sub(1).and_then(|at| months.get(at));
     month.map_or_else(|| date.to_owned(), |month| t!("list.day", month = month, day = day, year = year))
+}
+
+/// A day on a line of a list: without its year when it is this one, which fifteen lines need not repeat.
+pub fn recent_day(date: &str) -> String {
+    let year = chrono::Datelike::year(&chrono::Local::now()).to_string();
+    if date.get(..4) == Some(year.as_str()) { short_day(date) } else { day(date) }
 }
 
 /// The day and month of `2026-12-21`, without the year.

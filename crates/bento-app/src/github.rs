@@ -180,7 +180,7 @@ impl Page<'_> {
         };
         let number = at.saturating_add(1).to_string();
         let (mark, said) = match check.status {
-            GitHubStatus::Done => (("✓".to_owned(), t.accent, t.accent_text), t!("steps.done")),
+            GitHubStatus::Done => (("✓".to_owned(), t.primary, t.primary_text), t!("steps.done")),
             GitHubStatus::Failed => (("!".to_owned(), t.danger_tint, t.danger_text), t!("github.failed")),
             GitHubStatus::Skipped => (("–".to_owned(), t.tertiary_selected, t.text_secondary), t!("github.skipped")),
             GitHubStatus::Waiting => ((number, t.tertiary_selected, t.text_secondary), t!("steps.to-do")),

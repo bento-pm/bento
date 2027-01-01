@@ -308,7 +308,7 @@ fn form_dialog(s: &State, t: &Theme, form: &ViewForm, window: (f32, f32)) -> El 
             .label(t!("views.share-with", team = team))
             .web()
             .flat()
-            .track_on_color(t.accent)
+            .track_on_color(t.primary)
             .on_toggle(|s: &mut State| {
                 if let Some(form) = &mut s.views.form {
                     form.shared = !form.shared;

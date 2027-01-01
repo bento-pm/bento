@@ -149,6 +149,6 @@ pub fn form(s: &State, t: &Theme, order: &Order, launch: Option<El>) -> El {
         .children(follow)
         .children(launch);
     let frame = col().key("agent-order").w_full().gap(4.0).px(12.0).pt(10.0).pb(8.0).radius(radius::FLOATING);
-    let frame = frame.fill(t.card).border(HAIRLINE, t.border_solid).focus_within_ring(1.0, -1.0, t.accent);
+    let frame = frame.fill(t.card).border(HAIRLINE, t.border_solid).focus_within_ring(1.0, -1.0, t.focus);
     frame.child(field).children(drafts::panel(s, t, &Place::Order)).child(buttons)
 }

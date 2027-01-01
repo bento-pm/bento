@@ -357,7 +357,7 @@ impl Page<'_> {
                 name = format!("{name}, {word}");
             }
         }
-        let line = line.child(chevron(t)).hover_fill(t.sub.alpha(0.6)).focus_ring(1.0, -1.0, t.accent).label(name);
+        let line = line.child(chevron(t)).hover_fill(t.sub.alpha(0.6)).focus_ring(1.0, -1.0, t.focus).label(name);
         link(line, Route::Team(team.id.clone()))
     }
 
@@ -438,7 +438,7 @@ impl Page<'_> {
                 .child(words)
                 .child(chevron(t))
                 .hover_fill(t.sub.alpha(0.6))
-                .focus_ring(1.0, -1.0, t.accent)
+                .focus_ring(1.0, -1.0, t.focus)
                 .label(t!("teams.recurring-tasks-label"));
             page = page
                 .child(section(t, t!("teams.recurring-tasks"), false))

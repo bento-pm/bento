@@ -8,7 +8,7 @@ use rune::{DragPayload, El, Key, KeyEvent, PayloadHover, PayloadHoverPhase, Poin
 use crate::issues::{GroupBy, Trait};
 use crate::list::{mark, priority_icon};
 use crate::state::State;
-use crate::theme::{GUTTER, HAIRLINE, TAG, Theme, UI_MEDIUM, UI_SEMIBOLD, radius};
+use crate::theme::{GUTTER, TAG, Theme, UI, UI_MEDIUM, radius};
 use crate::ui::{label, link};
 
 const COLUMN: f32 = 280.0;
@@ -88,7 +88,7 @@ fn card(s: &State, t: &Theme, issue: &Issue, column: &str) -> El {
     }
     let ci = crate::code::ci(t, issue.ci_status).map(|(words, _)| format!(", {words}")).unwrap_or_default();
     bottom = bottom.children(crate::code::badge(t, issue.ci_status).map(|badge| badge.a11y_hidden()));
-    let title = label(issue.title.clone(), UI_MEDIUM, t.text).wrap().max_lines(3);
+    let title = label(issue.title.clone(), UI, t.text).wrap().max_lines(3);
     let (dragged, moved) = (id.clone(), id.clone());
     let card = col()
         .key(format!("card-{}", issue.id))
@@ -97,10 +97,9 @@ fn card(s: &State, t: &Theme, issue: &Issue, column: &str) -> El {
         .py(12.0)
         .gap(8.0)
         .radius(radius::FLOATING)
-        .fill(t.raised)
-        .border(1.0, t.border)
-        .hover_border(t.border_solid_hover)
-        .focus_ring(1.0, 0.0, t.accent)
+        .fill(t.card)
+        .hover_fill(t.raised_hover)
+        .focus_ring(1.0, 0.0, t.focus)
         .label(t!("board.card", identifier = issue.identifier, title = issue.title, column = column, ci = ci))
         .help(t!("board.card-help"))
         .child(top)
@@ -137,7 +136,7 @@ pub fn view(s: &State, t: &Theme) -> El {
         if let Some(of) = &of {
             head = head.child(mark(t, list, &s.images, of));
         }
-        head = head.child(label(name.clone(), UI_SEMIBOLD, t.title)).child(label(
+        head = head.child(label(name.clone(), UI_MEDIUM, t.title)).child(label(
             cards.len().to_string(),
             TAG,
             t.text_secondary,
@@ -153,10 +152,9 @@ pub fn view(s: &State, t: &Theme) -> El {
             .gap(4.0)
             .px(6.0)
             .py(6.0)
-            // A column is a compartment of the box, and its cards what is laid in it.
+            // A column is a tray of the box, and its cards what is laid in it.
             .radius(radius::CARD)
-            .fill(if hovered { t.sub } else { t.base })
-            .border(HAIRLINE, t.border)
+            .fill(if hovered { t.tertiary_selected } else { t.sub })
             .role("list")
             .label(tn!("board.column", cards.len(), name = name))
             .child(head)

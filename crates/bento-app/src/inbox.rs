@@ -380,7 +380,7 @@ fn list(s: &State, t: &Theme, narrow: bool) -> El {
         .label(t!("inbox.notifications"))
         .active_descendant(selected.map(|id| format!("notification-{id}")).unwrap_or_default())
         .on_key(|s: &mut State, event: &KeyEvent, tx: &mut Tx| s.inbox_key(event, tx))
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .children(rows)
 }
 
@@ -483,8 +483,7 @@ fn preview(s: &State, t: &Theme) -> El {
             .w_full()
             .padding(12.0)
             .radius(radius::FLOATING)
-            .fill(t.card)
-            .border(HAIRLINE, t.border_solid)
+            .fill(t.sub)
             .child(label(comment.clone(), UI, t.text).wrap());
         body = body.child(card);
     }

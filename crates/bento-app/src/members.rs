@@ -9,7 +9,7 @@ use rune_kit::SelectOption;
 
 use crate::client::{Body, Failure, Reply};
 use crate::icons;
-use crate::login::{labelled, pill_field};
+use crate::login::{labelled, tall_field};
 use crate::route::Route;
 use crate::settings::{Page, actions};
 use crate::state::{State, request};
@@ -505,8 +505,8 @@ impl Page<'_> {
                 .gap(2.0)
                 .padding(10.0)
                 .radius(radius::FLOATING)
-                .border(HAIRLINE, if chosen { t.accent } else { t.border_solid })
-                .hover_border(if chosen { t.accent } else { t.border_solid_hover })
+                .border(HAIRLINE, if chosen { t.focus } else { t.border_solid })
+                .hover_border(if chosen { t.focus } else { t.border_solid_hover })
                 .role("radio")
                 .checked(chosen)
                 .label(t!("members.role-choice", role = role_name(role), help = role_help(role)))
@@ -613,7 +613,7 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
             .key("join")
             .h(44.0)
             .w_full()
-            .radius(radius::PILL)
+            .radius(radius::FLOATING)
             .label(name)
             .child(label(name, UI_MEDIUM, t.primary_text));
         if s.busy { button } else { button.on_press(then) }
@@ -632,12 +632,12 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
     let email = locked_field(t, "invite-email", t!("common.email"), &preview.email)
         .w_full()
         .h(44.0)
-        .px(18.0)
-        .radius(radius::PILL);
+        .px(14.0)
+        .radius(radius::FLOATING);
     card = card.child(labelled(t, t!("common.email"), email));
     if !preview.has_account {
         let name = rune::text_input(&page.name, UI).on_edit(|s: &mut State| &mut s.members.page.name);
-        let name = pill_field(t, name, "invite-name", t!("members.full-name"), t!("members.full-name"))
+        let name = tall_field(t, name, "invite-name", t!("members.full-name"), t!("members.full-name"))
             .autofill(Autofill::Name);
         card = card.child(labelled(t, t!("members.full-name"), name.on_submit(State::join_signed_out)));
     }
@@ -647,7 +647,7 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
     } else {
         (t!("members.choose-password"), Autofill::NewPassword, t!("members.create-and-join"))
     };
-    let password = pill_field(t, password, "invite-password", t!("common.password"), placeholder).autofill(fill);
+    let password = tall_field(t, password, "invite-password", t!("common.password"), placeholder).autofill(fill);
     let password = labelled(t, t!("common.password"), password.on_submit(State::join_signed_out));
     center(t, card.child(password).child(submit(go, State::join_signed_out)))
 }

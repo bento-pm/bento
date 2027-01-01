@@ -633,7 +633,7 @@ pub fn view(s: &State, t: &Rc<Theme>, window: (f32, f32), narrow: bool) -> El {
         .focusable(true)
         .role("region")
         .label(issue.title.clone())
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(col().w_full().child(col().w_full().padding(16.0).child(about)).children(last));
     let beside = row()
@@ -767,13 +767,13 @@ fn diff(s: &State, t: &Rc<Theme>, link: &ExternalLink, narrow: bool) -> El {
         .w_full()
         .padding(2.0)
         .radius(radius::CARD)
-        .border(HAIRLINE, t.border_solid)
+        .fill(t.sub)
         .focusable(true)
         .role("listbox")
         .label(t!("review.changes-help"))
         .active_descendant(selected)
         .on_key(|s: &mut State, event: &KeyEvent, tx: &mut Tx| s.review_key(event, tx))
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(rows);
     part.child(label(t!("review.keys"), MINI, t.text_secondary).wrap()).child(list)
 }
@@ -826,7 +826,7 @@ fn line(s: &State, t: &Theme, at: usize, narrow: bool) -> El {
             let glyph = if folded { &crate::icons::CHEVRON_RIGHT } else { &crate::icons::CHEVRON_DOWN };
             let head =
                 shown.min_h(32.0).px(8.0).gap(8.0).center_y().fill(if here { t.tertiary_selected } else { t.sub });
-            let head = if here { head.border(1.0, t.accent) } else { head };
+            let head = if here { head.border(1.0, t.focus) } else { head };
             head.label(name)
                 .child(rune::icon(glyph, 16.0).color(t.text_secondary).a11y_hidden())
                 .child(label(file.path.clone(), CODE, t.text).truncate().min_w(0.0))
@@ -864,7 +864,7 @@ fn line(s: &State, t: &Theme, at: usize, narrow: bool) -> El {
                 shown = shown.fill(fill);
             }
             if here {
-                shown = shown.border(1.0, t.accent);
+                shown = shown.border(1.0, t.focus);
             }
             let fresh = el().w(3.0).h_full();
             let fresh = if line.fresh { fresh.fill(t.accent) } else { fresh };
@@ -909,7 +909,7 @@ fn decision(s: &State, t: &Theme) -> El {
     }
     let framed = |field: El| {
         let frame = row().w_full().px(10.0).py(6.0).radius(radius::CONTROL).border(1.0, t.field_border);
-        frame.focus_within_ring(1.0, -1.0, t.accent).child(field)
+        frame.focus_within_ring(1.0, -1.0, t.focus).child(field)
     };
     if let Some((noted, text)) = &page.noting {
         let name = t!("review.note-on", path = noted.note.path, line = noted.note.line);

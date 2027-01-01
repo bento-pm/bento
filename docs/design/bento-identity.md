@@ -55,6 +55,18 @@ Le premier lot changeait les couleurs et gardait la composition de Linear : un g
 
 Ce qui ne change pas : la police (Inter Variable, IBM Plex Mono), les rayons des contrôles, le hover, les couleurs des statuts et des priorités, et la colonne des réglages à 960px.
 
+### Urushi
+
+Le troisième lot garde la boîte et la calme. La proposition complète, ses maquettes et ses jetons sont dans `docs/design/branding-2027/` (direction A, avec deux greffes). Il remplace, dans ce qui précède, tout ce qu'il contredit.
+
+- **Plus aucune bordure autour d'une case.** Trois surfaces emboîtées disent où une chose finit : la laque (`chrome`), le plateau (`sub` : couvercle d'un groupe, colonne du tableau, panneau des propriétés, cadre des réglages) et ce qu'on y pose (`card` : lignes d'une liste, cartes). Une bordure reste à ce qui flotte (menu, fenêtre) et au champ où l'on tape.
+- **La prune ne marque que ce qui attend.** Le point du non-lu, et rien d'autre. L'anneau de focus, la sélection, un interrupteur allumé et une case cochée passent à l'encre (`focus`, `selected`, `primary`). Le trait de la sidebar et le tampon de l'onglet actif disparaissent : l'endroit où l'on est se lit à un ton de plus.
+- **Un cadre veut dire « rempli ».** Une propriété vide est un mot gris et son icône ; remplie, elle prend un fond. Un label est un point et son nom.
+- **Un seul gras par zone.** Le titre d'une issue dans une liste ou sur une carte est en 450, celui d'un groupe en 500.
+- **Les rayons suivent l'emboîtement** : 4 (coche), 7 (contrôle), 10 (carte, menu), 13 (plateau), 14 (fenêtre). La connexion prend ceux du reste : plus de pilule.
+- **Greffe « Grille »** : le journal d'un agent a son heure en mono à gauche, et son état est un point et un mot de couleur (au travail, attend, fini, échoué), les seules couleurs de la page avec la prune.
+- **Greffe « Papier »** : menus et fenêtres grandissent depuis 98 % en 120 ms ; un choix entre deux ou trois valeurs (thème, densité) est une rangée de segments, pas une liste.
+
 ## 4. Ce qui est fait
 
 | Quoi | Où |

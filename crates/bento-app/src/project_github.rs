@@ -170,7 +170,7 @@ pub fn view(s: &State, t: &Theme, project: &Project) -> Option<El> {
 }
 
 fn frame(t: &Theme) -> El {
-    col().w_full().px(12.0).py(10.0).gap(8.0).radius(radius::CARD).border(HAIRLINE, t.border_solid).fill(t.card)
+    col().w_full().px(12.0).py(10.0).gap(8.0).radius(radius::CARD).fill(t.sub)
 }
 
 fn offer(t: &Theme, address: &str, name: &str) -> El {
@@ -360,7 +360,7 @@ fn choices(s: &State, t: &Theme, project: &Project, asking: &Asking) -> El {
 }
 
 fn choice(t: &Theme, key: String, name: &str, help: &str, on: bool, set: impl Fn(&mut Asking) + 'static) -> El {
-    let (width, ink) = if on { (4.0, t.accent) } else { (1.0, t.text_secondary) };
+    let (width, ink) = if on { (4.0, t.primary) } else { (1.0, t.text_secondary) };
     let dot = el().size(14.0, 14.0).radius(7.0).mt(3.0).border(width, ink);
     let mut words = col().grow(1.0).min_w(0.0).child(label(name, UI, t.text));
     let choice = row()
@@ -374,7 +374,7 @@ fn choice(t: &Theme, key: String, name: &str, help: &str, on: bool, set: impl Fn
         .checked(on)
         .label(format!("{name} {help}").trim_end().to_owned())
         .hover_fill(t.translucent)
-        .focus_ring(1.0, -1.0, t.accent);
+        .focus_ring(1.0, -1.0, t.focus);
     if !help.is_empty() {
         words = words.child(label(help, MINI, t.text_secondary).wrap());
     }

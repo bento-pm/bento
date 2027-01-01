@@ -220,7 +220,7 @@ impl Page<'_> {
                     icon_button(t, &icons::PLUS, &add)
                         .key(format!("state-add-{category:?}"))
                         .hover_fill(t.tertiary_hover)
-                        .focus_ring(1.0, -1.0, t.accent)
+                        .focus_ring(1.0, -1.0, t.focus)
                         .on_press(move |s: &mut State, tx: &mut Tx| s.open_state(Open::New(category), tx)),
                 );
             }
@@ -264,7 +264,7 @@ impl Page<'_> {
         let name = state.name.as_str();
         let last = count.saturating_sub(1);
         let button = |key: &str, glyph, name: String| {
-            icon_button(t, glyph, &name).key(format!("state-{key}-{}", state.id)).focus_ring(1.0, -1.0, t.accent)
+            icon_button(t, glyph, &name).key(format!("state-{key}-{}", state.id)).focus_ring(1.0, -1.0, t.focus)
         };
         let off = |button: El| button.disabled(true).layer_opacity(0.4);
         let mut buttons = row();

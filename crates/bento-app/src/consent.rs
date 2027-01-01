@@ -282,7 +282,7 @@ fn check(t: &Theme, key: &str, name: &str, help: Option<&str>, on: bool) -> El {
         .checked(on)
         .label(name.to_owned())
         .hover_fill(t.translucent)
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(words.a11y_hidden())
         .child(tick(t, on));
     match help {
@@ -299,8 +299,8 @@ fn choice(t: &Theme, key: &str, name: &str, help: Option<&str>, chosen: bool) ->
         .gap(2.0)
         .padding(10.0)
         .radius(radius::FLOATING)
-        .border(HAIRLINE, if chosen { t.accent } else { t.border_solid })
-        .hover_border(if chosen { t.accent } else { t.border_solid_hover })
+        .border(HAIRLINE, if chosen { t.focus } else { t.border_solid })
+        .hover_border(if chosen { t.focus } else { t.border_solid_hover })
         .role("radio")
         .checked(chosen)
         .label(spoken)

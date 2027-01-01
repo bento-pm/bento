@@ -496,7 +496,7 @@ fn word(t: &Theme, name: &str, key: String, says: String) -> El {
         .key(key)
         .label(says)
         .hover_fill(t.tertiary_hover)
-        .focus_ring(1.0, 0.0, t.accent)
+        .focus_ring(1.0, 0.0, t.focus)
         .child(label(name, MINI, t.text_secondary))
 }
 
@@ -533,7 +533,7 @@ fn chip(s: &State, t: &Theme, one: &Condition, group: usize, at: usize) -> El {
         .key(format!("unfilter-{group}-{at}"))
         .label(t!("list.remove-filter", name = all))
         .hover_fill(t.tertiary_hover)
-        .focus_ring(1.0, 0.0, t.accent)
+        .focus_ring(1.0, 0.0, t.focus)
         .child(icon(&icons::CLOSE, 12.0).color(t.text_secondary))
         .on_press(move |s: &mut State| s.issues.remove_condition(group, at));
     let chip = row()
@@ -544,7 +544,7 @@ fn chip(s: &State, t: &Theme, one: &Condition, group: usize, at: usize) -> El {
         .gap(4.0)
         .center_y()
         .radius(radius::CONTROL)
-        .fill(t.accent_tint)
+        .fill(t.selected)
         .border(HAIRLINE, t.border_solid)
         .child(mark)
         .child(label(words.property, MINI, t.text))
@@ -713,7 +713,7 @@ pub fn menu(s: &State, t: &Theme) -> Menu {
         .py(2.5)
         .autofill(Autofill::Off)
         .color(t.text)
-        .caret_color(t.accent)
+        .caret_color(t.text)
         .placeholder(t!("list.filter-placeholder"), t.text_tertiary)
         .on_edit(|s: &mut State| &mut s.issues.filter_query)
         // Down goes to the first choice, as in Linear.

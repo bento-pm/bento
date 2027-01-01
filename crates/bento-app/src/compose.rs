@@ -342,11 +342,6 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         Some(error) => title.invalid(true).description(error),
         None => title,
     };
-    let title = col()
-        .w_full()
-        .gap(2.0)
-        .child(label(t!("compose.title"), MINI_MEDIUM, t.text_secondary).a11y_hidden())
-        .child(title);
     let description = text_input(&form.description, BODY)
         .return_inserts_newline(true)
         .indent_with_tab(false)
@@ -428,7 +423,7 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
         .label(t!("compose.create-more"))
         .web()
         .flat()
-        .track_on_color(t.accent)
+        .track_on_color(t.primary)
         .on_toggle(|s: &mut State| s.compose.more = !s.compose.more)
         .build(&t.kit)
         .min_h(24.0);
@@ -492,18 +487,13 @@ pub fn dialog(s: &State, t: &Theme, window: (f32, f32), layer: &mut Vec<El>) {
     layer.append(&mut menus);
 }
 
-/// A property of the issue in its small rounded box, which opens its menu.
+/// A property of the issue, which opens its menu. One that is set lies in a small filled box; an empty one is a
+/// word and its icon, until the pointer is over it: a box says that there is something in it.
 pub fn chip(t: &Theme, mark: El, name: impl Into<String>, set: bool) -> El {
-    row()
-        .h(26.0)
-        .px(8.0)
-        .gap(6.0)
-        .center_y()
-        .radius(radius::CONTROL)
-        .border(HAIRLINE, t.border_solid)
-        .hover_fill(t.tertiary_hover)
-        .hover_border(t.border_solid_hover)
-        .focus_ring(1.0, -1.0, t.accent)
+    let chip = row().h(26.0).px(8.0).gap(6.0).center_y().radius(radius::CONTROL);
+    let chip = if set { chip.fill(t.translucent_strong) } else { chip };
+    chip.hover_fill(t.tertiary_hover)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(mark)
         .child(label(name, MINI_MEDIUM, if set { t.text } else { t.text_secondary }).truncate())
 }
@@ -532,15 +522,11 @@ fn typed_chip(
         .color(t.text)
         .caret_color(t.text)
         .placeholder(name, t.text_secondary);
-    row()
-        .h(26.0)
-        .px(8.0)
-        .gap(6.0)
-        .center_y()
-        .radius(radius::CONTROL)
-        .border(HAIRLINE, t.border_solid)
-        .hover_border(t.border_solid_hover)
-        .focus_within_ring(1.0, -1.0, t.accent)
+    // As `chip`: in a box once something is typed in it.
+    let chip = row().h(26.0).px(8.0).gap(6.0).center_y().radius(radius::CONTROL);
+    let chip = if value.text.is_empty() { chip } else { chip.fill(t.translucent_strong) };
+    chip.hover_fill(t.tertiary_hover)
+        .focus_within_ring(1.0, -1.0, t.focus)
         .child(icon(glyph, 14.0).color(t.text_secondary).a11y_hidden())
         .child(wire(input))
 }
@@ -563,9 +549,9 @@ fn team_chip(s: &State, t: &Theme) -> El {
         .gap(6.0)
         .center_y()
         .radius(radius::CONTROL)
-        .border(HAIRLINE, t.border_solid)
+        .fill(t.translucent_strong)
         .hover_fill(t.tertiary_hover)
-        .focus_ring(1.0, -1.0, t.accent)
+        .focus_ring(1.0, -1.0, t.focus)
         .child(team_mark(&key, 14.0))
         .child(label(key, MINI_MEDIUM, t.text))
 }

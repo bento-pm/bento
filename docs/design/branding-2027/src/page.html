@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bento · Branding 2027 : trois directions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+{{FONTS_CSS}}
+:root{--pg:#fafaf9;--pg2:#f1f0ee;--ink:#1a1918;--ink2:#5b5853;--line:#e3e1dc;--hl:#1a1918;--hlt:#fff}
+:root[data-theme=dark]{--pg:#0e0e0d;--pg2:#181817;--ink:#ecebe8;--ink2:#a3a09a;--line:#2a2927;--hl:#ecebe8;--hlt:#111}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{margin:0;background:var(--pg);color:var(--ink);font:400 15px/1.6 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-feature-settings:"cv01","ss03"}
+a{color:inherit;text-underline-offset:3px}
+code,.m{font:12.5px/1.5 "IBM Plex Mono",ui-monospace,monospace}
+.wrap{max-width:1240px;margin:0 auto;padding:0 24px}
+.bar{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--pg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;align-items:center;gap:18px;height:56px}
+.bar b{font-weight:600;white-space:nowrap}
+.bar nav{display:flex;gap:16px;font-size:13.5px;color:var(--ink2);flex:1;min-width:0;overflow:hidden}
+.bar nav a{text-decoration:none;white-space:nowrap}.bar nav a:hover{color:var(--ink)}
+.segc{display:flex;padding:3px;border-radius:9px;background:var(--pg2);gap:2px;flex:none}
+.segc button{font:500 13px/1 Inter,sans-serif;height:28px;padding:0 11px;border:0;border-radius:6px;background:none;color:var(--ink2);cursor:pointer;white-space:nowrap}
+.segc button[aria-pressed=true]{background:var(--hl);color:var(--hlt)}
+button:focus-visible,a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+section{padding:72px 0 8px}
+h1{font-size:clamp(30px,4.6vw,52px);line-height:1.08;letter-spacing:-.03em;font-weight:600;margin:0 0 18px;max-width:900px}
+h2{font-size:28px;letter-spacing:-.02em;font-weight:600;margin:0 0 8px}
+h3{font-size:18px;letter-spacing:-.01em;font-weight:600;margin:48px 0 10px}
+h4{font-size:12.5px;font-weight:600;color:var(--ink2);margin:0 0 10px}
+p{margin:0 0 14px;max-width:760px}.lead{font-size:18px;color:var(--ink2);max-width:780px}
+.k{font:12px/1 "IBM Plex Mono",monospace;color:var(--ink2);display:block;margin-bottom:12px}
+ul{padding-left:20px;margin:0 0 14px;max-width:780px}li{margin-bottom:6px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:10px 0 18px}
+th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;font-size:12.5px;color:var(--ink2)}
+.tw{overflow-x:auto}.tw table{min-width:640px}
+.picks{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:28px}
+.pick{border:1px solid var(--line);border-radius:14px;padding:18px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:8px}
+.pick[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.pick svg{width:40px;height:40px}.pick b{font-size:17px}.pick span{color:var(--ink2);font-size:14px}
+.refs{display:grid;grid-template-columns:repeat(2,1fr);gap:0 40px}
+.ref{padding:16px 0;border-top:1px solid var(--line)}
+.ref b{display:block}.ref a{font-size:13px;color:var(--ink2)}.ref p{font-size:14.5px;margin:6px 0 0}
+.rules{counter-reset:r;display:grid;grid-template-columns:repeat(2,1fr);gap:4px 40px;margin-top:8px}
+.rules div{counter-increment:r;padding:12px 0 12px 34px;position:relative;border-top:1px solid var(--line);font-size:14.5px}
+.rules div::before{content:counter(r);position:absolute;left:0;top:12px;font:12px/1.9 "IBM Plex Mono",monospace;color:var(--ink2)}
+.au{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:28px;padding:22px 0;border-top:1px solid var(--line);align-items:start}
+.au img{width:100%;display:block;border-radius:10px;border:1px solid var(--line)}
+.au ol{margin:0;padding-left:20px;font-size:14.5px}.au h4{font-size:15px;color:var(--ink);margin-bottom:8px}
+figure{margin:28px 0 0;min-width:0}
+[hidden]{display:none!important}
+figcaption{display:flex;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}
+figcaption b{font-size:15px}figcaption span{color:var(--ink2);font-size:13.5px;flex:1;min-width:200px}
+.fit{--s:1;height:calc(var(--h)*1px*var(--s));overflow:hidden;border-radius:12px;border:1px solid var(--line);position:relative}
+.fit[data-min]{overflow-x:auto}
+.frame{width:calc(var(--w)*1px);height:calc(var(--h)*1px);transform:scale(var(--s));transform-origin:0 0}
+.fit img.before{width:100%;height:100%;object-fit:cover;object-position:top left;display:block;position:absolute;inset:0}
+.phones{display:flex;gap:32px;flex-wrap:wrap;align-items:flex-start}
+.phones>div{width:390px;max-width:100%}.phones .fit{border-radius:28px}.phones img{width:100%;display:block;border-radius:28px;border:1px solid var(--line)}
+.logos{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.logos>div{border:1px solid var(--line);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:14px;align-items:flex-start;justify-content:space-between;min-height:170px;font-size:13px;color:var(--ink2)}
+.logos .lt{background:#fff;color:#111}.logos .dk{background:#111;color:#f4f4f4;border-color:#111}
+.logos .big svg{width:88px;height:88px}.logos .lock svg{height:44px;width:auto}
+.logos .px{display:flex;align-items:flex-end;gap:16px}.logos .px svg{width:16px;height:16px}.logos .px .x4 svg{width:64px;height:64px;image-rendering:pixelated}
+.pal{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.pal>div{border-radius:14px;padding:16px;border:1px solid var(--line)}
+.sws{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+.swc{border-radius:8px;height:66px;padding:8px;display:flex;flex-direction:column;justify-content:space-between;font:10.5px/1.2 "IBM Plex Mono",monospace;box-shadow:inset 0 0 0 1px rgba(128,128,128,.25)}
+.spec{border-radius:14px;padding:28px;border:1px solid var(--line)}
+.spec .t1{font-size:28px;font-weight:var(--fw-b);color:var(--title);letter-spacing:-.02em;line-height:1.2}
+.spec .rr{display:flex;gap:14px;align-items:flex-end;margin-top:22px;flex-wrap:wrap}
+.spec .rr div{width:64px;height:48px;background:var(--card);box-shadow:inset 0 0 0 1px var(--field);display:grid;place-items:center;font:11px var(--mono);color:var(--text2)}
+.spec .ic{display:flex;gap:14px;margin-top:22px;color:var(--text)}
+.kit{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 36px;padding:28px;border-radius:14px;border:1px solid var(--line)}
+.kit h4{color:var(--text3);font:600 12px/1 var(--ui);margin:0 0 12px}.kit .wide{grid-column:1/-1}
+.kit .wrap{flex-wrap:wrap;max-width:none;margin:0;padding:0;display:flex}.kit .vs{display:flex;flex-direction:column;gap:10px;max-width:340px}
+.kit .grp{background:var(--sub);border-radius:var(--r-card);padding:4px}.kit .grp-b{background:var(--card);border-radius:8px;overflow:hidden}
+.cmp{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:20px 0}
+.cmp figure{margin:0;min-width:0}.cmp figcaption b{font-size:14px}
+.reco{border:1px solid var(--ink);border-radius:16px;padding:28px;margin:28px 0}
+.reco h3{margin-top:0}
+body:not([data-dir=a]) [data-only=a],body:not([data-dir=b]) [data-only=b],body:not([data-dir=c]) [data-only=c]{display:none}
+.dirhead{display:flex;gap:18px;align-items:center;margin-bottom:6px}.dirhead svg{width:52px;height:52px;flex:none}
+footer{padding:56px 0 80px;color:var(--ink2);font-size:13.5px}
+@media (max-width:820px){
+  .bar nav{display:none}.bar .wrap{gap:8px;padding:0 12px;justify-content:space-between}.bar b{display:none}
+  .segc button{padding:0 9px;font-size:12.5px}
+  .picks,.refs,.rules,.au,.pal,.cmp,.kit{grid-template-columns:1fr}.logos{grid-template-columns:1fr 1fr}
+  .wrap{padding:0 16px}section{padding-top:52px}.kit,.spec{padding:16px}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+{{TOKENS_CSS}}
+{{MOCK_CSS}}
+</style>
+</head>
+<body data-dir="a">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.500v9M3.500 8h9"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.500 9.500 4.300 4a1 1 0 0 1 1-.7h5.400a1 1 0 0 1 1 .7l1.800 5.500v2.200a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1zM2.500 9.500h3l.8 1.500h3.400l.8-1.500h3"/></symbol>
+<symbol id="i-target" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.500"/><circle cx="8" cy="8" r="2"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.500"/><path d="M8 5v3.500M8 10.900v.1"/></symbol>
+<symbol id="i-bot" viewBox="0 0 16 16"><rect x="3" y="5.500" width="10" height="7" rx="2"/><path d="M8 3v2.500M6.200 8.500v1M9.800 8.500v1"/></symbol>
+<symbol id="i-box" viewBox="0 0 16 16"><rect x="2.500" y="3" width="11" height="10" rx="2"/><path d="M2.500 6.500h11"/></symbol>
+<symbol id="i-flag" viewBox="0 0 16 16"><path d="M4 13.500v-11M4 3h7.500L9.700 5.800l1.800 2.700H4"/></symbol>
+<symbol id="i-doc" viewBox="0 0 16 16"><path d="M4.500 2.500h4.500l2.500 2.500v8a.5.5 0 0 1-.5.500h-6.500a.5.5 0 0 1-.5-.500v-10a.5.5 0 0 1 .5-.500zM6 8h4M6 10.500h4"/></symbol>
+<symbol id="i-cycle" viewBox="0 0 16 16"><path d="M13.500 8a5.500 5.500 0 1 1-1.600-3.900M13.500 2.500V5H11"/></symbol>
+<symbol id="i-board" viewBox="0 0 16 16"><rect x="2.500" y="3" width="4.500" height="10" rx="1"/><rect x="9" y="3" width="4.500" height="6.500" rx="1"/></symbol>
+<symbol id="i-filter" viewBox="0 0 16 16"><path d="M3 4.500h10M5 8h6M7 11.500h2"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 16 16"><path d="M3 5h4.500M11.500 5H13M3 11h1.500M8.500 11H13"/><circle cx="9.500" cy="5" r="1.750"/><circle cx="6.500" cy="11" r="1.750"/></symbol>
+<symbol id="i-star" viewBox="0 0 16 16"><path d="m8 2.500 1.700 3.500 3.800.5-2.800 2.700.7 3.800L8 11.200 4.600 13l.7-3.800L2.500 6.500l3.800-.5z"/></symbol>
+<symbol id="i-chev-d" viewBox="0 0 16 16"><path d="m4.500 6.500 3.500 3.500 3.500-3.500"/></symbol>
+<symbol id="i-chev-r" viewBox="0 0 16 16"><path d="m6.500 4.500 3.500 3.500-3.500 3.500"/></symbol>
+<symbol id="i-chev-l" viewBox="0 0 16 16"><path d="M9.500 4.500 6 8l3.500 3.500"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><g fill="currentColor" stroke="none"><circle cx="3.500" cy="8" r="1.100"/><circle cx="8" cy="8" r="1.100"/><circle cx="12.500" cy="8" r="1.100"/></g></symbol>
+<symbol id="i-x" viewBox="0 0 16 16"><path d="m4.500 4.500 7 7M11.500 4.500l-7 7"/></symbol>
+<symbol id="i-user" viewBox="0 0 16 16"><circle cx="8" cy="6" r="2.500"/><path d="M3.500 13c.6-2.200 2.400-3.300 4.500-3.300s3.900 1.100 4.500 3.300"/></symbol>
+<symbol id="i-cal" viewBox="0 0 16 16"><rect x="2.500" y="3.500" width="11" height="10" rx="2"/><path d="M2.500 6.500h11M5.500 2v2.500M10.500 2v2.500"/></symbol>
+<symbol id="i-tag" viewBox="0 0 16 16"><path d="M2.500 3.500v4.200l6.300 6.300 4.700-4.700-6.300-6.300H3a.5.5 0 0 0-.5.500z"/><circle cx="5.500" cy="6" r=".7" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-link" viewBox="0 0 16 16"><path d="M6.500 9.500l3-3M7 4.500l1-1a2.800 2.800 0 0 1 4 4l-1 1M9 11.500l-1 1a2.800 2.800 0 0 1-4-4l1-1"/></symbol>
+<symbol id="i-check" viewBox="0 0 16 16"><path d="m3.500 8.500 3 3 6-7"/></symbol>
+<symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.500"/><path d="M8 5v3l2 1.500"/></symbol>
+<symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.500" cy="4" r="1.500"/><circle cx="4.500" cy="12" r="1.500"/><circle cx="11.500" cy="6" r="1.500"/><path d="M4.500 5.500v5M11.500 7.500c0 2-2 2.700-7 3"/></symbol>
+<symbol id="i-menu" viewBox="0 0 16 16"><path d="M3 4.500h10M3 8h10M3 11.500h10"/></symbol>
+<symbol id="i-edit" viewBox="0 0 16 16"><path d="M9 3.500H4a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1h7.500a1 1 0 0 0 1-1V7.500M7.500 8.500l5-5 1 1-5 5-1.500.5z"/></symbol>
+<symbol id="i-chart" viewBox="0 0 16 16"><path d="M3 13h10M5 10.500V8M8 10.500V4M11 10.500V6.500"/></symbol>
+<symbol id="s-backlog" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.500" fill="none" stroke="currentColor" stroke-width="1.500" stroke-dasharray="1.900 2.420"/></symbol>
+<symbol id="s-todo" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.500" fill="none" stroke="currentColor" stroke-width="1.500"/></symbol>
+<symbol id="s-prog" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.500" fill="none" stroke="currentColor" stroke-width="1.500"/><path d="M8 4.700a3.300 3.300 0 0 1 0 6.600z" fill="currentColor"/></symbol>
+<symbol id="s-rev" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.500" fill="none" stroke="currentColor" stroke-width="1.500"/><path d="M8 4.700a3.300 3.300 0 1 1-3.300 3.300H8z" fill="currentColor"/></symbol>
+<symbol id="s-done" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.250" fill="currentColor"/><path d="m5.300 8.200 1.900 1.900 3.500-4" fill="none" stroke="var(--card)" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="p-urgent" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3" fill="currentColor"/><path d="M8 5v3.800M8 11v.1" stroke="#fff" stroke-width="1.700" stroke-linecap="round" fill="none"/></symbol>
+</defs></svg>
+<template id="logo-a">{{LOGO:a-icon}}</template><template id="logo-a-16">{{LOGO:a-icon-16}}</template><template id="logo-a-lock">{{LOGO:a-lockup}}</template>
+<template id="logo-b">{{LOGO:b-icon}}</template><template id="logo-b-16">{{LOGO:b-icon-16}}</template><template id="logo-b-lock">{{LOGO:b-lockup}}</template>
+<template id="logo-c">{{LOGO:c-icon}}</template><template id="logo-c-16">{{LOGO:c-icon-16}}</template><template id="logo-c-lock">{{LOGO:c-lockup}}</template>
+
+<header class="bar"><div class="wrap">
+  <b>Bento · Branding 2027</b>
+  <nav aria-label="Sections"><a href="#refs">Références</a><a href="#audit">Audit</a><a href="#direction">Directions</a><a href="#compare">Comparatif</a></nav>
+  <div class="segc" role="group" aria-label="Direction"><button data-dir="a">A · Urushi</button><button data-dir="b">B · Papier</button><button data-dir="c">C · Grille</button></div>
+  <div class="segc" role="group" aria-label="Thème"><button data-theme="light">Clair</button><button data-theme="dark">Sombre</button></div>
+</div></header>
+
+<main class="wrap">
+<section id="top">
+  <span class="k">docs/design/branding-2027 · 1er janvier 2027 · propositions, rien n'est appliqué</span>
+  <h1>Trois directions pour que Bento soit propre, pas seulement correct.</h1>
+  <p class="lead">L'interface actuelle a de bons os (géométrie, clavier, contrastes testés) mais elle parle trop fort : tout est en gras, tout est encadré, la couleur sert à trop de choses. Cette page présente ce que font les références que tu as choisies, ce qui cloche écran par écran, puis trois partis pris maquettés en HTML/CSS. Le sélecteur en haut change de direction et de thème partout.</p>
+  <div class="picks">
+    <button class="pick" data-dir="a"><span data-logo="a"></span><b>A · Urushi</b><span>L'identité actuelle, calmée : la boîte laquée devient des plateaux emboîtés sans bordures, la prune ne marque plus que ce qui t'attend.</span></button>
+    <button class="pick" data-dir="b"><span data-logo="b"></span><b>B · Papier</b><span>Rupture douce : page blanche, encre bleue, profondeur par l'ombre, beaucoup d'air. Clair d'abord.</span></button>
+    <button class="pick" data-dir="c"><span data-logo="c"></span><b>C · Grille</b><span>Rupture franche : un plan technique monochrome, filets d'un pixel, mono pour les données. La seule couleur est l'état des agents.</span></button>
+  </div>
+</section>
+
+<section id="refs">
+  <span class="k">1 · Références</span>
+  <h2>Ce qui rend les références propres</h2>
+  <p>Chaque lien a été ouvert dans Chrome ; pour les vidéos, huit ou neuf instants répartis sur la durée. Le post de Dez Studio est un carrousel d'images que je n'ai vu qu'en vignette : je n'en tire que ce qui s'y lit à cette taille.</p>
+  <div class="refs">
+    <div class="ref"><b>Noe · l'interface d'Eno</b><a href="https://x.com/noechague/status/2138673698341097606">x.com/noechague</a><p>Fenêtre « New task » blanche sur liste floutée. Les propriétés vides (« Assignee », « Due date ») sont du texte gris sans cadre ; seules « To do » et « Urgent », remplies, ont une bordure. Un seul bouton bleu. Les menus sortent de la pastille qui les ouvre.</p></div>
+    <div class="ref"><b>stoic · usage des agents</b><a href="https://x.com/stoicdesignn/status/2138994182933106839">x.com/stoicdesignn</a><p>Un plateau gris clair contient des lignes blanches : deux surfaces, aucun filet. Corps de 11 à 12 px, graisses normales. La couleur ne sert qu'à l'état (vert, ambre, rouge) sur les jauges et un mot en haut à droite.</p></div>
+    <div class="ref"><b>Howz Nguyen · worktrees d'agents</b><a href="https://x.com/howznguyen/status/2137921323787796596">x.com/howznguyen</a><p>Graphe de branches en traits fins, liste dessous. Une ligne sélectionnée s'ouvre sur place et dit ce que l'agent fait (« Editing tests/holds.test.ts »), chemins en mono. L'état est un mot discret à droite : « Working », « Ready ».</p></div>
+    <div class="ref"><b>Marcel · site Kargul</b><a href="https://x.com/marcelkargul/status/2137649430606078397">x.com/marcelkargul</a><p>Illustrations isométriques en fil de fer, strictement monochromes, qui s'animent au survol. Cartes en aplat sans ombre, même dessin en clair et en sombre.</p></div>
+    <div class="ref"><b>Dez Studio · site Lunal</b><a href="https://x.com/workwithdez/status/2137451223695647030">x.com/workwithdez</a><p>Vu en vignette seulement. Fond sombre, une seule teinte rose en dégradé de nuages, trame de points. L'expressif est réservé au site, la capture du produit reste neutre.</p></div>
+    <div class="ref"><b>Nazday · UI Stacks (bisect, rétention)</b><a href="https://x.com/nazmijavierl/status/2137241155071062345">post 1</a> · <a href="https://x.com/nazmijavierl/status/2135925517379617045">post 2</a><p>Tableaux de bord sombres et denses. Des centaines de traits gris, un seul chemin coloré : l'œil va droit à l'information. Gros chiffre, petite légende, cases de même gris dont seule l'intensité varie.</p></div>
+    <div class="ref"><b>Flo · journal de tâches d'agent</b><a href="https://x.com/flohoeller/status/2137161711660454211">x.com/flohoeller</a><p>Plateau gris, cartes blanches, identifiant en mono dans une étiquette. Sous le titre, une ligne grise dit l'action en cours (« Reading payment-form.tsx ») et change en fondu. Le même composant tient en clair et en sombre.</p></div>
+    <div class="ref"><b>zadriel · graphiques en particules</b><a href="https://x.com/UXzadriel/status/2137220066240258422">x.com/UXzadriel</a><p>Noir, points blancs, rouge uniquement pour les chutes. Le mouvement explique un changement d'échelle, puis s'arrête.</p></div>
+    <div class="ref"><b>uistacks.dev</b><a href="https://uistacks.dev/">uistacks.dev</a><p>Neutres sans teinte, cartes un cran plus claires que le fond, titre serré en graisse moyenne, pastilles en pilule. Les composants d'agents montrent durée, coût et étape en mono.</p></div>
+    <div class="ref"><b>shadcn/ui</b><a href="https://ui.shadcn.com">ui.shadcn.com</a><p>Relevé dans la page : fond L 3 %, carte L 8 %, bordure blanc à 10 %, rayon 10 px, Geist. Bouton principal à l'encre (clair sur sombre), jamais à la couleur. Champs remplis d'un gris, sans contour fort.</p></div>
+  </div>
+  <h3>Huit règles qui en sortent</h3>
+  <div class="rules">
+    <div><b>Une bordure veut dire « rempli ».</b> Ce qui est vide est un mot gris, pas un cadre vide.</div>
+    <div><b>La profondeur vient de surfaces emboîtées,</b> un plateau et ses cartes, pas de filets autour de tout.</div>
+    <div><b>La couleur dit l'état, rien d'autre.</b> En cours, prêt, à toi, en échec. Le reste est neutre.</div>
+    <div><b>Le gras est rare.</b> Corps à 400–450, un seul niveau en 600 par écran.</div>
+    <div><b>L'agent a sa ligne :</b> sous le titre, ce qu'il fait maintenant, en une phrase qui change.</div>
+    <div><b>Le mouvement explique puis s'arrête.</b> Un menu sort de son bouton ; rien ne bouge au repos.</div>
+    <div><b>Clair et sombre sont dessinés ensemble,</b> avec les mêmes écarts entre surfaces.</div>
+    <div><b>L'expressif va au site,</b> le produit reste sobre.</div>
+  </div>
+</section>
+
+<section id="audit">
+  <span class="k">2 · Audit de la démo (localhost:18090, 1er janvier 2027, thème sombre, accent umeboshi)</span>
+  <h2>Ce qui fait « pas propre » aujourd'hui</h2>
+  <p>Consulté sans rien modifier. Les captures du thème clair et du téléphone viennent de <code>docs/design/shots/after-*</code>. Trois causes reviennent sur tous les écrans : <b>tout est en gras</b> (titres d'issue, de groupe et de section à la même graisse), <b>tout est encadré</b> (jusqu'à trois boîtes l'une dans l'autre) et <b>le rouge sert à quatre choses</b> (page active, focus, interrupteur allumé, priorité urgente, label Bug).</p>
+  <div class="au"><img src="{{IMG:new-issue-zoom.png}}" alt="Fenêtre New issue actuelle" loading="lazy"><div><h4>« New issue » : constat confirmé</h4><ol>
+    <li>Les sept pastilles sont bordées, y compris les six qui sont vides. Seule la couleur du texte distingue « Backlog » (rempli) du reste. La ligne pèse autant que le titre.</li>
+    <li>Le libellé « Title » répète le texte d'invite « Issue title » juste en dessous.</li>
+    <li>« Estimate » et « Due date » sont plus larges que leur contenu : largeurs inégales sans raison visible.</li>
+    <li>L'interrupteur « Create more » éteint est un rectangle gris qu'on lit comme désactivé.</li>
+    <li>La puce d'équipe « APP » est encadrée elle aussi : huit cadres dans une fenêtre qui n'a qu'une action.</li></ol></div></div>
+  <div class="au"><img src="{{IMG:list.jpg}}" alt="Liste actuelle" loading="lazy"><div><h4>Liste</h4><ol>
+    <li>Le titre de chaque issue est en graisse forte, comme le titre du groupe et celui de la page : aucune hiérarchie, la liste « crie ».</li>
+    <li>La date complète (« Jan 1, 2027 ») est répétée à l'identique sur quinze lignes. Une date relative tiendrait en trois caractères.</li>
+    <li>Priorité en barres orange et rouges sur toutes les lignes : de la couleur partout, pour une information secondaire.</li>
+    <li>En-tête, barre d'outils et chaque groupe sont des boîtes bordées : sept cadres à l'écran, et le cadre ne dit plus rien.</li>
+    <li>Page active : fond gris plus trait rouge. Deux signaux pour un seul fait, et le rouge évoque une alerte.</li>
+    <li>Labels encadrés, pastille verte d'agent sans légende, avatars de huit couleurs : la colonne de droite papillote.</li></ol></div></div>
+  <div class="au"><img src="{{IMG:board.jpg}}" alt="Tableau actuel" loading="lazy"><div><h4>Tableau</h4><ol>
+    <li>Trois niveaux de cadres : page, colonne, carte, tous avec bordure.</li>
+    <li>Titres de carte en gras sur deux lignes : chaque carte a le poids d'un titre.</li>
+    <li>L'identifiant en mono occupe seul la première ligne de chaque carte.</li>
+    <li>« Shared » en pastille bordée à côté du titre, puis « ··· », puis les onglets : quatre objets différents sur une ligne.</li></ol></div></div>
+  <div class="au"><img src="{{IMG:issue.jpg}}" alt="Page d'issue actuelle" loading="lazy"><div><h4>Page d'issue</h4><ol>
+    <li>Le panneau de propriétés mélange trois formes : valeur seule (« Fixer », « App »), libellé plus valeur (« Due date None »), libellé puis valeur en dessous (« Labels », « Bug »). On ne sait pas ce qu'est « Fixer » sans le survoler.</li>
+    <li>« Open project › » flotte, indenté, sans lien visible avec « Checkout ».</li>
+    <li>Le titre commence à 335 px et le texte à 343 px : deux marges gauches.</li>
+    <li>Quatre titres de section de même graisse (« Done when », « Sub-issues », « Code », « Attachments »), dont deux vides, avec de gros « + ».</li>
+    <li>L'agent qui travaille sur l'issue n'apparaît que comme un nom dans le panneau : rien ne dit ce qu'il fait.</li></ol></div></div>
+  <div class="au"><img src="{{IMG:settings.jpg}}" alt="Réglages actuels" loading="lazy"><div><h4>Réglages</h4><ol>
+    <li>Les listes déroulantes ont un contour clair très contrasté (exigé à 3:1), plus fort que le texte qu'elles contiennent : six rectangles blancs dominent la page.</li>
+    <li>L'interrupteur allumé est rouge : « activé » se lit « erreur ».</li>
+    <li>Titre de page et titres de section sont tous deux en gras, à deux tailles proches.</li>
+    <li>La colonne de 960 px est bonne (on la garde) ; le reproche porte sur le poids des contrôles, pas sur la largeur.</li></ol></div></div>
+  <div class="au"><img src="{{IMG:login.jpg}}" alt="Connexion actuelle" loading="lazy"><div><h4>Connexion</h4><ol>
+    <li>Champs et bouton en pilule de 44 px alors que tout le reste de l'app est à 6 px : deux langages de formes.</li>
+    <li>Le champ actif est cerclé de rouge avant toute saisie : on croit à une erreur.</li>
+    <li>La carte est collée en haut, 300 px de vide dessous.</li></ol></div></div>
+  <div class="au"><img src="{{IMG:mobile.jpg}}" alt="Liste sur téléphone, actuelle" loading="lazy" style="max-width:300px"><div><h4>Téléphone</h4><ol>
+    <li>Trois icônes sans nom à droite du titre, puis une deuxième rangée, puis une troisième : 150 px d'en-tête avant la première issue.</li>
+    <li>L'onglet actif est un tampon noir plein, l'objet le plus lourd de l'écran.</li>
+    <li>Aucune navigation en bas : tout passe par le menu en haut à gauche, hors de portée du pouce.</li></ol></div></div>
+  <h3>Ce qui vaut pour les trois directions</h3>
+  <ul><li>Pastilles de propriété : fantôme quand vide, bordée quand remplie. Dans <code>compose.rs</code>, <code>chip()</code> reçoit déjà <code>set</code> : c'est une condition sur la bordure.</li>
+    <li>Graisses : titres d'issue en 450, un seul niveau en 600 par écran.</li>
+    <li>Dates relatives dans les listes, date complète au survol.</li>
+    <li>Priorité en gris (barres pleines ou estompées), seule « Urgent » garde sa couleur.</li>
+    <li>Propriétés en deux colonnes, libellé à gauche, valeur à droite, partout.</li>
+    <li>Une ligne d'activité de l'agent sur la ligne, la carte et la page de l'issue.</li></ul>
+</section>
+
+<section id="direction">
+  <span class="k">3 · Direction choisie dans le sélecteur</span>
+  <div data-only="a"><div class="dirhead"><span data-logo="a"></span><h2>A · Urushi, la boîte calmée</h2></div>
+    <p class="lead">On garde la laque, le riz et la prune, et on retire tout ce qui fait du bruit : les bordures, le gras, le rouge de service.</p>
+    <p><b>Pourquoi pour Bento.</b> Le nom donne une métaphore que personne d'autre n'a : des compartiments. Un tracker auto-hébergé est un objet qu'on possède, comme une boîte qu'on remplit soi-même. Les agents y sont des convives : chacun sa case, et la prune signale la seule chose qui compte pour une équipe qui délègue, <i>ce qui attend une personne</i>. C'est aussi la direction qui respecte la refonte mergée hier.</p></div>
+  <div data-only="b"><div class="dirhead"><span data-logo="b"></span><h2>B · Papier, la feuille blanche</h2></div>
+    <p class="lead">Un outil de travail lumineux et aéré, où la profondeur vient de l'ombre et où une seule encre bleue dit « ici on agit ».</p>
+    <p><b>Pourquoi pour Bento.</b> Une équipe qui travaille avec des agents lit beaucoup plus qu'elle ne tape : comptes rendus, diffs, critères. Le clair, des corps de 14 px et des lignes de 40 px se lisent longtemps sans fatigue, et ouvrent l'outil aux non-développeurs de l'équipe. La boîte disparaît du vocabulaire visuel : il ne reste qu'un « b » en deux blocs.</p></div>
+  <div data-only="c"><div class="dirhead"><span data-logo="c"></span><h2>C · Grille, le plan technique</h2></div>
+    <p class="lead">Bento comme un instrument : tout sur un seul plan, des filets d'un pixel, les données en mono, et aucune couleur sauf l'état d'un agent ou d'un contrôle.</p>
+    <p><b>Pourquoi pour Bento.</b> Les équipes visées vivent dans un terminal et un éditeur. Un outil auto-hébergé en un binaire peut assumer cette culture : dense, exact, sans décor. Quand tout est gris, un « WORKING » bleu ou un « NEEDS YOU » ambre se voit à trois mètres, et c'est la question qu'on pose vingt fois par jour à un tracker d'agents.</p></div>
+
+  <h3>Logo et icône</h3>
+  <p data-only="a">Le signe actuel, redessiné sur une grille de 64 : gouttière constante de 6, rayons concentriques (14 dehors, 8 dedans), prune centrée dans le grand compartiment. À 16 px les deux petites cases fusionnent en une, la prune garde 4 px.</p>
+  <p data-only="b">Un « b » minuscule fait de deux compartiments : une hampe et une panse séparées par une gouttière. Il se lit comme une lettre et comme deux cases. À 16 px les deux blocs tombent sur la grille de pixels.</p>
+  <p data-only="c">Le plan de la boîte vu de dessus, au trait : un cadre, deux cloisons, et un bloc plein qui est à la fois l'aliment et le curseur d'un terminal. À 16 px la cloison horizontale disparaît.</p>
+  <div class="logos">
+    <div class="lt big"><span data-logo="a" data-only="a"></span><span data-logo="b" data-only="b"></span><span data-logo="c" data-only="c"></span>Icône d'app, 64</div>
+    <div class="lt"><div class="px"><span data-only="a" data-logo="a-16"></span><span data-only="b" data-logo="b-16"></span><span data-only="c" data-logo="c-16"></span><span class="x4"><span data-only="a" data-logo="a-16"></span><span data-only="b" data-logo="b-16"></span><span data-only="c" data-logo="c-16"></span></span></div>16 px, taille réelle et ×4</div>
+    <div class="lt lock"><span data-only="a" data-logo="a-lock"></span><span data-only="b" data-logo="b-lock"></span><span data-only="c" data-logo="c-lock"></span>Sur clair</div>
+    <div class="dk lock"><span data-only="a" data-logo="a-lock"></span><span data-only="b" data-logo="b-lock"></span><span data-only="c" data-logo="c-lock"></span>Sur sombre</div>
+  </div>
+  <p style="margin-top:12px;font-size:13.500px;color:var(--ink2)">Fichiers : <code>logos/<span data-only="a">a</span><span data-only="b">b</span><span data-only="c">c</span>-icon.svg</code>, <code>-icon-16.svg</code>, <code>-lockup.svg</code>. Le mot du logotype est encore du texte : à vectoriser une fois la direction choisie.</p>
+
+  <h3>Palette, clair et sombre</h3>
+  <p>Chaque pastille donne le contraste du jeton sur la surface <code>base</code> du thème. <code>node check.mjs</code> vérifie tous les textes sur toutes les surfaces (4,5:1) et les traits de champ et d'accent (3:1) : tout passe pour les six thèmes. <span data-only="a">La prune reste à <code>#d5383e</code> ; elle n'est plus qu'un point : ce qui t'attend. Le focus et la sélection passent à l'encre.</span><span data-only="b">Les neutres sont légèrement froids pour que le bleu reste la seule teinte.</span><span data-only="c">Aucune teinte dans les neutres ni dans l'accent : l'accent est l'encre. Les quatre couleurs d'état sont les seules.</span></p>
+  <div class="pal" id="pal"></div>
+
+  <h3>Typographie, formes, icônes</h3>
+  <div class="tw"><table>
+    <tr><th></th><th data-only="a">A · Urushi</th><th data-only="b">B · Papier</th><th data-only="c">C · Grille</th></tr>
+    <tr><td>Polices (libres)</td><td data-only="a">Inter Variable (OFL), déjà embarquée, avec <code>cv01</code> et <code>ss03</code>. IBM Plex Mono (OFL) pour identifiants et compteurs.</td><td data-only="b">Geist et Geist Mono (OFL). Chargées ici depuis Google Fonts ; sans réseau la page retombe sur Inter.</td><td data-only="c">IBM Plex Mono (OFL) pour tout ce qui est donnée, libellé ou bouton. Inter Variable pour les titres d'issue et le texte long.</td></tr>
+    <tr><td>Échelle</td><td data-only="a">11,5 mono · 12 · <b>13</b> interface · 14,5 texte · 15 titre de page · 19 fenêtre · 24 titre d'issue</td><td data-only="b">12 · 13 · <b>14</b> interface · 15 texte · 20 titre de page · 22 fenêtre · 28 titre d'issue</td><td data-only="c">11 majuscules · 11,5 mono · <b>13</b> titres · 14,5 texte · 16 fenêtre · 20 titre d'issue</td></tr>
+    <tr><td>Graisses</td><td data-only="a">450 courant, 500 contrôles, 600 un seul niveau par écran</td><td data-only="b">400 courant, 500 contrôles, 600 titres</td><td data-only="c">400 en mono partout, 450 et 600 en Inter</td></tr>
+    <tr><td>Espacement</td><td data-only="a">Pas de 4. Gouttière de 8 entre plateaux, 4 entre plateau et carte, ligne de 36 (30 en compact).</td><td data-only="b">Pas de 4, généreux : marges de 28, ligne de 40, en-tête de 68.</td><td data-only="c">Pas de 4, serré : ligne de 32, en-tête de 44, aucune gouttière, les filets séparent.</td></tr>
+    <tr><td>Rayons</td><td data-only="a">4 · 7 contrôles · 10 cartes · 13 plateaux · 14 fenêtres. Rayon intérieur = extérieur − marge.</td><td data-only="b">6 · 9 contrôles · 12 cartes · 16 plateaux · 20 fenêtres · pilule pour les pastilles.</td><td data-only="c">0 · 2 contrôles et cartes · 3 fenêtres.</td></tr>
+    <tr><td>Bordures</td><td data-only="a">Aucune au repos. Un trait seulement pour : champ de saisie (3:1), pastille remplie, focus.</td><td data-only="b">Un filet de 1 px inclus dans l'ombre. Champs à 3:1.</td><td data-only="c">Filet plein de 1 px partout, c'est le système. Champs et fenêtres en filet fort.</td></tr>
+    <tr><td>Ombres</td><td data-only="a">Aucune dans la page. Une seule, large et douce, pour ce qui flotte (menu, fenêtre).</td><td data-only="b">Trois niveaux : contrôle, carte, fenêtre. En sombre, un liseré clair en haut remplace la portée.</td><td data-only="c">Aucune. Ce qui flotte a un filet fort.</td></tr>
+    <tr><td>Icônes</td><td data-only="a">Trait de 1,5, bouts ronds, grille de 16.</td><td data-only="b">Trait de 1,6, bouts ronds, grille de 16 (20 dans la barre du téléphone).</td><td data-only="c">Trait de 1,25, bouts carrés, grille de 16.</td></tr>
+  </table></div>
+  <div class="d stage spec">
+    <div class="t1">Apple Pay sheet closes when the address changes</div>
+    <div style="margin-top:8px;font-size:14.500px;max-width:620px">On iOS, changing the delivery address while the Apple Pay sheet is open closes it, and the order is lost.</div>
+    <div class="hs" style="margin-top:12px;gap:14px"><span class="mono meta">APP-1</span><span class="meta">In Review · 1h ago · 815 B diff · $0.62</span></div>
+    <div class="rr" id="radii"></div>
+    <div class="ic" id="icons"></div>
+  </div>
+
+  <h3>Mouvement</h3>
+  <div class="tw"><table>
+    <tr><th>Quoi</th><th>Durée et courbe</th><th>Ce qui bouge</th></tr>
+    <tr data-only="a"><td>Survol</td><td>0 ms à l'entrée, 150 ms à la sortie</td><td>Le fond de la ligne. Jamais la taille ni la position.</td></tr>
+    <tr data-only="a"><td>Menu, fenêtre</td><td>120 ms, <code>cubic-bezier(.2,0,0,1)</code> ; 80 ms pour partir</td><td>Opacité et échelle de 0,98 à 1, depuis le contrôle d'origine.</td></tr>
+    <tr data-only="a"><td>Ligne d'agent</td><td>Fondu de 150 ms</td><td>Le texte de l'étape quand il change. Le point « en cours » ne clignote pas.</td></tr>
+    <tr data-only="b"><td>Survol</td><td>0 ms à l'entrée, 150 ms à la sortie</td><td>Fond et ombre du contrôle.</td></tr>
+    <tr data-only="b"><td>Menu, fenêtre</td><td>240 ms, <code>cubic-bezier(.16,1,.3,1)</code> ; 140 ms pour partir</td><td>Monte de 10 px, échelle de 0,97 à 1, l'ombre s'installe. Sans rebond.</td></tr>
+    <tr data-only="b"><td>Réordonner, replier</td><td>200 ms, même courbe</td><td>Les lignes glissent à leur place ; la hauteur d'un groupe s'anime.</td></tr>
+    <tr data-only="c"><td>Survol</td><td>0 ms dans les deux sens</td><td>Le fond de la ligne.</td></tr>
+    <tr data-only="c"><td>Menu, fenêtre</td><td>60 ms linéaire</td><td>Opacité seule. Rien ne glisse, rien ne grandit.</td></tr>
+    <tr data-only="c"><td>Agent au travail</td><td>Curseur, 1,1 s en deux pas</td><td>Un bloc qui clignote au bout de l'étape en cours : le seul mouvement permanent de l'interface.</td></tr>
+    <tr><td>Ce qui ne bouge jamais</td><td colspan="2">Le texte à l'arrivée d'une page, les compteurs, les icônes, le logo. Sous <code>prefers-reduced-motion</code> (ou le réglage de l'app) tout est coupé, curseur compris.</td></tr>
+  </table></div>
+  <p><button class="segc" style="border:0;cursor:pointer;padding:3px" id="replay"><span style="display:block;height:28px;line-height:28px;padding:0 12px;border-radius:6px;background:var(--hl);color:var(--hlt);font:500 13px/28px Inter">Rejouer l'ouverture de « New issue »</span></button></p>
+
+  <h3>Ton et textes</h3>
+  <p data-only="a">Calme et concret, des phrases entières. Bento dit ce qui s'est passé et ce qu'on peut faire, sans point d'exclamation. Une pointe de métaphore, jamais dans un message d'erreur.</p>
+  <p data-only="b">Chaleureux et simple, à la deuxième personne. Des verbes d'action sur les boutons, des phrases courtes, aucun jargon technique dans ce que voit un non-développeur.</p>
+  <p data-only="c">Factuel, presque un journal de bord : sujet, verbe, chiffre. Minuscules sur le site, majuscules réservées aux états. Jamais d'adjectif.</p>
+  <div class="tw"><table>
+    <tr><th>Situation</th><th>Aujourd'hui</th><th>Proposé</th></tr>
+    <tr><td>État vide de « Needs you »</td><td>(page vide)</td><td data-only="a">« Rien ne t'attend. Quand un agent termine ou se bloque, c'est ici que ça arrive. »</td><td data-only="b">« Tout est à jour. On te prévient dès qu'un agent a besoin de toi. »</td><td data-only="c">« 0 en attente. 2 agents au travail. »</td></tr>
+    <tr><td>Erreur de saisie</td><td>Champ cerclé de rouge</td><td data-only="a">« Cette adresse n'a pas de domaine. Ajoute ce qui suit le @. »</td><td data-only="b">« Il manque la fin de l'adresse, après le @. »</td><td data-only="c">« adresse invalide : domaine manquant »</td></tr>
+    <tr><td>Agent terminé</td><td>« 2 of 2 criteria met, says the agent »</td><td data-only="a">« Fixer a terminé. 2 critères sur 2, CI verte. À relire. »</td><td data-only="b">« Fixer a fini. Tout est vert, il ne manque que ta relecture. »</td><td data-only="c">« READY · 2/2 critères · CI ok · 815 o · 0,62 $ »</td></tr>
+    <tr><td>Bouton de connexion</td><td>« Continue with email »</td><td data-only="a">« Continuer »</td><td data-only="b">« Se connecter »</td><td data-only="c">« continuer ↵ »</td></tr>
+    <tr><td>Titre du site</td><td>(pas de site)</td><td data-only="a">« Chaque tâche dans sa case. »</td><td data-only="b">« Le suivi de projets qui reste calme. »</td><td data-only="c">« issues, agents, ton serveur. »</td></tr>
+  </table></div>
+
+  <h3>Composants</h3>
+  <div class="d stage" data-screen="components" style="border-radius:14px"></div>
+
+  <h3>Écrans</h3>
+  <p>Maquettes en HTML/CSS à 1440 × 900, réduites à la largeur de la page. « Avant » montre la capture de l'app actuelle (en sombre, quel que soit le thème choisi ici). Données fictives, celles de la démo.</p>
+  <figure><figcaption><b>Liste</b><span data-only="a">Un panneau, des plateaux, des cartes : trois surfaces, zéro filet. L'agent a sa ligne à côté du titre.</span><span data-only="b">Plus de boîtes : des groupes séparés par l'air, des lignes de 40 px arrondies au survol.</span><span data-only="c">Un tableau au sens strict : filets entre les lignes, en-têtes de groupe en bandeau.</span><span class="segc ba"><button data-v="after">Après</button><button data-v="before">Avant</button></span></figcaption>
+    <div class="fit" data-w="1440" data-min=".45" style="--w:1440;--h:900"><div class="d stage frame" data-screen="list"></div><img class="before" src="{{IMG:list.jpg}}" alt="Liste, aujourd'hui" hidden></div></figure>
+  <figure><figcaption><b>Tableau</b><span>La carte d'une issue confiée à un agent dit ce qu'il fait.</span><span class="segc ba"><button data-v="after">Après</button><button data-v="before">Avant</button></span></figcaption>
+    <div class="fit" data-w="1440" data-min=".45" style="--w:1440;--h:900"><div class="d stage frame" data-screen="board"></div><img class="before" src="{{IMG:board.jpg}}" alt="Tableau, aujourd'hui" hidden></div></figure>
+  <figure><figcaption><b>Page d'issue</b><span>Propriétés en deux colonnes libellé et valeur. Le travail de l'agent est dans la page, avec son coût et un bouton pour l'arrêter.</span><span class="segc ba"><button data-v="after">Après</button><button data-v="before">Avant</button></span></figcaption>
+    <div class="fit" data-w="1440" data-min=".45" style="--w:1440;--h:900"><div class="d stage frame" data-screen="issue"></div><img class="before" src="{{IMG:issue.jpg}}" alt="Page d'issue, aujourd'hui" hidden></div></figure>
+  <figure><figcaption><b>« New issue »</b><span>Deux pastilles remplies, bordées. Cinq vides, en mots gris. Le raccourci est sur le bouton.</span><span class="segc ba"><button data-v="after">Après</button><button data-v="before">Avant</button></span></figcaption>
+    <div class="fit" data-w="1440" data-min=".45" style="--w:1440;--h:900"><div class="d stage frame" data-screen="new"></div><img class="before" src="{{IMG:new-issue.jpg}}" alt="New issue, aujourd'hui" hidden></div></figure>
+  <figure><figcaption><b>Réglages</b><span>La colonne reste à 960 px. Ce sont les contrôles qui s'allègent : choix à deux ou trois valeurs en segments, interrupteur à l'encre.</span><span class="segc ba"><button data-v="after">Après</button><button data-v="before">Avant</button></span></figcaption>
+    <div class="fit" data-w="1440" data-min=".45" style="--w:1440;--h:900"><div class="d stage frame" data-screen="settings"></div><img class="before" src="{{IMG:settings.jpg}}" alt="Réglages, aujourd'hui" hidden></div></figure>
+  <figure><figcaption><b>Connexion</b><span>Mêmes rayons que le reste de l'app, carte centrée, focus qui ne ressemble pas à une erreur.</span><span class="segc ba"><button data-v="after">Après</button><button data-v="before">Avant</button></span></figcaption>
+    <div class="fit" data-w="1440" data-min=".45" style="--w:1440;--h:900"><div class="d stage frame" data-screen="login"></div><img class="before" src="{{IMG:login.jpg}}" alt="Connexion, aujourd'hui" hidden></div></figure>
+  <figure><figcaption><b>Téléphone, 390 × 844</b><span>Un en-tête de 52 px, une seule rangée d'onglets, la navigation sous le pouce. La capture « avant » est en clair.</span></figcaption>
+    <div class="phones"><div><h4>Après</h4><div class="fit" data-w="390" style="--w:390;--h:844"><div class="d stage frame" data-screen="mobile"></div></div></div><div><h4>Avant</h4><img src="{{IMG:mobile.jpg}}" alt="Téléphone, aujourd'hui" loading="lazy"></div></div></figure>
+  <figure><figcaption><b>Site, haut de la page d'accueil</b><span>Une phrase qui dit ce que c'est, la commande pour l'installer, le produit tel qu'il est. Pas de « avant » : il n'y a pas de site.</span></figcaption>
+    <div class="fit" data-w="1440" data-min=".45" style="--w:1440;--h:760"><div class="d stage frame" data-screen="site"></div></div></figure>
+
+  <h3>Coût pour l'appliquer dans l'app</h3>
+  <p>L'app est en Rust avec Rune, rendue dans un canvas : aucun CSS ni composant de cette page ne se réutilise. Ce qui passe, ce sont les jetons (<code>tokens.json</code> vers <code>theme.rs</code>) et les règles. Les durées sont des estimations pour une personne qui connaît le code, tests et captures compris.</p>
+  <div class="tw" data-only="a"><table>
+    <tr><th>Chantier</th><th>Où</th><th>Effort</th></tr>
+    <tr><td>Couleurs : ~40 valeurs, ajout de <code>card</code> sous <code>sub</code>, teinte de l'accent</td><td><code>theme.rs</code> (les tests de contraste existants couvrent les 32 apparences)</td><td>0,5 j</td></tr>
+    <tr><td>Plateaux : <code>tile()</code> perd sa bordure, un groupe devient plateau + carte</td><td><code>ui.rs</code>, <code>list.rs</code>, <code>board.rs</code>, <code>issue.rs</code></td><td>1 j</td></tr>
+    <tr><td>Pastilles fantômes, graisses, dates relatives, priorité grise</td><td><code>compose.rs</code> (<code>chip</code>), <code>list.rs</code>, <code>theme.rs</code> (styles de texte)</td><td>0,5 j</td></tr>
+    <tr><td>Propriétés en deux colonnes, bloc « Agent run »</td><td><code>issue.rs</code></td><td>0,5 à 1 j</td></tr>
+    <tr><td>Connexion (rayons), interrupteur à l'encre, page active sans trait rouge</td><td><code>login.rs</code>, <code>theme.rs</code> (kit), <code>ui.rs</code></td><td>0,5 j</td></tr>
+    <tr><td><b>Total</b></td><td>Pas de nouvelle police, poids du wasm inchangé, logo et favicons à peine retouchés</td><td><b>3 à 4 jours</b></td></tr>
+  </table></div>
+  <div class="tw" data-only="b"><table>
+    <tr><th>Chantier</th><th>Où</th><th>Effort</th></tr>
+    <tr><td>Couleurs et thème clair par défaut</td><td><code>theme.rs</code>, <code>preference.rs</code></td><td>0,5 j</td></tr>
+    <tr><td>Police Geist : fichier, chargement, retrait de <code>cv01</code>/<code>ss03</code> (propres à Inter), toute l'échelle décalée de 1 px</td><td><code>lib.rs</code> (<code>FONTS</code>, <code>font_url</code>), <code>theme.rs</code>. Sur le web la police est servie à part ; sur le bureau elle est dans le binaire.</td><td>1 j, plus la relecture de chaque écran pour les troncatures</td></tr>
+    <tr><td>Ombres à trois niveaux sur boutons, cartes, fenêtres</td><td><code>theme.rs</code> (<code>raise_low</code>, <code>raise_high</code> existent ; un niveau à ajouter). À mesurer : coût de rendu de dizaines d'ombres par liste dans le canvas.</td><td>1 j</td></tr>
+    <tr><td>Métriques : ligne de 40, en-tête de 68, rayons, onglets en segments, page active en pastille relevée</td><td><code>theme.rs</code>, <code>ui.rs</code>, <code>list.rs</code>, <code>board.rs</code>, <code>shell.rs</code></td><td>1,5 j</td></tr>
+    <tr><td>Écrans : issue, réglages, connexion, téléphone</td><td><code>issue.rs</code>, <code>settings.rs</code>, <code>login.rs</code></td><td>1,5 j</td></tr>
+    <tr><td>Nouveau logo : favicons, icônes d'app, bannière, README</td><td><code>assets/img</code>, <code>.github/assets</code></td><td>0,5 j</td></tr>
+    <tr><td><b>Total</b></td><td>La densité compacte et les huit accents sont à redéfinir</td><td><b>6 à 8 jours</b></td></tr>
+  </table></div>
+  <div class="tw" data-only="c"><table>
+    <tr><th>Chantier</th><th>Où</th><th>Effort</th></tr>
+    <tr><td>Couleurs ; suppression de l'accent au choix (ou réduction à « encre »)</td><td><code>theme.rs</code>, <code>settings.rs</code>, <code>preference.rs</code>. Décision de produit : huit accents livrés hier disparaissent.</td><td>0,5 j</td></tr>
+    <tr><td>Mono partout : Plex Mono chargée d'emblée et non « plus tard », styles de texte mono pour boutons, libellés, méta</td><td><code>lib.rs</code>, <code>theme.rs</code>, puis chaque écran qui nomme <code>UI</code> ou <code>MINI</code> pour une donnée</td><td>1,5 j</td></tr>
+    <tr><td>Filets : un trait sous chaque ligne, entre colonnes, autour des zones ; retrait des compartiments et de <code>GUTTER</code></td><td><code>ui.rs</code>, <code>list.rs</code>, <code>board.rs</code>, <code>issue.rs</code>, <code>shell.rs</code></td><td>1,5 j</td></tr>
+    <tr><td>Majuscules des libellés : pas de <code>text-transform</code> dans Rune, donc mise en capitales dans le code, langue par langue</td><td><code>i18n.rs</code>, <code>ui.rs</code></td><td>0,5 j</td></tr>
+    <tr><td>Rayons à 2, ligne de 32, interrupteurs et avatars carrés, curseur d'agent</td><td><code>theme.rs</code> (<code>radius</code>, kit), <code>ui.rs</code></td><td>0,5 j</td></tr>
+    <tr><td>Nouveau logo : favicons, icônes d'app, bannière, README</td><td><code>assets/img</code>, <code>.github/assets</code></td><td>0,5 j</td></tr>
+    <tr><td><b>Total</b></td><td>Le mode « contraste renforcé » devient presque inutile ; la densité confortable est à redéfinir</td><td><b>5 à 6 jours</b></td></tr>
+  </table></div>
+</section>
+
+<section id="compare">
+  <span class="k">4 · Comparatif</span>
+  <h2>Les trois, côte à côte</h2>
+  <div class="cmp">
+    <figure><figcaption><b>A · Urushi</b></figcaption><div class="fit" data-w="1440" style="--w:1440;--h:900"><div class="d frame" data-dir="a" data-screen="list"></div></div></figure>
+    <figure><figcaption><b>B · Papier</b></figcaption><div class="fit" data-w="1440" style="--w:1440;--h:900"><div class="d frame" data-dir="b" data-screen="list"></div></div></figure>
+    <figure><figcaption><b>C · Grille</b></figcaption><div class="fit" data-w="1440" style="--w:1440;--h:900"><div class="d frame" data-dir="c" data-screen="list"></div></div></figure>
+  </div>
+  <div class="tw"><table>
+    <tr><th></th><th>A · Urushi</th><th>B · Papier</th><th>C · Grille</th></tr>
+    <tr><td>Parti pris</td><td>La boîte, sans le bruit</td><td>La feuille, l'encre, l'ombre</td><td>Le plan, le filet, l'état</td></tr>
+    <tr><td>Lien avec l'identité actuelle</td><td>Fort : même logo, mêmes couleurs</td><td>Rompu : nouveau signe, bleu</td><td>Rompu : nouveau signe, sans couleur</td></tr>
+    <tr><td>Se distingue de Linear et des autres</td><td>Oui, par la chaleur et les plateaux</td><td>Peu : proche de ce que font Eno, Notion, Height</td><td>Oui, nettement</td></tr>
+    <tr><td>Thème le plus abouti</td><td>Les deux</td><td>Clair</td><td>Sombre</td></tr>
+    <tr><td>Densité (issues visibles à 900 px)</td><td>15, ligne de 36</td><td>15, ligne de 40, sans gouttières</td><td>15 et de la place pour 7 de plus, ligne de 32</td></tr>
+    <tr><td>Place des agents</td><td>Ligne d'état, bloc « Agent run », prune = « à toi »</td><td>Ligne d'état, bloc doux</td><td>La meilleure : journal en mono, états en capitales</td></tr>
+    <tr><td>Accueille les non-développeurs</td><td>Bien</td><td>Le mieux</td><td>Moins bien : austère</td></tr>
+    <tr><td>Coût estimé dans l'app</td><td>3 à 4 jours</td><td>6 à 8 jours</td><td>5 à 6 jours</td></tr>
+    <tr><td>Risque principal</td><td>Paraître « seulement un nettoyage »</td><td>Ombres dans le canvas, changement de police, perte du caractère</td><td>Fatigue du mono, retrait des accents livrés hier</td></tr>
+  </table></div>
+  <div class="reco">
+    <h3>Recommandation : A · Urushi, avec deux greffes</h3>
+    <p>Ce qui gêne aujourd'hui n'est pas l'identité, c'est la discipline : graisses, bordures, usage du rouge. A corrige ces trois points en gardant le seul actif de marque que les concurrents n'ont pas (la boîte, la prune), pour la moitié du coût des deux autres et sans défaire la refonte mergée hier.</p>
+    <ul><li><b>Greffe de C :</b> le journal d'agent en mono avec l'heure à gauche, et les quatre couleurs d'état comme seules couleurs fonctionnelles. C'est ce que C fait de mieux et cela tient dans un plateau d'A.</li>
+      <li><b>Greffe de B :</b> l'ouverture des fenêtres depuis leur contrôle, en 120 ms au lieu de 240, et les choix à deux ou trois valeurs en segments dans les réglages.</li></ul>
+    <p>Je choisirais B si la cible devient des équipes mixtes qui vivent en thème clair, et C si Bento veut se positionner comme « l'outil des équipes d'agents » avant tout, quitte à rebuter le reste. Les six corrections communes de l'audit peuvent partir tout de suite, quelle que soit la direction.</p>
+  </div>
+</section>
+<footer>Sources de cette page : <code>src/page.html</code>, <code>src/mock.css</code>, <code>src/mock.js</code>, <code>tokens.json</code>, assemblées par <code>node build.mjs</code>. Inter et IBM Plex Mono sont incluses dans le fichier ; Geist vient de Google Fonts. Les interfaces citées appartiennent à leurs auteurs : on en retient des principes, aucun dessin n'est repris.</footer>
+</main>
+
+<script>
+const TOKENS = {{TOKENS_JSON}};
+{{MOCK_JS}}
+const root = document.documentElement, body = document.body;
+const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
+const cr = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+function palette(dir) {
+  document.getElementById('pal').innerHTML = ['light', 'dark'].map(th => { const t = TOKENS[dir][th];
+    return `<div style="background:${t.chrome};color:${t.text}"><h4 style="color:${t.text2}">${th === 'light' ? 'Clair' : 'Sombre'}</h4><div class="sws">${Object.entries(t).map(([k, v]) =>
+      `<div class="swc" style="background:${v};color:${lum(v) > .3 ? '#111' : '#fff'}"><span>${k}</span><span>${v}<br>${cr(v, t.base).toFixed(1)}:1</span></div>`).join('')}</div></div>`; }).join('');
+}
+function specimen(dir) {
+  const r = { a: [4, 7, 10, 13, 14], b: [6, 9, 12, 16, 20], c: [0, 2, 2, 0, 3] }[dir];
+  document.getElementById('radii').innerHTML = r.map(v => `<div style="border-radius:${v}px">${v}</div>`).join('');
+  document.getElementById('icons').innerHTML = ['inbox', 'target', 'bot', 'box', 'cycle', 'board', 'filter', 'sliders', 'cal', 'tag', 'branch', 'check'].map(n => I(n)).join('') + st('backlog') + st('todo') + st('prog') + st('rev') + st('done') + pri(1) + pri(3) + pri(4);
+}
+function setDir(dir) {
+  body.dataset.dir = dir;
+  document.querySelectorAll('.stage').forEach(el => el.dataset.dir = dir);
+  document.querySelectorAll('button[data-dir]').forEach(b => b.setAttribute('aria-pressed', b.dataset.dir === dir));
+  render(); palette(dir); specimen(dir);
+}
+function setTheme(theme) {
+  root.dataset.theme = theme;
+  document.querySelectorAll('.d').forEach(el => el.dataset.theme = theme);
+  document.querySelectorAll('button[data-theme]').forEach(b => b.setAttribute('aria-pressed', b.dataset.theme === theme));
+}
+document.querySelectorAll('[data-logo]').forEach(el => el.innerHTML = logo(...el.dataset.logo.split(/-(.+)/).map((p, i) => i ? (p ? '-' + p : '') : p).slice(0, 2)));
+document.querySelectorAll('button[data-dir]').forEach(b => b.onclick = () => setDir(b.dataset.dir));
+document.querySelectorAll('button[data-theme]').forEach(b => b.onclick = () => setTheme(b.dataset.theme));
+document.querySelectorAll('.ba').forEach(ba => { const fitEl = ba.closest('figure').querySelector('.fit');
+  const show = v => { fitEl.querySelector('.before').hidden = v !== 'before'; fitEl.querySelector('.frame').style.visibility = v === 'before' ? 'hidden' : ''; ba.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v)); };
+  ba.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.v)); show('after'); });
+document.getElementById('replay').onclick = () => { const d = document.querySelector('.stage[data-screen=new] .dlg'); d.closest('figure').scrollIntoView({ block: 'center' }); d.classList.remove('play'); void d.offsetWidth; d.classList.add('play'); };
+document.querySelectorAll('.fit').forEach(el => fit.observe(el));
+setTheme(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+setDir('a');
+</script>
+</body>
+</html>

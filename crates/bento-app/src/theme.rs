@@ -43,19 +43,17 @@ pub mod radius {
     /// Checkboxes, keys, the mark of a team.
     pub const SMALL: f32 = 4.0;
     /// Buttons, fields, lines of a menu or of the sidebar.
-    pub const CONTROL: f32 = 6.0;
-    /// Menus, and what floats over a page without covering it.
-    pub const FLOATING: f32 = 8.0;
-    /// The frames around rows of settings and lists.
-    pub const CARD: f32 = 10.0;
-    pub const DIALOG: f32 = 12.0;
-    /// The 44px fields and buttons of the login screen.
-    pub const PILL: f32 = 22.0;
+    pub const CONTROL: f32 = 7.0;
+    /// Menus, cards, and what floats over a page without covering it.
+    pub const FLOATING: f32 = 10.0;
+    /// The trays: the compartments of a page, and the frames around rows of settings.
+    pub const CARD: f32 = 13.0;
+    pub const DIALOG: f32 = 14.0;
 }
 
 /// Seconds a menu or a dialog takes to come and to go.
-pub const APPEAR: f32 = 0.08;
-pub const DISAPPEAR: f32 = 0.06;
+pub const APPEAR: f32 = 0.12;
+pub const DISAPPEAR: f32 = 0.09;
 
 /// What the colors of states and priorities say, the same in both themes. As 0xrrggbb, like those of the API.
 pub mod hue {
@@ -73,7 +71,8 @@ pub mod hue {
     pub const SECOND: u32 = 0x26b5ce;
 }
 
-/// The one color of the interface, which each person chooses. The plum of the logo unless they say otherwise.
+/// The one color of the interface, which each person chooses: it marks what waits for them, and nothing else. The
+/// plum of the logo unless they say otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Accent {
     #[default]
@@ -238,8 +237,11 @@ pub struct Theme {
     pub dark: bool,
     pub chrome: Color,
     pub base: Color,
-    /// The frames around settings, figures and comments: lighter than the page in dark, white in light.
+    /// What lies in a tray: the lines of a list, the cards of a board, a comment. Lighter than the tray in dark, white
+    /// in light.
     pub card: Color,
+    /// A tray: the lid of a group, a column, the frame around rows of settings. No border says where it ends: its
+    /// color does, between the page and what lies in it.
     pub sub: Color,
     pub raised: Color,
     pub raised_hover: Color,
@@ -263,8 +265,10 @@ pub struct Theme {
     pub accent: Color,
     pub accent_hover: Color,
     pub accent_text: Color,
-    /// A tint of the accent, under what is selected.
-    pub accent_tint: Color,
+    /// Under what is selected or checked: a tint of the ink, as red only says what waits and what went wrong.
+    pub selected: Color,
+    /// The focus ring: the ink of the page.
+    pub focus: Color,
     /// The main button of a screen: the ink of the page, so that red only ever means danger.
     pub primary: Color,
     pub primary_hover: Color,
@@ -275,6 +279,10 @@ pub struct Theme {
     pub danger_tint: Color,
     pub success_tint: Color,
     pub success: Color,
+    /// The states of a run as words: at work, waiting for someone, done.
+    pub info: Color,
+    pub warning: Color,
+    pub success_text: Color,
     /// `hue::STARTED` and `hue::PAUSED` as marks and bars: darker in light, to keep 3:1 with the page.
     pub started: Color,
     pub paused: Color,
@@ -325,32 +333,33 @@ impl Theme {
         let mut theme = if dark {
             Self {
                 dark,
-                chrome: rgb(0x0b0a09),
-                base: rgb(0x131211),
-                card: rgb(0x191817),
-                sub: rgb(0x1b1a19),
-                raised: rgb(0x201f1d),
-                raised_hover: rgb(0x2b2927),
+                chrome: rgb(0x0d0c0b),
+                base: rgb(0x151412),
+                card: rgb(0x211f1d),
+                sub: rgb(0x1b1a18),
+                raised: rgb(0x252321),
+                raised_hover: rgb(0x302e2b),
                 translucent: rgba(0xffffff0b),
                 translucent_strong: rgba(0xffffff14),
                 overlay: rgba(0x00000066),
-                control: rgb(0x1d1c1a),
-                control_hover: rgb(0x272523),
-                tertiary_hover: rgb(0x252321),
-                tertiary_selected: rgb(0x2a2826),
-                border: rgb(0x252422),
-                border_solid: rgb(0x2e2c2a),
-                border_solid_hover: rgb(0x333130),
-                field_border: rgb(0x72706c),
-                field_border_hover: rgb(0x807e7a),
-                title: rgb(0xffffff),
-                text: rgb(0xe6e4e0),
-                text_secondary: rgb(0x9a9792),
-                text_tertiary: rgb(0x94918c),
+                control: rgb(0x252321),
+                control_hover: rgb(0x2e2c29),
+                tertiary_hover: rgb(0x292725),
+                tertiary_selected: rgb(0x2e2c29),
+                border: rgb(0x2c2a27),
+                border_solid: rgb(0x33312e),
+                border_solid_hover: rgb(0x3d3b37),
+                field_border: rgb(0x7d7a75),
+                field_border_hover: rgb(0x8b8883),
+                title: rgb(0xf7f4ef),
+                text: rgb(0xe4e1dc),
+                text_secondary: rgb(0xa5a19b),
+                text_tertiary: rgb(0x9c9892),
                 accent: rgb(0),
                 accent_hover: rgb(0),
                 accent_text: rgb(0),
-                accent_tint: rgb(0),
+                selected: rgb(0),
+                focus: rgb(0xe4e1dc),
                 primary: rgb(0xece9e4),
                 primary_hover: rgb(0xffffff),
                 primary_text: rgb(0x161514),
@@ -360,6 +369,9 @@ impl Theme {
                 danger_tint: rgb(0x321617),
                 success_tint: rgb(0x122315),
                 success: rgb(0x27a644),
+                info: rgb(0x7fa8e8),
+                warning: rgb(0xe0a63a),
+                success_text: rgb(0x5fb878),
                 started: rgb(hue::STARTED),
                 paused: rgb(hue::PAUSED),
                 button_ring: rgba(0xffffff22),
@@ -377,10 +389,10 @@ impl Theme {
         } else {
             Self {
                 dark,
-                chrome: rgb(0xf2f0ec),
-                base: rgb(0xfdfcfa),
+                chrome: rgb(0xf3f1ed),
+                base: rgb(0xfbfaf8),
                 card: rgb(0xffffff),
-                sub: rgb(0xefede9),
+                sub: rgb(0xefede8),
                 raised: rgb(0xfffefd),
                 raised_hover: rgb(0xf1efeb),
                 translucent: rgba(0x00000007),
@@ -395,14 +407,15 @@ impl Theme {
                 border_solid_hover: rgb(0xd8d5d0),
                 field_border: rgb(0x827f7a),
                 field_border_hover: rgb(0x726f6a),
-                title: rgb(0x1c1b19),
-                text: rgb(0x302e2b),
+                title: rgb(0x1b1a18),
+                text: rgb(0x2f2d2a),
                 text_secondary: rgb(0x5d5a56),
                 text_tertiary: rgb(0x5f5c58),
                 accent: rgb(0),
                 accent_hover: rgb(0),
                 accent_text: rgb(0),
-                accent_tint: rgb(0),
+                selected: rgb(0),
+                focus: rgb(0x2f2d2a),
                 primary: rgb(0x24221f),
                 primary_hover: rgb(0x3a3734),
                 primary_text: rgb(0xfdfcfa),
@@ -412,6 +425,9 @@ impl Theme {
                 danger_tint: rgb(0xfbe9e9),
                 success_tint: rgb(0xe6f4e9),
                 success: rgb(0x27a644),
+                info: rgb(0x2352a0),
+                warning: rgb(0x775200),
+                success_text: rgb(0x22663a),
                 started: rgb(0xa07800),
                 paused: rgb(0xc2620f),
                 button_ring: rgba(0x00000016),
@@ -425,11 +441,7 @@ impl Theme {
         // Under the pointer it goes towards the page: darker in dark, and in light too, where it is a fill.
         theme.accent_hover = theme.accent.mix(Color::srgb(0x131211), 0.14);
         theme.accent_text = letters_on(theme.accent);
-        // Graphite has no hue to tint with: what it selects takes the gray of a selected tab.
-        theme.accent_tint = match look.accent {
-            Accent::Graphite => theme.tertiary_selected,
-            _ => theme.base.mix(theme.accent, if dark { 0.05 } else { 0.1 }),
-        };
+        theme.selected = theme.card.mix(theme.text, if dark { 0.02 } else { 0.1 });
         if look.contrast {
             theme.text_secondary = theme.text_secondary.mix(theme.text, 0.55);
             theme.text_tertiary = theme.text_tertiary.mix(theme.text, 0.45);
@@ -446,8 +458,9 @@ impl Theme {
 
     /// The menus and selects come from Rune's kit, dressed in our tokens.
     fn build_kit(&self) -> Kit {
-        let seed = PaletteSeed { bg: self.base, fg: self.text, accent: self.accent };
-        let mut kit = Kit::from_palette_focus(seed, PaletteFocus::Accent);
+        // A switch that is on, a checked box and the focus are inked: the accent is not the kit's to spend.
+        let seed = PaletteSeed { bg: self.base, fg: self.text, accent: self.primary };
+        let mut kit = Kit::from_palette_focus(seed, PaletteFocus::Ink);
         kit.c.layer_01 = self.raised;
         kit.c.hover = self.raised_hover;
         kit.c.border_muted = self.border_solid;
@@ -456,7 +469,7 @@ impl Theme {
         kit.c.icon_muted = self.text_secondary;
         kit.c.icon_base = self.text_secondary;
         kit.c.knob = self.text_secondary;
-        kit.c.knob_on = self.accent_text;
+        kit.c.knob_on = self.primary_text;
         // Flat, as everything else here: the kit's own knob is shaded and rimmed like macOS's, which read as a smudge.
         kit.metrics.switch_look = Some(rune_kit::SwitchLook::flat(&kit));
         for style in [&mut kit.ty.ui, &mut kit.ty.ui_medium, &mut kit.ty.ui_compact, &mut kit.ty.small] {
@@ -597,8 +610,8 @@ mod tests {
                 ("button under the pointer", t.primary_text, t.primary_hover, t.base),
                 ("accent", t.accent_text, t.accent, t.base),
                 ("accent under the pointer", t.accent_text, t.accent_hover, t.base),
-                ("selected", t.text, t.accent_tint, t.base),
-                ("secondary on selected", t.text_secondary, t.accent_tint, t.base),
+                ("selected", t.text, t.selected, t.base),
+                ("secondary on selected", t.text_secondary, t.selected, t.base),
                 ("danger", Color::WHITE, t.danger, t.base),
                 ("danger under the pointer", Color::WHITE, t.danger_hover, t.base),
                 ("error", t.danger_text, t.danger_tint, t.base),
@@ -618,9 +631,12 @@ mod tests {
                 ("secondary", t.text_secondary),
                 ("tertiary", t.text_tertiary),
                 ("error", t.danger_text),
+                ("at work", t.info),
+                ("waiting", t.warning),
+                ("done", t.success_text),
             ];
             for (name, text) in texts {
-                for surface in [t.chrome, t.base, t.sub, t.raised, t.control] {
+                for surface in [t.chrome, t.base, t.sub, t.card, t.raised, t.control] {
                     pairs.push((name, text, none, surface));
                 }
                 pairs.push((name, text, t.card, t.base));
@@ -653,9 +669,13 @@ mod tests {
     fn every_field_and_mark_shows_on_its_surface() {
         for t in themes() {
             let none = Color::srgba(0);
-            // The accent as a line: the focus ring, a switch that is on, the dot of what is unread.
+            // The accent as a mark: the dot of what is unread. The ink as a line: the focus ring, a switch that is on.
             let mut pairs: Vec<_> =
                 [t.chrome, t.base, t.raised].map(|surface| ("accent", t.accent, none, surface)).into();
+            for surface in [t.chrome, t.base, t.sub, t.card, t.raised] {
+                pairs.push(("focus", t.focus, none, surface));
+                pairs.push(("switch", t.primary, none, surface));
+            }
             for (name, ink) in [("field", t.field_border), ("field under the pointer", t.field_border_hover)] {
                 for surface in [t.base, t.raised, t.control] {
                     pairs.push((name, ink, none, surface));
