@@ -58,3 +58,4 @@
 | [0057](0057-one-search-by-words-looks-up-as-the-owner-and-answers-as-the-person.md) | One search, by words, looks up as the owner and answers as the person | 2027-01-01 |
 | [0058](0058-a-reminder-is-a-notification-that-has-not-arrived-yet.md) | A reminder is a notification that has not arrived yet | 2027-01-01 |
 | [0059](0059-people-see-their-sessions-and-bento-keeps-no-address.md) | People see and close their own sessions, and Bento keeps no address | 2027-01-01 |
+| [0060](0060-people-change-how-they-sign-in-and-a-code-can-be-asked-too.md) | People change how they sign in themselves, and a code can be asked after the password | 2027-01-01 |

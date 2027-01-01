@@ -70,6 +70,7 @@ mod rounds;
 mod route;
 mod runners;
 mod search;
+mod security;
 mod sessions;
 mod settings;
 mod shell;
@@ -126,6 +127,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         (Session::Out, Route::SignUp) => login::sign_up_view(s, t).key("sign-up"),
         (Session::Out, _) => login::view(s, t).key("login"),
         (Session::In(_), Route::Consent(_)) => consent::view(s, t).key("consent"),
+        (Session::In(account), Route::ConfirmEmail(_)) => {
+            security::confirm_view(s, t, account).key("confirm-new-email")
+        }
         (Session::In(account), route)
             if route.in_shell()
                 && let Some(workspace) = account.current() =>

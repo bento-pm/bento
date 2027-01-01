@@ -9,7 +9,8 @@ use chrono::{TimeDelta, Utc};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Stores, device};
+use crate::webhooks::Seal;
+use crate::{Stores, device, two_factor};
 use crate::storage::{Storage, image_response};
 
 const COOKIE: &str = "bento_session";
@@ -122,6 +123,11 @@ fn session_cookie(value: String, max_age: Duration) -> Cookie<'static> {
 pub enum SignInError {
     #[error("Incorrect email or password.")]
     Refused,
+    /// The password is right, and the account has a second factor.
+    #[error("Enter the code from your authenticator app, or a recovery code.")]
+    CodeNeeded,
+    #[error("Incorrect code. Enter the one your app shows now, or a recovery code.")]
+    WrongCode,
     #[error("Something went wrong, try again.")]
     Failed,
 }
@@ -130,10 +136,47 @@ pub enum SignInError {
 static DUMMY_HASH: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| hash_password("bento-dummy").unwrap_or_default());
 
-/// Opens a session, and returns the cookie that carries it.
-pub async fn sign_in(req: &HttpRequest, stores: &Stores, email: &str, password: &str) -> Result<(User, Cookie<'static>), SignInError> {
+/// Whose email and password these are, with the code of their second factor if they have one.
+pub async fn check_both(
+    stores: &Stores,
+    seal: Option<&Seal>,
+    email: &str,
+    password: &str,
+    code: Option<&str>,
+) -> Result<UserId, SignInError> {
     let user = check_password(stores, email, password).await?;
-    start_session(req, stores, user).await
+    check_code(stores, seal, user, code).await?;
+    Ok(user)
+}
+
+/// Takes a code of the app or a recovery code, each once. Right without any for an account with no second factor.
+pub async fn check_code(
+    stores: &Stores,
+    seal: Option<&Seal>,
+    user: UserId,
+    code: Option<&str>,
+) -> Result<(), SignInError> {
+    let failed = |e: StoreError| {
+        tracing::error!(error = ?e, "cannot check a second factor");
+        SignInError::Failed
+    };
+    let Some(kept) = stores.accounts.two_factor(user).await.map_err(failed)?.filter(|kept| kept.enabled) else {
+        return Ok(());
+    };
+    let typed = code.map(two_factor::tidy).filter(|code| !code.is_empty()).ok_or(SignInError::CodeNeeded)?;
+    let right = if two_factor::is_code(&typed) {
+        let Some(secret) = seal.and_then(|seal| seal.open(&kept.secret)) else {
+            tracing::error!("cannot open the secret of a second factor: was server.instance_key changed?");
+            return Err(SignInError::WrongCode);
+        };
+        match two_factor::step_of(&secret, &typed) {
+            Some(step) => stores.accounts.use_step(user, step).await.map_err(failed)?,
+            None => false,
+        }
+    } else {
+        stores.accounts.use_recovery(user, &sha256(&typed)).await.map_err(failed)?
+    };
+    if right { Ok(()) } else { Err(SignInError::WrongCode) }
 }
 
 /// Whose email and password these are.

@@ -46,6 +46,8 @@ async fn shut_out(tx: &mut PgConnection, user: Uuid) -> Result<()> {
     }
     for close in [
         "DELETE FROM sessions WHERE user_id = $1",
+        "DELETE FROM two_factor WHERE user_id = $1",
+        "DELETE FROM email_changes WHERE user_id = $1",
         "UPDATE api_keys SET revoked_at = now()
          WHERE revoked_at IS NULL AND member_id IN (SELECT id FROM workspace_members WHERE user_id = $1)",
         "DELETE FROM oauth_requests

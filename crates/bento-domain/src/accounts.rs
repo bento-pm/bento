@@ -52,6 +52,16 @@ pub struct Credentials {
     pub password_hash: String,
 }
 
+/// The second factor of an account, on or being set up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TwoFactor {
+    /// Sealed.
+    pub secret: Vec<u8>,
+    /// False until a first code was typed.
+    pub enabled: bool,
+    pub recovery_left: usize,
+}
+
 /// The browser or app a session was opened with, and its system, by name: nothing else of the request is kept (ADR-0059).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Device {

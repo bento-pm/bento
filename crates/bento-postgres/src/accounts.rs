@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{AccountStore, Result, StoreError};
 use bento_domain::{
-    Credentials, Device, EmailNotifications, MemberId, OpenSession, SessionId, StoredImage, TeamDetails, TeamKey, User,
-    UserId, WorkspaceId,
+    Credentials, Device, EmailNotifications, MemberId, OpenSession, SessionId, StoredImage, TeamDetails, TeamKey,
+    TwoFactor, User, UserId, WorkspaceId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -228,6 +228,159 @@ impl AccountStore for Postgres {
         log::signed_out(&mut tx, user).await?;
         tx.commit().await.map_err(error)?;
         Ok(UserId(user))
+    }
+
+    async fn change_password(&self, user: UserId, password_hash: &str, current: &str) -> Result<()> {
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
+        sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
+            .bind(password_hash)
+            .bind(user.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        for close in ["DELETE FROM password_resets WHERE user_id = $1", "DELETE FROM email_changes WHERE user_id = $1"]
+        {
+            sqlx::query(close).bind(user.0).execute(&mut *tx).await.map_err(error)?;
+        }
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2")
+            .bind(user.0)
+            .bind(current)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        log::signed_out(&mut tx, user.0).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn two_factor(&self, user: UserId) -> Result<Option<TwoFactor>> {
+        let row: Option<(Vec<u8>, bool, i32)> =
+            sqlx::query_as("SELECT secret, enabled, cardinality(recovery_hashes) FROM two_factor WHERE user_id = $1")
+                .bind(user.0)
+                .fetch_optional(self.everywhere())
+                .await
+                .map_err(error)?;
+        Ok(row.map(|(secret, enabled, left)| TwoFactor {
+            secret,
+            enabled,
+            recovery_left: usize::try_from(left).unwrap_or_default(),
+        }))
+    }
+
+    async fn start_two_factor(&self, user: UserId, secret: &[u8]) -> Result<()> {
+        let kept = sqlx::query(
+            "INSERT INTO two_factor (user_id, secret) VALUES ($1, $2)
+             ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret WHERE NOT two_factor.enabled",
+        )
+        .bind(user.0)
+        .bind(secret)
+        .execute(self.everywhere())
+        .await
+        .map_err(error)?;
+        if kept.rows_affected() == 0 { Err(StoreError::Conflict("two_factor".into())) } else { Ok(()) }
+    }
+
+    async fn enable_two_factor(&self, user: UserId, step: i64, recovery_hashes: &[String]) -> Result<()> {
+        let on = sqlx::query(
+            "UPDATE two_factor SET enabled = TRUE, last_step = $2, recovery_hashes = $3
+             WHERE user_id = $1 AND NOT enabled",
+        )
+        .bind(user.0)
+        .bind(step)
+        .bind(recovery_hashes)
+        .execute(self.everywhere())
+        .await
+        .map_err(error)?;
+        if on.rows_affected() == 0 { Err(StoreError::NotFound) } else { Ok(()) }
+    }
+
+    async fn use_step(&self, user: UserId, step: i64) -> Result<bool> {
+        let used =
+            sqlx::query("UPDATE two_factor SET last_step = $2 WHERE user_id = $1 AND enabled AND last_step < $2")
+                .bind(user.0)
+                .bind(step)
+                .execute(self.everywhere())
+                .await
+                .map_err(error)?;
+        Ok(used.rows_affected() > 0)
+    }
+
+    async fn use_recovery(&self, user: UserId, hash: &str) -> Result<bool> {
+        let used = sqlx::query(
+            "UPDATE two_factor SET recovery_hashes = array_remove(recovery_hashes, $2)
+             WHERE user_id = $1 AND enabled AND $2 = ANY(recovery_hashes)",
+        )
+        .bind(user.0)
+        .bind(hash)
+        .execute(self.everywhere())
+        .await
+        .map_err(error)?;
+        Ok(used.rows_affected() > 0)
+    }
+
+    async fn remove_two_factor(&self, user: UserId) -> Result<()> {
+        sqlx::query("DELETE FROM two_factor WHERE user_id = $1")
+            .bind(user.0)
+            .execute(self.everywhere())
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+
+    async fn ask_email_change(&self, user: UserId, email: &str, token_hash: &str) -> Result<bool> {
+        // Kept either way: what the person reads of it must not say who has an account.
+        sqlx::query_scalar(
+            "INSERT INTO email_changes (user_id, token_hash, email, expires_at)
+             VALUES ($1, $2, $3, now() + interval '1 hour')
+             ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash, email = excluded.email,
+                 expires_at = excluded.expires_at
+             RETURNING NOT EXISTS (SELECT 1 FROM users WHERE users.email = $3)",
+        )
+        .bind(user.0)
+        .bind(token_hash)
+        .bind(email)
+        .fetch_one(self.everywhere())
+        .await
+        .map_err(error)
+    }
+
+    async fn pending_email(&self, user: UserId) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT email FROM email_changes WHERE user_id = $1 AND expires_at > now()")
+            .bind(user.0)
+            .fetch_optional(self.everywhere())
+            .await
+            .map_err(error)
+    }
+
+    async fn confirm_email_change(&self, user: UserId, token_hash: &str) -> Result<()> {
+        let mut tx = self.everywhere().begin().await.map_err(error)?;
+        let email: String = sqlx::query_scalar(
+            "DELETE FROM email_changes WHERE user_id = $1 AND token_hash = $2 AND expires_at > now() RETURNING email",
+        )
+        .bind(user.0)
+        .bind(token_hash)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error)?
+        .ok_or(StoreError::NotFound)?;
+        let changed = sqlx::query("UPDATE users SET email = $1, email_confirmed = TRUE WHERE id = $2")
+            .bind(email)
+            .bind(user.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(error);
+        match changed {
+            Ok(_) => {}
+            // Taken meanwhile.
+            Err(StoreError::Conflict(_)) => return Err(StoreError::NotFound),
+            Err(e) => return Err(e),
+        }
+        // Sent to the address they leave.
+        sqlx::query("DELETE FROM password_resets WHERE user_id = $1")
+            .bind(user.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        tx.commit().await.map_err(error)
     }
 
     async fn rename(&self, user: UserId, name: &str) -> Result<()> {
@@ -502,6 +655,64 @@ mod tests {
         // A server not updated yet still opens some, while the others are.
         sqlx::query(old).bind("three").bind(ann.0).execute(&pg.0).await.unwrap();
         assert!(pg.open_sessions(ann, "one").await.unwrap()[1].opened_at.is_some());
+    }
+
+    #[sqlx::test]
+    async fn a_second_factor_takes_each_code_once(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ann = new_user(&pg, "ann@b.c").await;
+        assert!(pg.two_factor(ann).await.unwrap().is_none());
+        assert!(matches!(pg.enable_two_factor(ann, 5, &[]).await, Err(StoreError::NotFound)));
+        pg.start_two_factor(ann, b"first").await.unwrap();
+        pg.start_two_factor(ann, b"second").await.unwrap();
+        assert!(!pg.use_step(ann, 9).await.unwrap(), "not on yet");
+        pg.enable_two_factor(ann, 5, &["a".into(), "b".into()]).await.unwrap();
+        let kept = TwoFactor { secret: b"second".to_vec(), enabled: true, recovery_left: 2 };
+        assert_eq!(pg.two_factor(ann).await.unwrap(), Some(kept));
+        assert!(matches!(pg.start_two_factor(ann, b"third").await, Err(StoreError::Conflict(_))));
+        assert!(matches!(pg.enable_two_factor(ann, 6, &[]).await, Err(StoreError::NotFound)));
+        for (step, right) in [(5, false), (6, true), (6, false), (4, false)] {
+            assert_eq!(pg.use_step(ann, step).await.unwrap(), right, "{step}");
+        }
+        for (hash, right) in [("c", false), ("a", true), ("a", false)] {
+            assert_eq!(pg.use_recovery(ann, hash).await.unwrap(), right, "{hash}");
+        }
+        assert_eq!(pg.two_factor(ann).await.unwrap().unwrap().recovery_left, 1);
+        pg.remove_two_factor(ann).await.unwrap();
+        assert!(pg.two_factor(ann).await.unwrap().is_none());
+    }
+
+    #[sqlx::test]
+    async fn an_email_changes_with_a_link_of_the_account_and_a_password_voids_it(pool: PgPool) {
+        let pg = Postgres(pool);
+        let [ann, bob] = [new_user(&pg, "ann@b.c").await, new_user(&pg, "bob@b.c").await];
+        let gone = |answer| matches!(answer, Err(StoreError::NotFound));
+        assert!(!pg.ask_email_change(ann, "bob@b.c", "taken").await.unwrap());
+        assert!(gone(pg.confirm_email_change(ann, "taken").await), "taken");
+        assert!(pg.ask_email_change(ann, "old@b.c", "old").await.unwrap());
+        assert!(pg.ask_email_change(ann, "new@b.c", "link").await.unwrap());
+        assert_eq!(pg.pending_email(ann).await.unwrap(), Some("new@b.c".into()));
+        assert!(gone(pg.confirm_email_change(ann, "old").await), "replaced");
+        assert!(gone(pg.confirm_email_change(bob, "link").await), "not theirs");
+        pg.ask_reset("ann@b.c", "reset").await.unwrap();
+        pg.confirm_email_change(ann, "link").await.unwrap();
+        assert_eq!(pg.credentials("new@b.c").await.unwrap().unwrap().user, ann);
+        assert_eq!(pg.reset_email("reset").await.unwrap(), None, "sent to the old one");
+        assert!(gone(pg.confirm_email_change(ann, "link").await), "used");
+
+        pg.ask_email_change(ann, "late@b.c", "late").await.unwrap();
+        sqlx::query("UPDATE email_changes SET expires_at = now() - interval '1 second'").execute(&pg.0).await.unwrap();
+        assert!(gone(pg.confirm_email_change(ann, "late").await));
+
+        let later = Utc::now().checked_add_signed(TimeDelta::hours(1)).unwrap();
+        for token in ["here", "phone"] {
+            pg.open_session(token, ann, &Device::default(), later).await.unwrap();
+        }
+        pg.ask_email_change(ann, "next@b.c", "next").await.unwrap();
+        pg.change_password(ann, "newer", "here").await.unwrap();
+        assert_eq!(pg.credentials("new@b.c").await.unwrap().unwrap().password_hash, "newer");
+        assert!(pg.session_user("here").await.unwrap().is_some() && pg.session_user("phone").await.unwrap().is_none());
+        assert_eq!(pg.pending_email(ann).await.unwrap(), None);
     }
 
     #[sqlx::test]

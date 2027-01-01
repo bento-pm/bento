@@ -151,6 +151,10 @@ struct Rows {
     resets: Vec<(String, UserId)>,
     /// By the hash of their token: the email, name and password hash.
     sign_ups: Vec<(String, String, String)>,
+    /// With the last step used and the hashes of the recovery codes.
+    two_factor: HashMap<UserId, (bento_domain::TwoFactor, i64, Vec<String>)>,
+    /// The hash of the token and the new email.
+    email_changes: HashMap<UserId, (String, String)>,
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
     flows: HashMap<TeamId, bento_domain::TeamFlow>,
@@ -285,6 +289,68 @@ impl AccountStore for Memory {
         data.users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(_, hash)| *hash = password_hash.into());
         data.sessions.retain(|_, of| *of != user);
         Ok(user)
+    }
+    async fn change_password(&self, user: UserId, password_hash: &str, current: &str) -> Result<()> {
+        let mut data = self.data();
+        data.users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(_, hash)| *hash = password_hash.into());
+        data.sessions.retain(|hash, of| *of != user || hash == current);
+        data.resets.retain(|(_, of)| *of != user);
+        data.email_changes.remove(&user);
+        Ok(())
+    }
+    async fn two_factor(&self, user: UserId) -> Result<Option<bento_domain::TwoFactor>> {
+        let data = self.data();
+        let kept = data.two_factor.get(&user);
+        Ok(kept.map(|(kept, _, codes)| bento_domain::TwoFactor { recovery_left: codes.len(), ..kept.clone() }))
+    }
+    async fn start_two_factor(&self, user: UserId, secret: &[u8]) -> Result<()> {
+        let mut data = self.data();
+        if data.two_factor.get(&user).is_some_and(|(kept, ..)| kept.enabled) {
+            return Err(StoreError::Conflict("two_factor".into()));
+        }
+        let kept = bento_domain::TwoFactor { secret: secret.into(), enabled: false, recovery_left: 0 };
+        data.two_factor.insert(user, (kept, 0, Vec::new()));
+        Ok(())
+    }
+    async fn enable_two_factor(&self, user: UserId, step: i64, hashes: &[String]) -> Result<()> {
+        let mut data = self.data();
+        let kept = data.two_factor.get_mut(&user).filter(|(kept, ..)| !kept.enabled).ok_or(StoreError::NotFound)?;
+        kept.0.enabled = true;
+        (kept.1, kept.2) = (step, hashes.to_vec());
+        Ok(())
+    }
+    async fn use_step(&self, user: UserId, step: i64) -> Result<bool> {
+        let mut data = self.data();
+        let Some(kept) = data.two_factor.get_mut(&user).filter(|(_, last, _)| *last < step) else { return Ok(false) };
+        kept.1 = step;
+        Ok(true)
+    }
+    async fn use_recovery(&self, user: UserId, hash: &str) -> Result<bool> {
+        let mut data = self.data();
+        let Some((_, _, codes)) = data.two_factor.get_mut(&user) else { return Ok(false) };
+        let Some(at) = codes.iter().position(|kept| kept == hash) else { return Ok(false) };
+        codes.remove(at);
+        Ok(true)
+    }
+    async fn remove_two_factor(&self, user: UserId) -> Result<()> {
+        self.data().two_factor.remove(&user);
+        Ok(())
+    }
+    async fn ask_email_change(&self, user: UserId, email: &str, token_hash: &str) -> Result<bool> {
+        let mut data = self.data();
+        data.email_changes.insert(user, (token_hash.into(), email.into()));
+        Ok(!data.users.iter().any(|(u, _)| u.email == email))
+    }
+    async fn pending_email(&self, user: UserId) -> Result<Option<String>> {
+        Ok(self.data().email_changes.get(&user).map(|(_, email)| email.clone()))
+    }
+    async fn confirm_email_change(&self, user: UserId, token_hash: &str) -> Result<()> {
+        let mut data = self.data();
+        let found = data.email_changes.get(&user).filter(|(hash, _)| hash == token_hash).cloned();
+        let (_, email) = found.ok_or(StoreError::NotFound)?;
+        data.email_changes.remove(&user);
+        data.users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.email = email.clone());
+        Ok(())
     }
     async fn rename(&self, user: UserId, name: &str) -> Result<()> {
         self.data().users.iter_mut().filter(|(u, _)| u.id == user).for_each(|(u, _)| u.name = name.into());
@@ -2088,6 +2154,7 @@ macro_rules! app {
 
 /// The lists filtered by conditions, on Postgres.
 mod filters;
+mod security;
 
 struct Client<'a, S> {
     app: &'a S,
@@ -5556,11 +5623,19 @@ async fn a_provider_asks_before_it_takes_an_account() {
     let challenge = crate::auth::sha256("mine");
     let link = come_back(&format!("port=4000&challenge={challenge}"), "ann@b.c").await;
     assert_eq!(send(TestRequest::with_uri(path), Some(&link)).await.3["asks_password"], true);
-    for wrong in [json!({}), json!({ "password": "wrong" })] {
-        assert_eq!(send(answer(wrong), Some(&link)).await.0, 401);
+    // With their second factor too: a provider does not go round it.
+    let (_, codes) = security::turn_on(&ann).await;
+    let wrong = [
+        (json!({}), 401),
+        (json!({ "password": "wrong", "code": codes[0] }), 401),
+        (json!({ "password": "right" }), 428),
+        (json!({ "password": "right", "code": "nope" }), 401),
+    ];
+    for (wrong, status) in wrong {
+        assert_eq!(send(answer(wrong.clone()), Some(&link)).await.0, status, "{wrong}");
     }
     assert_eq!(memory.data().links.len(), 1);
-    let (status, _, cookies, done) = send(answer(json!({ "password": "right" })), Some(&link)).await;
+    let (status, _, cookies, done) = send(answer(json!({ "password": "right", "code": codes[0] })), Some(&link)).await;
     assert_eq!((status, signed_in(&cookies)), (200, false), "the session is the app's");
     assert!(done["url"].as_str().unwrap().starts_with("http://127.0.0.1:4000/?code="));
     assert_eq!(memory.data().links.len(), 2);

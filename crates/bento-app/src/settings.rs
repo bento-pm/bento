@@ -374,19 +374,18 @@ impl Page<'_> {
             .description(t!("settings.full-name-help"))
             .on_edit(|s: &mut State| &mut s.profile.name)
             .on_submit(State::save_profile);
-        let email = locked_field(t, "email", t!("common.email"), &self.account.email).w(self.control_width());
         let help = t!("settings.photo-help");
         let image = image_field(t, &form.photo, preview, Picture::Photo, t!("settings.upload-photo"));
         let narrow = self.narrow();
         let rows = [
             setting(t, t!("settings.profile-photo"), help, image, narrow),
-            setting(t, t!("common.email"), t!("settings.email-help"), email, narrow),
             setting(t, t!("settings.full-name"), t!("settings.full-name-help"), name, narrow),
         ];
         col()
             .child(section(t, t!("settings.account"), true))
             .child(card(t, rows))
             .child(actions().child(self.submit(t!("settings.save-changes"), State::save_profile)))
+            .child(self.signing_in())
     }
 
     fn image<'b>(&'b self, field: &'b ImageField) -> Option<&'b rune::Image> {

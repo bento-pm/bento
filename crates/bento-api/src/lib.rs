@@ -120,6 +120,79 @@ pub struct Problem {
 pub struct Credentials {
     pub email: String,
     pub password: String,
+    /// The code of the second factor, or a recovery code, once the server answered 428.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+/// How the signed-in person signs in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Security {
+    /// Whether they sign in with a password. Without one, a provider signs them in: there is nothing to change here.
+    pub password: bool,
+    /// Whether a code is asked after the password.
+    pub two_factor: bool,
+    /// Whether this server can keep the secret of a second factor: it needs `server.instance_key`.
+    pub two_factor_ready: bool,
+    /// How many recovery codes are left.
+    pub recovery_codes: usize,
+    /// Whether the server sends email: a new email is confirmed by a link sent to it.
+    pub sends_email: bool,
+    /// The email that waits for its link to be opened.
+    pub pending_email: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PasswordChange {
+    pub current: String,
+    /// 8 to 256 characters.
+    pub password: String,
+}
+
+/// Proves that who asks knows the password of the account.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PasswordProof {
+    pub password: String,
+    /// A code, or a recovery code, to turn the second factor off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+/// What an authenticator app needs. Shown once: the server never gives it again.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TwoFactorSecret {
+    /// To type in the app, in base32.
+    pub secret: String,
+    /// The same as an `otpauth://` link.
+    pub uri: String,
+    /// The link as a QR code: each string is a line, `1` for a dark square.
+    pub qr: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TwoFactorCode {
+    /// The 6 digits the app shows.
+    pub code: String,
+}
+
+/// Each signs in once, in place of a code. Shown once.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RecoveryCodes {
+    pub codes: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EmailAddressChange {
+    pub email: String,
+    /// The password of the account.
+    pub password: String,
 }
 
 /// Asks for a link to choose a new password. The answer is the same whether the email has an account or not.
@@ -134,6 +207,9 @@ pub struct PasswordResetRequest {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PasswordReset {
     pub email: String,
+    /// Whether a code is asked with the new password.
+    #[serde(default)]
+    pub two_factor: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -141,6 +217,9 @@ pub struct PasswordReset {
 pub struct NewPassword {
     /// 8 to 256 characters.
     pub password: String,
+    /// A code, or a recovery code, for an account with a second factor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// A first sign-in with a provider that waits, as an account already has this email.
@@ -162,6 +241,9 @@ pub struct LinkAnswer {
     /// The password of the account, when it is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// A code, or a recovery code, once the server answered 428.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// Where the browser goes next.
