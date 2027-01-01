@@ -34,6 +34,7 @@ mod recurring;
 mod results;
 mod reviews;
 mod runners;
+mod search;
 mod teams;
 mod views;
 mod webhooks;
@@ -104,6 +105,7 @@ pub use recurring::{
 pub use results::{AgentResult, RESULTS_ENOUGH, Request, Run, Worked, agent_results};
 pub use reviews::{NewReview, Review, ReviewNote, SentBack, Side, Verdict};
 pub use runners::{RegisteredRunner, RunnerDetails};
+pub use search::{Found, FoundWhat, Search};
 pub use teams::{Team, TeamDetails, TeamPerson};
 pub use views::{SavedView, SavedViewDetails};
 pub use webhooks::{Delivery, DeliveryStatus, DueDelivery, NewWebhook, Outcome, Webhook};

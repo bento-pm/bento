@@ -22,6 +22,7 @@ mod identity;
 mod links;
 mod planning;
 mod review;
+mod search;
 mod session;
 mod steer;
 mod work;
@@ -73,6 +74,7 @@ fn tools() -> impl Iterator<Item = Tool> {
     identity::tools()
         .into_iter()
         .chain(work::tools())
+        .chain(search::tools())
         .chain(planning::tools())
         .chain(links::tools())
         .chain(documents::tools())

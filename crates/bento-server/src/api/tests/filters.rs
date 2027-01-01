@@ -243,7 +243,7 @@ async fn a_filter_shows_nothing_one_does_not_see_and_is_bounded(_: PgPoolOptions
         text(&of.unwrap()["id"])
     };
     for (private, title) in [(false, "open"), (true, "secret")] {
-        let new = json!({ "title": title, "priority": "high" });
+        let new = json!({ "title": title, "description": "Each", "priority": "high" });
         assert_eq!(ann.json(Method::POST, &format!("{ws}/teams/{}/issues", team(private)), new).await.0, 200);
     }
     let secret = json!({ "name": "Secret", "teams": [team(true)] });
