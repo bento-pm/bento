@@ -12,6 +12,7 @@ mod cycles;
 mod exports;
 mod extensions;
 mod flow;
+mod github;
 mod identity;
 mod ids;
 mod inbox;
@@ -55,15 +56,18 @@ pub use extensions::{Extension, Manifest, extension_version};
 pub use flow::{
     AiMode, DueSuggestion, SLA_MINUTES_MAX, Suggestion, SuggestionAnswer, SuggestionStatus, TeamFlow, WorkspaceAi,
 };
+pub use github::{
+    GitHubApp, GitHubComment, GitHubIssue, GitHubSync, GitHubSyncProblem, GitHubSyncStatus, NewGitHubSync,
+};
 pub use identity::{
     ExternalIdentity, Granted, GroupRole, GroupRules, IdentityProvider, IdentityProviderDetails, LinkAsks, PendingLink,
     SignInAttempt, SignedIn,
 };
 pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CriterionId, CycleId, DocId, DocumentId, EventId, ExportId,
-    ExtensionId, IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId, MemberId, MergeRuleId,
-    MilestoneId, NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, ReviewId, RunnerId, SavedViewId, TeamId,
-    UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
+    ExtensionId, GitHubSyncId, IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId,
+    MemberId, MergeRuleId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, ReviewId, RunnerId,
+    SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, Mailing, NewNotification, Notification};
 pub use initiatives::{Doc, DocChange, DocParent, Initiative, InitiativeChange, InitiativeDetails, InitiativeStatus};

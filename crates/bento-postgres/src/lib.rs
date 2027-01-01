@@ -13,6 +13,7 @@ mod docs;
 mod documents;
 mod exports;
 mod extensions;
+mod github;
 mod identity;
 pub mod inbox;
 mod initiatives;

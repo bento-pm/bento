@@ -37,6 +37,7 @@ ids!(
     EventId,
     ExportId,
     ExtensionId,
+    GitHubSyncId,
     IdentityProviderId,
     InitiativeId,
     InvitationId,

@@ -7,7 +7,7 @@ use bento_api::{
     Account, AgentDetails, AgentKey, FirstAgent, FirstSteps, Issue, LaunchMode, NewIssue, OnOwnerLeave, RunnerCreated,
     RunnerDetails, Team, rules,
 };
-use rune::{Autofill, El, ScrollSpec, TextEdit, Tx, col, el, row};
+use rune::{Autofill, Color, El, ScrollSpec, TextEdit, Tx, col, el, row};
 use rune_kit::SelectOption;
 
 use crate::client::{Body, Failure};
@@ -300,6 +300,34 @@ fn block(t: &Theme, name: &str, text: &str) -> El {
         .child(row().child(copy_button(t, &format!("steps-copy-{name}"), t!("steps.copy"), text.to_owned())))
 }
 
+/// One step of a list. `mark`: what its round says, its fill and its ink. `said`: how it goes, read aloud.
+pub fn step_card(
+    t: &Theme,
+    at: usize,
+    (mark, fill, ink): (String, Color, Color),
+    title: &str,
+    said: &str,
+    strong: bool,
+    body: Option<El>,
+) -> El {
+    let number = at.saturating_add(1).to_string();
+    let mark = el().size(20.0, 20.0).radius(10.0).center().fill(fill).child(label(mark, MINI_MEDIUM, ink));
+    let name = label(title, UI_MEDIUM, if strong { t.text } else { t.text_secondary });
+    col()
+        .key(format!("step-{number}"))
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(12.0)
+        .radius(radius::CARD)
+        .fill(t.card)
+        .border(HAIRLINE, t.border_solid)
+        .role("listitem")
+        .label(format!("{number}. {title}, {said}"))
+        .child(row().gap(12.0).center_y().child(mark.a11y_hidden()).child(name))
+        .children(body)
+}
+
 impl Page<'_> {
     pub fn first_steps(&mut self) -> El {
         let (s, t) = (self.s, self.t);
@@ -346,25 +374,13 @@ impl Page<'_> {
             2 => (t!("steps.issue"), now.then(|| self.issue_step(got))),
             _ => (t!("steps.review"), now.then(|| self.review_step(got))),
         };
-        let number = at.saturating_add(1).to_string();
-        let (fill, ink) = if done { (t.accent, t.accent_text) } else { (t.tertiary_selected, t.text_secondary) };
-        let mark = el().size(20.0, 20.0).radius(10.0).center().fill(fill);
-        let mark = mark.child(label(if done { "✓".to_owned() } else { number.clone() }, MINI_MEDIUM, ink));
+        let mark = if done {
+            ("✓".to_owned(), t.accent, t.accent_text)
+        } else {
+            (at.saturating_add(1).to_string(), t.tertiary_selected, t.text_secondary)
+        };
         let said = if done { t!("steps.done") } else { t!("steps.to-do") };
-        let name = label(title, UI_MEDIUM, if done || now { t.text } else { t.text_secondary });
-        col()
-            .key(format!("step-{number}"))
-            .w_full()
-            .px(16.0)
-            .py(12.0)
-            .gap(12.0)
-            .radius(radius::CARD)
-            .fill(t.card)
-            .border(HAIRLINE, t.border_solid)
-            .role("listitem")
-            .label(format!("{number}. {title}, {said}"))
-            .child(row().gap(12.0).center_y().child(mark.a11y_hidden()).child(name))
-            .children(body)
+        step_card(t, at, mark, title, said, done || now, body)
     }
 
     fn act(&self, key: &str, name: &str, act: fn(&mut State, &mut Tx)) -> El {

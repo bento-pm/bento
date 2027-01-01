@@ -22,5 +22,13 @@
   "sla-missed": "L’échéance de {{what}} est dépassée",
   "footer.all": "Vous recevez un e-mail pour chaque notification non lue dans Bento. Pour changer cela, ouvrez {{link}}",
   "footer.hourly": "Vous recevez au plus un e-mail par heure de ce que vous n’avez pas lu dans Bento. Pour changer cela, ouvrez {{link}}",
-  "footer.daily": "Vous recevez au plus un e-mail par jour de ce que vous n’avez pas lu dans Bento. Pour changer cela, ouvrez {{link}}"
+  "footer.daily": "Vous recevez au plus un e-mail par jour de ce que vous n’avez pas lu dans Bento. Pour changer cela, ouvrez {{link}}",
+  "github.title": "Connecter {{workspace}} à GitHub",
+  "github.what": "GitHub va créer une app pour l’espace de travail {{workspace}}, déjà remplie. Ses membres verront les tickets des dépôts que vous choisirez ensuite : ne continuez que si vous avez lancé cela vous-même. L’app lit les tickets, et ne change rien sur GitHub.",
+  "github.continue": "Continuer sur GitHub",
+  "github.failed": "GitHub n’est pas connecté",
+  "github.back": "Retour aux paramètres",
+  "github.expired": "Ce lien est trop ancien, ou vous n’êtes plus admin de l’espace de travail. Recommencez depuis ses paramètres.",
+  "github.refused": "Bento n’a pas pu obtenir les clés de l’app auprès de GitHub. Si l’app a été créée, supprimez-la sur GitHub, puis recommencez depuis les paramètres.",
+  "github.taken": "Cet espace de travail est déjà connecté à GitHub. Pour changer d’app, déconnectez-la d’abord dans les paramètres."
 }
