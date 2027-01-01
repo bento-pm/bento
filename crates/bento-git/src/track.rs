@@ -3,7 +3,8 @@
 
 use async_trait::async_trait;
 use bento_sdk::types::{
-    AgentSession, CiStatus, Issue, LinkKind, LinkMerge, LinkState, LinkUpsert, MergeState, RefuseMerge,
+    AgentSession, CiStatus, Issue, LinkKind, LinkMerge, LinkState, LinkUpsert, MergeState, RefuseMerge, StateCategory,
+    StateRole, WorkflowState,
 };
 
 use crate::config::Method;
@@ -304,6 +305,12 @@ async fn write(
     Ok(linked)
 }
 
+/// The state the team has for what is done. A server from before teams could choose does not say: the first completed.
+pub fn done_state(states: &[WorkflowState]) -> Option<&WorkflowState> {
+    let chosen = states.iter().find(|state| state.role == Some(StateRole::Done));
+    chosen.or_else(|| states.iter().find(|state| state.category == StateCategory::Completed))
+}
+
 #[cfg(test)]
 pub mod tests {
     use std::sync::{Arc, Mutex};
@@ -520,6 +527,24 @@ pub mod tests {
         assert!(bento.closed().is_empty(), "closed without merging closes nothing");
         let none = MergeRequest { branch: "main".into(), title: "Typo".into(), ..mr(LinkState::Open, "") };
         assert_eq!(track(&bento, &FakeForge, &none, None).await.unwrap(), 0);
+    }
+
+    #[test]
+    fn a_merge_completes_with_the_state_the_team_chose() {
+        let state = |id: &str, category: &str, role: serde_json::Value| {
+            let state =
+                serde_json::json!({ "id": id, "name": id, "category": category, "color": "#000", "role": role });
+            serde_json::from_value::<WorkflowState>(state).unwrap()
+        };
+        let none = serde_json::Value::Null;
+        let states = [
+            state("doing", "started", "review".into()),
+            state("shipped", "completed", none.clone()),
+            state("done", "completed", "done".into()),
+        ];
+        assert_eq!(done_state(&states).unwrap().id, "done", "not the first in order");
+        assert_eq!(done_state(&states[..2]).unwrap().id, "shipped", "a server from before the roles");
+        assert!(done_state(&states[..1]).is_none());
     }
 
     #[tokio::test]

@@ -4,7 +4,7 @@
 
 use bento_sdk::types::{
     Comment, ExternalRef, Issue, IssueChange, Label, LinkKind, LinkUpsert, Member, NewComment, NewIssue, NewLabel,
-    WorkflowState,
+    StateRole, WorkflowState,
 };
 
 use crate::source::{Item, category};
@@ -236,11 +236,12 @@ pub async fn run(bento: &impl Bento, items: &[Item], apply: bool) -> Result<Summ
     Ok(done)
 }
 
-/// The team's state of the same name, or else its first of the same kind.
+/// The team's state of the same name, or else its first of the same kind, the one of what is done before the others.
 fn state_of<'a>(states: &'a [WorkflowState], item: &Item) -> Option<&'a str> {
     let named = item.state.as_deref().and_then(|name| states.iter().find(|s| s.name.eq_ignore_ascii_case(name)));
     let kind = item.category.or_else(|| item.state.as_deref().and_then(category));
-    named.or_else(|| states.iter().find(|s| Some(s.category) == kind)).map(|s| s.id.as_str())
+    let alike = || states.iter().filter(|s| Some(s.category) == kind).min_by_key(|s| s.role != Some(StateRole::Done));
+    named.or_else(alike).map(|s| s.id.as_str())
 }
 
 /// By email, or by name when only one member has it.
@@ -324,7 +325,7 @@ mod tests {
     }
 
     fn state(id: &str, name: &str, category: StateCategory) -> WorkflowState {
-        WorkflowState { id: id.into(), name: name.into(), category, color: String::new() }
+        WorkflowState { id: id.into(), name: name.into(), category, color: String::new(), role: None }
     }
 
     impl Bento for Team {

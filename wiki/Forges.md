@@ -4,8 +4,8 @@
 Bento runs the same without it, and shows nothing of code until an integration writes some. A merge request whose
 branch, title or description names an issue (`ENG-12`) is linked to it, with its state and its CI. It shows in the
 issue's **Code** section, as a dot in the lists, and on the run of the agent that pushed the branch. Once merged,
-"Closes ENG-12" (or *fixes*, *resolves*) moves the issue to its team's done state, and a team can have its issues
-[move earlier](#issues-that-move-along) too.
+"Closes ENG-12" (or *fixes*, *resolves*) moves the issue to its team's done state: the one marked **Merged** in the
+settings of the team, under **Statuses**. A team can have its issues [move earlier](#issues-that-move-along) too.
 
 ## Without it: the repositories of a project
 
@@ -69,7 +69,7 @@ requests (pull requests, on GitHub and Forgejo) that name them. It is the same w
 |---|---|
 | A draft | The state chosen, or nowhere (the default) |
 | Open, or no longer a draft | The state chosen, or nowhere (the default) |
-| Merged | The first completed state if the merge says it closes the issue (the default), the state chosen, or nowhere |
+| Merged | The done state if the merge says it closes the issue (the default), the state chosen, or nowhere |
 
 - **Never back.** An issue already in that state or further, in the order of the team's states, stays. So does a completed
   or canceled one.

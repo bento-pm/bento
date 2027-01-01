@@ -5755,6 +5755,13 @@ fn a_team_chooses_where_its_pull_requests_move_its_issues() {
     assert_eq!(save(&mut app, &back), back);
     pick(&mut app, "merged", "nothing");
     assert_eq!(save(&mut app, &back), chosen("", "eng-doing", "", false));
+
+    // Someone deletes a state that a step moves to: it has nothing left to do, and saving sends no state that is gone.
+    let left = states("eng").into_iter().filter(|state| state.id != "eng-doing").collect();
+    app.0.update(move |s, _| s.issues.put_states("eng".into(), left));
+    app.frame();
+    assert!(app.0.find("team-pr-open").is_some());
+    assert_eq!(save(&mut app, &chosen("", "", "", true)), chosen("", "", "", true));
 }
 
 #[test]
@@ -5837,3 +5844,5 @@ fn a_page_is_kept_as_a_favorite_and_an_issue_is_peeked_at() {
     let s = &app.0.state;
     assert_eq!((s.look_in(false).accent, s.look_in(true).accent), (crate::theme::Accent::Sky, s.look.accent));
 }
+
+mod states;

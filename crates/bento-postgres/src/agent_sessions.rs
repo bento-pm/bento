@@ -589,8 +589,8 @@ async fn running(
     }
 }
 
-/// A session succeeded with a pull request: the agent moves its issue to its team's review state, the last `started`
-/// one, as any change, in the caller's transaction (ADR-0034). An issue there already, closed, or of a team without
+/// A session succeeded with a pull request: the agent moves its issue to its team's review state, as any change, in the
+/// caller's transaction (ADR-0034, ADR-0051). An issue there already, closed, or of a team without
 /// one stays. `owner` is told that a review is wanted instead.
 async fn to_review(
     tx: &mut PgConnection,
@@ -602,7 +602,7 @@ async fn to_review(
     let review: Option<Uuid> = sqlx::query_scalar(
         "SELECT r.id FROM issues i JOIN workflow_states s ON s.id = i.state_id
          JOIN LATERAL (SELECT d.id FROM workflow_states d WHERE d.team_id = i.team_id AND d.category = 'started'
-                       ORDER BY d.position DESC, d.id DESC LIMIT 1) r ON r.id <> i.state_id
+                       ORDER BY (d.role = 'review') IS TRUE DESC, d.position DESC, d.id DESC LIMIT 1) r ON r.id <> i.state_id
          WHERE i.id = $1 AND i.deleted_at IS NULL AND s.category NOT IN ('completed', 'canceled')",
     )
     .bind(issue.0)

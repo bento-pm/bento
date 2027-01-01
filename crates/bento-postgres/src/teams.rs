@@ -2,15 +2,15 @@ use async_trait::async_trait;
 use bento_domain::ports::{Result, StoreError, TeamStore};
 use bento_domain::{AiMode, TeamFlow};
 use bento_domain::{
-    ChangeOp, DEFAULT_STATES, MemberId, StateCategory, Team, TeamDetails, TeamId, TeamKey, TeamPerson, UserId,
-    WorkflowState, WorkflowStateId, WorkspaceId,
+    ChangeOp, DEFAULT_STATES, MemberId, NewState, StateChange, StateRole, Team, TeamDetails, TeamId, TeamKey,
+    TeamPerson, UserId, WorkflowState, WorkflowStateId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::issues::{priority, priority_of};
-use crate::{Postgres, error, log};
+use crate::{Postgres, error, log, states};
 
 type TeamRow = (Uuid, String, String, bool, i64, bool, bool, bool);
 type PersonRow = (Uuid, Option<Uuid>, String, Option<String>, bool);
@@ -54,8 +54,8 @@ pub async fn insert(
     .map_err(error)?;
     for (position, state) in (0i32..).zip(&DEFAULT_STATES) {
         sqlx::query(
-            "INSERT INTO workflow_states (id, workspace_id, team_id, name, category, color, position)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO workflow_states (id, workspace_id, team_id, name, category, color, role, position)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(WorkflowStateId::new().0)
         .bind(workspace.0)
@@ -63,6 +63,7 @@ pub async fn insert(
         .bind(state.name)
         .bind(state.category.as_str())
         .bind(state.color)
+        .bind(state.role.map(StateRole::as_str))
         .bind(position)
         .execute(&mut *tx)
         .await
@@ -196,22 +197,39 @@ impl TeamStore for Postgres {
 
     async fn states(&self, workspace: WorkspaceId, team: TeamId) -> Result<Vec<WorkflowState>> {
         let mut tx = self.tenant(workspace).await?;
-        let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
-            "SELECT id, name, category, color FROM workflow_states
-             WHERE workspace_id = $1 AND team_id = $2 ORDER BY position, id",
-        )
-        .bind(workspace.0)
-        .bind(team.0)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(error)?;
-        rows.into_iter()
-            .map(|(id, name, category, color)| {
-                let category = StateCategory::parse(&category)
-                    .ok_or_else(|| StoreError::backend(format!("unknown state category {category}")))?;
-                Ok(WorkflowState { id: WorkflowStateId(id), name, category, color })
-            })
-            .collect()
+        states::read(&mut tx, workspace, team).await
+    }
+
+    async fn add_state(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, new: &NewState) -> Result<()> {
+        let mut tx = self.tenant(workspace).await?;
+        states::add(&mut tx, workspace, by, team, new).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn change_state(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        state: WorkflowStateId,
+        change: &StateChange,
+    ) -> Result<()> {
+        let mut tx = self.tenant(workspace).await?;
+        states::change(&mut tx, workspace, by, (team, state), change).await?;
+        tx.commit().await.map_err(error)
+    }
+
+    async fn delete_state(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        state: WorkflowStateId,
+        to: WorkflowStateId,
+    ) -> Result<()> {
+        let mut tx = self.tenant(workspace).await?;
+        states::delete(&mut tx, workspace, by, team, (state, to)).await?;
+        tx.commit().await.map_err(error)
     }
 
     async fn join(&self, workspace: WorkspaceId, by: MemberId, team: TeamId, member: MemberId) -> Result<()> {

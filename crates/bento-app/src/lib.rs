@@ -70,6 +70,7 @@ mod settings;
 mod shell;
 mod shortcuts;
 mod state;
+mod states;
 mod teams;
 #[cfg(test)]
 mod tests;

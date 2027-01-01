@@ -1,6 +1,6 @@
 //! Where the issues of a team go along with their pull requests, under its settings (#406).
 
-use bento_api::PullRequestStates;
+use bento_api::{PullRequestStates, WorkflowState};
 use rune::{El, Tx, col};
 use rune_kit::{MenuItem, MenuState};
 
@@ -78,6 +78,14 @@ fn choose(states: &mut PullRequestStates, step: Step, to: Move) {
     }
 }
 
+/// A state deleted since leaves its step with nothing to do, as on the server. No states: not read yet.
+fn without_deleted(mut chosen: PullRequestStates, states: &[WorkflowState]) -> PullRequestStates {
+    for to in [&mut chosen.draft, &mut chosen.open, &mut chosen.merged] {
+        *to = to.take().filter(|id| states.is_empty() || states.iter().any(|state| state.id == *id));
+    }
+    chosen
+}
+
 impl State {
     fn pull_requests_path(&self) -> Option<String> {
         let Route::Team(id) = &self.route else { return None };
@@ -88,9 +96,6 @@ impl State {
     pub fn load_pull_requests(&mut self) {
         self.pull_requests = PullRequestForm::default();
         let Some(path) = self.pull_requests_path() else { return };
-        if let Route::Team(team) = self.route.clone() {
-            self.load_states([team]);
-        }
         self.get(&path.clone(), move |s, read: Result<PullRequestStates, Failure>, _| {
             if s.pull_requests_path() != Some(path) {
                 return;
@@ -103,9 +108,11 @@ impl State {
     }
 
     pub fn save_pull_requests(&mut self, _: &mut Tx) {
-        let Some((path, chosen)) = self.pull_requests_path().zip(self.pull_requests.chosen.as_ref()) else { return };
+        let Route::Team(team) = &self.route else { return };
+        let Some((path, chosen)) = self.pull_requests_path().zip(self.pull_requests.chosen.clone()) else { return };
+        let chosen = without_deleted(chosen, self.issues.states_of(team));
         self.change(
-            request("PUT", &path, Body::json(chosen)),
+            request("PUT", &path, Body::json(&chosen)),
             move |s, saved: Result<PullRequestStates, Failure>, _| match saved {
                 Ok(saved) if s.pull_requests_path().as_ref() == Some(&path) => {
                     s.pull_requests.chosen = Some(saved);
@@ -123,7 +130,7 @@ impl Page<'_> {
     pub fn team_pull_requests(&mut self, team: &str, may_change: bool) -> Option<El> {
         let (s, t, narrow) = (self.s, self.t, self.narrow());
         let form = &s.pull_requests;
-        let states = form.chosen.as_ref()?;
+        let states = &without_deleted(form.chosen.clone()?, s.issues.states_of(team));
         let named = |to: &Move| match to {
             Move::Nothing => t!("pull-requests.nothing").to_owned(),
             Move::Completes => t!("pull-requests.completes").to_owned(),

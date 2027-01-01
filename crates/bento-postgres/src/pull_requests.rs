@@ -89,7 +89,8 @@ pub(crate) async fn follow(
     if state == LinkState::Merged && closes && chosen.merged_completes {
         // As often as it is told, for its text may say so only later.
         let done: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM workflow_states WHERE team_id = $1 AND category = 'completed' ORDER BY position, id LIMIT 1",
+            "SELECT id FROM workflow_states WHERE team_id = $1 AND category = 'completed'
+             ORDER BY (role = 'done') IS TRUE DESC, position, id LIMIT 1",
         )
         .bind(team)
         .fetch_optional(&mut *tx)
@@ -183,7 +184,10 @@ async fn forward(
 #[cfg(test)]
 mod tests {
     use bento_domain::ports::{EventStore, IssueStore, LinkStore, MemberStore, StoreError, TeamStore};
-    use bento_domain::{CiStatus, Event, IssueRef, LinkProvider, NewIssue, TeamDetails, WorkflowState};
+    use bento_domain::{
+        CiStatus, Event, IssueRef, LinkProvider, NewIssue, NewState, StateCategory, StateChange, StateRole,
+        TeamDetails, WorkflowState,
+    };
     use chrono::Utc;
     use sqlx::PgPool;
 
@@ -369,11 +373,8 @@ mod tests {
     async fn a_deleted_state_leaves_nothing_to_do(pool: PgPool) {
         let w = World::new(pool).await;
         w.choose("In Progress", "In Review", Some("In Review")).await;
-        sqlx::query("DELETE FROM workflow_states WHERE id = $1")
-            .bind(w.state("In Review").0)
-            .execute(&w.pg.0)
-            .await
-            .unwrap();
+        let (gone, heir) = (w.state("In Review"), w.state("In Progress"));
+        TeamStore::delete_state(&w.pg, w.ws, w.me, w.team, gone, heir).await.unwrap();
         let left = PullRequestStates {
             draft: Some(w.state("In Progress")),
             open: None,
@@ -384,6 +385,21 @@ mod tests {
         let issue = w.issue("Todo").await;
         assert_eq!(w.told(issue, 1, LinkState::Open, CLOSES).await, "Todo");
         assert_eq!(w.told(issue, 1, LinkState::Merged, CLOSES).await, "Todo");
+    }
+
+    #[sqlx::test]
+    async fn a_merge_that_closes_goes_to_the_state_marked_for_it_whatever_the_order(pool: PgPool) {
+        let mut w = World::new(pool).await;
+        let new = NewState { name: "Shipped".into(), category: StateCategory::Completed, color: "#5e6ad2".into() };
+        TeamStore::add_state(&w.pg, w.ws, w.me, w.team, &new).await.unwrap();
+        w.states = TeamStore::states(&w.pg, w.ws, w.team).await.unwrap();
+        let change = async |change: StateChange| {
+            TeamStore::change_state(&w.pg, w.ws, w.me, w.team, w.state("Shipped"), &change).await.unwrap();
+        };
+        change(StateChange { place: Some(0), ..StateChange::default() }).await;
+        assert_eq!(w.told(w.issue("Todo").await, 1, LinkState::Merged, CLOSES).await, "Done", "not the first");
+        change(StateChange { role: Some(StateRole::Done), ..StateChange::default() }).await;
+        assert_eq!(w.told(w.issue("Todo").await, 2, LinkState::Merged, CLOSES).await, "Shipped");
     }
 
     #[sqlx::test]

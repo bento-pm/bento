@@ -50,8 +50,19 @@ impl State {
                 return;
             }
             let first = s.views.list.is_none();
+            let before = s.open_view().filter(|_| !s.view_changed()).map(|view| view.filter.clone());
             match views {
-                Ok(views) => s.views.list = Some(views),
+                Ok(views) => {
+                    s.views.list = Some(views);
+                    // Saved anew by someone, or as a state it names was renamed: the list follows, unless they
+                    // changed its menus.
+                    let now = s.open_view().map(|view| view.filter.clone());
+                    if let (Some(before), Some(now)) = (before, now)
+                        && before != now
+                    {
+                        s.issues.apply(&now);
+                    }
+                }
                 Err(failure) => {
                     s.views.list = Some(Vec::new());
                     s.issues.error = Some(failure.message);

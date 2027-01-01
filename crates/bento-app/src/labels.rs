@@ -13,7 +13,7 @@ use crate::ui::{Tone, button, card, field, label, section, select_look, small_bu
 /// What the scope select names the workspace by.
 const SHARED: &str = "shared";
 /// Said for `rules::LABEL_COLORS`, in the same order.
-fn color_names() -> [&'static str; 9] {
+pub fn color_names() -> [&'static str; 9] {
     [
         t!("labels.color-gray"),
         t!("labels.color-indigo"),

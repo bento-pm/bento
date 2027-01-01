@@ -88,10 +88,17 @@ fn apply(step: &mut Step, fields: &Value) {
 }
 
 impl History {
-    /// `events` oldest first; `states` say what their states mean, those not among them count as not started.
+    /// `events` oldest first; `states` say what their states mean, and the events of those deleted since what they
+    /// meant. The others count as not started.
     pub fn new(events: &[Event], states: &[WorkflowState]) -> Self {
         let mut issues: HashMap<Uuid, Issue> = HashMap::new();
+        let mut categories: HashMap<_, _> = states.iter().map(|state| (state.id.0, state.category)).collect();
         for event in events {
+            if event.name == "workflow_state.deleted" {
+                let meant = event.payload.get("category").and_then(Value::as_str).and_then(StateCategory::parse);
+                categories.extend(meant.map(|category| (event.subject.id, category)));
+                continue;
+            }
             let issue = issues.entry(event.subject.id).or_default();
             // An issue older than the events kept starts unknown.
             let unknown = Step { team: None, cycle: None, state: None, estimate: 0, alive: true };
@@ -108,7 +115,6 @@ impl History {
             }
             issue.steps.push((event.occurred_at, step));
         }
-        let categories = states.iter().map(|state| (state.id.0, state.category)).collect();
         Self { issues: issues.into_values().collect(), categories }
     }
 
@@ -261,7 +267,13 @@ mod tests {
     }
 
     fn state(id: Uuid, category: StateCategory) -> WorkflowState {
-        WorkflowState { id: WorkflowStateId(id), name: category.as_str().into(), category, color: "#000000".into() }
+        WorkflowState {
+            id: WorkflowStateId(id),
+            name: category.as_str().into(),
+            category,
+            color: "#000000".into(),
+            role: None,
+        }
     }
 
     #[test]
@@ -302,6 +314,26 @@ mod tests {
         assert_eq!((weeks[1].created, weeks[1].closed), (3, 1));
         assert_eq!((weeks[1].cycle_days, weeks[1].lead_days), (Some(1.0), Some(2.0)));
         assert_eq!(history.weeks(TeamId::new(), &last_weeks(at("2026-12-24T00:00:00Z"), 1))[0].closed, 0);
+    }
+
+    #[test]
+    fn what_was_done_in_a_deleted_state_still_counts() {
+        let (team, cycle) = (TeamId::new(), CycleId::new());
+        let [shipped, todo, issue] = [0; 3].map(|_| Uuid::now_v7());
+        let events = [
+            event(
+                issue,
+                "2026-12-21T09:00:00Z",
+                "issue.created",
+                json!({ "team": team, "cycle": cycle, "state": shipped }),
+            ),
+            event(issue, "2026-12-23T09:00:00Z", "issue.updated", json!({ "before": {}, "after": { "state": todo } })),
+            event(shipped, "2026-12-23T09:00:00Z", "workflow_state.deleted", json!({ "category": "completed" })),
+        ];
+        let history = History::new(&events, &[state(todo, StateCategory::Unstarted)]);
+        let done = |when| (history.cycle(cycle, at(when)).issues, history.cycle(cycle, at(when)).done);
+        assert_eq!(done("2026-12-22T00:00:00Z"), (1, 1));
+        assert_eq!(done("2026-12-24T00:00:00Z"), (1, 0));
     }
 
     #[test]

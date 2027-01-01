@@ -21,7 +21,7 @@ The three forges go through the same code. The event of the issue keeps the pull
 issue. Left out, the issue stays where it is: `backfill` leaves it out, as does any client that knows nothing of this.
 
 **A team chooses a state for each step, or nothing.** Without a choice, what happened before happens: a merge that closes
-the issue moves it to the first completed state, whatever its other pull requests are.
+the issue moves it to the done state of the team (ADR-0051), whatever its other pull requests are.
 
 **A chosen state for *merged* counts all the pull requests of the issue.** The issue moves when the last of them is over,
 if one was merged, and a merge needs no word such as "Closes". One merged while others are open waits for them, even if
