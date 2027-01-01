@@ -28,6 +28,7 @@ pub mod api_keys;
 pub mod attachments;
 pub mod budgets;
 pub mod comments;
+mod conditions;
 pub mod cycles;
 pub mod drafts;
 pub mod exports;

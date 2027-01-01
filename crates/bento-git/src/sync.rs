@@ -640,7 +640,7 @@ impl Project for crate::track::Sdk {
     async fn issues(&self, project: &str) -> Result<Vec<Issue>, bento_sdk::Error> {
         let (mut all, mut before) = (Vec::new(), None);
         for _ in 0..40 {
-            let page = self.client.read_project_issues(&self.workspace, project, before.as_deref(), None).await?;
+            let page = self.client.read_project_issues(&self.workspace, project, before.as_deref(), None, None).await?;
             all.extend(page.issues);
             match page.next {
                 Some(next) => before = Some(next),

@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{Result, SavedViewStore, StoreError};
-use bento_domain::{ChangeOp, MemberId, SavedView, SavedViewDetails, SavedViewId, TeamId, WorkflowState, WorkspaceId};
+use bento_domain::{
+    ChangeOp, MemberId, SavedView, SavedViewDetails, SavedViewId, TeamId, WorkflowStateId, WorkspaceId,
+};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -70,16 +72,14 @@ pub(crate) fn replace(filter: &mut Value, from: &Value, to: &Value) -> bool {
     found
 }
 
-/// The saved views of the team name its states: those that name `old` name `new` from now.
+/// A state is deleted: the saved views of its team that name `old` name `new`, where its issues went.
 pub(crate) async fn follow_state(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
     by: MemberId,
     team: TeamId,
-    (old, new): (&WorkflowState, &WorkflowState),
+    (old, new): (WorkflowStateId, WorkflowStateId),
 ) -> Result<()> {
-    // As the API's `StateName`.
-    let named = |state: &WorkflowState| json!({ "category": state.category.as_str(), "name": state.name });
     let rows: Vec<ViewRow> = sqlx::query_as(
         "SELECT id, team_id, owner_id, name, shared, filter, created_at, updated_at FROM saved_views
          WHERE workspace_id = $1 AND team_id = $2 ORDER BY id FOR UPDATE",
@@ -90,7 +90,7 @@ pub(crate) async fn follow_state(
     .await
     .map_err(error)?;
     for mut view in rows.into_iter().map(view) {
-        if !replace(&mut view.details.filter, &named(old), &named(new)) {
+        if !replace(&mut view.details.filter, &json!(old), &json!(new)) {
             continue;
         }
         sqlx::query("UPDATE saved_views SET filter = $2, updated_at = now() WHERE id = $1")

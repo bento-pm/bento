@@ -87,6 +87,49 @@ pub struct Stores {
     pub openid: Arc<dyn OpenIdClient>,
 }
 
+impl Stores {
+    /// All of them on one database.
+    fn on(postgres: &Arc<Postgres>, openid: Arc<dyn OpenIdClient>) -> Self {
+        Self {
+            accounts: postgres.clone(),
+            workspaces: postgres.clone(),
+            members: postgres.clone(),
+            inbox: postgres.clone(),
+            teams: postgres.clone(),
+            issues: postgres.clone(),
+            comments: postgres.clone(),
+            attachments: postgres.clone(),
+            links: postgres.clone(),
+            reviews: postgres.clone(),
+            merge_rules: postgres.clone(),
+            labels: postgres.clone(),
+            views: postgres.clone(),
+            projects: postgres.clone(),
+            initiatives: postgres.clone(),
+            docs: postgres.clone(),
+            cycles: postgres.clone(),
+            recurring: postgres.clone(),
+            templates: postgres.clone(),
+            events: postgres.clone(),
+            changes: postgres.clone(),
+            documents: postgres.clone(),
+            instance: postgres.clone(),
+            identities: postgres.clone(),
+            keys: postgres.clone(),
+            oauth: postgres.clone(),
+            webhooks: postgres.clone(),
+            github: postgres.clone(),
+            exports: postgres.clone(),
+            agents: postgres.clone(),
+            sessions: postgres.clone(),
+            runners: postgres.clone(),
+            extensions: postgres.clone(),
+            suggestions: postgres.clone(),
+            openid,
+        }
+    }
+}
+
 /// Where the client compiled for the browser is.
 struct WebDir(PathBuf);
 
@@ -145,43 +188,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     PUBLIC_URL.get_or_init(|| config.server.public_url);
 
     let postgres = Arc::new(Postgres::connect(&config.database.url).await?);
-    let stores = Data::new(Stores {
-        accounts: postgres.clone(),
-        workspaces: postgres.clone(),
-        members: postgres.clone(),
-        inbox: postgres.clone(),
-        teams: postgres.clone(),
-        issues: postgres.clone(),
-        comments: postgres.clone(),
-        attachments: postgres.clone(),
-        links: postgres.clone(),
-        reviews: postgres.clone(),
-        merge_rules: postgres.clone(),
-        labels: postgres.clone(),
-        views: postgres.clone(),
-        projects: postgres.clone(),
-        initiatives: postgres.clone(),
-        docs: postgres.clone(),
-        cycles: postgres.clone(),
-        recurring: postgres.clone(),
-        templates: postgres.clone(),
-        events: postgres.clone(),
-        changes: postgres.clone(),
-        documents: postgres.clone(),
-        instance: postgres.clone(),
-        identities: postgres.clone(),
-        keys: postgres.clone(),
-        oauth: postgres.clone(),
-        webhooks: postgres.clone(),
-        github: postgres.clone(),
-        exports: postgres.clone(),
-        agents: postgres.clone(),
-        sessions: postgres.clone(),
-        runners: postgres.clone(),
-        extensions: postgres.clone(),
-        suggestions: postgres.clone(),
-        openid: Arc::new(OpenId::new()?),
-    });
+    let stores = Data::new(Stores::on(&postgres, Arc::new(OpenId::new()?)));
     auth::ensure_admin(&stores).await?;
     if std::env::args().nth(1).as_deref() == Some("reset-password") {
         return reset_password(&stores, std::env::args().nth(2)).await;
