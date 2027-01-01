@@ -6315,5 +6315,6 @@ fn a_page_is_kept_as_a_favorite_and_an_issue_is_peeked_at() {
     assert_eq!((s.look_in(false).accent, s.look_in(true).accent), (crate::theme::Accent::Sky, s.look.accent));
 }
 
+mod notify;
 mod project_updates;
 mod states;

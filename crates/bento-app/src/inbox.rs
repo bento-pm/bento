@@ -133,6 +133,7 @@ impl State {
                 }
                 self.inbox.error = None;
                 self.inbox.list = Some(list);
+                self.tell_inbox();
                 if self.inbox.snoozes.shown {
                     self.load_snoozed();
                 }

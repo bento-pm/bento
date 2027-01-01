@@ -13,6 +13,7 @@ bento-api.workspace = true
 bento-collab.workspace = true
 rune-kit = { workspace = true, features = ["markdown", "menu", "syntax", "mermaid", "math"] }
 rune-i18n = { workspace = true, features = ["runtime"] }
+rune-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # The time zone of the device. Already in the tree of the server and its crates.

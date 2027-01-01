@@ -82,7 +82,7 @@ pub enum Heard {
     Closed,
 }
 
-type Answer = Box<dyn FnOnce(&mut State, &mut Tx) + Send>;
+pub type Answer = Box<dyn FnOnce(&mut State, &mut Tx) + Send>;
 
 /// What to do with the reply to a request that a test answers itself.
 #[cfg(test)]
@@ -142,7 +142,7 @@ impl Client {
     }
 
     /// Hands a result to the state from anywhere.
-    fn answer(&self) -> impl Fn(Answer) + Send + 'static {
+    pub fn answer(&self) -> impl Fn(Answer) + Send + 'static {
         let (answers, wake) = (self.answers.0.clone(), self.wake.clone());
         move |answer| {
             // The receiver only goes away with the window.
