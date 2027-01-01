@@ -21,6 +21,7 @@ use super::members::{domain_role, role};
 use super::teams::not_found;
 use super::{Answer, Refusal, account_body, instance_admin, with_tries};
 use crate::limits::Limiter;
+use crate::webhooks::Seal;
 use crate::{Stores, auth, workspace};
 
 /// What the browser keeps while it is at the provider: it ties the way back to who started.
@@ -531,8 +532,9 @@ pub async fn read_link(req: HttpRequest, stores: Data<Stores>) -> Answer<Pending
 /// instance admin loses nothing, and asks its password: wrong ones are limited as at sign-in.
 #[utoipa::path(tag = "account", responses(
     (status = 200, description = "Linked. A browser has its session, as an HttpOnly cookie", body = GoTo),
-    (status = 401, description = "Wrong password", body = Problem),
+    (status = 401, description = "Wrong password or code", body = Problem),
     (status = 404, description = "No sign-in waits in this browser", body = Problem),
+    (status = 428, description = "The password is right, and a code is needed too", body = Problem),
     (status = 429, description = "Too many wrong passwords: the message says how long to wait", body = Problem),
 ), security(()))]
 #[post("/api/v1/session/link")]
@@ -540,6 +542,7 @@ pub async fn accept_link(
     req: HttpRequest,
     stores: Data<Stores>,
     limiter: Data<Limiter>,
+    seal: Data<Option<Seal>>,
     rules: Data<Vec<GroupRules>>,
     body: Json<LinkAnswer>,
 ) -> Result<HttpResponse, Refusal> {
@@ -547,7 +550,8 @@ pub async fn accept_link(
     if link.asks == LinkAsks::Password {
         let email = link.who.email.as_deref().unwrap_or_default();
         let password = body.password.as_deref().unwrap_or_default();
-        with_tries(&req, &limiter, email, auth::check_password(&stores, email, password)).await?;
+        let check = auth::check_both(&stores, seal.as_ref().as_ref(), email, password, body.code.as_deref());
+        with_tries(&req, &limiter, email, check).await?;
     }
     let issuer = provider(&stores, link.provider).await.map_err(|e| failed(&e))?.issuer;
     let granted = rules_of(&rules, &issuer).map(|rules| rules.granted(&link.who.groups)).unwrap_or_default();

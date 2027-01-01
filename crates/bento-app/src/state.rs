@@ -104,6 +104,7 @@ pub struct State {
     pub apps: crate::connected_apps::Apps,
     pub open_sessions: crate::open_sessions::OpenSessions,
     pub consent: crate::consent::Consent,
+    pub security: crate::security::SecurityForm,
     pub hooks: crate::webhooks::Hooks,
     pub github: crate::github::Connection,
     pub exports: crate::exports::Exports,
@@ -184,6 +185,7 @@ impl Default for State {
             apps: crate::connected_apps::Apps::default(),
             open_sessions: crate::open_sessions::OpenSessions::default(),
             consent: crate::consent::Consent::default(),
+            security: crate::security::SecurityForm::default(),
             hooks: crate::webhooks::Hooks::default(),
             github: crate::github::Connection::default(),
             exports: crate::exports::Exports::default(),
@@ -399,7 +401,7 @@ impl State {
             Route::ConfirmSignUp(_) => {
                 self.login.error = None;
                 self.login.invalid = None;
-                self.login.password.clear();
+                self.login.forget_secrets();
                 tx.focus_when_shown("new-password", false);
             }
             Route::LinkAccount => self.load_link(),
@@ -407,7 +409,11 @@ impl State {
                 self.email = crate::forms::EmailForm::default();
                 self.load_email();
             }
-            Route::Profile => self.fill_profile(),
+            Route::Profile => {
+                self.fill_profile();
+                self.load_security();
+            }
+            Route::ConfirmEmail(_) => self.login.error = None,
             Route::NewWorkspace | Route::Workspace(_) => self.fill_workspace(),
             Route::Storage => {
                 self.storage = StorageForm::default();
@@ -433,7 +439,10 @@ impl State {
                 self.members.dialog = None;
                 self.load_members();
             }
-            Route::Invite(_) => self.load_invitation(),
+            Route::Invite(_) => {
+                self.login.forget_secrets();
+                self.load_invitation();
+            }
             Route::Issues
             | Route::CreatedIssues
             | Route::TeamIssues { .. }
@@ -549,8 +558,9 @@ impl State {
         self.projects = crate::projects::Projects::default();
         self.search = crate::search::Search::default();
         self.views = crate::views::Views::default();
-        // Signed in again, they come back to what the application asked.
-        if matches!(self.route, Route::Consent(_)) {
+        self.security = crate::security::SecurityForm::default();
+        // Signed in again, they come back to what the application asked, or to the link of their new email.
+        if matches!(self.route, Route::Consent(_) | Route::ConfirmEmail(_)) {
             self.login.next = Some(self.route.url());
         }
         // These links are for those signed out too.

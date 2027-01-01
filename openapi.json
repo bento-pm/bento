@@ -1121,6 +1121,221 @@
         ]
       }
     },
+    "/api/v1/me/email": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Ask to change your email",
+        "description": "Sends a link to the new one, good for an hour. Your email stays as it is until you open it, signed in. The answer is the\nsame when another account has this email.",
+        "operationId": "ask_email_change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailAddressChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A link is on its way",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Security"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You sign in with a provider, without a password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Wrong password, or not a new email address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Asked too often",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "This server sends no email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/email/{token}": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Confirm your new email",
+        "description": "With the link sent to it, signed in to the account that asked: a link opened by someone else changes nothing. The old\nemail is told.",
+        "operationId": "confirm_email_change",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "What the link ends with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link was used, is too old, or is for another account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/password": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Change your password",
+        "description": "Your other sessions close, and links sent before to reset the password or to confirm an email work no more.",
+        "operationId": "change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Changed"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You sign in with a provider, without a password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The current password is wrong, or the new one is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords: the message says how long to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/preferences": {
       "patch": {
         "tags": [
@@ -1151,6 +1366,42 @@
           },
           "422": {
             "description": "A language this server does not know",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/security": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Read how you sign in",
+        "operationId": "read_security",
+        "responses": {
+          "200": {
+            "description": "How you sign in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Security"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
             "content": {
               "application/json": {
                 "schema": {
@@ -1290,6 +1541,216 @@
           },
           "404": {
             "description": "No such session of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/two-factor": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Turn the second factor on",
+        "description": "With a first code of the app. From then on a code is asked after the password, at each sign-in.",
+        "operationId": "enable_two_factor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "On. The recovery codes are never shown again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing was started, or it is on already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Wrong code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes: the message says how long to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Start to set up a second factor",
+        "description": "Gives the secret for an authenticator app. Nothing is asked at sign-in until a first code turns it on.",
+        "operationId": "start_two_factor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the app needs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorSecret"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "On already, no password, or the server has no `server.instance_key`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Wrong password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords: the message says how long to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Turn the second factor off",
+        "description": "With the password, and a code of the app or a recovery code.",
+        "operationId": "disable_two_factor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Off"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Wrong password or code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords or codes: the message says how long to wait",
             "content": {
               "application/json": {
                 "schema": {
@@ -1574,7 +2035,7 @@
           "account"
         ],
         "summary": "Choose a new password",
-        "description": "The link then works no more, every session of the account closes, and a new one opens here, as the same HttpOnly\ncookie as a sign-in.",
+        "description": "The link then works no more, every session of the account closes, and a new one opens here, as the same HttpOnly\ncookie as a sign-in. An account with a second factor needs a `code` too: a wrong one leaves the link as it is.",
         "operationId": "reset",
         "parameters": [
           {
@@ -1608,6 +2069,16 @@
               }
             }
           },
+          "401": {
+            "description": "Wrong code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "description": "The link was used, or is too old",
             "content": {
@@ -1620,6 +2091,26 @@
           },
           "422": {
             "description": "The password is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "A code is needed too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes: the message says how long to wait",
             "content": {
               "application/json": {
                 "schema": {
@@ -1677,7 +2168,7 @@
           "account"
         ],
         "summary": "Sign in",
-        "description": "The session comes back as an HttpOnly cookie, never in the body: a script in the page cannot read it. Wrong\npasswords are limited, per account and per address.",
+        "description": "The session comes back as an HttpOnly cookie, never in the body: a script in the page cannot read it. Wrong\npasswords are limited, per account and per address. An account with a second factor answers 428 to its right password\nalone: send both again with a `code`.",
         "operationId": "sign_in",
         "requestBody": {
           "content": {
@@ -1701,7 +2192,17 @@
             }
           },
           "401": {
-            "description": "Wrong email or password",
+            "description": "Wrong email, password or code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "The password is right, and a code is needed too",
             "content": {
               "application/json": {
                 "schema": {
@@ -1851,7 +2352,7 @@
             }
           },
           "401": {
-            "description": "Wrong password",
+            "description": "Wrong password or code",
             "content": {
               "application/json": {
                 "schema": {
@@ -1862,6 +2363,16 @@
           },
           "404": {
             "description": "No sign-in waits in this browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "The password is right, and a code is needed too",
             "content": {
               "application/json": {
                 "schema": {
@@ -20403,6 +20914,13 @@
           "password"
         ],
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The code of the second factor, or a recovery code, once the server answered 428."
+          },
           "email": {
             "type": "string"
           },
@@ -20971,6 +21489,22 @@
               "$ref": "#/components/schemas/StorageSetting"
             },
             "description": "`smtp_host`, `smtp_port`, `smtp_security`, `smtp_username`, `smtp_password` and `smtp_from`."
+          }
+        }
+      },
+      "EmailAddressChange": {
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "description": "The password of the account."
           }
         }
       },
@@ -22877,6 +23411,13 @@
         "type": "object",
         "description": "What agrees to link an account.",
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A code, or a recovery code, once the server answered 428."
+          },
           "password": {
             "type": [
               "string",
@@ -24301,6 +24842,13 @@
           "password"
         ],
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A code, or a recovery code, for an account with a second factor."
+          },
           "password": {
             "type": "string",
             "description": "8 to 256 characters."
@@ -25011,6 +25559,41 @@
           "not_empty"
         ]
       },
+      "PasswordChange": {
+        "type": "object",
+        "required": [
+          "current",
+          "password"
+        ],
+        "properties": {
+          "current": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "description": "8 to 256 characters."
+          }
+        }
+      },
+      "PasswordProof": {
+        "type": "object",
+        "description": "Proves that who asks knows the password of the account.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A code, or a recovery code, to turn the second factor off."
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
       "PasswordReset": {
         "type": "object",
         "description": "The account a link to choose a new password is for.",
@@ -25020,6 +25603,10 @@
         "properties": {
           "email": {
             "type": "string"
+          },
+          "two_factor": {
+            "type": "boolean",
+            "description": "Whether a code is asked with the new password."
           }
         }
       },
@@ -25651,6 +26238,21 @@
           "storage": {
             "type": "string",
             "description": "The file storage answers a read."
+          }
+        }
+      },
+      "RecoveryCodes": {
+        "type": "object",
+        "description": "Each signs in once, in place of a code. Shown once.",
+        "required": [
+          "codes"
+        ],
+        "properties": {
+          "codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -26545,6 +27147,47 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "Security": {
+        "type": "object",
+        "description": "How the signed-in person signs in.",
+        "required": [
+          "password",
+          "two_factor",
+          "two_factor_ready",
+          "recovery_codes",
+          "sends_email"
+        ],
+        "properties": {
+          "password": {
+            "type": "boolean",
+            "description": "Whether they sign in with a password. Without one, a provider signs them in: there is nothing to change here."
+          },
+          "pending_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The email that waits for its link to be opened."
+          },
+          "recovery_codes": {
+            "type": "integer",
+            "description": "How many recovery codes are left.",
+            "minimum": 0
+          },
+          "sends_email": {
+            "type": "boolean",
+            "description": "Whether the server sends email: a new email is confirmed by a link sent to it."
+          },
+          "two_factor": {
+            "type": "boolean",
+            "description": "Whether a code is asked after the password."
+          },
+          "two_factor_ready": {
+            "type": "boolean",
+            "description": "Whether this server can keep the secret of a second factor: it needs `server.instance_key`."
           }
         }
       },
@@ -27629,6 +28272,44 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "TwoFactorCode": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The 6 digits the app shows."
+          }
+        }
+      },
+      "TwoFactorSecret": {
+        "type": "object",
+        "description": "What an authenticator app needs. Shown once: the server never gives it again.",
+        "required": [
+          "secret",
+          "uri",
+          "qr"
+        ],
+        "properties": {
+          "qr": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The link as a QR code: each string is a line, `1` for a dark square."
+          },
+          "secret": {
+            "type": "string",
+            "description": "To type in the app, in base32."
+          },
+          "uri": {
+            "type": "string",
+            "description": "The same as an `otpauth://` link."
           }
         }
       },

@@ -260,7 +260,7 @@ impl State {
         let page = &self.members.page;
         let password = page.password.expose_secret(str::to_owned);
         let (path, body, new) = if preview.has_account {
-            let credentials = Credentials { email: preview.email.clone(), password };
+            let credentials = Credentials { email: preview.email.clone(), password, code: self.login.typed_code() };
             ("/api/v1/session".to_owned(), Body::json(&credentials), false)
         } else {
             let name = page.name.text.trim().to_owned();
@@ -295,8 +295,11 @@ impl State {
                     s.accept_invitation(tx);
                 }
                 Err(failure) => {
-                    s.members.page.password.clear();
-                    s.members.page.error = Some(failure.message);
+                    s.login.refused(failure, tx);
+                    s.members.page.error = s.login.error.take();
+                    if s.login.code.is_none() {
+                        s.members.page.password.clear();
+                    }
                 }
             }
         });
@@ -649,7 +652,8 @@ pub fn invite_view(s: &State, t: &Theme) -> El {
     };
     let password = tall_field(t, password, "invite-password", t!("common.password"), placeholder).autofill(fill);
     let password = labelled(t, t!("common.password"), password.on_submit(State::join_signed_out));
-    center(t, card.child(password).child(submit(go, State::join_signed_out)))
+    let code = crate::login::code_field(s, t, State::join_signed_out);
+    center(t, card.child(password).children(code).child(submit(go, State::join_signed_out)))
 }
 
 fn center(t: &Theme, card: El) -> El {

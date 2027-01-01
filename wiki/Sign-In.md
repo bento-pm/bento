@@ -56,6 +56,29 @@ once, and a page left open there goes back to the login screen.
 - Sessions opened before this list existed are in it, as an *Unknown device*.
 - [API keys and connected apps](MCP) are not sessions: revoke them in their own settings.
 
-## Passwords
+## Password and email
+
+Change them in **Settings → Profile**, under **Logging in**, with your current password.
+
+- **A new password** signs out your other sessions.
+- **A new email** counts once you open the link sent to it, where you are signed in, within an hour. The old one is told.
+  The server must [send email](Storage-and-Email#email).
+- If you sign in only with a provider, there is no password here, and your email cannot be changed.
 
 A forgotten password is reset by email, or by an instance admin on the server: see [Email](Storage-and-Email#email).
+
+## Two-factor authentication
+
+Turn it on in **Settings → Profile**: scan the QR code with an authenticator app, type the code it shows, and keep the ten
+recovery codes. From then on, a code is asked after your password, also when you reset it. A recovery code works in place of
+one, once.
+
+- The server needs [`server.instance_key`](Configuration), which seals the secrets. Keep it with your
+  [backups](Backup): without it, only the recovery codes work.
+- Signing in with a provider asks no code here: turn it on at the provider.
+- [API keys and connected apps](MCP) ask none either.
+- For someone who lost both their phone and their recovery codes, turn it off on the server:
+
+```bash
+docker compose exec app ./bento remove-two-factor ann@example.com
+```

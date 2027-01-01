@@ -29,7 +29,7 @@ use crate::{
     RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, Search, SentBack,
     SessionEnd, SessionFilter, SessionId, SessionOrder, SessionReport, SessionStatus, SignInAttempt, SignedIn,
     StateChange, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson,
-    Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState,
+    Trigger, TwoFactor, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState,
     WorkflowStateId, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
@@ -87,6 +87,27 @@ pub trait AccountStore: Send + Sync {
     /// Sets the password and closes every session of the account: the link works once. `NotFound`: unknown, used or
     /// too old.
     async fn reset_password(&self, token_hash: &str, password_hash: &str) -> Result<UserId>;
+    /// Sets the password and closes the other sessions of the account than `current`. Links that wait, to choose a
+    /// password or confirm an email, work no more.
+    async fn change_password(&self, user: UserId, password_hash: &str, current: &str) -> Result<()>;
+    async fn two_factor(&self, user: UserId) -> Result<Option<TwoFactor>>;
+    /// Keeps a secret, sealed, until a first code turns it on. `Conflict`: it is on already.
+    async fn start_two_factor(&self, user: UserId, secret: &[u8]) -> Result<()>;
+    /// Turns it on, with the code of `step`. `NotFound`: nothing was started, or it is on already.
+    async fn enable_two_factor(&self, user: UserId, step: i64, recovery_hashes: &[String]) -> Result<()>;
+    /// Takes the code of `step`. `false`: it, or a later one, was used already.
+    async fn use_step(&self, user: UserId, step: i64) -> Result<bool>;
+    /// Takes a recovery code. `false`: not one of theirs, or used already.
+    async fn use_recovery(&self, user: UserId, hash: &str) -> Result<bool>;
+    async fn remove_two_factor(&self, user: UserId) -> Result<()>;
+    /// Keeps, for an hour, a link to take a new email, in place of an earlier one. `false`: an account has this email, so
+    /// the link is not to be sent.
+    async fn ask_email_change(&self, user: UserId, email: &str, token_hash: &str) -> Result<bool>;
+    /// The email that waits for its link to be opened.
+    async fn pending_email(&self, user: UserId) -> Result<Option<String>>;
+    /// Gives `user` the email of a link of theirs. `NotFound`: unknown, used, too old, someone else's, or an account
+    /// has the email by now.
+    async fn confirm_email_change(&self, user: UserId, token_hash: &str) -> Result<()>;
     async fn rename(&self, user: UserId, name: &str) -> Result<()>;
     /// Keeps a sign-up until `expires_at`, in place of an earlier one of the same email (#246). `false`, and nothing
     /// kept, when an account has this email.

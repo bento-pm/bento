@@ -12,7 +12,8 @@ use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, budgets, comments, cycles, drafts, exports,
     extension_actions, extensions, first_steps, flow, github, identity, inbox, initiatives, insights, issue_templates,
     issues, labels, links, live, mail, members, merge_rules, oauth, open_sessions, project_updates, projects,
-    pull_requests, recurring_tasks, reviews, runners, search, sign_up, snoozes, states, teams, views, webhooks, why,
+    pull_requests, recurring_tasks, reviews, runners, search, security, sign_up, snoozes, states, teams, views,
+    webhooks, why,
 };
 
 #[derive(OpenApi)]
@@ -105,6 +106,13 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(open_sessions::read_open_sessions)
         .service(open_sessions::close_other_sessions)
         .service(open_sessions::close_open_session)
+        .service(security::read_security)
+        .service(security::change_password)
+        .service(security::start_two_factor)
+        .service(security::enable_two_factor)
+        .service(security::disable_two_factor)
+        .service(security::ask_email_change)
+        .service(security::confirm_email_change)
         .service(api::read_account)
         .service(api::change_profile)
         .service(api::change_preferences)

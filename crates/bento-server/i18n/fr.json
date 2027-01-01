@@ -1,6 +1,11 @@
 {
   "hi": "Bonjour {{name}},",
   "hi-nobody": "Bonjour,",
+  "email-change.subject": "Confirmez votre nouvel e-mail Bento",
+  "email-change.text": "Pour vous connecter à Bento avec cet e-mail à la place de {{old}}, ouvrez ce lien dans l’heure, là où vous êtes connecté :\n\n{{link}}\n\nSi ce n’était pas vous, ignorez cet e-mail : rien ne change.",
+  "email-change.taken-text": "Quelqu’un a voulu utiliser cet e-mail pour son compte Bento, mais vous avez déjà un compte avec. Connectez-vous sur {{base}}/login.\n\nSi ce n’était pas vous, ignorez cet e-mail : rien n’a changé.",
+  "email-change.done-subject": "Votre e-mail Bento a changé",
+  "email-change.done-text": "Votre compte Bento se connecte désormais avec {{new}}, et non plus avec cet e-mail.\n\nSi ce n’était pas vous, prévenez tout de suite l’admin de votre serveur.",
   "reset.subject": "Choisir un nouveau mot de passe Bento",
   "reset.text": "Quelqu’un a demandé à changer le mot de passe de votre compte Bento, {{email}}. Pour en choisir un nouveau, ouvrez ce lien dans les 30 minutes :\n\n{{link}}\n\nSi ce n’était pas vous, ignorez cet e-mail : votre mot de passe ne change pas.",
   "sign-up.subject": "Confirmez votre compte Bento",

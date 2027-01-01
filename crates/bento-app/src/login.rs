@@ -61,6 +61,7 @@ pub fn view(s: &State, t: &Theme) -> El {
             t!("common.password"),
             password.autofill(Autofill::CurrentPassword).on_submit(State::submit_login),
         ))
+        .children(code_field(s, t, State::submit_login))
         .child(submit);
     if can_reset(s) {
         form = form.child(text_link(t, "forgot", t!("login.forgot-password"), Route::ForgotPassword));
@@ -127,7 +128,7 @@ pub fn text_link(t: &Theme, key: &str, words: &str, to: Route) -> El {
 }
 
 /// The logo, a heading and what goes under it, in the middle of the screen, as the login.
-fn screen(s: &State, t: &Theme, heading: &str, body: impl IntoIterator<Item = El>) -> El {
+pub fn screen(s: &State, t: &Theme, heading: &str, body: impl IntoIterator<Item = El>) -> El {
     boxed(t, card_of(s, t, heading, (288.0, 0.0), body))
 }
 
@@ -164,12 +165,12 @@ fn words(t: &Theme, words: impl Into<String>) -> El {
     label(words.into(), UI, t.text_secondary).wrap().align(Align::Center)
 }
 
-fn alert(t: &Theme, error: Option<&String>) -> Option<El> {
+pub fn alert(t: &Theme, error: Option<&String>) -> Option<El> {
     let error = label(error?.clone(), UI, t.danger_text).wrap().align(Align::Center);
     Some(error.key("login-error").role("alert").live_region(LiveRegion::Assertive))
 }
 
-fn primary(s: &State, t: &Theme, key: &str, name: &str, then: fn(&mut State, &mut Tx)) -> El {
+pub fn primary(s: &State, t: &Theme, key: &str, name: &str, then: fn(&mut State, &mut Tx)) -> El {
     let button = button_box(t, Tone::Primary, !s.busy)
         .key(key.to_owned())
         .h(44.0)
@@ -236,6 +237,7 @@ pub fn reset_view(s: &State, t: &Theme) -> El {
         .children(alert(t, s.login.error.as_ref()))
         .child(labelled(t, t!("common.email"), account))
         .child(labelled(t, t!("login.new-password"), password))
+        .children(code_field(s, t, State::submit_reset))
         .child(primary(s, t, "set-password", t!("login.set-password"), State::submit_reset));
     let help = words(t, t!("login.reset-help"));
     screen(s, t, t!("login.choose-new-password"), [help, form])
@@ -325,10 +327,23 @@ pub fn link_view(s: &State, t: &Theme) -> El {
     };
     let go = if link.asks_password { t!("login.link-and-log-in") } else { t!("login.link-anyway") };
     let form = form
+        .children(code_field(s, t, State::accept_link))
         .children(alert(t, s.login.error.as_ref()))
         .child(primary(s, t, "link-accept", go, State::accept_link))
         .child(cancel);
     screen(s, t, t!("login.link-your-account"), [help, form])
+}
+
+/// The code of the second factor, once the server asked for it.
+pub fn code_field(s: &State, t: &Theme, then: fn(&mut State, &mut Tx)) -> Option<El> {
+    let code = text_input(s.login.code.as_ref()?, UI)
+        .on_edit(|s: &mut State| s.login.code.get_or_insert_with(rune::TextEdit::default));
+    let code = tall_field(t, code, "code", t!("login.code"), t!("login.code-placeholder"))
+        .description(t!("login.code-help"))
+        .autofill(Autofill::OneTimeCode)
+        .on_submit(then);
+    let help = label(t!("login.code-help"), UI, t.text_secondary).wrap().a11y_hidden();
+    Some(col().w_full().gap(6.0).child(labelled(t, t!("login.code"), code)).child(help))
 }
 
 /// A button for each provider of the server.

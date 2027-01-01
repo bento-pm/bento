@@ -21,6 +21,8 @@ pub struct LoginForm {
     pub name: TextEdit,
     pub email: TextEdit,
     pub password: SecretInput,
+    /// Of the second factor, once the server asked for it.
+    pub code: Option<TextEdit>,
     pub error: Option<String>,
     /// The key of the field `error` is about, for it to say so.
     pub invalid: Option<&'static str>,
@@ -40,6 +42,32 @@ pub struct LoginForm {
 impl LoginForm {
     pub fn first_field(&self) -> &'static str {
         if cfg!(not(target_arch = "wasm32")) && self.server.text.is_empty() { "server" } else { "email" }
+    }
+
+    pub fn forget_secrets(&mut self) {
+        self.password.clear();
+        self.code = None;
+    }
+
+    /// The code typed, if one is asked.
+    pub fn typed_code(&self) -> Option<String> {
+        self.code.as_ref().map(|code| code.text.trim().to_owned()).filter(|code| !code.is_empty())
+    }
+
+    /// After a sign-in refused. Keeps the password when a code is all that is missing or wrong: 428 asks for one.
+    pub fn refused(&mut self, failure: Failure, tx: &mut Tx) {
+        if failure.status == 428 && self.code.is_none() {
+            // Nothing went wrong: the field says what it is for.
+            self.error = None;
+        } else {
+            self.error = Some(failure.message);
+        }
+        if failure.status == 428 || self.code.is_some() {
+            self.code = Some(TextEdit::default());
+            tx.focus_when_shown("code", false);
+        } else {
+            self.password.clear();
+        }
     }
 }
 
@@ -277,6 +305,7 @@ impl State {
         let credentials = Credentials {
             email: self.login.email.text.trim().to_owned(),
             password: self.login.password.expose_secret(str::to_owned),
+            code: self.login.typed_code(),
         };
         if credentials.email.is_empty() || credentials.password.is_empty() {
             let field = if credentials.email.is_empty() { "email" } else { "password" };
@@ -347,7 +376,7 @@ impl State {
         self.login.link = None;
         self.login.error = None;
         self.login.invalid = None;
-        self.login.password.clear();
+        self.login.forget_secrets();
         self.get(LINK, |s, found: Result<PendingLink, Failure>, tx| {
             if s.route == Route::LinkAccount {
                 if found.as_ref().is_ok_and(|link| link.asks_password) {
@@ -362,7 +391,7 @@ impl State {
     pub fn accept_link(&mut self, _: &mut Tx) {
         let Some(Ok(link)) = &self.login.link else { return };
         let password = link.asks_password.then(|| self.login.password.expose_secret(str::to_owned));
-        self.answer_link("POST", Body::json(&LinkAnswer { password }));
+        self.answer_link("POST", Body::json(&LinkAnswer { password, code: self.login.typed_code() }));
     }
 
     pub fn refuse_link(&mut self, _: &mut Tx) {
@@ -379,10 +408,10 @@ impl State {
         self.client.call(request(method, LINK, body), |s, there: Result<GoTo, Failure>, tx| {
             s.busy = false;
             // The page is left, for the app to start with the new session or for the desktop app that waits.
-            let left = there.map_err(|e| e.message).and_then(|to| crate::preference::leave(&to.url, tx));
-            if let Err(problem) = left {
-                s.login.password.clear();
-                s.login.error = Some(problem);
+            let left = there
+                .and_then(|to| crate::preference::leave(&to.url, tx).map_err(|message| Failure { status: 0, message }));
+            if let Err(failure) = left {
+                s.login.refused(failure, tx);
             }
         });
     }
@@ -398,10 +427,13 @@ impl State {
         self.login.reset = None;
         self.login.error = None;
         self.login.invalid = None;
-        self.login.password.clear();
+        self.login.forget_secrets();
         let Some(token) = self.reset_token() else { return };
         self.get(&format!("/api/v1/password-resets/{token}"), move |s, found: Result<PasswordReset, Failure>, tx| {
             if s.reset_token().as_ref() == Some(&token) {
+                if found.as_ref().is_ok_and(|reset| reset.two_factor) {
+                    s.login.code = Some(TextEdit::default());
+                }
                 s.login.reset = Some(found.map(|reset| reset.email).map_err(|failure| failure.message));
                 tx.focus_when_shown("new-password", false);
             }
@@ -426,7 +458,7 @@ impl State {
         self.busy = true;
         self.login.error = None;
         self.login.invalid = None;
-        let body = Body::json(&NewPassword { password });
+        let body = Body::json(&NewPassword { password, code: self.login.typed_code() });
         self.client.sign_in(request("PUT", path, body), |s, reply: Reply, tx| {
             s.busy = false;
             let account = reply.and_then(|body| {
@@ -435,10 +467,12 @@ impl State {
             });
             match account {
                 Ok(account) => {
-                    s.login.password.clear();
+                    s.login.forget_secrets();
                     s.set_account(account);
                     s.go(Route::Issues, tx);
                 }
+                // The new password stays, to send again.
+                Err(failure) if s.login.code.is_some() || failure.status == 428 => s.login.refused(failure, tx),
                 Err(failure) => s.login.error = Some(failure.message),
             }
         });
@@ -482,10 +516,7 @@ impl State {
             });
             match account {
                 Ok(account) => s.sign_in(account, tx),
-                Err(failure) => {
-                    s.login.password.clear();
-                    s.login.error = Some(failure.message);
-                }
+                Err(failure) => s.login.refused(failure, tx),
             }
         });
     }

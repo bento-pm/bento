@@ -19,6 +19,7 @@ mod reference;
 #[rustfmt::skip]
 mod storage;
 mod suggest;
+mod two_factor;
 mod webhooks;
 mod words;
 #[rustfmt::skip]
@@ -198,6 +199,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if std::env::args().nth(1).as_deref() == Some("reset-password") {
         return reset_password(&stores, std::env::args().nth(2)).await;
     }
+    if std::env::args().nth(1).as_deref() == Some("remove-two-factor") {
+        return remove_two_factor(&stores, std::env::args().nth(2)).await;
+    }
     workspace::ensure(&stores, &config.workspace).await?;
     let files = Data::new(storage::Storage::start(stores.instance.as_ref()).await?);
     tokio::spawn(jobs::purge(stores.clone(), files.clone(), config.retention));
@@ -279,6 +283,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/invite/{token}", get().to(client_page))
             .route("/forgot-password", get().to(client_page))
             .route("/reset-password/{token}", get().to(client_page))
+            .route("/confirm-email/{token}", get().to(client_page))
             .route("/sign-up", get().to(client_page))
             .route("/link-account", get().to(client_page))
             .route("/sign-up/{token}", get().to(client_page))
@@ -327,6 +332,17 @@ async fn reset_password(stores: &Stores, email: Option<String>) -> Result<(), Bo
         return Err(format!("no account signs in with a password as {email}").into());
     }
     println!("{}\nOpen it within 30 minutes to choose a new password. It works once.", api::mail::reset_link(&token));
+    Ok(())
+}
+
+/// `bento remove-two-factor <email>`: for someone who lost both their phone and their recovery codes.
+async fn remove_two_factor(stores: &Stores, email: Option<String>) -> Result<(), Box<dyn Error>> {
+    let email = email.ok_or("usage: bento remove-two-factor <email>")?.trim().to_lowercase();
+    let Some(account) = stores.accounts.credentials(&email).await? else {
+        return Err(format!("no account signs in with a password as {email}").into());
+    };
+    stores.accounts.remove_two_factor(account.user).await?;
+    println!("{email} signs in with their password alone.");
     Ok(())
 }
 

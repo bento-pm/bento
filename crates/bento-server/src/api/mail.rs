@@ -8,11 +8,14 @@ use actix_web::{HttpRequest, HttpResponse, get, post, put};
 use bento_api::{
     Account, Email, EmailChange, NewPassword, PasswordReset, PasswordResetRequest, Problem, StorageSetting, rules,
 };
+use bento_domain::UserId;
 use bento_domain::ports::StoreError;
 
-use super::{Answer, Refusal, account_body, instance_admin, too_many};
+use super::security::hashed;
+use super::{Answer, Refusal, account_body, instance_admin, too_many, with_tries};
 use crate::limits::{self, Limiter};
 use crate::mail::{self, FIELDS, Mail, PASSWORD};
+use crate::webhooks::Seal;
 use crate::{Stores, auth, words, workspace};
 
 pub const NO_EMAIL: &str = "This server cannot send email. Ask your admin to reset your password.";
@@ -145,37 +148,58 @@ pub async fn ask_reset(
 #[get("/api/v1/password-resets/{token}")]
 pub async fn read_reset(stores: Data<Stores>, token: Path<String>) -> Answer<PasswordReset> {
     match stores.accounts.reset_email(&auth::sha256(&token)).await {
-        Ok(Some(email)) => Ok(Json(PasswordReset { email })),
+        Ok(Some(email)) => {
+            let two_factor = reset_user(&stores, &email).await?.is_some_and(|(_, two_factor)| two_factor);
+            Ok(Json(PasswordReset { email, two_factor }))
+        }
         Ok(None) => Err(Refusal::new(StatusCode::NOT_FOUND, LINK_GONE)),
         Err(e) => Err(Refusal::failed(&e)),
     }
 }
 
+/// Whose email this is, and whether they have a second factor.
+async fn reset_user(stores: &Stores, email: &str) -> Result<Option<(UserId, bool)>, Refusal> {
+    let failed = |e: StoreError| Refusal::failed(&e);
+    let Some(found) = stores.accounts.credentials(email).await.map_err(failed)? else { return Ok(None) };
+    let kept = stores.accounts.two_factor(found.user).await.map_err(failed)?;
+    Ok(Some((found.user, kept.is_some_and(|kept| kept.enabled))))
+}
+
 /// Choose a new password
 ///
 /// The link then works no more, every session of the account closes, and a new one opens here, as the same HttpOnly
-/// cookie as a sign-in.
+/// cookie as a sign-in. An account with a second factor needs a `code` too: a wrong one leaves the link as it is.
 #[utoipa::path(tag = "account", params(("token" = String, Path, description = "What the link ends with")), responses(
     (status = 200, description = "Saved and signed in", body = Account),
+    (status = 401, description = "Wrong code", body = Problem),
     (status = 404, description = "The link was used, or is too old", body = Problem),
     (status = 422, description = "The password is not valid", body = Problem),
+    (status = 428, description = "A code is needed too", body = Problem),
+    (status = 429, description = "Too many wrong codes: the message says how long to wait", body = Problem),
 ), security(()))]
 #[put("/api/v1/password-resets/{token}")]
 pub async fn reset(
     req: HttpRequest,
     stores: Data<Stores>,
+    limiter: Data<Limiter>,
+    seal: Data<Option<Seal>>,
     token: Path<String>,
     typed: Json<NewPassword>,
 ) -> Result<HttpResponse, Refusal> {
     if !rules::valid_password(&typed.password) {
         return Err(Refusal::invalid(rules::PASSWORD_INVALID));
     }
-    let hash = auth::hash_password(&typed.password).map_err(|e| {
-        tracing::error!("cannot hash a password: {e}");
-        Refusal::failed(&StoreError::backend("hash"))
-    })?;
-    let user = stores.accounts.reset_password(&auth::sha256(&token), &hash).await.map_err(|e| match e {
-        StoreError::NotFound => Refusal::new(StatusCode::NOT_FOUND, LINK_GONE),
+    let gone = || Refusal::new(StatusCode::NOT_FOUND, LINK_GONE);
+    let token = auth::sha256(&token);
+    let email = stores.accounts.reset_email(&token).await.map_err(|e| Refusal::failed(&e))?.ok_or_else(gone)?;
+    // Before the link is used up: whoever reads the mailbox does not hold the second factor.
+    if let Some((user, true)) = reset_user(&stores, &email).await? {
+        let check = auth::check_code(&stores, seal.as_ref().as_ref(), user, typed.code.as_deref());
+        with_tries(&req, &limiter, &email, check).await?;
+    }
+    let hash = hashed(&typed.password)?;
+    let user = stores.accounts.reset_password(&token, &hash).await.map_err(|e| match e {
+        StoreError::NotFound => gone(),
         e => Refusal::failed(&e),
     })?;
     let (user, cookie) = auth::start_session(&req, &stores, user)

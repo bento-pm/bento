@@ -2,7 +2,7 @@
 
 An instance keeps two things: the Postgres database, and the uploaded files (photos, logos, attachments), on the
 `fs` volume or in the S3 bucket. Save both, and save them together. Keep `server.instance_key` with them: without
-it, the webhooks of the restored database cannot be sent.
+it, the webhooks of the restored database cannot be sent, and the codes of two-factor authentication do not work.
 
 `scripts/backup-e2e` (`task test:backup`, run by CI) does all of this on a test instance: an issue and its
 attachment, backed up, wiped, restored, then read back.

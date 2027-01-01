@@ -20,6 +20,7 @@ use crate::auth::{self, Caller, SignInError};
 use crate::limits::{self, Limiter};
 use crate::mail::Mail;
 use crate::storage::{self, FIELDS, ImageChange, SECRET, Storage};
+use crate::webhooks::Seal;
 use crate::{words, workspace};
 
 pub mod agent_sessions;
@@ -59,6 +60,7 @@ pub mod recurring_tasks;
 pub mod reviews;
 pub mod runners;
 pub mod search;
+pub mod security;
 pub mod sign_up;
 pub mod snoozes;
 pub mod states;
@@ -282,26 +284,32 @@ async fn with_tries<T>(
     for (key, limit) in &tries {
         limiter.hit(key, *limit).map_err(too_many)?;
     }
-    let right = check.await.map_err(|e| {
+    let checked = check.await;
+    // Asked for a code, they have typed nothing wrong.
+    if matches!(checked, Ok(_) | Err(SignInError::CodeNeeded)) {
+        for (key, _) in &tries {
+            limiter.forgive(key);
+        }
+    }
+    checked.map_err(|e| {
         let status = match e {
-            SignInError::Refused => StatusCode::UNAUTHORIZED,
+            SignInError::Refused | SignInError::WrongCode => StatusCode::UNAUTHORIZED,
+            SignInError::CodeNeeded => StatusCode::PRECONDITION_REQUIRED,
             SignInError::Failed => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Refusal::new(status, e.to_string())
-    })?;
-    for (key, _) in &tries {
-        limiter.forgive(key);
-    }
-    Ok(right)
+    })
 }
 
 /// Sign in
 ///
 /// The session comes back as an HttpOnly cookie, never in the body: a script in the page cannot read it. Wrong
-/// passwords are limited, per account and per address.
+/// passwords are limited, per account and per address. An account with a second factor answers 428 to its right password
+/// alone: send both again with a `code`.
 #[utoipa::path(tag = "account", responses(
     (status = 200, description = "Signed in", body = Account),
-    (status = 401, description = "Wrong email or password", body = Problem),
+    (status = 401, description = "Wrong email, password or code", body = Problem),
+    (status = 428, description = "The password is right, and a code is needed too", body = Problem),
     (status = 429, description = "Too many wrong passwords: the message says how long to wait", body = Problem),
 ), security(()))]
 #[post("/api/v1/session")]
@@ -309,10 +317,15 @@ pub async fn sign_in(
     req: HttpRequest,
     stores: Data<Stores>,
     limiter: Data<Limiter>,
+    seal: Data<Option<Seal>>,
     body: Json<Credentials>,
 ) -> Result<HttpResponse, Refusal> {
-    let (user, cookie) =
-        with_tries(&req, &limiter, &body.email, auth::sign_in(&req, &stores, &body.email, &body.password)).await?;
+    let Credentials { email, password, code } = body.into_inner();
+    let check = auth::check_both(&stores, seal.as_ref().as_ref(), &email, &password, code.as_deref());
+    let user = with_tries(&req, &limiter, &email, check).await?;
+    let (user, cookie) = auth::start_session(&req, &stores, user)
+        .await
+        .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let Json(account) = account_body(&user, &stores).await?;
     Ok(HttpResponse::Ok().cookie_0_18(cookie).json(account))
 }

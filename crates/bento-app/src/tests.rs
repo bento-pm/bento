@@ -16,6 +16,7 @@ use crate::route::Route;
 use crate::state::{Notice, State};
 use crate::view;
 
+mod security;
 mod templates;
 
 fn workspace(id: &str, role: Role) -> Workspace {
@@ -63,7 +64,7 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 17] = [
+const SIDE: [&str; 18] = [
     "/updates",
     "/extension-actions",
     "/merge-rules",
@@ -81,6 +82,7 @@ const SIDE: [&str; 17] = [
     "/initiatives",
     "/external_links",
     "/issue-templates",
+    "/me/security",
 ];
 
 /// The app, the time of its last frame, and the agents it may not start: the others it may. Boxed, as a test has 2 MB of
@@ -452,7 +454,7 @@ fn a_bad_name_is_refused_before_it_is_sent() {
     app.0.update(|s, _| s.profile.name = rune::TextEdit::new("  "));
     app.frame();
     app.click("save");
-    assert!(app.0.state.client.sent.is_empty());
+    assert!(app.0.state.client.sent.iter().all(|(r, _)| r.method == "GET"));
     assert!(matches!(&app.0.state.notice, Some(Notice::Error(m)) if m.contains("1 and 64")));
 }
 
