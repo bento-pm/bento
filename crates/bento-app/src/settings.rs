@@ -54,6 +54,7 @@ impl Page<'_> {
             Route::Members => self.members(),
             Route::ApiKeys => self.api_keys(),
             Route::ConnectedApps => self.connected_apps(),
+            Route::OpenSessions => self.open_sessions(),
             route if crate::admin::is_admin(route) => self.admin(),
             Route::NotFound => col().child(label(t!("settings.nothing-here"), UI, self.t.text_secondary)),
             _ => self.preferences(),
@@ -142,6 +143,12 @@ impl Page<'_> {
                 t!("settings.preferences"),
                 Route::Preferences,
                 *route == Route::Preferences,
+            ))
+            .child(item(
+                &icons::DEVICES,
+                t!("settings.open-sessions"),
+                Route::OpenSessions,
+                *route == Route::OpenSessions,
             ))
             .child(item(&icons::WORKSPACES, t!("settings.workspaces"), Route::Workspaces, in_workspaces));
         if let Some(current) = self.account.current().filter(|w| w.is_admin()) {

@@ -14,7 +14,7 @@ use bento_collab::Document;
 use bento_domain::ports::{ChangeLog, Result, StoreError};
 use bento_domain::{
     ChangeOp, Changes, DocId, DocumentId, InitiativeId, IssueId, MemberId, Notice, Presence, ProjectId, Sign, TeamId,
-    Workspace, WorkspaceId,
+    UserId, Workspace, WorkspaceId,
 };
 use serde::Deserialize;
 use tokio::sync::broadcast::{Receiver, Sender, channel, error::RecvError};
@@ -44,7 +44,7 @@ const PLACE_MAX: usize = 64;
 const SLOW: Duration = Duration::from_secs(10);
 
 /// Passes what the store tells on to every connection.
-pub struct Live(Sender<Notice>, Mutex<HashMap<MemberId, u8>>);
+pub struct Live(pub(super) Sender<Notice>, Mutex<HashMap<MemberId, u8>>);
 
 /// How many calls of one member may wait for a change at once: each one keeps a request open.
 const WAITS_MAX: u8 = 4;
@@ -150,9 +150,9 @@ pub async fn follow(
         }
     }
     // A key that only reads could write in the documents.
-    let name = match caller(&req, &stores).await? {
-        Caller::Person(user) => user.name,
-        Caller::Key(key) if key.scopes.write => key.name,
+    let (user, name) = match caller(&req, &stores).await? {
+        Caller::Person(user) => (Some(user.id), user.name),
+        Caller::Key(key) if key.scopes.write => (None, key.name),
         Caller::Key(_) => return Err(Refusal::new(StatusCode::FORBIDDEN, "This API key only reads.").into()),
         Caller::Sessions(_) => return Err(super::sessions_refused().into()),
         Caller::Runner(_) => return Err(super::runner_refused().into()),
@@ -163,7 +163,7 @@ pub async fn follow(
     let (response, session, messages) = actix_ws::handle(&req, body)?;
     let messages = messages.max_frame_size(MESSAGE_MAX).aggregate_continuations().max_continuation_size(MESSAGE_MAX);
     let (id, after, rooms) = (*id, query.after, HashMap::new());
-    let connection = Connection { req, stores, id, after, session, rooms, me: Uuid::now_v7(), member, name };
+    let connection = Connection { req, stores, id, after, session, rooms, me: Uuid::now_v7(), member, user, name };
     actix_web::rt::spawn(connection.run(messages, changed));
     Ok(response)
 }
@@ -179,6 +179,8 @@ struct Connection {
     /// What the others know them by.
     me: Uuid,
     member: MemberId,
+    /// Whose session it is. None: a key's.
+    user: Option<UserId>,
     name: String,
 }
 
@@ -327,6 +329,8 @@ impl Connection {
             Ok(Notice::Document(document)) => {
                 heard.documents.extend(self.rooms.contains_key(&document).then_some(document));
             }
+            // Maybe this one: looked at first thing by `catch_up`.
+            Ok(Notice::SignedOut(user)) => heard.workspace |= self.user == Some(user),
             Ok(Notice::Pending(_) | Notice::Deliveries) => {}
             Ok(Notice::Presence(told)) => {
                 if told.connection != self.me && self.rooms.contains_key(&told.document) {

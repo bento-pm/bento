@@ -44,6 +44,18 @@ role = "member"                                # admin, member or guest
 With Docker, mount the file: `volumes: ["./bento.toml:/bento/bento.toml:ro"]`. With the Helm chart, put it in `config`. The
 server reads it when it starts.
 
+## Open sessions
+
+**Settings → Open sessions** lists where your account is signed in: the browser or Bento's app, the system, when it was
+signed in, and when it was last used, to within five minutes. Sign out of one, or of all the others: it stops working at
+once, and a page left open there goes back to the login screen.
+
+- A session ends by itself after 30 days.
+- Everyone sees their own only, instance admins included.
+- Bento does not keep the IP address, and knows the device only by what the browser says of itself.
+- Sessions opened before this list existed are in it, as an *Unknown device*.
+- [API keys and connected apps](MCP) are not sessions: revoke them in their own settings.
+
 ## Passwords
 
 A forgotten password is reset by email, or by an instance admin on the server: see [Email](Storage-and-Email#email).

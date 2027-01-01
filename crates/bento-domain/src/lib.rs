@@ -38,7 +38,8 @@ mod webhooks;
 mod workflow;
 
 pub use accounts::{
-    Credentials, EmailNotifications, FirstAgent, FirstSteps, Role, StoredImage, User, Workspace, WorkspaceDetails,
+    Credentials, Device, EmailNotifications, FirstAgent, FirstSteps, OpenSession, Role, StoredImage, User, Workspace,
+    WorkspaceDetails,
 };
 pub use agent_sessions::{
     AGENT_SESSIONS_MAX, AgentSession, Decision, Evidence, EvidenceKind, EvidenceResult, Held, NewDecision, Proof,
@@ -67,7 +68,7 @@ pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CriterionId, CycleId, DocId, DocumentId, EventId, ExportId,
     ExtensionId, GitHubSyncId, IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId,
     MemberId, MergeRuleId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, ReviewId, RunnerId,
-    SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
+    SavedViewId, SessionId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, Mailing, NewNotification, Notification};
 pub use initiatives::{Doc, DocChange, DocParent, Initiative, InitiativeChange, InitiativeDetails, InitiativeStatus};

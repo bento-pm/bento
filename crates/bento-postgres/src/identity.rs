@@ -56,7 +56,7 @@ async fn shut_out(tx: &mut PgConnection, user: Uuid) -> Result<()> {
     ] {
         sqlx::query(close).bind(user).execute(&mut *tx).await.map_err(error)?;
     }
-    Ok(())
+    log::signed_out(tx, user).await
 }
 
 /// Makes an instance admin of someone whose groups say so, and takes it back when they no longer do. One made by hand
@@ -390,7 +390,7 @@ impl IdentityStore for Postgres {
 #[cfg(test)]
 mod tests {
     use bento_domain::ports::{AccountStore, ApiKeyStore, MemberStore, WorkspaceStore};
-    use bento_domain::{NewApiKey, NewInvitation, Role};
+    use bento_domain::{Device, NewApiKey, NewInvitation, Role};
     use chrono::{TimeDelta, Utc};
     use sqlx::PgPool;
 
@@ -524,7 +524,7 @@ mod tests {
         };
         pg.invite(ws, by, &invitation).await.unwrap();
         let made = pg.sign_up("invited", "Ceo", "chosen by who invited").await.unwrap();
-        pg.open_session("squat", made, soon).await.unwrap();
+        pg.open_session("squat", made, &Device::default(), soon).await.unwrap();
         let member = pg.of(made).await.unwrap()[0].member;
         let key = NewApiKey { name: "CI".into(), writes: true, token_hash: "key".into(), expires_at: None };
         pg.add_key(ws, member, &key).await.unwrap();
@@ -555,7 +555,7 @@ mod tests {
         }
 
         // An instance admin is asked their password, whatever the provider says, and keeps everything.
-        pg.open_session("mine", admin, soon).await.unwrap();
+        pg.open_session("mine", admin, &Device::default(), soon).await.unwrap();
         for wrong in [None, Some(LinkAsks::Agreement)] {
             let asked = pg.sign_in_with(id, &who("2", Some("a@b.c")), wrong, &nothing).await.unwrap();
             assert_eq!(asked, SignedIn::Asks(LinkAsks::Password));

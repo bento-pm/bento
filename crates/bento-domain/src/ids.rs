@@ -54,6 +54,7 @@ ids!(
     MergeRuleId,
     RunnerId,
     SavedViewId,
+    SessionId,
     TeamId,
     UserId,
     WebhookDeliveryId,

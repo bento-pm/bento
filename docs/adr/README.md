@@ -51,3 +51,4 @@
 | [0050](0050-a-mention-in-a-description-is-told-once-its-writer-stops.md) | A mention in a description is told once its writer stops | 2027-01-01 |
 | [0051](0051-teams-edit-their-states-and-mark-the-two-bento-uses.md) | Teams edit their states, and mark the two that Bento uses | 2027-01-01 |
 | [0054](0054-the-server-moves-an-issue-along-with-its-pull-requests.md) | The server moves an issue along with its pull requests, and never back | 2027-01-01 |
+| [0059](0059-people-see-their-sessions-and-bento-keeps-no-address.md) | People see and close their own sessions, and Bento keeps no address | 2027-01-01 |

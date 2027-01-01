@@ -48,6 +48,7 @@ mod login;
 mod members;
 mod merge_rules;
 mod occurrences;
+mod open_sessions;
 mod pages;
 mod palette;
 mod people;

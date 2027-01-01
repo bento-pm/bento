@@ -197,6 +197,23 @@ pub struct Account {
     pub language: Option<String>,
 }
 
+/// Where the signed-in person is signed in. Not a session of an agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OpenSession {
+    pub id: String,
+    /// The browser it was opened with, such as `Firefox`, or `Bento` for its app. None: not known.
+    pub app: Option<String>,
+    /// Such as `Windows` or `iPhone`. None: not known.
+    pub system: Option<String>,
+    /// RFC 3339, in UTC. None: opened before this was recorded.
+    pub opened_at: Option<String>,
+    /// RFC 3339, in UTC, to within five minutes. None: not used since this is recorded.
+    pub last_used_at: Option<String>,
+    /// The one that asks.
+    pub current: bool,
+}
+
 /// How often what lands in someone's inbox is sent to them by email, when the server sends email. Nothing already
 /// read in the app is sent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

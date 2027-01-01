@@ -1167,6 +1167,145 @@
         ]
       }
     },
+    "/api/v1/me/sessions": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "List your open sessions",
+        "description": "Where you are signed in: the one that asks first, then the last used.",
+        "operationId": "read_open_sessions",
+        "responses": {
+          "200": {
+            "description": "Your open sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OpenSession"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign out of your other sessions",
+        "description": "Only the one that asks stays open. The others stop working at once, and their live connections are closed.",
+        "operationId": "close_other_sessions",
+        "responses": {
+          "200": {
+            "description": "Signed out: the session left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OpenSession"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign out of one of your sessions",
+        "description": "It stops working at once, and its live connections are closed.",
+        "operationId": "close_open_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed out: the sessions left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OpenSession"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/oauth/requests/{token}": {
       "get": {
         "tags": [
@@ -23381,6 +23520,51 @@
           "transfer",
           "deactivate"
         ]
+      },
+      "OpenSession": {
+        "type": "object",
+        "description": "Where the signed-in person is signed in. Not a session of an agent.",
+        "required": [
+          "id",
+          "current"
+        ],
+        "properties": {
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The browser it was opened with, such as `Firefox`, or `Bento` for its app. None: not known."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "The one that asks."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, in UTC, to within five minutes. None: not used since this is recorded."
+          },
+          "opened_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, in UTC. None: opened before this was recorded."
+          },
+          "system": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Such as `Windows` or `iPhone`. None: not known."
+          }
+        }
       },
       "PasswordReset": {
         "type": "object",

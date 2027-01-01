@@ -3,6 +3,7 @@ mod api;
 #[rustfmt::skip]
 mod auth;
 mod config;
+mod device;
 mod export;
 mod github;
 mod github_sync;

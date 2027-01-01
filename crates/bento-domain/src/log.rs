@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{DocumentId, EventId, MemberId, WorkspaceId};
+use crate::{DocumentId, EventId, MemberId, UserId, WorkspaceId};
 
 /// Something that happened: activity, audit, agent steps. Append-only (ADR-0004).
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +48,8 @@ pub enum Notice {
     Presence(Box<Presence>),
     /// A session of this agent waits for a runner.
     Pending(MemberId),
+    /// A session of this person was closed.
+    SignedOut(UserId),
     /// A webhook delivery was queued.
     Deliveries,
     /// Some may have been missed, about anything.

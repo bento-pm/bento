@@ -407,6 +407,7 @@ fn problem(id: IdentityProviderId, e: &StoreError) -> &'static str {
 
 /// Where the browser goes once someone is signed in, and its session. The desktop app opens its own, with a code.
 async fn arrive(
+    req: &HttpRequest,
     stores: &Stores,
     user: UserId,
     desktop: Option<&Desktop>,
@@ -422,7 +423,7 @@ async fn arrive(
             }
         };
     }
-    match auth::start_session(stores, user).await {
+    match auth::start_session(req, stores, user).await {
         Ok((_, session)) => Ok((next.unwrap_or("/").to_owned(), Some(session))),
         Err(_) => Err(refusal("failed", None, next)),
     }
@@ -467,7 +468,7 @@ pub async fn come_back(
     };
     match signed {
         SignedIn::As(user) => {
-            let (to, session) = match arrive(&stores, user, desktop.as_ref(), next.as_deref()).await {
+            let (to, session) = match arrive(&req, &stores, user, desktop.as_ref(), next.as_deref()).await {
                 Ok(there) => there,
                 Err(to) => (to, None),
             };
@@ -554,7 +555,7 @@ pub async fn accept_link(
     stores.identities.drop_link(&hash).await.map_err(|e| Refusal::failed(&e))?;
     let (desktop, next) = (app_of(&link), link.next.as_deref());
     let there = match signed {
-        Ok(SignedIn::As(user)) => arrive(&stores, user, desktop.as_ref(), next).await,
+        Ok(SignedIn::As(user)) => arrive(&req, &stores, user, desktop.as_ref(), next).await,
         // The account changed meanwhile, such as one made an admin.
         Ok(SignedIn::Asks(_)) => Err(refusal("expired", desktop.as_ref(), next)),
         Err(e) => Err(refusal(problem(link.provider, &e), desktop.as_ref(), next)),
@@ -584,7 +585,11 @@ pub async fn refuse_link(req: HttpRequest, stores: Data<Stores>) -> Result<HttpR
     (status = 401, description = "The code was used, is too old, or is not for this secret", body = Problem),
 ), security(()))]
 #[post("/api/v1/session/code")]
-pub async fn sign_in_with_code(stores: Data<Stores>, body: Json<SignInCode>) -> Result<HttpResponse, Refusal> {
+pub async fn sign_in_with_code(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    body: Json<SignInCode>,
+) -> Result<HttpResponse, Refusal> {
     let taken = stores.identities.take_code(&auth::sha256(&body.code), &auth::sha256(&body.secret)).await;
     let user = taken.map_err(|e| match e {
         StoreError::NotFound => {
@@ -592,7 +597,7 @@ pub async fn sign_in_with_code(stores: Data<Stores>, body: Json<SignInCode>) -> 
         }
         e => Refusal::failed(&e),
     })?;
-    let (user, cookie) = auth::start_session(&stores, user)
+    let (user, cookie) = auth::start_session(&req, &stores, user)
         .await
         .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let Json(account) = account_body(&user, &stores).await?;
