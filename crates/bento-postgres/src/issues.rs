@@ -815,7 +815,11 @@ pub(crate) async fn change(
         before.insert("description".into(), Value::Null);
         after.insert("description".into(), Value::Null);
     }
-    let event = json!({ "before": before, "after": after });
+    let mut event = json!({ "before": before, "after": after });
+    if let (Some(by), Some(event)) = (&change.moved_by, event.as_object_mut()) {
+        let by = json!({ "url": by.url, "title": by.title, "state": by.state.as_str() });
+        event.insert("pull_request".into(), by);
+    }
     log::event(tx, workspace, by, "issue.updated", ("issue", id.0), &event).await?;
     tell(tx, workspace, by, (&old, &new), quiet).await?;
     agent_sessions::assigned(tx, workspace, by, id, (old.assignee, new.assignee)).await?;
@@ -1590,7 +1594,7 @@ mod tests {
             merge: None,
             updated_at: Utc::now(),
         };
-        let (written, replaced) = LinkStore::upsert(&f.pg, f.ws, f.root, &page, None).await.unwrap();
+        let (written, replaced) = LinkStore::upsert(&f.pg, f.ws, f.root, &page, (None, None)).await.unwrap();
         assert_eq!((written.attachment, replaced), (Some(shot.id), vec![]));
         assert!(written.attachment_at.is_some(), "with its date");
         let said = f.events(issue).await.pop().unwrap();
@@ -1600,22 +1604,30 @@ mod tests {
 
         // Same URL: changed, not added; without an attachment it keeps it.
         let renamed = ExternalLink { title: Some("Board".into()), attachment: None, ..page.clone() };
-        LinkStore::upsert(&f.pg, f.ws, f.root, &renamed, None).await.unwrap();
+        LinkStore::upsert(&f.pg, f.ws, f.root, &renamed, (None, None)).await.unwrap();
         let list = LinkStore::list(&f.pg, f.ws, issue).await.unwrap();
         assert_eq!((list.len(), list[0].title.as_deref(), list[0].attachment), (1, Some("Board"), Some(shot.id)));
         // A new one replaces it, and the old is deleted.
-        let (_, replaced) =
-            LinkStore::upsert(&f.pg, f.ws, f.root, &ExternalLink { attachment: Some(newer.id), ..page.clone() }, None)
-                .await
-                .unwrap();
+        let (_, replaced) = LinkStore::upsert(
+            &f.pg,
+            f.ws,
+            f.root,
+            &ExternalLink { attachment: Some(newer.id), ..page.clone() },
+            (None, None),
+        )
+        .await
+        .unwrap();
         assert_eq!(replaced, [shot.id]);
         assert!(matches!(AttachmentStore::read(&f.pg, f.ws, shot.id).await, Err(StoreError::NotFound)));
         // Another issue's is refused, and a page has no state.
         let foreign = ExternalLink { attachment: Some(elsewhere.id), ..page.clone() };
-        let refused = LinkStore::upsert(&f.pg, f.ws, f.root, &foreign, None).await;
+        let refused = LinkStore::upsert(&f.pg, f.ws, f.root, &foreign, (None, None)).await;
         assert!(matches!(&refused, Err(StoreError::Invalid(w)) if w == "attachment"), "{refused:?}");
         let stated = ExternalLink { state: Some(LinkState::Open), ..page.clone() };
-        assert!(matches!(LinkStore::upsert(&f.pg, f.ws, f.root, &stated, None).await, Err(StoreError::Invalid(_))));
+        assert!(matches!(
+            LinkStore::upsert(&f.pg, f.ws, f.root, &stated, (None, None)).await,
+            Err(StoreError::Invalid(_))
+        ));
 
         // Deleting the attachment leaves the link; deleting the link deletes its attachment.
         let mr = ExternalLink {
@@ -1629,17 +1641,17 @@ mod tests {
             ..page.clone()
         };
         let brought = LinkCommits { shas: vec!["abc".into(), "def".into()], partial: false };
-        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, Some(&brought)).await.unwrap();
+        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, (Some(&brought), None)).await.unwrap();
         let found = async |sha| f.pg.links_of_commit(f.ws, sha).await.unwrap();
         assert_eq!(
             found("def").await.iter().map(|(l, p)| (l.url.as_str(), *p)).collect::<Vec<_>>(),
             [(mr.url.as_str(), false)]
         );
         // Written again without its commits, it keeps them; with others, those replace them.
-        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, None).await.unwrap();
+        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, (None, None)).await.unwrap();
         assert_eq!((found("abc").await.len(), found("de").await.len()), (1, 0));
         let squashed = LinkCommits { shas: vec!["abc".into(), "fed".into()], partial: true };
-        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, Some(&squashed)).await.unwrap();
+        LinkStore::upsert(&f.pg, f.ws, f.root, &mr, (Some(&squashed), None)).await.unwrap();
         assert_eq!((found("def").await.len(), found("fed").await[0].1), (0, true));
         AttachmentStore::delete(&f.pg, f.ws, f.root, newer.id).await.unwrap();
         let said = f.events(issue).await.pop().unwrap();
@@ -1654,7 +1666,7 @@ mod tests {
             [(page.url.as_str(), None), (mr.url.as_str(), None)]
         );
         let with = ExternalLink { attachment: Some(elsewhere.id), issue: other, ..mr.clone() };
-        LinkStore::upsert(&f.pg, f.ws, f.root, &with, None).await.unwrap();
+        LinkStore::upsert(&f.pg, f.ws, f.root, &with, (None, None)).await.unwrap();
         assert_eq!(LinkStore::delete(&f.pg, f.ws, f.root, other, &mr.url).await.unwrap(), [elsewhere.id]);
         assert!(matches!(AttachmentStore::read(&f.pg, f.ws, elsewhere.id).await, Err(StoreError::NotFound)));
 
@@ -1664,7 +1676,7 @@ mod tests {
         for (n, status) in [CiStatus::Success, CiStatus::Failure, CiStatus::None].into_iter().enumerate() {
             let url = format!("https://github.com/o/r/pull/{}", n.saturating_add(10));
             let open = ExternalLink { url, state: Some(LinkState::Open), ci_status: status, ..mr.clone() };
-            LinkStore::upsert(&f.pg, f.ws, f.root, &open, None).await.unwrap();
+            LinkStore::upsert(&f.pg, f.ws, f.root, &open, (None, None)).await.unwrap();
         }
         assert_eq!(ci().await, CiStatus::Failure);
         assert!(matches!(LinkStore::delete(&f.pg, f.ws, f.root, other, &mr.url).await, Err(StoreError::NotFound)));
@@ -1672,7 +1684,7 @@ mod tests {
         assert_eq!((gone["before"]["url"].as_str(), &gone["after"]), (Some(mr.url.as_str()), &Value::Null));
 
         f.pg.trash(f.ws, f.root, issue).await.unwrap();
-        assert!(matches!(LinkStore::upsert(&f.pg, f.ws, f.root, &mr, None).await, Err(StoreError::NotFound)));
+        assert!(matches!(LinkStore::upsert(&f.pg, f.ws, f.root, &mr, (None, None)).await, Err(StoreError::NotFound)));
     }
 
     #[sqlx::test(migrations = "./migrations")]

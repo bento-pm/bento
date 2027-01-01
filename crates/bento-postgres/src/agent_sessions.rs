@@ -12,7 +12,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::inbox::sees;
-use crate::{Postgres, agents, budgets, error, inbox, issues, links, log, recurring_tasks, results};
+use crate::{Postgres, agents, budgets, error, inbox, issues, links, log, pull_requests, recurring_tasks, results};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -1184,9 +1184,11 @@ impl AgentSessionStore for Postgres {
         log::event(&mut tx, workspace, agent, "agent_session.finished", ("agent_session", session.0), &payload).await?;
         changed(&mut tx, workspace, session.0, payload).await?;
         recurring_tasks::finished(&mut tx, workspace, agent, IssueId(issue), end).await?;
-        if let Some(url) = end.pull_request.as_deref().filter(|url| !url.is_empty()) {
-            links::pull_request(&mut tx, workspace, agent, (IssueId(issue), session), url).await?;
-        }
+        let url = end.pull_request.as_deref().filter(|url| !url.is_empty());
+        let request = match url {
+            Some(url) => Some(links::pull_request(&mut tx, workspace, agent, (IssueId(issue), session), url).await?),
+            None => None,
+        };
         if end.status == SessionStatus::Succeeded && end.pull_request.is_some() {
             let row: Row =
                 sqlx::query_as(select!("WHERE s.id = $1")).bind(session.0).fetch_one(&mut *tx).await.map_err(error)?;
@@ -1194,6 +1196,10 @@ impl AgentSessionStore for Postgres {
             to_review(&mut tx, workspace, agent, IssueId(issue), &owner).await?;
             let what = NewNotification::about_issue(Kind::ReviewWanted, IssueId(issue));
             inbox::notify(&mut tx, workspace, Some(agent), &owner, &what).await?;
+        }
+        if let Some((before, now)) = &request {
+            // After the review state: an issue moves once, unless its team sends it further.
+            pull_requests::follow(&mut tx, workspace, agent, (before.as_ref(), now), false).await?;
         }
         tx.commit().await.map_err(error)
     }
@@ -1493,6 +1499,17 @@ mod tests {
             let issue = run(team, Some(named(from)), status, pull_request).await;
             assert_eq!(state(issue).await, named(from), "{from}, {status:?}, {pull_request:?}: stays");
         }
+
+        // What the team chose for an open pull request holds for one that failed, and takes none back.
+        let chosen = bento_domain::PullRequestStates {
+            open: Some(named("In Progress")),
+            ..bento_domain::PullRequestStates::default()
+        };
+        bento_domain::ports::LinkStore::set_pull_request_states(&pg, ws, admin, team, &chosen).await.unwrap();
+        let failed = run(team, Some(named("Backlog")), SessionStatus::Failed, pr).await;
+        assert_eq!(state(failed).await, named("In Progress"));
+        let reviewed = run(team, Some(named("Backlog")), SessionStatus::Succeeded, pr).await;
+        assert_eq!(state(reviewed).await, named("In Review"));
 
         let key = TeamKey::try_from("NOS".to_owned()).unwrap();
         let bare =
@@ -1901,7 +1918,7 @@ mod tests {
                 merge: None,
                 updated_at: Utc::now(),
             };
-            pg.upsert(ws, admin, &link, None).await.unwrap();
+            pg.upsert(ws, admin, &link, (None, None)).await.unwrap();
         };
         push("aaaaaaaaaa").await;
         assert!(!marks().await[0].2, "the same commit, in short");

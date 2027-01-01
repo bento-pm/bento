@@ -149,6 +149,7 @@ struct Rows {
     /// Who the provider says came back.
     coming: Option<ExternalIdentity>,
     flows: HashMap<TeamId, bento_domain::TeamFlow>,
+    pull_request_states: HashMap<TeamId, bento_domain::PullRequestStates>,
     ai: HashMap<WorkspaceId, bento_domain::WorkspaceAi>,
     budgets: HashMap<(WorkspaceId, Option<TeamId>), bento_domain::Budget>,
     suggestions: Vec<(WorkspaceId, bento_domain::Suggestion)>,
@@ -1541,7 +1542,7 @@ impl LinkStore for Memory {
         workspace: WorkspaceId,
         _: MemberId,
         link: &bento_domain::ExternalLink,
-        commits: Option<&bento_domain::LinkCommits>,
+        (commits, _): (Option<&bento_domain::LinkCommits>, Option<bool>),
     ) -> Result<(bento_domain::ExternalLink, Vec<AttachmentId>)> {
         let mut data = self.data();
         let attachment_at = match link.attachment {
@@ -1675,6 +1676,23 @@ impl LinkStore for Memory {
     }
     async fn forges(&self, workspace: WorkspaceId) -> Result<Vec<bento_domain::Forge>> {
         Ok(self.data().forges.iter().filter(|(w, _)| *w == workspace).map(|(_, f)| f.clone()).collect())
+    }
+    async fn pull_request_states(&self, _: WorkspaceId, team: TeamId) -> Result<bento_domain::PullRequestStates> {
+        Ok(self.data().pull_request_states.get(&team).cloned().unwrap_or_default())
+    }
+    async fn set_pull_request_states(
+        &self,
+        _: WorkspaceId,
+        _: MemberId,
+        team: TeamId,
+        states: &bento_domain::PullRequestStates,
+    ) -> Result<()> {
+        // The one state of a team has its id.
+        if [states.draft, states.open, states.merged].into_iter().flatten().any(|state| state.0 != team.0) {
+            return Err(StoreError::Invalid("state".into()));
+        }
+        self.data().pull_request_states.insert(team, states.clone());
+        Ok(())
     }
     async fn set_forges(&self, workspace: WorkspaceId, _: MemberId, forges: &[bento_domain::Forge]) -> Result<()> {
         let mut data = self.data();
@@ -3167,10 +3185,11 @@ async fn the_activity_of_an_issue_comes_from_its_events() {
     };
     let before = json!({ "priority": 0, "estimate": null, "due_date": "2027-01-31", "later": 1 });
     let after = json!({ "priority": 1, "estimate": 3, "due_date": null, "later": 2 });
+    let request = json!({ "url": "https://github.com/o/r/pull/1", "title": "Ship it", "state": "open" });
     let mut events = vec![
         event("issue.created", json!({ "title": "Ship" })),
         event("issue.unheard_of", json!({})),
-        event("issue.updated", json!({ "before": before, "after": after })),
+        event("issue.updated", json!({ "before": before, "after": after, "pull_request": request })),
     ];
     events.extend((0..98).map(|_| event("issue.trashed", json!({}))));
     memory.data().events = events;
@@ -3179,6 +3198,7 @@ async fn the_activity_of_an_issue_comes_from_its_events() {
     let (status, page) = ann.send(TestRequest::with_uri(&path)).await;
     assert_eq!((status, page["activity"].as_array().unwrap().len()), (200, 99), "one is unheard of");
     assert_eq!((&page["activity"][0]["action"], &page["activity"][0]["changes"]), (&json!("created"), &json!([])));
+    assert_eq!((&page["activity"][0]["pull_request"], &page["activity"][1]["pull_request"]), (&Value::Null, &request));
     let changes = page["activity"][1]["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 3);
     for change in [
@@ -6199,6 +6219,7 @@ mod mcp_steer;
 mod mcp_work;
 mod merge_rules;
 mod oauth;
+mod pull_requests;
 mod reviews;
 mod rounds;
 mod why;

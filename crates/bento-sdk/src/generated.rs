@@ -770,7 +770,8 @@ impl Client {
 
     /// Add a link to an issue, or change the one at its URL
     ///
-    /// What is not sent is cleared, but the attachment and the session: without one, the link keeps its own.
+    /// What is not sent is cleared, but the attachment and the session: without one, the link keeps its own. With `closes`, a
+    /// merge request that changes state moves the issue as `GET …/teams/{team}/pull_requests` says.
     ///
     /// - `id`: Id of the workspace
     /// - `issue`: Id or identifier of the issue, such as `ENG-123`
@@ -1536,6 +1537,30 @@ impl Client {
     /// `PUT /api/v1/workspaces/{id}/teams/{team}/members/{member}`
     pub async fn add_to_team(&self, id: &str, team: &str, member: &str) -> Result<Vec<bento_api::Team>> {
         let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/members/{member}", id = segment(id), team = segment(team), member = segment(member)));
+        Self::json(request).await
+    }
+
+    /// Read where the issues of a team go along with their pull requests
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `GET /api/v1/workspaces/{id}/teams/{team}/pull_requests`
+    pub async fn read_pull_request_states(&self, id: &str, team: &str) -> Result<bento_api::PullRequestStates> {
+        let request = self.request(Method::GET, &format!("/api/v1/workspaces/{id}/teams/{team}/pull_requests", id = segment(id), team = segment(team)));
+        Self::json(request).await
+    }
+
+    /// Change where the issues of a team go along with their pull requests
+    ///
+    /// It counts for the pull requests that change from then: no issue moves at once.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `PUT /api/v1/workspaces/{id}/teams/{team}/pull_requests`
+    pub async fn set_pull_request_states(&self, id: &str, team: &str, body: &bento_api::PullRequestStates) -> Result<bento_api::PullRequestStates> {
+        let request = self.request(Method::PUT, &format!("/api/v1/workspaces/{id}/teams/{team}/pull_requests", id = segment(id), team = segment(team))).json(body);
         Self::json(request).await
     }
 

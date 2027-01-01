@@ -250,7 +250,7 @@ mod tests {
         async fn push(&self, head: &str, ci_status: CiStatus, state: LinkState) {
             let mut link: ExternalLink = LinkStore::list(&self.pg, self.ws, self.issue).await.unwrap().remove(0);
             (link.head, link.ci_status, link.state) = (Some(head.into()), ci_status, Some(state));
-            self.pg.upsert(self.ws, self.ann, &link, None).await.unwrap();
+            self.pg.upsert(self.ws, self.ann, &link, (None, None)).await.unwrap();
         }
     }
 
@@ -363,7 +363,7 @@ mod tests {
             merge: None,
             updated_at: Utc::now(),
         };
-        f.pg.upsert(f.ws, f.ann, &link, None).await.unwrap();
+        f.pg.upsert(f.ws, f.ann, &link, (None, None)).await.unwrap();
         let item = f.pg.attention(f.ws, f.bob).await.unwrap().remove(0);
         assert_eq!((item.agent, item.session), (None, None));
         sqlx::query("UPDATE teams SET private = true WHERE id = $1").bind(f.team.0).execute(&f.pg.0).await.unwrap();

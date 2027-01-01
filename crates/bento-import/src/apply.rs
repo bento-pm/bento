@@ -228,6 +228,7 @@ pub async fn run(bento: &impl Bento, items: &[Item], apply: bool) -> Result<Summ
                 commits_partial: false,
                 mergeable: None,
                 undone: None,
+                closes: None,
             };
             bento.link(&issue.id, &link).await.map_err(fail(&at))?;
         }

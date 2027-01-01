@@ -2,8 +2,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
 use crate::{
-    CriterionId, CycleId, IssueId, LabelId, MemberId, MilestoneId, ProjectId, RecurringTaskId, TeamId, TeamKey,
-    WorkflowStateId,
+    CriterionId, CycleId, IssueId, LabelId, MemberId, MilestoneId, MovedBy, ProjectId, RecurringTaskId, TeamId,
+    TeamKey, WorkflowStateId,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -134,6 +134,8 @@ pub struct IssueChange {
     pub triage: Option<bool>,
     /// As for `NewIssue`.
     pub by_hand: bool,
+    /// The merge request that moves it, kept in its activity.
+    pub moved_by: Option<MovedBy>,
 }
 
 /// Which issues to list.
