@@ -383,6 +383,8 @@ impl GitHubStore for Postgres {
         .await
         .map_err(error)?;
         if kept.rows_affected() == 0 {
+            // The refused row is locked all the same, and sqlx rolls back later: `take_github_sync` would pass it by.
+            tx.rollback().await.map_err(error)?;
             return Err(StoreError::Conflict("github_syncs_repository".into()));
         }
         let payload = json!({ "repository": new.repository, "follow": new.follow, "team": new.team });
@@ -625,7 +627,14 @@ mod tests {
         let other = pg.create_project(ws, by, &details, "").await.unwrap();
         let elsewhere = NewGitHubSync { project: other, repository: "Umami/Tea".into(), ..new.clone() };
         assert!(matches!(pg.start_github_sync(ws, by, &elsewhere).await, Err(StoreError::Conflict(_))));
-        let sync = pg.take_github_sync(600).await.unwrap().unwrap();
+        // By another server, while this one does nothing: the refusal left no lock for later.
+        let options = pg.0.connect_options().as_ref().clone();
+        let taken = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime
+                .block_on(async { Postgres(PgPool::connect_with(options).await.unwrap()).take_github_sync(600).await })
+        });
+        let sync = taken.join().unwrap().unwrap().unwrap();
         assert!(pg.take_github_sync(600).await.unwrap().is_none(), "one server reads it");
 
         // A name after `@` is an account of GitHub there, even if a member here has the same.
