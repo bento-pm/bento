@@ -3568,6 +3568,8 @@ async fn each_one_is_told_what_they_may_see() {
     assert_eq!((&a[0]["team"]["members"], b), (&json!(1), json!("reload")));
     assert_eq!(told("team_member", ann.0, Upsert, json!({ "team": hidden })).await, (json!("reload"), json!([])));
     assert_eq!(told("api_key", issue, Upsert, json!({ "team": open })).await, (json!([]), json!([])), "unheard of");
+    let theirs = told("notification", issue, Upsert, json!({ "member": bob.0 })).await;
+    assert_eq!(theirs, (json!([]), json!(["inbox"])), "only who it is for, on each of their devices");
 
     // Up to date, from now, and from a number that is no longer there.
     let ann = memory.of(ann).await.unwrap().remove(0);

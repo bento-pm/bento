@@ -561,6 +561,46 @@ mod tests {
         assert_eq!(pg.notifications(ws, bob, 50).await.unwrap().len(), 1);
     }
 
+    /// What the devices of someone follow to tell what is new, and to take back what was read on another one (#407).
+    #[sqlx::test]
+    async fn each_change_of_an_inbox_is_said_to_its_owner_alone(pool: PgPool) {
+        let pg = Postgres(pool);
+        let ws = first_workspace(&pg).await;
+        let ann = admin(&pg, ws).await;
+        let [bob, guest] = [new_member(&pg, ws, "bob@b.c").await, new_member(&pg, ws, "guest@b.c").await];
+        sqlx::query("UPDATE workspace_members SET role = 'guest' WHERE id = $1")
+            .bind(guest.0)
+            .execute(&pg.0)
+            .await
+            .unwrap();
+        let said = async || {
+            let sql = "DELETE FROM change_log WHERE entity = 'notification' RETURNING (payload->>'member')::uuid";
+            sqlx::query_scalar::<_, Uuid>(sql).fetch_all(&pg.0).await.unwrap()
+        };
+        let team = TeamStore::list(&pg, ws, ann).await.unwrap()[0].id;
+        let new = NewIssue { title: "Fix it".into(), ..NewIssue::default() };
+        let issue = IssueStore::create(&pg, ws, ann, team, &new).await.unwrap();
+        said().await;
+
+        let mut tx = pg.0.begin().await.unwrap();
+        // A guest out of the team, and who did it: nothing is written for them.
+        let what = NewNotification::about_issue(Kind::Assigned, issue);
+        notify(&mut tx, ws, Some(ann), &[bob, guest, ann], &what).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(said().await, [bob.0]);
+        assert!(pg.notifications(ws, guest, 50).await.unwrap().is_empty());
+
+        let id = pg.notifications(ws, bob, 50).await.unwrap()[0].id;
+        pg.set_read(ws, bob, id, true).await.unwrap();
+        assert_eq!(said().await, [bob.0], "read");
+        pg.set_read(ws, bob, id, false).await.unwrap();
+        said().await;
+        pg.read_all(ws, bob).await.unwrap();
+        assert_eq!(said().await, [bob.0], "all read");
+        pg.archive(ws, bob, id).await.unwrap();
+        assert_eq!(said().await, [bob.0], "archived");
+    }
+
     #[sqlx::test]
     async fn the_purge_takes_only_notifications_archived_long_ago(pool: PgPool) {
         let pg = Postgres(pool);

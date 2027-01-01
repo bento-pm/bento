@@ -24,6 +24,25 @@ sha256sum --check --ignore-missing SHA256SUMS
 Unsigned, macOS says the app is damaged (`xattr -dr com.apple.quarantine /Applications/Bento.app` lets it open) and
 Windows SmartScreen warns before the installer runs.
 
+## Notifications
+
+While Bento is open, each new item of your inbox shows as a notification of your system, and pressing it opens its issue.
+The icon of the app counts what is unread. What you read on one device goes from the others. More than five at once show
+as one, and only the workspace on screen is told.
+
+Each device has its own choice, in **Settings → Preferences → Notifications on this device**:
+
+- **In the app for computers**, they are on. macOS asks you the first time; Linux takes a notification service, which
+  most desktops have. The count shows in the Dock of macOS, in the taskbar of Windows, and on Linux in the docks that
+  read it, such as Ubuntu's.
+- **In a browser**, they are off: turn them on, and the browser asks for your permission. It takes a browser on a
+  computer, an address in HTTPS (or `localhost`), and a tab left open. The count shows once Bento is installed from the
+  browser.
+- **On a phone**, there is none yet. [ADR-0055](https://github.com/bento-pm/bento/blob/main/docs/adr/0055-notifications-outside-the-app-and-how-a-server-reaches-phones.md)
+  says what it would take.
+
+If they are refused, the same line says so: allow Bento again in the settings of the system or of the browser.
+
 ## Phones
 
 The same client runs on Android and iOS. Under 600 points wide, the page takes the whole screen and the sidebar opens

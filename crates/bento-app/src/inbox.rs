@@ -90,7 +90,7 @@ fn actor_name(n: &Notification) -> &str {
 }
 
 /// One line under the title: the comment itself, or what happened.
-fn summary(n: &Notification) -> String {
+pub fn summary(n: &Notification) -> String {
     let first = |comment: &str| -> String {
         comment.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_owned()
     };
@@ -131,6 +131,7 @@ impl State {
                 }
                 self.inbox.error = None;
                 self.inbox.list = Some(list);
+                self.tell_inbox();
             }
             Err(failure) => self.inbox.error = Some(failure.message),
         }

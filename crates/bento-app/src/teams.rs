@@ -98,6 +98,7 @@ impl State {
         self.issues = Issues::kept();
         self.compose = Compose::default();
         self.inbox = crate::inbox::Inbox::default();
+        self.forget_told();
         self.attention = crate::attention::Attention::default();
         self.projects = crate::projects::Projects::default();
         self.views = crate::views::Views::default();

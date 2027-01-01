@@ -89,6 +89,7 @@ pub struct State {
     pub compose: Compose,
     pub drafts: crate::drafts::Drafts,
     pub inbox: crate::inbox::Inbox,
+    pub notify: crate::notify::Notify,
     pub attention: crate::attention::Attention,
     /// The reviews they began and left, by merge request.
     pub review_drafts: HashMap<String, crate::review::Draft>,
@@ -166,6 +167,7 @@ impl Default for State {
             detail: Detail::default(),
             compose: Compose::default(),
             inbox: crate::inbox::Inbox::default(),
+            notify: crate::notify::Notify::default(),
             attention: crate::attention::Attention::default(),
             review_drafts: HashMap::new(),
             projects: crate::projects::Projects::default(),
@@ -478,7 +480,8 @@ impl State {
                 }
                 tx.focus_when_shown(crate::inbox::LIST, false);
             }
-            Route::Preferences | Route::Workspaces | Route::Teams | Route::FirstSteps | Route::NotFound => {}
+            Route::Preferences => self.read_permission(),
+            Route::Workspaces | Route::Teams | Route::FirstSteps | Route::NotFound => {}
         }
         if matches!(self.route, Route::Workspaces | Route::NewWorkspace | Route::Workspace(_))
             && self.instance.is_none()
@@ -528,6 +531,7 @@ impl State {
         self.images.loaded.clear();
         self.teams = Teams::default();
         self.follow(None);
+        self.forget_told();
         self.issues = Issues::kept();
         self.detail = Detail::default();
         self.compose = Compose::default();

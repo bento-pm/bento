@@ -235,6 +235,7 @@ impl Page<'_> {
             .description(help);
         let keys = setting(self.t, t!("settings.keyboard-shortcuts"), help, keys, self.narrow());
         let email = self.email_notifications();
+        let device = crate::notify::line(self.s, self.t, self.narrow());
         let language = self.language();
         let name = t!("settings.home");
         let options = Home::ALL.map(|home| SelectOption::new(home.id(), home.label()));
@@ -250,7 +251,7 @@ impl Page<'_> {
             .child(section(self.t, t!("settings.appearance"), false))
             .child(appearance)
             .child(section(self.t, t!("settings.notifications"), false))
-            .child(card(self.t, [email]))
+            .child(card(self.t, crate::notify::HERE.then_some(device).into_iter().chain([email])))
     }
 
     /// The theme, then what is Bento's own to choose: the accent, the contrast and the room lines take.

@@ -48,6 +48,7 @@ mod live;
 mod login;
 mod members;
 mod merge_rules;
+mod notify;
 mod occurrences;
 mod pages;
 mod palette;
@@ -167,5 +168,5 @@ pub fn run() {
     #[cfg(target_arch = "wasm32")]
     let app =
         app.font_url("/assets/fonts/InterVariable.woff2").font_url_later("/assets/fonts/IBMPlexMono-Regular.woff2");
-    app.color_scheme(preference::theme().scheme()).run();
+    notify::attach(app).color_scheme(preference::theme().scheme()).run();
 }
