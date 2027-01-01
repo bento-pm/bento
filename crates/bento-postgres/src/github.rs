@@ -131,12 +131,13 @@ async fn one_of_each_group(tx: &mut PgConnection, ids: &[LabelId]) -> Result<Vec
     Ok(kept.into_iter().map(LabelId).collect())
 }
 
-/// The first state of the team of this kind, or else one as open or as over.
+/// The state of the team of this kind, its done one or the first, or else one as open or as over.
 async fn state_of(tx: &mut PgConnection, team: TeamId, kind: StateCategory) -> Result<WorkflowStateId> {
     let over = matches!(kind, StateCategory::Completed | StateCategory::Canceled);
     sqlx::query_scalar(
         "SELECT id FROM workflow_states WHERE team_id = $1
-         ORDER BY category = $2 DESC, (category IN ('completed', 'canceled')) = $3 DESC, position, id LIMIT 1",
+         ORDER BY category = $2 DESC, (category IN ('completed', 'canceled')) = $3 DESC,
+                  (role = 'done') IS TRUE DESC, position, id LIMIT 1",
     )
     .bind(team.0)
     .bind(kind.as_str())

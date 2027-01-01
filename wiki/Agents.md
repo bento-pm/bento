@@ -115,7 +115,7 @@ that was read.
   review says which one it was.
 - **Whoever launched the agent may approve its work.** To ask for someone else's eyes, use the branch protection of your
   forge.
-- **`changes_requested` sends the work back**: the issue goes to its team's first started state, and the agent goes on from
+- **`changes_requested` sends the work back**: the issue goes to its team's first started state but the one of reviews, and the agent goes on from
   its branch, told the text and every note with its file and line. If it cannot, the review is kept and
   `not_sent_back` says why: `not_granted` (you may not start this agent), `busy` (it already runs on this issue),
   `gone` or `over_budget`.

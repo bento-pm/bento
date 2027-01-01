@@ -590,6 +590,7 @@ fn only_its_people_and_the_admins_change_a_team() {
     let people = json(&vec![person("u1", false), person("u2", true)]);
     let mut app = App::signed_in(Route::Team("ops".into()), plain());
     app.answer("GET /api/v1/workspaces/b/teams/ops/members", Ok(&people));
+    app.answer("GET /api/v1/workspaces/b/teams/ops/states", Ok("[]"));
     assert!(app.0.find("save").is_none() && app.0.find("member-m-u2").is_none());
     app.click("member-m-u1");
     let joined = json(&vec![team("eng", false, true), team("ops", false, true)]);
@@ -5951,3 +5952,5 @@ fn a_page_is_kept_as_a_favorite_and_an_issue_is_peeked_at() {
     let s = &app.0.state;
     assert_eq!((s.look_in(false).accent, s.look_in(true).accent), (crate::theme::Accent::Sky, s.look.accent));
 }
+
+mod states;

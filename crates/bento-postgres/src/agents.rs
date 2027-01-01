@@ -481,7 +481,7 @@ mod tests {
         let migrations = sqlx::migrate!();
         migrations.run_to(24, &pool).await.unwrap();
         let pg = Postgres(pool);
-        let ws = first_workspace(&pg).await;
+        let ws = crate::schema_tests::old_workspace(&pg).await;
         let id: Uuid = sqlx::query_scalar(
             "INSERT INTO workspace_members (workspace_id, kind, name, role) VALUES ($1, 'agent', 'Old', 'member')
              RETURNING id",

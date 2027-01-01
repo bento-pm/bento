@@ -1,8 +1,9 @@
 # Recurring maintenance
 
 A recurring task opens an issue on each of its projects, assigned to an agent; the runner turns each one into a
-caffeine run. A run that ends with a pull request moves its issue to *In Review*; one that succeeds with nothing to
-change closes it, with a comment and a notification to the task's followers.
+caffeine run. A run that ends with a pull request moves its issue to *In Review*, or the status marked
+**Review** in the settings of its team; one that succeeds with nothing to change closes it, with a comment and a
+notification to the task's followers.
 
 This guide uses [caffeine](Caffeine) as the runner.
 

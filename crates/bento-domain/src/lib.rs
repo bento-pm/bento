@@ -101,4 +101,4 @@ pub use runners::{RegisteredRunner, RunnerDetails};
 pub use teams::{Team, TeamDetails, TeamPerson};
 pub use views::{SavedView, SavedViewDetails};
 pub use webhooks::{Delivery, DeliveryStatus, DueDelivery, NewWebhook, Outcome, Webhook};
-pub use workflow::{DEFAULT_STATES, DefaultState, StateCategory, WorkflowState};
+pub use workflow::{DEFAULT_STATES, DefaultState, NewState, StateCategory, StateChange, StateRole, WorkflowState};

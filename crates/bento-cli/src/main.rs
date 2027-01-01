@@ -869,6 +869,7 @@ mod tests {
             name: name.into(),
             category: StateCategory::Started,
             color: String::new(),
+            role: None,
         };
         let states = [state("In Progress"), state("In Review"), state("Done"), state("Done later")];
         let found = |wanted| named(&states, wanted).map(|state| state.name.as_str());

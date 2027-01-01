@@ -536,6 +536,12 @@ impl Issues {
         self.states.get(team).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// Takes the states of a team as they are now.
+    pub fn put_states(&mut self, team: String, states: Vec<WorkflowState>) {
+        self.states.insert(team, states);
+        self.arrange();
+    }
+
     pub fn person(&self, member: &str) -> Option<&TeamPerson> {
         self.people.get(member)
     }
@@ -1311,6 +1317,13 @@ impl State {
         self.load_tasks(made);
     }
 
+    /// The states of a team changed: reads them again, if they were ever asked.
+    pub fn states_changed(&mut self, team: String) {
+        if self.issues.states_asked.remove(&team) {
+            self.load_states([team]);
+        }
+    }
+
     /// Asks once for the states of each of these teams.
     pub fn load_states(&mut self, teams: impl IntoIterator<Item = String>) {
         let Some(workspace) = self.workspace_path() else { return };
@@ -1326,8 +1339,7 @@ impl State {
                 }
                 match states {
                     Ok(states) => {
-                        s.issues.states.insert(team, states);
-                        s.issues.arrange();
+                        s.issues.put_states(team, states);
                     }
                     Err(failure) => {
                         s.issues.states_asked.remove(&team);
@@ -1477,6 +1489,7 @@ pub mod tests {
             name: name.into(),
             category,
             color: "#f2c94c".into(),
+            role: None,
         };
         all.into_iter().map(state).collect()
     }

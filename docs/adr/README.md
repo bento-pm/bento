@@ -49,4 +49,5 @@
 | [0048](0048-the-configuration-file-makes-workspaces-and-does-not-manage-them.md) | The configuration file makes workspaces, and does not manage them | 2026-12-31 |
 | [0049](0049-github-issues-come-in-through-an-app-of-the-workspace.md) | GitHub issues come in through an app of the workspace, read by the server | 2026-12-31 |
 | [0050](0050-a-mention-in-a-description-is-told-once-its-writer-stops.md) | A mention in a description is told once its writer stops | 2027-01-01 |
+| [0051](0051-teams-edit-their-states-and-mark-the-two-bento-uses.md) | Teams edit their states, and mark the two that Bento uses | 2027-01-01 |
 | [0052](0052-filters-are-two-levels-of-conditions.md) | Filters are two levels of conditions, the same in the app, the API and the views | 2027-01-01 |

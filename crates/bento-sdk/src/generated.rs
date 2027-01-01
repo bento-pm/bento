@@ -1699,6 +1699,49 @@ impl Client {
         Self::json(request).await
     }
 
+    /// Add a state to a team
+    ///
+    /// It goes last of its category.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    ///
+    /// `POST /api/v1/workspaces/{id}/teams/{team}/states`
+    pub async fn create_state(&self, id: &str, team: &str, body: &bento_api::NewWorkflowState) -> Result<Vec<bento_api::WorkflowState>> {
+        let request = self.request(Method::POST, &format!("/api/v1/workspaces/{id}/teams/{team}/states", id = segment(id), team = segment(team))).json(body);
+        Self::json(request).await
+    }
+
+    /// Delete a state of a team
+    ///
+    /// Its issues go to another state of the team, and the saved views that name it name that one. What it did for Bento,
+    /// its role, goes there too, or else to another state of its category.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `state`: Id of the state
+    /// - `to`: Id of the state its issues go to
+    ///
+    /// `DELETE /api/v1/workspaces/{id}/teams/{team}/states/{state}`
+    pub async fn delete_state(&self, id: &str, team: &str, state: &str, to: &str) -> Result<Vec<bento_api::WorkflowState>> {
+        let request = self.request(Method::DELETE, &format!("/api/v1/workspaces/{id}/teams/{team}/states/{state}", id = segment(id), team = segment(team), state = segment(state))).query(&[Some(("to", to.to_string()))].into_iter().flatten().collect::<Vec<_>>());
+        Self::json(request).await
+    }
+
+    /// Change a state of a team
+    ///
+    /// Its category stays. The saved views that filter on it keep finding its issues.
+    ///
+    /// - `id`: Id of the workspace
+    /// - `team`: Id of the team
+    /// - `state`: Id of the state
+    ///
+    /// `PATCH /api/v1/workspaces/{id}/teams/{team}/states/{state}`
+    pub async fn change_state(&self, id: &str, team: &str, state: &str, body: &bento_api::WorkflowStateChange) -> Result<Vec<bento_api::WorkflowState>> {
+        let request = self.request(Method::PATCH, &format!("/api/v1/workspaces/{id}/teams/{team}/states/{state}", id = segment(id), team = segment(team), state = segment(state))).json(body);
+        Self::json(request).await
+    }
+
     /// Read the saved views
     ///
     /// - `id`: Id of the workspace

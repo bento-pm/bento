@@ -305,17 +305,17 @@ async fn next_number(tx: &mut PgConnection, workspace: WorkspaceId, team: TeamId
 /// Sorted, without twice the same.
 /// Sets when the issue must be done by: from when its clock started, the deadline of its team for its priority, while
 /// it is open. A new deadline is alerted of again.
-async fn reckon_sla(tx: &mut PgConnection, id: IssueId) -> Result<()> {
+pub(crate) async fn reckon_sla(tx: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
     sqlx::query(
         "UPDATE issues i SET sla_alerted = CASE WHEN d.due IS DISTINCT FROM i.sla_due_at THEN 0 ELSE i.sla_alerted END,
                              sla_due_at = d.due
          FROM (SELECT x.id, CASE WHEN x.completed_at IS NULL AND x.canceled_at IS NULL THEN x.sla_started_at
                    + (SELECT make_interval(mins => s.minutes) FROM team_slas s
                       WHERE s.team_id = x.team_id AND s.priority = x.priority) END AS due
-               FROM issues x WHERE x.id = $1) d
+               FROM issues x WHERE x.id = ANY($1)) d
          WHERE i.id = d.id",
     )
-    .bind(id.0)
+    .bind(ids)
     .execute(tx)
     .await
     .map_err(error)?;
@@ -643,7 +643,7 @@ pub(crate) async fn insert(
         write_criteria(tx, workspace, (by, person), id, (&ids, &new.criteria)).await?;
         said.insert("criteria".into(), json!(new.criteria));
     }
-    reckon_sla(tx, id).await?;
+    reckon_sla(tx, &[id.0]).await?;
     let issue = lock(tx, workspace, id).await?;
     said.extend(fields(&issue));
     log::event(tx, workspace, by, "issue.created", ("issue", id.0), &said.into()).await?;
@@ -812,7 +812,7 @@ pub(crate) async fn change(
     if saved.rows_affected() == 0 {
         return Err(StoreError::Invalid("state".into()));
     }
-    reckon_sla(tx, id).await?;
+    reckon_sla(tx, &[id.0]).await?;
     let new = lock(tx, workspace, id).await?;
     let (mut before, mut after) = (fields(&old), fields(&new));
     before.retain(|name, value| after.get(name) != Some(value));

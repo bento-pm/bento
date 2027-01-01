@@ -539,7 +539,7 @@ mod tests {
         let migrations = sqlx::migrate!();
         migrations.run_to(51, &pool).await.unwrap();
         let pg = Postgres(pool);
-        let workspace = first_workspace(&pg).await;
+        let workspace = crate::schema_tests::old_workspace(&pg).await;
         // Straight on the pool: the role of a workspace only comes with a later migration.
         let ann = sqlx::query_scalar("SELECT id FROM workspace_members").fetch_one(&pg.0).await.map(MemberId).unwrap();
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
