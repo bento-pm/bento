@@ -27,6 +27,7 @@ mod mentions;
 mod merge_rules;
 mod oauth;
 mod projects;
+mod pull_requests;
 mod recurring_tasks;
 mod results;
 mod reviews;

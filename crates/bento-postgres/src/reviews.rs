@@ -239,7 +239,7 @@ mod tests {
         let push = async |head: &str, state| {
             let mut link = LinkStore::list(&pg, ws, issue).await.unwrap().remove(0);
             (link.head, link.state) = (Some(head.into()), Some(state));
-            pg.upsert(ws, admin, &link, None).await.unwrap();
+            pg.upsert(ws, admin, &link, (None, None)).await.unwrap();
         };
         push("aaa", LinkState::Open).await;
         assert_eq!(pg.review(ws, admin, &review("aaa", Verdict::Approved)).await.unwrap(), SentBack::No);
@@ -312,7 +312,7 @@ mod tests {
             merge: None,
             updated_at: Utc::now(),
         };
-        pg.upsert(ws, admin, &link, None).await.unwrap();
+        pg.upsert(ws, admin, &link, (None, None)).await.unwrap();
         for verdict in [Verdict::ChangesRequested, Verdict::Approved] {
             let said = NewReview {
                 issue,
@@ -370,7 +370,7 @@ mod tests {
                 merge: None,
                 updated_at: Utc::now(),
             };
-            (id, pg.upsert(ws, admin, &link, None).await.unwrap().1)
+            (id, pg.upsert(ws, admin, &link, (None, None)).await.unwrap().1)
         };
         let review = async |head: &str| {
             let said = NewReview {

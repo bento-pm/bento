@@ -23,12 +23,12 @@ use crate::{
     MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange, MilestoneId, NewAgent,
     NewApiKey, NewGitHubSync, NewInvitation, NewIssue, NewReview, NewState, NewTokens, NewWebhook, Notice,
     Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, PendingLink, Presence, Project,
-    ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails,
-    RecurringTaskId, RegisteredRunner, Relation, ReportedError, Review, Role, Runner, RunnerDetails, RunnerId,
-    RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder,
-    SessionReport, SessionStatus, SignInAttempt, SignedIn, StateChange, Step, StoredImage, Suggestion,
-    SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook,
-    WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, WorkflowStateId, Workspace, WorkspaceAi,
+    ProjectChange, ProjectDetails, ProjectId, Proof, PullRequestStates, PurgedIssues, RecurringTask,
+    RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, ReportedError, Review, Role, Runner,
+    RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd,
+    SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, SignedIn, StateChange, Step, StoredImage,
+    Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId,
+    Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, WorkflowStateId, Workspace, WorkspaceAi,
     WorkspaceDetails, WorkspaceId,
 };
 
@@ -787,13 +787,14 @@ pub trait LinkStore: Send + Sync {
     /// Adds it, or changes the one of the issue at its URL. Without an attachment it keeps the one it had; with a new
     /// one it deletes the old, unless a review was made on it. Merged or closed, it deletes those kept for its reviews.
     /// Returns the ids of those deleted. `NotFound`: the issue is in the trash. `Invalid("attachment")` or
-    /// `Invalid("session")`: one of another issue. `commits` replace the ones it had; none: it keeps them.
+    /// `Invalid("session")`: one of another issue. `commits` replace the ones it had; none: it keeps them. `closes`: a
+    /// merge request moves the issue as its team chose, and it says, or not, that it closes it; none: the issue stays.
     async fn upsert(
         &self,
         workspace: WorkspaceId,
         by: MemberId,
         link: &ExternalLink,
-        commits: Option<&LinkCommits>,
+        (commits, closes): (Option<&LinkCommits>, Option<bool>),
     ) -> Result<(ExternalLink, Vec<AttachmentId>)>;
     /// Asks for the merge of this commit. `NotFound`: the issue is in the trash. `Invalid`: `link` (no such merge
     /// request), `closed` (not open), `head` (at another commit), `mergeable`, `review` (its last one does not approve
@@ -837,6 +838,16 @@ pub trait LinkStore: Send + Sync {
     async fn find_external_ref(&self, workspace: WorkspaceId, external_ref: &ExternalRef) -> Result<IssueId>;
     /// Sorted by host.
     async fn forges(&self, workspace: WorkspaceId) -> Result<Vec<Forge>>;
+    /// Where the issues of a team go along with their merge requests.
+    async fn pull_request_states(&self, workspace: WorkspaceId, team: TeamId) -> Result<PullRequestStates>;
+    /// `Invalid`: a state of another team.
+    async fn set_pull_request_states(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        team: TeamId,
+        states: &PullRequestStates,
+    ) -> Result<()>;
     /// Replaces them all.
     async fn set_forges(&self, workspace: WorkspaceId, by: MemberId, forges: &[Forge]) -> Result<()>;
 }

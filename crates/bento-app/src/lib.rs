@@ -57,6 +57,7 @@ mod project_github;
 mod projects;
 mod prose;
 mod providers;
+mod pull_requests;
 mod recurring;
 mod refs;
 mod repositories;
