@@ -5446,6 +5446,186 @@ fn an_admin_looks_at_an_extension_adds_it_approves_more_and_removes_it() {
 }
 
 #[test]
+fn an_admin_connects_github_and_sees_each_step_checked() {
+    use bento_api::{GitHubProblem as Problem, GitHubStatus as Status, GitHubStep as Step};
+    const PATH: &str = "/api/v1/workspaces/a/github";
+    let look = |app: &mut App, now: f64| app.0.update(|s, tx| s.check_github(now, tx));
+    let mut member = account(false);
+    member.workspaces = vec![workspace("a", Role::Member)];
+    assert_eq!(*App::signed_in(Route::GitHub, member).route(), Route::Workspaces, "admins only");
+
+    let none = bento_api::GitHub { ready: false, app: None, checks: vec![], accounts: vec![] };
+    let mut app = App::signed_in(Route::GitHub, account(false));
+    look(&mut app, 0.0);
+    app.answer(&format!("GET {PATH}"), Ok(&json(&none)));
+    assert!(app.0.find("github-no-key").is_some() && app.0.find("github-new").is_none(), "the server has no key");
+    look(&mut app, 9.0);
+    assert!(app.0.state.client.sent.is_empty(), "not so soon");
+    look(&mut app, 10.0);
+    app.answer(&format!("GET {PATH}"), Ok(&json(&bento_api::GitHub { ready: true, ..none.clone() })));
+
+    app.type_in("github-organization", "not a name");
+    app.click("save");
+    assert!(app.0.find("notice").is_some() && app.0.state.client.sent.is_empty());
+    app.type_in("github-organization", " umami ");
+    app.click("save");
+    let start = "http://localhost/api/v1/github/new?state=x";
+    let sent = app.answer(&format!("POST {PATH}/setup"), Ok(&format!(r#"{{"url":"{start}"}}"#)));
+    assert_eq!(sent, r#"{"organization":"umami"}"#);
+    let opened = |app: &mut App| app.0.take_url_requests().iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(opened(&mut app), [start]);
+
+    // Made, and not installed yet: the way there is a button, and Bento looks again.
+    let check = |step, status, problem| bento_api::GitHubCheck { step, status, problem, detail: None };
+    let install = "https://github.com/apps/bento/installations/new";
+    let mut got = bento_api::GitHub {
+        ready: true,
+        app: Some(bento_api::GitHubApp {
+            name: "Bento".into(),
+            url: "https://github.com/apps/bento".into(),
+            install_url: install.into(),
+            created_at: "2026-12-31T10:00:00Z".into(),
+        }),
+        checks: vec![
+            check(Step::App, Status::Done, None),
+            check(Step::Installed, Status::Waiting, None),
+            check(Step::Webhooks, Status::Waiting, None),
+        ],
+        accounts: vec![],
+    };
+    look(&mut app, 20.0);
+    app.answer(&format!("GET {PATH}"), Ok(&json(&got)));
+    app.click("github-there");
+    assert_eq!(opened(&mut app), [install]);
+    look(&mut app, 21.0);
+    got.checks[1] = check(Step::Installed, Status::Failed, Some(Problem::Suspended));
+    app.answer(&format!("GET {PATH}"), Ok(&json(&got)));
+    assert!(app.0.find("github-there").is_some());
+
+    got.checks[1] = check(Step::Installed, Status::Done, None);
+    got.checks[2] = check(Step::Webhooks, Status::Skipped, Some(Problem::NoWebhook));
+    got.accounts = vec![bento_api::GitHubAccount {
+        login: "umami".into(),
+        url: "https://github.com/x".into(),
+        total: 1,
+        repositories: vec![bento_api::GitHubRepository { name: "umami/tea".into(), private: true }],
+    }];
+    look(&mut app, 31.0);
+    app.answer(&format!("GET {PATH}"), Ok(&json(&got)));
+    assert!(app.0.find("github-there").is_none() && app.0.find("github-account-umami").is_some());
+    look(&mut app, 99.0);
+    assert!(app.0.state.client.sent.is_empty(), "all is done: it stops looking");
+
+    app.click("github-leave");
+    app.click("github-leave-confirm");
+    app.answer(&format!("DELETE {PATH}"), Ok(""));
+    look(&mut app, 100.0);
+    app.answer(&format!("GET {PATH}"), Ok(&json(&bento_api::GitHub { ready: true, ..none })));
+    assert!(app.0.find("github-new").is_some());
+}
+
+#[test]
+fn an_admin_brings_the_issues_of_a_repository_into_a_project_and_sees_them_come() {
+    use bento_api::{GitHubSyncProblem as Problem, GitHubSyncStatus as Status};
+    const PROJECT: &str = "/api/v1/workspaces/a/projects/p1";
+    const ADDRESS: &str = "https://github.com/acme/app";
+    let github = format!("{PROJECT}/github");
+    let (get, post) = (format!("GET {github}"), format!("POST {github}"));
+    let with = |all: &[&str]| {
+        let one = |address: &&str| bento_api::ProjectRepository {
+            address: (*address).to_owned(),
+            provider: bento_api::LinkProvider::Github,
+        };
+        json(&bento_api::Project { repositories: all.iter().map(one).collect(), ..project("p1", "Launch") })
+    };
+    let look = |app: &mut App, now: f64| app.0.update(|s, tx| s.check_project_github(now, tx));
+    let sync = bento_api::GitHubSync {
+        address: ADDRESS.into(),
+        repository: "acme/app".into(),
+        team: "eng".into(),
+        follow: true,
+        status: Status::Waiting,
+        problem: None,
+        total: None,
+        issues: 0,
+        skipped: 0,
+        read_at: None,
+    };
+    let says =
+        |sync: &bento_api::GitHubSync| json(&bento_api::ProjectGitHub { connected: true, syncs: vec![sync.clone()] });
+    let route = || Route::Project { workspace: "team-a".into(), id: "p1".into(), issues: false };
+
+    // Just added, its issues are proposed. Without an app, the dialog leads to the assistant.
+    let mut app = App::signed_in(route(), account(false));
+    app.answer(&format!("GET {PROJECT}"), Ok(&with(&[])));
+    app.answer(PEOPLE, Ok(&people()));
+    look(&mut app, 0.0);
+    assert!(!app.0.state.client.sent.iter().any(|(sent, _)| sent.path == github), "nothing to look at");
+    app.click("repository-add");
+    app.type_in("repository-address", ADDRESS);
+    app.press(Key::Enter);
+    app.answer(&format!("PATCH {PROJECT}"), Ok(&with(&[ADDRESS])));
+    app.click("project-github-offer");
+    look(&mut app, 1.0);
+    app.answer(&get, Ok(&json(&bento_api::ProjectGitHub::default())));
+    assert!(app.0.find("project-github-connect").is_some() && app.0.find("project-github-start").is_none());
+    app.click("project-github-cancel");
+
+    // From its menu, once connected. What is refused is said there.
+    app.click(&format!("repository-more-{ADDRESS}"));
+    app.click("repository-issues");
+    look(&mut app, 2.0);
+    app.answer(&get, Ok(&json(&bento_api::ProjectGitHub { connected: true, syncs: vec![] })));
+    app.click("project-github-once");
+    app.click("project-github-start");
+    app.answer(&post, Err(409));
+    assert!(app.0.find("project-github-refused").is_some() && app.0.find("project-github-connect").is_some());
+    app.click("project-github-follow");
+    app.click("project-github-start");
+    let sent = app.answer(&post, Ok(&says(&sync)));
+    assert!(sent.contains(&format!(r#""address":"{ADDRESS}""#)) && sent.contains(r#""follow":true"#), "{sent}");
+    assert!(app.0.find("project-github-dialog").is_none() && app.0.find("project-github-acme/app").is_some());
+
+    // It looks often while they come, then now and then.
+    look(&mut app, 3.0);
+    let running = bento_api::GitHubSync { status: Status::Running, total: Some(4), issues: 1, ..sync.clone() };
+    app.answer(&get, Ok(&says(&running)));
+    look(&mut app, 4.0);
+    assert!(app.0.state.client.sent.is_empty(), "not so soon");
+    look(&mut app, 5.0);
+    let done = bento_api::GitHubSync {
+        status: Status::Done,
+        issues: 4,
+        skipped: 1,
+        read_at: Some("2026-12-31T10:00:00Z".into()),
+        ..running
+    };
+    app.answer(&get, Ok(&says(&done)));
+    look(&mut app, 30.0);
+    assert!(app.0.state.client.sent.is_empty());
+    look(&mut app, 65.0);
+    let failed = bento_api::GitHubSync { status: Status::Failed, problem: Some(Problem::NoAccess), ..done };
+    app.answer(&get, Ok(&says(&failed)));
+    assert!(app.0.find("project-github-retry-acme/app").is_some());
+
+    app.click("project-github-stop-acme/app");
+    app.click("project-github-stop-confirm-acme/app");
+    let none = json(&bento_api::ProjectGitHub { connected: true, syncs: vec![] });
+    app.answer(&format!("DELETE {github}?address=https%3A%2F%2Fgithub.com%2Facme%2Fapp"), Ok(&none));
+    assert!(app.0.find("project-github-acme/app").is_none());
+
+    // A member sees how it goes, and changes nothing.
+    let mut member = account(false);
+    member.workspaces = vec![workspace("a", Role::Member)];
+    let mut app = App::signed_in(route(), member);
+    app.answer(&format!("GET {PROJECT}"), Ok(&with(&[ADDRESS])));
+    app.answer(PEOPLE, Ok(&people()));
+    look(&mut app, 0.0);
+    app.answer(&get, Ok(&says(&failed)));
+    assert!(app.0.find("project-github-acme/app").is_some() && app.0.find("project-github-stop-acme/app").is_none());
+}
+
+#[test]
 fn what_an_extension_adds_to_the_menu_of_an_issue_opens_from_the_keyboard() {
     let mut app = App::with_issue("ENG-1", &issue("1", "eng-todo", Priority::None));
     app.0.update(|s, _| s.detail.actions = vec![extension_action(bento_api::ActionTarget::Issue, "1")]);

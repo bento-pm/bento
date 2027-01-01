@@ -1247,6 +1247,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     content = content.child(mark(t, &project.color, 36.0)).child(identity(s, t, project, editable));
     content = content.child(properties(s, t, project, editable, layer));
     content = content.children(crate::repositories::view(s, t, project, editable, TEXT.min(room), layer));
+    content = content.children(crate::project_github::view(s, t, project));
     content = content.child(progress(s, t, project));
     content = content.children(crate::drafts::button(s, t, Place::Project).map(|ask| row().ml(-8.0).child(ask)));
     content = content.children(crate::drafts::panel(s, t, &Place::Project));
@@ -1270,6 +1271,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     if let Some(deleting) = &s.projects.deleting {
         layer.push(delete_dialog(s, t, project, deleting, window));
     }
+    layer.extend(crate::project_github::dialog(s, t, project, window));
     col().h_full().child(header(s, t, project, false, narrow, layer)).child(line(t, "project-header-line")).child(body)
 }
 

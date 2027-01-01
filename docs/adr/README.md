@@ -47,3 +47,4 @@
 | [0046](0046-the-database-refuses-the-rows-of-another-workspace.md) | The database refuses the rows of another workspace, through a role taken by each transaction | 2026-12-30 |
 | [0047](0047-the-groups-of-a-provider-give-roles-from-the-configuration-file.md) | The groups of a provider give roles, from the configuration file | 2026-12-30 |
 | [0048](0048-the-configuration-file-makes-workspaces-and-does-not-manage-them.md) | The configuration file makes workspaces, and does not manage them | 2026-12-31 |
+| [0049](0049-github-issues-come-in-through-an-app-of-the-workspace.md) | GitHub issues come in through an app of the workspace, read by the server | 2026-12-31 |
