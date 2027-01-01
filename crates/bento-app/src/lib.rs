@@ -27,6 +27,7 @@ mod cycles;
 mod decisions;
 mod documents;
 mod drafts;
+mod enroll;
 mod evidence;
 mod exports;
 mod extensions;

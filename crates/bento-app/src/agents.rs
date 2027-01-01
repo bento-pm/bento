@@ -37,7 +37,7 @@ pub struct Agents {
     /// The agent the form changes. `None`: it makes a new one.
     editing: Option<String>,
     /// The one just made or given a new key, with its token: the server gives it only once.
-    made: Option<AgentKey>,
+    pub made: Option<AgentKey>,
     /// The people of the workspace, for the names of owners and grants.
     people: Vec<Member>,
     grant_menu: MenuState,
@@ -80,6 +80,8 @@ impl State {
 
     pub fn open_agents(&mut self) {
         self.agents = Agents::default();
+        self.enroll = crate::enroll::Enroll::default();
+        self.load_agent_machines();
         let Some(path) = self.agents_path() else { return };
         self.get(&path, |s, list: Result<Vec<Agent>, Failure>, _| s.got_agents(list));
         let Some(workspace) = self.workspace_path() else { return };
@@ -105,6 +107,14 @@ impl State {
             Ok(list) => self.agents.list = Some(list),
             Err(failure) => self.fail(failure.message),
         }
+    }
+
+    /// An agent made or changed elsewhere takes its place in the list.
+    pub fn keep_agent(&mut self, agent: Agent) {
+        let list = self.agents.list.get_or_insert_default();
+        list.retain(|known| known.id != agent.id);
+        list.push(agent);
+        list.sort_by_key(|a| a.name.to_lowercase());
     }
 
     /// Fills the form with an agent, to change it.
@@ -234,22 +244,32 @@ impl Page<'_> {
         if let Some(made) = &s.agents.made {
             page = page.child(made_card(t, made));
         }
-        page = page.child(self.agent_form(s.agents.made.is_none()));
+        // Admins manage them all; the others, theirs.
+        let admin = self.account.current().is_some_and(bento_api::Workspace::is_admin);
+        if admin {
+            let add = button(t, t!("enroll.open"), Tone::Primary, true)
+                .key("enroll-open")
+                .on_press(|s: &mut State, tx: &mut Tx| s.open_enroll(None, tx));
+            page = page.child(row().mb(24.0).child(add));
+            self.enroll_dialog();
+        }
+        // Only an admin registers the machine an agent works on: the others make theirs with its own key.
+        if !admin || s.agents.editing.is_some() {
+            page = page.child(self.agent_form(s.agents.made.is_none()));
+        }
         let Some(list) = &s.agents.list else {
             return page.child(label(t!("agents.loading"), UI, t.text_secondary).mt(24.0).role("status"));
         };
         if let Some(agent) = s.agents.editing.as_ref().and_then(|id| list.iter().find(|a| &a.id == id)) {
             page = page.child(self.grants(agent));
         }
-        // Admins manage them all; the others, theirs.
-        let admin = self.account.current().is_some_and(bento_api::Workspace::is_admin);
         let me = self.account.current().map(|w| w.member.as_str());
         let shown: Vec<&Agent> = list.iter().filter(|a| admin || a.owner.as_deref() == me).collect();
         if shown.is_empty() {
             return page;
         }
         let title = if admin { t!("agents.agents") } else { t!("agents.my-agents") };
-        page.child(section(t, title, false)).child(card(t, shown.into_iter().map(|agent| self.agent_row(agent))))
+        page.child(section(t, title, false)).child(card(t, shown.into_iter().map(|agent| self.agent_row(agent, admin))))
     }
 
     /// Who may start the agent being changed, and a menu to grant it to more.
@@ -378,13 +398,27 @@ impl Page<'_> {
             ))
     }
 
-    fn agent_row(&self, agent: &Agent) -> El {
+    /// Whether a machine is there to do its work. `None` until the server says.
+    fn machine_line(&self, agent: &Agent) -> Option<El> {
+        let t = self.t;
+        let all = self.s.enroll.runners.as_ref()?.iter().filter(|runner| runner.agent == agent.id);
+        // One that is there wins over those that are not.
+        let (words, ink) = match all.max_by_key(|runner| runner.online) {
+            Some(runner) if runner.online => (t!("enroll.ready-on", machine = runner.name), t.success_text),
+            Some(runner) => (t!("enroll.offline", machine = runner.name), t.text_secondary),
+            None => (t!("enroll.no-machine").to_owned(), t.text_secondary),
+        };
+        Some(label(words, MINI, ink).wrap().key(format!("agent-machine-{}", agent.id)))
+    }
+
+    fn agent_row(&self, agent: &Agent, admin: bool) -> El {
         let t = self.t;
         let words = col()
             .grow(1.0)
             .min_w(0.0)
             .gap(2.0)
             .child(label(agent.name.clone(), UI_MEDIUM, t.text).truncate())
+            .children(self.machine_line(agent))
             .child(label(details(agent), MINI, t.text_secondary).wrap())
             .child(label(owner_line(self.s, agent), MINI, t.text_secondary).wrap());
         let busy = self.s.busy;
@@ -400,6 +434,16 @@ impl Page<'_> {
         let id = agent.id.clone();
         let off = button(t!("agents.deactivate"), "deactivate-agent", t!("agents.deactivate-of", name = agent.name))
             .on_press(move |s: &mut State| s.deactivate_agent(&id));
+        let there = |all: &Vec<bento_api::Runner>| all.iter().any(|r| r.agent == agent.id && r.online);
+        let alone = self.s.enroll.runners.as_ref().is_some_and(|all| !there(all));
+        let shown = agent.clone();
+        let set_up = (admin && alone).then(|| {
+            small_button(t, t!("enroll.set-up"), Tone::Secondary)
+                .key(format!("set-up-agent-{}", agent.id))
+                .label(t!("enroll.title-of", name = agent.name))
+                .disabled(busy)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.open_enroll(Some(shown.clone()), tx))
+        });
         row()
             .key(format!("agent-{}", agent.id))
             .w_full()
@@ -409,6 +453,7 @@ impl Page<'_> {
             .gap(8.0)
             .center_y()
             .child(words)
+            .children(set_up)
             .child(edit)
             .child(key)
             .child(off)

@@ -42,7 +42,7 @@ It takes an up-to-date Chrome or Edge on a computer, and not a private window.
    }
    ```
 
-   Leave it out of **Settings → Runners**: an agent with a registered runner is for registered runners only.
+   Leave it out of **Settings → Machines**: an agent with a registered runner is for registered runners only.
 
 | Setting | |
 |---|---|

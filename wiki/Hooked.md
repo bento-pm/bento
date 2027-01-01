@@ -9,7 +9,7 @@ Bento stops the session there.
 
 1. In Bento, **Settings → Agents**: make an agent, `interactive`. Add it to the teams whose issues it takes (it reads
    and comments on them as a member).
-2. **Settings → Runners**, as an admin: register the machine, with its name, its labels and the agents it runs. Copy its
+2. **Settings → Machines**, as an admin: register the machine, with its name, its labels and the agents it runs. Copy its
    key.
 3. In hooked, install the [Bento extension](https://github.com/batleforc/hooked-ext-bento), switch it on, and set
    **Bento URL** to this server, such as `https://bento.example.com`. The machine must reach it.
