@@ -32,7 +32,8 @@ place. The row is really deleted: whatever points to a state must say, with a fo
 refuses the deletion or forgets the state.
 
 **Saved views name states by their id** (ADR-0052), so a rename leaves them as they are. A deletion rewrites those of the
-team that name the state, in the same transaction: they name the one that took its issues. Names are unique in a team whatever their case.
+team that name the state, in the same transaction: they name the one that took its issues. Names are unique in a
+team whatever their case.
 
 **The event of a deletion keeps the category of the state.** Charts are replayed from events: an issue that was done in a
 state deleted since still counts as done then. It is newer than any event that names the state, so it is purged last.
