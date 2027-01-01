@@ -233,7 +233,7 @@ pub(super) fn done(text: String, data: impl Serialize) -> Result<Done, Refusal> 
 }
 
 /// A list, under its name: structured content is an object.
-fn listed<T: Serialize>(name: &'static str, list: Vec<T>, text: String) -> Result<Done, Refusal> {
+pub(super) fn listed<T: Serialize>(name: &'static str, list: Vec<T>, text: String) -> Result<Done, Refusal> {
     done(text, BTreeMap::from([(name, list)]))
 }
 

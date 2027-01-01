@@ -53,4 +53,5 @@
 | [0052](0052-filters-are-two-levels-of-conditions.md) | Filters are two levels of conditions, the same in the app, the API and the views | 2027-01-01 |
 | [0053](0053-a-template-writes-only-what-nobody-typed.md) | A template writes only what nobody typed, and what it names may be gone | 2027-01-01 |
 | [0054](0054-the-server-moves-an-issue-along-with-its-pull-requests.md) | The server moves an issue along with its pull requests, and never back | 2027-01-01 |
+| [0056](0056-the-latest-update-of-a-project-says-its-health.md) | The latest update of a project says its health | 2027-01-01 |
 | [0058](0058-a-reminder-is-a-notification-that-has-not-arrived-yet.md) | A reminder is a notification that has not arrived yet | 2027-01-01 |

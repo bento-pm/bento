@@ -16,20 +16,20 @@ use crate::{
     Cycle, CycleId, CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery,
     DueSuggestion, EmailNotifications, ErrorTarget, Event, EventId, Export, ExportId, Extension, ExtensionId,
     ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, GitHubApp, GitHubComment, GitHubIssue,
-    GitHubSync, GitHubSyncProblem, Granted, Grantee, Held, IdentityProvider, IdentityProviderDetails,
+    GitHubSync, GitHubSyncProblem, Granted, Grantee, Health, Held, IdentityProvider, IdentityProviderDetails,
     IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId,
     InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, IssueTemplate, IssueTemplateId, KeyBearer,
     Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest, Member, MemberId,
     MergeCandidate, MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange,
     MilestoneId, NamedTemplate, NewAgent, NewApiKey, NewGitHubSync, NewInvitation, NewIssue, NewReview, NewState,
     NewTokens, NewWebhook, Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome,
-    PendingLink, Presence, Project, ProjectChange, ProjectDetails, ProjectId, Proof, PullRequestStates, PurgedIssues,
-    RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation, ReportedError, Review, Role,
-    Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack,
-    SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, SignedIn, StateChange, Step,
-    StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User,
-    UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState, WorkflowStateId, Workspace,
-    WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    PendingLink, Presence, Project, ProjectChange, ProjectDetails, ProjectId, ProjectUpdate, ProjectUpdateId, Proof,
+    PullRequestStates, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId, RegisteredRunner, Relation,
+    ReportedError, Review, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView, SavedViewDetails, SavedViewId,
+    Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport, SessionStatus, SignInAttempt, SignedIn,
+    StateChange, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails, TeamFlow, TeamId, TeamPerson,
+    Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked, WorkflowState,
+    WorkflowStateId, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -1077,7 +1077,7 @@ pub trait ProjectStore: Send + Sync {
         id: ProjectId,
         change: &ProjectChange,
     ) -> Result<()>;
-    /// Its issues stay, out of any project; its milestones and its docs go.
+    /// Its issues stay, out of any project; its milestones, its updates and its docs go.
     async fn delete_project(&self, workspace: WorkspaceId, by: MemberId, id: ProjectId) -> Result<()>;
     /// Last in the project.
     async fn create_milestone(
@@ -1111,6 +1111,34 @@ pub trait ProjectStore: Send + Sync {
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: ProjectId, update: &[u8]) -> Result<()>;
     /// As `IssueStore::settle`.
     async fn settle(&self, workspace: WorkspaceId, id: ProjectId) -> Result<()>;
+}
+
+/// What people said of how a project goes. Who sees the project, and who may write, is the caller's business.
+#[async_trait]
+pub trait ProjectUpdateStore: Send + Sync {
+    /// The latest first.
+    async fn project_updates(&self, workspace: WorkspaceId, project: ProjectId) -> Result<Vec<ProjectUpdate>>;
+    async fn project_update(&self, workspace: WorkspaceId, id: ProjectUpdateId) -> Result<ProjectUpdate>;
+    /// `NotFound`: no such project, or deleted.
+    async fn post_project_update(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        project: ProjectId,
+        health: Health,
+        body: &str,
+    ) -> Result<ProjectUpdateId>;
+    /// Edited, when it says something else.
+    async fn edit_project_update(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        id: ProjectUpdateId,
+        health: Health,
+        body: &str,
+    ) -> Result<()>;
+    /// For good.
+    async fn delete_project_update(&self, workspace: WorkspaceId, by: MemberId, id: ProjectUpdateId) -> Result<()>;
 }
 
 /// The initiatives of a workspace: every member sees them all. Who may change one is the caller's business.

@@ -63,6 +63,7 @@ pub const RESERVED_URL_KEYS: [&str; 27] = [
 pub const TEAM_KEY_INVALID: &str = "Key can use 1 to 7 letters and digits, and must start with a letter.";
 pub const COLOR_INVALID: &str = "A color must look like #5e6ad2.";
 pub const COMMENT_INVALID: &str = "A comment must be between 1 and 10,000 characters.";
+pub const PROJECT_UPDATE_INVALID: &str = "An update must be between 1 and 10,000 characters.";
 pub const IMAGE_TOO_BIG: &str = "The image must be 512 KB or smaller.";
 pub const IMAGE_UNKNOWN: &str = "The image must be a PNG, JPEG, WebP or GIF file.";
 pub const FILE_NAME_INVALID: &str = "A file name must be between 1 and 255 characters, without a slash.";
@@ -490,7 +491,7 @@ pub fn valid_criterion(text: &str) -> bool {
     !text.is_empty() && text.chars().count() <= CRITERION_MAX && !text.chars().any(char::is_control)
 }
 
-/// `body` is already trimmed.
+/// Or the text of a project update. `body` is already trimmed.
 pub fn valid_comment(body: &str) -> bool {
     !body.is_empty() && body.chars().count() <= 10_000
 }

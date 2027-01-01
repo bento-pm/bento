@@ -158,6 +158,8 @@ struct Rows {
     suggestions: Vec<(WorkspaceId, bento_domain::Suggestion)>,
     initiatives: Vec<(bento_domain::Initiative, String)>,
     docs: Vec<(bento_domain::Doc, String)>,
+    /// The latest last.
+    project_updates: Vec<bento_domain::ProjectUpdate>,
 }
 
 impl Rows {
@@ -940,6 +942,7 @@ impl ProjectStore for Memory {
             details: d.clone(),
             creator: Some(by),
             progress: Progress::default(),
+            health: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
             started_at: None,
@@ -1950,6 +1953,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         labels: memory.clone(),
         views: memory.clone(),
         projects: memory.clone(),
+        project_updates: memory.clone(),
         initiatives: memory.clone(),
         docs: memory.clone(),
         cycles: memory.clone(),
@@ -6387,6 +6391,7 @@ mod mcp_steer;
 mod mcp_work;
 mod merge_rules;
 mod oauth;
+mod project_updates;
 mod pull_requests;
 mod reviews;
 mod rounds;

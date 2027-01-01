@@ -111,7 +111,7 @@ pub struct Projects {
     pub tab: Tab,
     /// The one whose page is open, with its description and milestones.
     pub open: Option<Project>,
-    open_asked: u64,
+    pub(crate) open_asked: u64,
     pub open_error: Option<String>,
     /// The milestones of the projects read whole, by project.
     milestones: HashMap<String, Vec<Milestone>>,
@@ -131,6 +131,7 @@ pub struct Projects {
     /// The milestone being renamed, and its name as typed.
     renaming: Option<(String, TextEdit)>,
     pub repositories: crate::repositories::Repositories,
+    pub updates: crate::project_updates::Updates,
     /// The target date of each milestone, as typed.
     milestone_dates: HashMap<String, TextEdit>,
     pub deleting: Option<Deleting>,
@@ -288,6 +289,7 @@ impl State {
         if fresh {
             self.leave_project(tx);
             self.projects.open_error = None;
+            self.projects.updates = crate::project_updates::Updates::default();
             tx.focus_when_shown(PAGE, false);
             // Its page lists its docs and names its initiative.
             self.load_docs();
@@ -300,7 +302,7 @@ impl State {
         self.refresh_project_id(id.to_owned());
     }
 
-    fn refresh_project(&mut self) {
+    pub(crate) fn refresh_project(&mut self) {
         let Some(id) = self.projects.open.as_ref().map(|open| open.id.clone()) else { return };
         self.refresh_project_id(id);
     }
@@ -320,6 +322,7 @@ impl State {
                 Err(failure) => s.projects.open_error = Some(failure.message),
             }
         });
+        self.load_project_updates(&id);
     }
 
     /// Shows what the server has. What is being typed stays.
@@ -382,6 +385,8 @@ impl State {
         page.open_asked = page.open_asked.wrapping_add(1);
         (page.new_milestone, page.renaming, page.deleting) = (None, None, None);
         page.repositories = crate::repositories::Repositories::default();
+        page.updates = crate::project_updates::Updates::default();
+        self.drop_draft(&Place::Project);
         self.detail.editing = None;
     }
 
@@ -690,10 +695,10 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
         Some(_) => {
             let progress = (t!("projects.progress"), 92.0);
             let columns = if narrow {
-                columns(t, &[progress])
+                columns(t, &[(t!("updates.health"), 48.0), progress])
             } else {
-                let lead = (t!("projects.lead"), LEAD);
-                columns(t, &[lead, (t!("projects.target-date"), 96.0), (t!("projects.teams"), 72.0), progress])
+                let (health, lead) = ((t!("updates.health"), HEALTH), (t!("projects.lead"), LEAD));
+                columns(t, &[health, lead, (t!("projects.target-date"), 96.0), (t!("projects.teams"), 72.0), progress])
             };
             let rows = page.shown().map(|project| {
                 // The row itself is a link: the line of the list is around it.
@@ -722,6 +727,8 @@ pub fn list(s: &State, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
 
 /// How wide the column of a photo is: that of its name.
 pub(crate) const LEAD: f32 = 76.0;
+
+const HEALTH: f32 = 112.0;
 
 /// The names of the columns over a list, each as wide as its column. The name of the row takes what is left.
 pub(crate) fn columns(t: &Theme, names: &[(&str, f32)]) -> El {
@@ -768,6 +775,16 @@ fn project_row(s: &State, t: &Theme, project: &Project, narrow: bool) -> El {
         .child(name);
     let mut told: Vec<String> =
         Some(project.summary.clone()).filter(|summary| !summary.is_empty()).into_iter().collect();
+    let health = project.health.map(|health| (health, crate::project_updates::health_name(health)));
+    told.extend(health.map(|(_, name)| name.to_owned()));
+    line = line.child(
+        row()
+            .w(if narrow { 48.0 } else { HEALTH })
+            .gap(6.0)
+            .center_y()
+            .children(health.map(|(health, name)| crate::project_updates::health_icon(t, health).help(name)))
+            .children(health.filter(|_| !narrow).map(|(_, name)| label(name, MINI, t.text_secondary).truncate())),
+    );
     if !narrow {
         let target = project.target_date.as_deref().map(short_day).unwrap_or_default();
         let teams = project.teams.iter().filter_map(|id| s.teams.list.iter().flatten().find(|team| team.id == *id));
@@ -1249,8 +1266,7 @@ pub fn page(s: &State, t: &Theme, window: (f32, f32), narrow: bool, layer: &mut 
     content = content.children(crate::repositories::view(s, t, project, editable, TEXT.min(room), layer));
     content = content.children(crate::project_github::view(s, t, project));
     content = content.child(progress(s, t, project));
-    content = content.children(crate::drafts::button(s, t, Place::Project).map(|ask| row().ml(-8.0).child(ask)));
-    content = content.children(crate::drafts::panel(s, t, &Place::Project));
+    content = content.child(crate::project_updates::view(s, t, project));
     let name = format!("{PROJECT}{}", project.id);
     let text = project.description.as_deref().unwrap_or_default();
     content = content
@@ -1696,7 +1712,8 @@ fn delete_dialog(s: &State, t: &Theme, project: &Project, deleting: &Deleting, w
                 .gap(6.0)
                 .child(fact(t, &icons::ISSUES, tn!("projects.delete-issues-stay", issues)))
                 .child(fact(t, &icons::MILESTONE, tn!("projects.delete-milestones", milestones.len())))
-                .child(fact(t, &icons::EDIT, t!("projects.delete-description").to_owned()));
+                .child(fact(t, &icons::EDIT, t!("projects.delete-description").to_owned()))
+                .child(fact(t, &icons::REPLY, t!("projects.delete-updates").to_owned()));
             let delete = button(t, t!("projects.delete"), Tone::Danger, !s.busy).key("project-confirm-delete");
             (t!("projects.delete-title", name = project.name), facts, delete.on_press(State::delete_project))
         }
