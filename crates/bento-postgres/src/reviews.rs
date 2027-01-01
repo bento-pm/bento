@@ -30,12 +30,13 @@ struct Row {
     replaced: bool,
 }
 
-/// The work is back: the issue goes to its team's first `started` state. One closed, or there already, stays.
+/// The work is back: the issue goes to its team's first `started` state but the one of reviews. One closed, or
+/// there already, stays.
 async fn to_work(tx: &mut PgConnection, workspace: WorkspaceId, by: MemberId, issue: IssueId) -> Result<()> {
     let first: Option<Uuid> = sqlx::query_scalar(
         "SELECT f.id FROM issues i JOIN workflow_states s ON s.id = i.state_id
          JOIN LATERAL (SELECT d.id FROM workflow_states d WHERE d.team_id = i.team_id AND d.category = 'started'
-                       ORDER BY d.position, d.id LIMIT 1) f ON f.id <> i.state_id
+                       ORDER BY (d.role = 'review') IS TRUE, d.position, d.id LIMIT 1) f ON f.id <> i.state_id
          WHERE i.id = $1 AND s.category NOT IN ('completed', 'canceled')",
     )
     .bind(issue.0)

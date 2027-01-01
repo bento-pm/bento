@@ -71,7 +71,7 @@ fn query(file: &str) -> Option<String> {
         "teams" => list(
             "SELECT t.id, t.key, t.name, t.private, t.triage, t.created_at,
                     (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'category', s.category,
-                             'color', s.color) ORDER BY s.position), '[]')
+                             'color', s.color, 'role', s.role) ORDER BY s.position), '[]')
                      FROM workflow_states s WHERE s.team_id = t.id) AS states,
                     (SELECT COALESCE(jsonb_agg(tm.member_id ORDER BY tm.member_id), '[]')
                      FROM team_members tm WHERE tm.team_id = t.id) AS members

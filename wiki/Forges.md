@@ -4,7 +4,8 @@
 Bento runs the same without it, and shows nothing of code until an integration writes some. A merge request whose
 branch, title or description names an issue (`ENG-12`) is linked to it, with its state and its CI. It shows in the
 issue's **Code** section, as a dot in the lists, and on the run of the agent that pushed the branch. Once merged,
-"Closes ENG-12" (or *fixes*, *resolves*) moves the issue to its team's done state.
+"Closes ENG-12" (or *fixes*, *resolves*) moves the issue to its team's done state: the one marked **Merged** in the
+settings of the team, under **Statuses**.
 
 ## Without it: the repositories of a project
 

@@ -46,8 +46,8 @@ How a runner works, whichever key it has:
   the runner still only pulls.
 - A runner that waits for a person to pick a session, rather than claiming, says it is there with
   `POST /runners/presence`, so it stays listed online. A registered runner need not: any of its calls says so.
-- A session that finishes `succeeded` with a pull request moves its issue to its team's review state, the last
-  `started` one, as a change by the agent in the same transaction, unless it is there already or closed: what is left
+- A session that finishes `succeeded` with a pull request moves its issue to its team's review state
+  (ADR-0051), as a change by the agent in the same transaction, unless it is there already or closed: what is left
   is a review.
 
 - A runner says of each criterion of the issue whether it holds and what shows it (`PUT …/evidence`). It is a claim by

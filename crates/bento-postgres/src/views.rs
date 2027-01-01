@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use bento_domain::ports::{Result, SavedViewStore, StoreError};
-use bento_domain::{ChangeOp, MemberId, SavedView, SavedViewDetails, SavedViewId, TeamId, WorkspaceId};
+use bento_domain::{ChangeOp, MemberId, SavedView, SavedViewDetails, SavedViewId, TeamId, WorkflowState, WorkspaceId};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -48,6 +48,60 @@ async fn logged(
     let payload = json!({ "team": view.team, "owner": view.owner, "shared": shared });
     log::event(tx, workspace, by, name, ("view", view.id.0), &payload).await?;
     log::change(tx, workspace, ("view", view.id.0), op, &payload).await
+}
+
+/// Puts `to` wherever a filter holds `from`, once in each list. Whether it held it.
+pub(crate) fn replace(filter: &mut Value, from: &Value, to: &Value) -> bool {
+    if filter == from {
+        to.clone_into(filter);
+        return true;
+    }
+    // Every one of them: `any` would stop at the first.
+    let mut found = false;
+    match filter {
+        Value::Array(list) => {
+            list.iter_mut().for_each(|value| found |= replace(value, from, to));
+            let mut kept = false;
+            list.retain(|value| !found || value != to || !std::mem::replace(&mut kept, true));
+        }
+        Value::Object(fields) => fields.values_mut().for_each(|value| found |= replace(value, from, to)),
+        _ => {}
+    }
+    found
+}
+
+/// The saved views of the team name its states: those that name `old` name `new` from now.
+pub(crate) async fn follow_state(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    team: TeamId,
+    (old, new): (&WorkflowState, &WorkflowState),
+) -> Result<()> {
+    // As the API's `StateName`.
+    let named = |state: &WorkflowState| json!({ "category": state.category.as_str(), "name": state.name });
+    let rows: Vec<ViewRow> = sqlx::query_as(
+        "SELECT id, team_id, owner_id, name, shared, filter, created_at, updated_at FROM saved_views
+         WHERE workspace_id = $1 AND team_id = $2 ORDER BY id FOR UPDATE",
+    )
+    .bind(workspace.0)
+    .bind(team.0)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(error)?;
+    for mut view in rows.into_iter().map(view) {
+        if !replace(&mut view.details.filter, &named(old), &named(new)) {
+            continue;
+        }
+        sqlx::query("UPDATE saved_views SET filter = $2, updated_at = now() WHERE id = $1")
+            .bind(view.id.0)
+            .bind(&view.details.filter)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        logged(tx, workspace, by, "view.updated", &view, view.details.shared, ChangeOp::Upsert).await?;
+    }
+    Ok(())
 }
 
 #[async_trait]

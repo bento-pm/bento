@@ -535,6 +535,29 @@ impl Issues {
         self.states.get(team).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// Takes the states of a team as they are now. A filter on one that was renamed follows it.
+    pub fn put_states(&mut self, team: String, states: Vec<WorkflowState>) {
+        let named = |state: &WorkflowState| Trait::State {
+            category: state.category,
+            name: state.name.clone(),
+            color: state.color.clone(),
+        };
+        let old = self.states.insert(team, states.clone()).unwrap_or_default();
+        for (old, new) in old.iter().filter_map(|old| Some((old, states.iter().find(|new| new.id == old.id)?))) {
+            let (was, is) = (named(old), named(new));
+            if was.key() == is.key() || !self.wants(&was) {
+                continue;
+            }
+            let others = self.states.values().flatten().any(|state| named(state).key() == was.key());
+            let keys = self.wanted.entry(kind(&was)).or_default();
+            if !others {
+                keys.remove(&was.key());
+            }
+            keys.insert(is.key(), is);
+        }
+        self.arrange();
+    }
+
     pub fn person(&self, member: &str) -> Option<&TeamPerson> {
         self.people.get(member)
     }
@@ -1411,6 +1434,13 @@ impl State {
         self.load_tasks(made);
     }
 
+    /// The states of a team changed: reads them again, if they were ever asked.
+    pub fn states_changed(&mut self, team: String) {
+        if self.issues.states_asked.remove(&team) {
+            self.load_states([team]);
+        }
+    }
+
     /// Asks once for the states of each of these teams.
     pub fn load_states(&mut self, teams: impl IntoIterator<Item = String>) {
         let Some(workspace) = self.workspace_path() else { return };
@@ -1426,8 +1456,7 @@ impl State {
                 }
                 match states {
                     Ok(states) => {
-                        s.issues.states.insert(team, states);
-                        s.issues.arrange();
+                        s.issues.put_states(team, states);
                     }
                     Err(failure) => {
                         s.issues.states_asked.remove(&team);
@@ -1577,6 +1606,7 @@ pub mod tests {
             name: name.into(),
             category,
             color: "#f2c94c".into(),
+            role: None,
         };
         all.into_iter().map(state).collect()
     }
