@@ -25,7 +25,7 @@ Bento reprenait déjà la géométrie de Linear : panneau inset, sidebar de 244p
 | 7 | Rien pour couper les animations dans l'app | Accessibilité | Fait : réglage, en plus du système |
 | 8 | Regroupement par projet, cycle ou label ; sous-groupes | Liste | Fait, côté client (§6) |
 | 9 | Favoris, aperçu d'une issue (`Espace`), repli d'un groupe (`T`) | Liste, sidebar | Fait, favoris gardés par appareil |
-| 10 | Filtres ET/OU et opérateurs (« is not », « before ») | Filtres | À faire : touche l'API des vues |
+| 10 | Filtres ET/OU et opérateurs (« is not », « before ») | Filtres | Fait : groupes de conditions (ADR-0052) |
 | 11 | Thèmes clair et sombre choisis séparément, taille du texte, page d'accueil | Préférences | Fait : un accent par thème, quatre tailles, quatre pages |
 | 12 | Panneau de propriétés repliable sur la page d'une issue | Détail | Fait : le panneau se replie en bandeau |
 | 13 | Même composition que Linear : un seul panneau, des filets entre les groupes | Liste, tableau, issue | Fait (§3, « La boîte ouverte ») |
@@ -64,7 +64,8 @@ Ce qui ne change pas : la police (Inter Variable, IBM Plex Mono), les rayons des
 | Accent, contraste, densité, animations : gardés par appareil (cookie sur le web, `Prefs` sur le bureau) | `preference.rs`, `state.rs` |
 | Carte « Apparence » des préférences | `settings.rs` |
 | Bouton principal à l'encre | `ui.rs`, `login.rs`, `members.rs`, `settings.rs` |
-| Puces des filtres actifs, ordre inversé, groupes vides, ligne cochée teintée de l'accent | `list.rs`, `issues.rs` |
+| Ordre inversé, groupes vides, ligne cochée teintée de l'accent | `list.rs`, `issues.rs` |
+| Menu des filtres, puces des conditions et de leurs groupes | `filters.rs` |
 | Sections repliables de la sidebar ; `F`, `⇧ V`, `⌘ B` | `ui.rs`, `shell.rs`, `shortcuts.rs` |
 
 | Cadre ouvert, `tile`, `corners`, `GUTTER`, `TAG` ; onglet à l'encre, trait de la sidebar, état vide en boîte, interrupteurs à plat | `ui.rs`, `theme.rs` |
@@ -94,7 +95,6 @@ Ce qui demande le serveur, et n'est donc pas fait :
 
 | Quoi | Ce qu'il faudrait |
 |---|---|
-| Filtres ET/OU et opérateurs (« n'est pas », « avant ») | Un arbre de conditions dans `ViewFilter` à la place des listes par propriété, et la même chose dans la requête des issues |
 | Des favoris qui suivent le compte d'un appareil à l'autre | Une table des favoris par membre et ses routes ; ils tiennent aujourd'hui dans une préférence de l'appareil, vingt au plus |
 | Le nom d'un favori qui pointe une vue ou un projet | Vient avec la table ci-dessus : l'appareil ne garde que l'adresse, et nomme l'issue par son identifiant, l'équipe par son nom, le reste par son type |
 
@@ -105,6 +105,6 @@ Côté client :
 - L'aperçu montre le début de la description en texte brut, sans rendu Markdown, et ne s'édite pas.
 - Le thème séparé clair/sombre porte sur l'accent ; le contraste et la densité valent pour les deux.
 - L'ordre inversé, les groupes vides et les sous-groupes sont gardés par appareil dans les listes. Une vue enregistrée a les siens, avec son regroupement : la quitter rend ceux de l'appareil.
-- Une application installée avant ces champs ne lit plus aucune vue dès que l'une d'elles s'en sert : il faut la mettre à jour.
+- Une application installée avant les groupes de conditions ne lit plus les vues : le serveur lui dit de se mettre à jour, et elle l'affiche (ADR-0052).
 - Les groupes vides ne valent que pour le regroupement par statut.
 - Le logo et les favicons n'ont pas changé : ils portaient déjà la prune.

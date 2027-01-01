@@ -70,6 +70,7 @@ fn query(file: &str) -> Option<String> {
         ),
         "teams" => list(
             "SELECT t.id, t.key, t.name, t.private, t.triage, t.created_at,
+                    t.default_template_id AS default_template,
                     (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'category', s.category,
                              'color', s.color, 'role', s.role) ORDER BY s.position), '[]')
                      FROM workflow_states s WHERE s.team_id = t.id) AS states,
@@ -196,6 +197,16 @@ fn query(file: &str) -> Option<String> {
                         (SELECT COALESCE(jsonb_agg(l.label_id ORDER BY l.label_id), '[]')
                          FROM recurring_task_labels l WHERE l.task_id = t.id) AS labels
                  FROM recurring_tasks t WHERE t.workspace_id = $1"
+            ),
+            "x.created_at, x.id",
+        ),
+        "issue_templates" => list(
+            &format!(
+                "SELECT t.id, t.team_id AS team, t.name, t.title, t.description, {priority} AS priority,
+                        t.assignee_id AS assignee, t.criteria, t.created_at,
+                        (SELECT COALESCE(jsonb_agg(l.label_id ORDER BY l.label_id), '[]')
+                         FROM issue_template_labels l WHERE l.template_id = t.id) AS labels
+                 FROM issue_templates t WHERE t.workspace_id = $1"
             ),
             "x.created_at, x.id",
         ),

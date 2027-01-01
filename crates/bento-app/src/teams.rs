@@ -205,6 +205,7 @@ impl State {
         self.load_flow();
         self.load_pull_requests();
         self.load_budget();
+        self.load_templates();
         let team = self.edited_team().map(|team| team.id.clone());
         self.load_states(team);
     }
@@ -438,7 +439,8 @@ impl Page<'_> {
                 .label(t!("teams.recurring-tasks-label"));
             page = page
                 .child(section(t, t!("teams.recurring-tasks"), false))
-                .child(card(t, [link(line, Route::RecurringTasks(team.id.clone()))]));
+                .child(card(t, [link(line, Route::RecurringTasks(team.id.clone()))]))
+                .child(self.team_templates(team, may_change));
         }
         let Some(team) = editing else { return page };
         if !form.people.is_empty() {

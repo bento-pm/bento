@@ -116,6 +116,7 @@ pub struct State {
     pub rules: crate::merge_rules::Rules,
     pub extensions: crate::extensions::Extensions,
     pub recurring: crate::recurring::Recurring,
+    pub templates: crate::templates::Templates,
     pub images: Images,
     /// A newer desktop app, once GitHub said so.
     #[cfg(not(target_arch = "wasm32"))]
@@ -191,6 +192,7 @@ impl Default for State {
             rules: crate::merge_rules::Rules::default(),
             extensions: crate::extensions::Extensions::default(),
             recurring: crate::recurring::Recurring::default(),
+            templates: crate::templates::Templates::default(),
             images: Images::default(),
             #[cfg(not(target_arch = "wasm32"))]
             update: None,
@@ -310,6 +312,7 @@ impl State {
             | Route::Team(_)
             | Route::RecurringTasks(_)
             | Route::Labels
+            | Route::Templates
             | Route::ApiKeys
             | Route::ConnectedApps
                 if account.current().is_none() =>
@@ -418,6 +421,7 @@ impl State {
             Route::RecurringTasks(_) => self.open_recurring(),
             Route::NewTeam | Route::Team(_) => self.open_team(tx),
             Route::Labels => self.open_labels(),
+            Route::Templates => self.open_templates(),
             Route::Members => {
                 self.members.dialog = None;
                 self.load_members();

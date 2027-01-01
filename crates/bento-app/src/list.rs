@@ -4,8 +4,7 @@ use std::rc::Rc;
 
 use bento_api::{Account, Issue, IssueChange, Priority, StateCategory, Workspace};
 use rune::{
-    Autofill, Color, El, GrowthSpec, HasPopup, Icon, Key, KeyEvent, LiveRegion, Mods, ScrollSpec, TextEdit, Tx, col,
-    el, icon, row, spacer, text_input,
+    Color, El, GrowthSpec, HasPopup, Icon, Key, KeyEvent, LiveRegion, Mods, ScrollSpec, Tx, col, el, icon, row, spacer,
 };
 use rune_kit::{Checkbox, Menu, MenuEntry, MenuItem, Switch};
 
@@ -135,7 +134,7 @@ pub fn view(
     let head = if list.is_empty() {
         head
     } else {
-        head.child(line("header-line")).child(toolbar(s, t, layer)).children(filter_chips(s, t))
+        head.child(line("header-line")).child(toolbar(s, t, layer)).children(crate::filters::chips(s, t))
     };
     // The lines and the board draw their own compartments; anything else is one.
     let own = error.is_none() && s.teams.list.is_some() && !list.waiting() && !list.rows.is_empty();
@@ -221,7 +220,7 @@ fn toolbar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
     let filter = if list.filtered() { t.button_rim(filter.fill(t.tertiary_selected)) } else { filter };
     let display = icon_small_button(t, &icons::DISPLAY, t!("list.display"), Tone::Secondary);
     let mut bar = row().key("issues-toolbar").h(40.0).px(12.0).gap(8.0).center_y();
-    bar = bar.child(filter_menu(s, t).trigger(filter).build(&t.kit, layer));
+    bar = bar.child(crate::filters::menu(s, t).trigger(filter).build(&t.kit, layer));
     if list.filtered() {
         let clear = small_button(t, t!("list.clear-filters"), Tone::Ghost).key("clear-filters");
         bar = bar.child(clear.on_press(|s: &mut State| s.issues.clear_filters()));
@@ -246,191 +245,6 @@ fn toolbar(s: &State, t: &Theme, layer: &mut Vec<El>) -> El {
     )
     .child(spacer().key("toolbar-gap"))
     .child(display_menu(s, t).trigger(display).build(&t.kit, layer))
-}
-
-/// What the list is filtered by, each with a cross that lets it go: one sees why an issue is missing.
-fn filter_chips(s: &State, t: &Theme) -> Option<El> {
-    let list = &s.issues;
-    if !list.filtered() {
-        return None;
-    }
-    let chip = |key: String, mark: El, name: String| {
-        let cross = el()
-            .size(24.0, 24.0)
-            .center()
-            .radius(radius::SMALL)
-            .role("button")
-            .key(format!("unfilter-{key}"))
-            .label(t!("list.remove-filter", name = name))
-            .hover_fill(t.tertiary_hover)
-            .focus_ring(1.0, 0.0, t.accent)
-            .child(icon(&icons::CLOSE, 12.0).color(t.text_secondary));
-        let chip = row().h(26.0).pl(8.0).pr(1.0).gap(6.0).center_y().radius(radius::CONTROL).fill(t.accent_tint);
-        (chip.border(HAIRLINE, t.border_solid).child(mark).child(label(name, MINI_MEDIUM, t.text).truncate()), cross)
-    };
-    let traits = list.wanted_traits().map(|of| {
-        let (chip, cross) = chip(of.key(), mark(t, list, &s.images, of), group_name(s, of));
-        let of = of.clone();
-        chip.child(cross.on_press(move |s: &mut State| s.issues.toggle(&of)))
-    });
-    let labels = list.labels_wanted.iter().filter_map(|id| s.labels.get(id)).map(|label| {
-        let dot = el().size(8.0, 8.0).radius(4.0).fill(crate::labels::color(&label.color)).a11y_hidden();
-        let (chip, cross) = chip(format!("label-{}", label.id), dot, label.name.clone());
-        let id = label.id.clone();
-        chip.child(cross.on_press(move |s: &mut State| s.issues.toggle_label(&id)))
-    });
-    let task = list.task_wanted.iter().map(|task| {
-        let name = task.as_ref().and_then(|id| list.tasks.get(id).cloned());
-        let name = name.unwrap_or_else(|| t!("list.any-recurring-task").to_owned());
-        let glyph = icon(&icons::RECURRING, 14.0).color(t.text_secondary).a11y_hidden();
-        let (chip, cross) = chip("task".to_owned(), glyph, name);
-        let task = task.clone();
-        chip.child(cross.on_press(move |s: &mut State| s.issues.toggle_task(task.clone())))
-    });
-    let chips = row().key("filter-chips").h(36.0).px(12.0).gap(6.0).center_y().role("group");
-    Some(chips.label(t!("list.filters")).children(traits).children(labels).children(task))
-}
-
-fn filter_menu(s: &State, t: &Theme) -> Menu {
-    let list = &s.issues;
-    let menu = crate::ui::menu("filter-menu")
-        .label(t!("list.filter"))
-        .gutter(4.0)
-        .min_width(224.0)
-        .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
-            s.issues.filter_query = TextEdit::default();
-            let ring = tx.focus_visible();
-            tx.focus_when_shown("filter-query", ring);
-        })
-        .open_state(&list.filter_menu, |s: &mut State| &mut s.issues.filter_menu);
-    // What it offers is gathered from every issue: only once it is open, not at each frame of the list.
-    if !list.filter_menu.is_open() {
-        return menu;
-    }
-    let mine = s.route == Route::Issues;
-    let kinds = [
-        (GroupBy::State, t!("common.status"), &icons::STATE_STARTED),
-        (GroupBy::Priority, t!("common.priority"), &icons::PRIORITY_HIGH),
-        (GroupBy::Assignee, t!("common.assignee"), &icons::PROFILE),
-        (GroupBy::Ci, t!("list.ci"), &icons::STATE_STARTED),
-    ];
-    let has_ci = list.has_ci();
-    let kinds = kinds
-        .into_iter()
-        .filter(|(by, ..)| !(mine && *by == GroupBy::Assignee))
-        .filter(|(by, ..)| *by != GroupBy::Ci || has_ci);
-    let value = |of: Trait| {
-        let key = format!("filter-{}", of.key());
-        let item = MenuItem::new(list.name_of(&of))
-            .key(key.clone())
-            .lead(mark(t, list, &s.images, &of))
-            .checked(list.wants(&of))
-            .close_on_select(false);
-        (key, item.on_select(move |s: &mut State| s.issues.toggle(&of)))
-    };
-    // Typed: the values that match, of every kind. Otherwise the kinds, each with its values.
-    let query = list.filter_query.text.trim().to_lowercase();
-    // The labels the issues hold.
-    let held = list.labels_held();
-    let labels = s.labels.list.iter().filter(|label| held.contains(label.id.as_str()));
-    let label_value = |label: &bento_api::Label| {
-        let id = label.id.clone();
-        let key = format!("filter-label-{id}");
-        let dot = el().size(8.0, 8.0).radius(4.0).fill(crate::labels::color(&label.color)).a11y_hidden();
-        let item = MenuItem::new(label.name.clone())
-            .key(key.clone())
-            .lead(row().size(16.0, 16.0).center().child(dot))
-            .checked(list.labels_wanted.contains(&id))
-            .close_on_select(false);
-        (key, item.on_select(move |s: &mut State| s.issues.toggle_label(&id)))
-    };
-    let mut items: Vec<(String, MenuItem)> = if query.is_empty() {
-        kinds
-            .map(|(by, name, glyph)| {
-                let entries = list.choices(by).into_iter().map(|of| MenuEntry::item(value(of).1)).collect();
-                let key = format!("filter-{}", name.to_lowercase());
-                let kind = MenuItem::new(name).key(key.clone()).icon(glyph);
-                (key, kind.submenu_entries(entries).submenu_gutter(5.0).submenu_min_width(200.0))
-            })
-            .collect()
-    } else {
-        kinds
-            .flat_map(|(by, ..)| list.choices(by))
-            .filter(|of| list.name_of(of).to_lowercase().contains(&query))
-            .map(value)
-            .collect()
-    };
-    if query.is_empty() {
-        let entries: Vec<MenuEntry> = labels.map(|label| MenuEntry::item(label_value(label).1)).collect();
-        if !entries.is_empty() {
-            let kind = MenuItem::new(t!("common.labels")).key("filter-labels").icon(&icons::LABEL);
-            items.push((
-                "filter-labels".to_owned(),
-                kind.submenu_entries(entries).submenu_gutter(5.0).submenu_min_width(200.0),
-            ));
-        }
-    } else {
-        items.extend(labels.filter(|label| label.name.to_lowercase().contains(&query)).map(label_value));
-    }
-    // The recurring tasks that made issues here, by name, after "any of them".
-    let mut tasks: Vec<(String, String)> =
-        list.tasks_held().into_iter().map(|id| (crate::occurrences::task_name(s, id), id.to_owned())).collect();
-    tasks.sort();
-    let task_value = |task: Option<String>, name: String| {
-        let key = format!("filter-task-{}", task.as_deref().unwrap_or("any"));
-        let glyph = icon(&icons::RECURRING, 16.0).color(t.text_secondary).a11y_hidden();
-        let item = MenuItem::new(name)
-            .key(key.clone())
-            .lead(glyph)
-            .checked(list.task_wanted.as_ref() == Some(&task))
-            .close_on_select(false);
-        (key, item.on_select(move |s: &mut State| s.issues.toggle_task(task.clone())))
-    };
-    if !tasks.is_empty() {
-        let any = (None, t!("list.any-recurring-task").to_owned());
-        let values = std::iter::once(any).chain(tasks.into_iter().map(|(name, id)| (Some(id), name)));
-        if query.is_empty() {
-            let entries = values.map(|(task, name)| MenuEntry::item(task_value(task, name).1)).collect();
-            let kind = MenuItem::new(t!("list.recurring-task")).key("filter-tasks").icon(&icons::RECURRING);
-            items.push((
-                "filter-tasks".to_owned(),
-                kind.submenu_entries(entries).submenu_gutter(5.0).submenu_min_width(200.0),
-            ));
-        } else {
-            items.extend(
-                values
-                    .filter(|(_, name)| name.to_lowercase().contains(&query))
-                    .map(|(task, name)| task_value(task, name)),
-            );
-        }
-    }
-    let first = items.first().map(|(key, _)| key.clone());
-    let field = text_input(&list.filter_query, UI)
-        .single_line()
-        .key("filter-query")
-        .label(t!("list.filter"))
-        .w_full()
-        .py(2.5)
-        .autofill(Autofill::Off)
-        .color(t.text)
-        .caret_color(t.accent)
-        .placeholder(t!("list.filter-placeholder"), t.text_tertiary)
-        .on_edit(|s: &mut State| &mut s.issues.filter_query)
-        // Down goes to the first choice, as in Linear.
-        .on_input_key(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
-            let down = event.key == Key::Down;
-            if let Some(first) = first.as_deref().filter(|_| down) {
-                // The field lets go, or it would take the focus back.
-                s.issues.filter_query.focused = false;
-                tx.focus(first, true);
-            }
-            down
-        });
-    let menu = menu.custom(row().h(32.0).px(8.0).center_y().child(field)).separator();
-    if items.is_empty() {
-        return menu.custom(row().h(32.0).px(8.0).center_y().child(label(t!("list.no-results"), UI, t.text_secondary)));
-    }
-    items.into_iter().fold(menu, |menu, (_, item)| menu.item(item))
 }
 
 /// How the list is grouped and ordered, and what its lines show.

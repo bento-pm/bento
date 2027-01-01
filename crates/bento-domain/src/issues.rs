@@ -2,8 +2,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
 use crate::{
-    CriterionId, CycleId, IssueId, LabelId, MemberId, MilestoneId, MovedBy, ProjectId, RecurringTaskId, TeamId,
-    TeamKey, WorkflowStateId,
+    Conditions, CriterionId, CycleId, IssueId, LabelId, MemberId, MilestoneId, MovedBy, ProjectId, RecurringTaskId,
+    TeamId, TeamKey, WorkflowStateId,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -161,6 +161,7 @@ pub struct IssueFilter {
     pub trashed: bool,
     /// Only those in triage (`true`), or only those out of it (`false`).
     pub triage: Option<bool>,
+    pub conditions: Conditions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
