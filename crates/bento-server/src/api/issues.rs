@@ -501,6 +501,9 @@ pub(super) async fn create(
     } else {
         members_only(&team_seen)?;
     }
+    // What a template brings, nobody wrote here: a program may have (ADR-0053).
+    let by_hand = by_hand && body.template.is_none();
+    let body = super::issue_templates::fill(stores, workspace, &team_seen, body).await?;
     let new = bento_domain::NewIssue {
         title: title(&body.title)?,
         description: description(body.description)?,

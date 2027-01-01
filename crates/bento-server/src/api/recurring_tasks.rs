@@ -65,20 +65,12 @@ fn body(task: bento_domain::RecurringTask) -> RecurringTask {
         let later = details.schedule.runs_after(next, NEXT_RUNS.saturating_sub(1)).unwrap_or_default();
         std::iter::once(next).chain(later).map(date).collect()
     });
-    let template = details.template;
     RecurringTask {
         id: task.id.to_string(),
         team: task.team.to_string(),
         name: details.name,
         projects: details.projects.iter().map(ToString::to_string).collect(),
-        template: IssueTemplate {
-            title: template.title,
-            description: template.description,
-            labels: template.labels.iter().map(ToString::to_string).collect(),
-            priority: priority_body(template.priority),
-            assignee: template.assignee.map(|member| member.to_string()),
-            criteria: template.criteria,
-        },
+        template: template_body(details.template),
         schedule: Schedule { cron: details.schedule.cron, time_zone: details.schedule.time_zone },
         paused: details.paused,
         next_run_at: task.next_run_at.map(date),
@@ -89,7 +81,18 @@ fn body(task: bento_domain::RecurringTask) -> RecurringTask {
     }
 }
 
-fn name(name: &str) -> Result<String, Refusal> {
+pub(super) fn template_body(template: bento_domain::IssueTemplate) -> IssueTemplate {
+    IssueTemplate {
+        title: template.title,
+        description: template.description,
+        labels: template.labels.iter().map(ToString::to_string).collect(),
+        priority: priority_body(template.priority),
+        assignee: template.assignee.map(|member| member.to_string()),
+        criteria: template.criteria,
+    }
+}
+
+pub(super) fn name(name: &str) -> Result<String, Refusal> {
     let name = name.trim();
     if rules::valid_title(name) { Ok(name.into()) } else { Err(Refusal::invalid(rules::TITLE_INVALID)) }
 }
@@ -104,7 +107,7 @@ fn subscribers(ids: &[String]) -> Result<Vec<MemberId>, Refusal> {
     ids.iter().map(one).collect()
 }
 
-fn template(sent: IssueTemplate) -> Result<bento_domain::IssueTemplate, Refusal> {
+pub(super) fn template(sent: IssueTemplate) -> Result<bento_domain::IssueTemplate, Refusal> {
     Ok(bento_domain::IssueTemplate {
         title: title(&sent.title)?,
         description: description(sent.description)?,

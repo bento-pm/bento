@@ -16,6 +16,8 @@ use crate::route::Route;
 use crate::state::{Notice, State};
 use crate::view;
 
+mod templates;
+
 fn workspace(id: &str, role: Role) -> Workspace {
     Workspace {
         id: id.into(),
@@ -61,7 +63,7 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 14] = [
+const SIDE: [&str; 15] = [
     "/extension-actions",
     "/merge-rules",
     "/budget",
@@ -76,6 +78,7 @@ const SIDE: [&str; 14] = [
     "/docs",
     "/initiatives",
     "/external_links",
+    "/issue-templates",
 ];
 
 /// The app, the time of its last frame, and the agents it may not start: the others it may.
@@ -587,7 +590,7 @@ fn only_its_people_and_the_admins_change_a_team() {
     // Ada is a plain member of the workspace `b`, and not in `ops`.
     let plain = || Account { current_workspace: Some("b".into()), ..account(false) };
     let people = json(&vec![person("u1", false), person("u2", true)]);
-    let mut app = App::signed_in(Route::Team("ops".into()), plain());
+    let mut app = App::signed_in_at(App::open_sized(Route::Team("ops".into()), 1600.0), plain(), &[]);
     app.answer("GET /api/v1/workspaces/b/teams/ops/members", Ok(&people));
     assert!(app.0.find("save").is_none() && app.0.find("member-m-u2").is_none());
     app.click("member-m-u1");

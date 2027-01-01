@@ -194,6 +194,7 @@ impl State {
         self.load_team_people();
         self.load_flow();
         self.load_budget();
+        self.load_templates();
     }
 
     fn load_team_people(&mut self) {
@@ -425,7 +426,8 @@ impl Page<'_> {
                 .label(t!("teams.recurring-tasks-label"));
             page = page
                 .child(section(t, t!("teams.recurring-tasks"), false))
-                .child(card(t, [link(line, Route::RecurringTasks(team.id.clone()))]));
+                .child(card(t, [link(line, Route::RecurringTasks(team.id.clone()))]))
+                .child(self.team_templates(team, may_change));
         }
         if editing.is_none() {
             return page;

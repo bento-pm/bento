@@ -40,6 +40,7 @@ pub mod identity;
 pub mod inbox;
 pub mod initiatives;
 pub mod insights;
+pub mod issue_templates;
 pub mod issues;
 pub mod labels;
 pub mod links;

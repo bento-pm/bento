@@ -140,6 +140,7 @@ struct Rows {
     said_on_github: Vec<bento_domain::GitHubComment>,
     exports: Vec<bento_domain::Export>,
     recurring: Vec<bento_domain::RecurringTask>,
+    templates: Vec<(WorkspaceId, bento_domain::NamedTemplate)>,
     /// The followers of a task who follow its every issue.
     every_occurrence: Vec<(bento_domain::RecurringTaskId, MemberId)>,
     /// The links to choose a new password, by the hash of their token.
@@ -1824,6 +1825,7 @@ async fn fixture(dir: &std::path::Path) -> (Arc<Memory>, Data<Stores>, Data<Stor
         docs: memory.clone(),
         cycles: memory.clone(),
         recurring: memory.clone(),
+        templates: memory.clone(),
         events: memory.clone(),
         changes: memory.clone(),
         documents: memory.clone(),
@@ -6190,6 +6192,7 @@ mod exports;
 mod extensions;
 mod first_steps;
 mod github;
+mod issue_templates;
 mod links;
 mod mcp;
 mod mcp_documents;

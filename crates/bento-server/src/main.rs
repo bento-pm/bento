@@ -37,9 +37,9 @@ use bento_domain::GroupRules;
 use bento_domain::ports::{
     AccountStore, AgentSessionStore, AgentStore, ApiKeyStore, AttachmentStore, ChangeLog, CommentStore, CycleStore,
     DocStore, DocumentStore, EventStore, ExportStore, ExtensionStore, GitHubStore, IdentityStore, InboxStore,
-    InitiativeStore, InstanceStore, IssueStore, LabelStore, LinkStore, MemberStore, MergeRuleStore, OAuthStore,
-    OpenIdClient, ProjectStore, RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore, SuggestionStore,
-    TeamStore, WebhookStore, WorkspaceStore,
+    InitiativeStore, InstanceStore, IssueStore, IssueTemplateStore, LabelStore, LinkStore, MemberStore, MergeRuleStore,
+    OAuthStore, OpenIdClient, ProjectStore, RecurringTaskStore, ReviewStore, RunnerStore, SavedViewStore,
+    SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -68,6 +68,7 @@ pub struct Stores {
     pub docs: Arc<dyn DocStore>,
     pub cycles: Arc<dyn CycleStore>,
     pub recurring: Arc<dyn RecurringTaskStore>,
+    pub templates: Arc<dyn IssueTemplateStore>,
     pub events: Arc<dyn EventStore>,
     pub changes: Arc<dyn ChangeLog>,
     pub documents: Arc<dyn DocumentStore>,
@@ -163,6 +164,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         docs: postgres.clone(),
         cycles: postgres.clone(),
         recurring: postgres.clone(),
+        templates: postgres.clone(),
         events: postgres.clone(),
         changes: postgres.clone(),
         documents: postgres.clone(),

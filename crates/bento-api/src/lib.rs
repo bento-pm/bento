@@ -1,6 +1,7 @@
 //! What travels between the server and its clients. Compiles to wasm.
 
 pub mod diff;
+mod issue_templates;
 pub mod net;
 pub mod rules;
 
@@ -9,6 +10,8 @@ use std::collections::BTreeMap;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Deserializer, Serialize};
+
+pub use issue_templates::{DefaultTemplate, NamedTemplate, NamedTemplateChange, NewNamedTemplate};
 
 /// What a client needs to know before anyone signs in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1792,7 +1795,8 @@ pub struct IssuePage {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NewIssue {
-    /// 1 to 255 characters, on one line.
+    /// 1 to 255 characters, on one line. Only with a `template` may it be left out.
+    #[serde(default)]
     pub title: String,
     /// Markdown.
     #[serde(default)]
@@ -1824,6 +1828,10 @@ pub struct NewIssue {
     /// What must be true for it to be done, in order: up to 20 lines of Markdown, of 500 characters each.
     #[serde(default)]
     pub criteria: Vec<String>,
+    /// Id of a template of its team or of the workspace. It gives the title, description, priority, assignee, labels
+    /// and criteria that are left out or empty here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 
 /// One thing that must be true for an issue to be done.

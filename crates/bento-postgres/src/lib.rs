@@ -18,6 +18,7 @@ mod identity;
 pub mod inbox;
 mod initiatives;
 mod instance;
+mod issue_templates;
 mod issues;
 mod labels;
 mod links;

@@ -7161,6 +7161,299 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/issue-templates": {
+      "get": {
+        "tags": [
+          "issue-templates"
+        ],
+        "summary": "List the templates of issues",
+        "operationId": "read_issue_templates",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Those of the workspace and of the teams one sees, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NamedTemplate"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "issue-templates"
+        ],
+        "summary": "Create a template of issues",
+        "description": "To create an issue from it, give its id as the `template` of the new issue.",
+        "operationId": "create_issue_template",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewNamedTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamedTemplate"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the team, nor an admin, or a guest; not an admin for one of the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/issue-templates/{template}": {
+      "delete": {
+        "tags": [
+          "issue-templates"
+        ],
+        "summary": "Delete a template of issues",
+        "description": "The issues made from it stay. A team that started from it starts from an empty issue.",
+        "operationId": "delete_issue_template",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "template",
+            "in": "path",
+            "description": "Id of the template",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted: the templates left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NamedTemplate"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team, nor an admin, or a guest; not an admin for one of the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "issue-templates"
+        ],
+        "summary": "Change a template of issues",
+        "description": "The issues made from it stay as they are.",
+        "operationId": "change_issue_template",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "template",
+            "in": "path",
+            "description": "Id of the template",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NamedTemplateChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamedTemplate"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of its team, nor an admin, or a guest; not an admin for one of the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/issues/{issue}": {
       "get": {
         "tags": [
@@ -14365,6 +14658,99 @@
         ]
       }
     },
+    "/api/v1/workspaces/{id}/teams/{team}/default-template": {
+      "put": {
+        "tags": [
+          "issue-templates"
+        ],
+        "summary": "Choose the template new issues of a team start from",
+        "description": "The app fills its form with it. An issue the API creates takes a template only when it names one.",
+        "operationId": "set_default_template",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "description": "Id of the team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefaultTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved: the templates one sees",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NamedTemplate"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the team, nor an admin, or a guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The template is not one of the team nor of the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{id}/teams/{team}/flow": {
       "get": {
         "tags": [
@@ -18801,6 +19187,20 @@
           }
         }
       },
+      "DefaultTemplate": {
+        "type": "object",
+        "description": "What the new issues of a team start from.",
+        "properties": {
+          "template": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a template of the team or of the workspace. None: an empty issue."
+          }
+        },
+        "additionalProperties": false
+      },
       "DeleteWorkspace": {
         "type": "object",
         "required": [
@@ -21731,6 +22131,67 @@
         },
         "additionalProperties": false
       },
+      "NamedTemplate": {
+        "type": "object",
+        "description": "A template with its name, for the issues of a team or of any team of the workspace.",
+        "required": [
+          "id",
+          "name",
+          "template",
+          "default_for"
+        ],
+        "properties": {
+          "default_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the teams whose new issues start from it, among those one sees."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of its team. None: of the whole workspace."
+          },
+          "template": {
+            "$ref": "#/components/schemas/IssueTemplate",
+            "description": "A label deleted since, or someone who left, is no longer in it."
+          }
+        }
+      },
+      "NamedTemplateChange": {
+        "type": "object",
+        "description": "Fields left out keep their value; `template` is given whole.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "template": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IssueTemplate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
       "NewAgentSession": {
         "type": "object",
         "description": "A session to open by hand: to run an issue again, or with another agent.",
@@ -22066,9 +22527,6 @@
       },
       "NewIssue": {
         "type": "object",
-        "required": [
-          "title"
-        ],
         "properties": {
           "assignee": {
             "type": [
@@ -22148,9 +22606,16 @@
             ],
             "description": "Id of one of the team's states. None: the first one."
           },
+          "template": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of a template of its team or of the workspace. It gives the title, description, priority, assignee, labels\nand criteria that are left out or empty here."
+          },
           "title": {
             "type": "string",
-            "description": "1 to 255 characters, on one line."
+            "description": "1 to 255 characters, on one line. Only with a `template` may it be left out."
           }
         },
         "additionalProperties": false
@@ -22222,6 +22687,30 @@
               "string",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewNamedTemplate": {
+        "type": "object",
+        "required": [
+          "name",
+          "template"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 255 characters, on one line."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of its team, where it stays. None: the whole workspace, and then its labels are shared ones and its\nassignee is any member."
+          },
+          "template": {
+            "$ref": "#/components/schemas/IssueTemplate"
           }
         },
         "additionalProperties": false
@@ -25966,6 +26455,10 @@
     {
       "name": "recurring-tasks",
       "description": "Issues that come back on a schedule, in the projects of a team"
+    },
+    {
+      "name": "issue-templates",
+      "description": "What new issues start as, for a team or the whole workspace"
     },
     {
       "name": "inbox",

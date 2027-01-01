@@ -9,6 +9,19 @@ curl -H "Authorization: Bearer bento_…" https://bento.example.com/api/v1/me
 
 Bento is an [MCP server](MCP) too.
 
+## Create an issue from a template
+
+`GET /api/v1/workspaces/{id}/issue-templates` lists the templates you see. Give the id of one as the `template` of a new
+issue: it fills what the request leaves out, the title too.
+
+```bash
+curl -H "Authorization: Bearer bento_…" -H "Content-Type: application/json" \
+  -d '{"title": "The export fails", "template": "0199…"}' \
+  https://bento.example.com/api/v1/workspaces/$WORKSPACE/teams/$TEAM/issues
+```
+
+The default template of a team fills the form of the app only: a request without `template` starts from nothing.
+
 ## Report errors from a program
 
 A worker or an app can open an issue when something breaks. In **Settings → API keys**, make a key with the access
