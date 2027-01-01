@@ -61,7 +61,8 @@ fn team(id: &str, private: bool, joined: bool) -> Team {
 }
 
 /// What an issue's page loads beside it, answered empty unless a test waits for it.
-const SIDE: [&str; 15] = [
+const SIDE: [&str; 16] = [
+    "/updates",
     "/extension-actions",
     "/merge-rules",
     "/budget",
@@ -2088,6 +2089,7 @@ fn project(id: &str, name: &str) -> bento_api::Project {
         repositories: vec![],
         creator: Some("m1".into()),
         progress: bento_api::Progress { issues: 10, started: 2, completed: 3 },
+        health: None,
         description: None,
         description_version: None,
         milestones: None,
@@ -5861,4 +5863,5 @@ fn a_page_is_kept_as_a_favorite_and_an_issue_is_peeked_at() {
     assert_eq!((s.look_in(false).accent, s.look_in(true).accent), (crate::theme::Accent::Sky, s.look.accent));
 }
 
+mod project_updates;
 mod states;

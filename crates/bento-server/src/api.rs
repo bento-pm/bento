@@ -49,6 +49,7 @@ pub mod mcp;
 pub mod members;
 pub mod merge_rules;
 pub mod oauth;
+pub mod project_updates;
 pub mod projects;
 pub mod pull_requests;
 pub mod recurring_tasks;

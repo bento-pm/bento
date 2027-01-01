@@ -54,6 +54,7 @@ mod people;
 mod preference;
 mod presence;
 mod project_github;
+mod project_updates;
 mod projects;
 mod prose;
 mod providers;

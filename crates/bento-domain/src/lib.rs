@@ -66,8 +66,8 @@ pub use identity::{
 pub use ids::{
     AgentSessionId, ApiKeyId, AttachmentId, CommentId, CriterionId, CycleId, DocId, DocumentId, EventId, ExportId,
     ExtensionId, GitHubSyncId, IdentityProviderId, InitiativeId, InvitationId, IssueId, LabelGroupId, LabelId,
-    MemberId, MergeRuleId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, RecurringTaskId, ReviewId, RunnerId,
-    SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
+    MemberId, MergeRuleId, MilestoneId, NotificationId, OAuthGrantId, ProjectId, ProjectUpdateId, RecurringTaskId,
+    ReviewId, RunnerId, SavedViewId, TeamId, UserId, WebhookDeliveryId, WebhookId, WorkflowStateId, WorkspaceId,
 };
 pub use inbox::{Actor, IssueSummary, Kind, Mailing, NewNotification, Notification};
 pub use initiatives::{Doc, DocChange, DocParent, Initiative, InitiativeChange, InitiativeDetails, InitiativeStatus};
@@ -89,7 +89,9 @@ pub use merge_rules::{
 };
 pub use names::{InvalidTeamKey, TeamKey};
 pub use oauth::{Allowed, AuthRequest, NewTokens, OAuthClient, OAuthGrant, Scopes};
-pub use projects::{Milestone, MilestoneChange, Progress, Project, ProjectChange, ProjectDetails, ProjectStatus};
+pub use projects::{
+    Health, Milestone, MilestoneChange, Progress, Project, ProjectChange, ProjectDetails, ProjectStatus, ProjectUpdate,
+};
 pub use recurring::{
     Fired, InvalidSchedule, IssueTemplate, RecurringTask, RecurringTaskDetails, Schedule, Skipped, Trigger,
 };

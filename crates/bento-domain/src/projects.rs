@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 
-use crate::{Description, InitiativeId, MemberId, MilestoneId, ProjectId, TeamId};
+use crate::{Description, InitiativeId, MemberId, MilestoneId, ProjectId, ProjectUpdateId, TeamId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProjectStatus {
@@ -50,6 +50,8 @@ pub struct Project {
     pub details: ProjectDetails,
     pub creator: Option<MemberId>,
     pub progress: Progress,
+    /// That of its latest update; `None` without any.
+    pub health: Option<Health>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
@@ -133,4 +135,41 @@ pub struct MilestoneChange {
     pub name: Option<String>,
     pub target_date: Option<Option<NaiveDate>>,
     pub position: Option<u32>,
+}
+
+/// How a project goes, as its people see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Health {
+    OnTrack,
+    AtRisk,
+    OffTrack,
+}
+
+impl Health {
+    pub const ALL: [Self; 3] = [Self::OnTrack, Self::AtRisk, Self::OffTrack];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OnTrack => "on_track",
+            Self::AtRisk => "at_risk",
+            Self::OffTrack => "off_track",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|health| health.as_str() == s)
+    }
+}
+
+/// What someone said of how a project goes, on a day (ADR-0056).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectUpdate {
+    pub id: ProjectUpdateId,
+    pub project: ProjectId,
+    pub author: MemberId,
+    pub health: Health,
+    /// Markdown.
+    pub body: String,
+    pub created_at: DateTime<Utc>,
+    pub edited_at: Option<DateTime<Utc>>,
 }

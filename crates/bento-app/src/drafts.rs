@@ -251,12 +251,15 @@ impl State {
                 tx.focus_when_shown(crate::rounds::FIELD, true);
             }
             Place::Split => return self.create_split(),
-            Place::Project | Place::Cycle => {
-                let project = self.projects.open.as_ref().filter(|_| place == Place::Project);
-                let name = project.map(|project| project.name.clone());
-                let name = name.or_else(|| self.open_cycle().map(bento_api::Cycle::title)).unwrap_or_default();
-                let (title, project) = (t!("drafts.update-of", name = name), project.map(|p| p.id.clone()));
-                return self.write_doc(&NewDoc { title, project, initiative: None, content: draft.text });
+            Place::Project => {
+                let Some(field) = self.projects.updates.text_mut() else { return };
+                replace(field, &draft.text);
+                tx.focus_when_shown(crate::project_updates::FIELD, true);
+            }
+            Place::Cycle => {
+                let name = self.open_cycle().map(bento_api::Cycle::title).unwrap_or_default();
+                let title = t!("drafts.update-of", name = name);
+                return self.write_doc(&NewDoc { title, project: None, initiative: None, content: draft.text });
             }
             Place::Discussion | Place::Review | Place::Insights => return,
         }
@@ -371,7 +374,6 @@ pub fn panel(s: &State, t: &Theme, place: &Place) -> Option<El> {
         Answer::Ready(draft, _) => {
             let take = match place {
                 Place::Discussion | Place::Review | Place::Insights => None,
-                Place::Project => Some(t!("drafts.make-doc")),
                 // A doc of no project is for the whole workspace, a private team is not.
                 Place::Cycle => {
                     let open = s.cycles_team().is_some_and(|team| !team.private) && s.may_change_projects();
