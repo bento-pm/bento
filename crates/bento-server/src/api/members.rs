@@ -384,7 +384,12 @@ pub async fn accept_invitation(req: HttpRequest, stores: Data<Stores>, token: Pa
     (status = 422, description = "A field is not valid", body = Problem),
 ), security(()))]
 #[post("/api/v1/invitations/{token}/account")]
-pub async fn sign_up(stores: Data<Stores>, token: Path<String>, body: Json<SignUp>) -> Result<HttpResponse, Refusal> {
+pub async fn sign_up(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    token: Path<String>,
+    body: Json<SignUp>,
+) -> Result<HttpResponse, Refusal> {
     let name = body.name.trim();
     if !rules::valid_name(name) {
         return Err(Refusal::invalid(rules::NAME_INVALID));
@@ -397,7 +402,7 @@ pub async fn sign_up(stores: Data<Stores>, token: Path<String>, body: Json<SignU
         Refusal::failed(&StoreError::backend("hash"))
     })?;
     let user = stores.members.sign_up(&auth::sha256(&token), name, &hash).await.map_err(|e| not_accepted(&e))?;
-    let (user, cookie) = auth::start_session(&stores, user)
+    let (user, cookie) = auth::start_session(&req, &stores, user)
         .await
         .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let Json(account) = account_body(&user, &stores).await?;

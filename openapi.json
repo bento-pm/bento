@@ -1167,6 +1167,145 @@
         ]
       }
     },
+    "/api/v1/me/sessions": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "List your open sessions",
+        "description": "Where you are signed in: the one that asks first, then the last used.",
+        "operationId": "read_open_sessions",
+        "responses": {
+          "200": {
+            "description": "Your open sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OpenSession"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign out of your other sessions",
+        "description": "Only the one that asks stays open. The others stop working at once, and their live connections are closed.",
+        "operationId": "close_other_sessions",
+        "responses": {
+          "200": {
+            "description": "Signed out: the session left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OpenSession"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign out of one of your sessions",
+        "description": "It stops working at once, and its live connections are closed.",
+        "operationId": "close_open_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed out: the sessions left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OpenSession"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/oauth/requests/{token}": {
       "get": {
         "tags": [
@@ -14666,7 +14805,7 @@
           "issues"
         ],
         "summary": "Search the issues",
-        "description": "Those whose identifier, title, description or a comment holds the text, whatever the case, across the teams\nthe signed-in person sees in this workspace, without the trash.",
+        "description": "Those that hold every word, in any order, in their title, description or comments, or that have this identifier,\nacross the teams the signed-in person sees in this workspace, without the trash. `/search/all` finds projects,\ndocs and initiatives too, the best first.",
         "operationId": "search_issues",
         "parameters": [
           {
@@ -14713,6 +14852,85 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IssuePage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nothing or too much to look for",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{id}/search/all": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Search issues, projects, docs and initiatives",
+        "description": "Those the signed-in person may open and that hold every word, in any order, in their title, their text or, for an\nissue, its comments. A word may be the start of one. An issue is also found by its identifier, an old one included.\nThe best first: an identifier, then a title, then a text, and in each what is open before what is closed.",
+        "operationId": "search_everything",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "What to look for, 1 to 200 characters",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, the best first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPage"
                 }
               }
             }
@@ -24735,6 +24953,51 @@
           "deactivate"
         ]
       },
+      "OpenSession": {
+        "type": "object",
+        "description": "Where the signed-in person is signed in. Not a session of an agent.",
+        "required": [
+          "id",
+          "current"
+        ],
+        "properties": {
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The browser it was opened with, such as `Firefox`, or `Bento` for its app. None: not known."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "The one that asks."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, in UTC, to within five minutes. None: not used since this is recorded."
+          },
+          "opened_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, in UTC. None: opened before this was recorded."
+          },
+          "system": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Such as `Windows` or `iPhone`. None: not known."
+          }
+        }
+      },
       "Operator": {
         "type": "string",
         "enum": [
@@ -26194,6 +26457,96 @@
           }
         },
         "additionalProperties": false
+      },
+      "SearchKind": {
+        "type": "string",
+        "enum": [
+          "issue",
+          "project",
+          "doc",
+          "initiative"
+        ]
+      },
+      "SearchPage": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send it as `before` to get the following ones. None on the last page."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            },
+            "description": "The best first, 50 at most."
+          }
+        }
+      },
+      "SearchResult": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "identifier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Of an issue, such as `ENG-123`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SearchKind"
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SearchState",
+                "description": "Of an issue."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "Title of the issue or the doc, name of the project or the initiative."
+          }
+        }
+      },
+      "SearchState": {
+        "type": "object",
+        "description": "The state of an issue.",
+        "required": [
+          "name",
+          "category",
+          "color"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/StateCategory"
+          },
+          "color": {
+            "type": "string",
+            "description": "`#rrggbb`."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "Selection": {
         "type": "object",
@@ -28028,6 +28381,10 @@
     {
       "name": "docs",
       "description": "Pages of the workspace, alone or of a project or an initiative"
+    },
+    {
+      "name": "search",
+      "description": "One search over issues, projects, docs and initiatives"
     },
     {
       "name": "cycles",

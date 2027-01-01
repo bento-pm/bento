@@ -70,6 +70,7 @@ pub struct State {
     /// What is folded: the workspace's part of the sidebar, the teams', then the properties of an issue.
     pub folded: [bool; 3],
     pub palette: crate::palette::Palette,
+    pub search: crate::search::Search,
     /// The lists of the settings, by the key of their field.
     pub selects: HashMap<String, SelectState>,
     pub login: LoginForm,
@@ -100,6 +101,7 @@ pub struct State {
     pub providers: crate::providers::Providers,
     pub keys: crate::api_keys::Keys,
     pub apps: crate::connected_apps::Apps,
+    pub open_sessions: crate::open_sessions::OpenSessions,
     pub consent: crate::consent::Consent,
     pub hooks: crate::webhooks::Hooks,
     pub github: crate::github::Connection,
@@ -151,6 +153,7 @@ impl Default for State {
             shortcuts: false,
             drawer: false,
             palette: crate::palette::Palette::default(),
+            search: crate::search::Search::default(),
             selects: HashMap::new(),
             login: LoginForm { error: preference::sign_in_problem(), next: preference::next(), ..LoginForm::default() },
             profile: ProfileForm::default(),
@@ -177,6 +180,7 @@ impl Default for State {
             providers: crate::providers::Providers::default(),
             keys: crate::api_keys::Keys::default(),
             apps: crate::connected_apps::Apps::default(),
+            open_sessions: crate::open_sessions::OpenSessions::default(),
             consent: crate::consent::Consent::default(),
             hooks: crate::webhooks::Hooks::default(),
             github: crate::github::Connection::default(),
@@ -410,6 +414,7 @@ impl State {
             Route::SignIn => self.open_providers(),
             Route::ApiKeys => self.open_keys(),
             Route::ConnectedApps => self.open_apps(),
+            Route::OpenSessions => self.load_open_sessions(),
             Route::Consent(_) => self.open_consent(),
             Route::Webhooks => self.open_webhooks(),
             Route::GitHub => self.open_github(),
@@ -452,6 +457,10 @@ impl State {
                 tx.focus_when_shown("projects-list", false);
             }
             Route::Initiatives | Route::Docs => self.open_workspace_pages(),
+            Route::Search(words) => {
+                let words = words.clone();
+                self.open_search(&words, tx);
+            }
             Route::Initiative { id, .. } => {
                 let id = id.clone();
                 self.open_initiative(&id);
@@ -534,6 +543,7 @@ impl State {
         self.compose = Compose::default();
         self.members = crate::members::Members::default();
         self.projects = crate::projects::Projects::default();
+        self.search = crate::search::Search::default();
         self.views = crate::views::Views::default();
         // Signed in again, they come back to what the application asked.
         if matches!(self.route, Route::Consent(_)) {

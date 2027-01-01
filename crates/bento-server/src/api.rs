@@ -51,12 +51,14 @@ pub mod mcp;
 pub mod members;
 pub mod merge_rules;
 pub mod oauth;
+pub mod open_sessions;
 pub mod project_updates;
 pub mod projects;
 pub mod pull_requests;
 pub mod recurring_tasks;
 pub mod reviews;
 pub mod runners;
+pub mod search;
 pub mod sign_up;
 pub mod snoozes;
 pub mod states;
@@ -310,7 +312,7 @@ pub async fn sign_in(
     body: Json<Credentials>,
 ) -> Result<HttpResponse, Refusal> {
     let (user, cookie) =
-        with_tries(&req, &limiter, &body.email, auth::sign_in(&stores, &body.email, &body.password)).await?;
+        with_tries(&req, &limiter, &body.email, auth::sign_in(&req, &stores, &body.email, &body.password)).await?;
     let Json(account) = account_body(&user, &stores).await?;
     Ok(HttpResponse::Ok().cookie_0_18(cookie).json(account))
 }

@@ -3,6 +3,7 @@ mod api;
 #[rustfmt::skip]
 mod auth;
 mod config;
+mod device;
 mod export;
 mod github;
 mod github_sync;
@@ -39,7 +40,7 @@ use bento_domain::ports::{
     DocStore, DocumentStore, EventStore, ExportStore, ExtensionStore, GitHubStore, IdentityStore, InboxStore,
     InitiativeStore, InstanceStore, IssueStore, IssueTemplateStore, LabelStore, LinkStore, MemberStore, MergeRuleStore,
     OAuthStore, OpenIdClient, ProjectStore, ProjectUpdateStore, RecurringTaskStore, ReviewStore, RunnerStore,
-    SavedViewStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
+    SavedViewStore, SearchStore, SuggestionStore, TeamStore, WebhookStore, WorkspaceStore,
 };
 use bento_oidc::OpenId;
 use bento_postgres::Postgres;
@@ -67,6 +68,7 @@ pub struct Stores {
     pub project_updates: Arc<dyn ProjectUpdateStore>,
     pub initiatives: Arc<dyn InitiativeStore>,
     pub docs: Arc<dyn DocStore>,
+    pub search: Arc<dyn SearchStore>,
     pub cycles: Arc<dyn CycleStore>,
     pub recurring: Arc<dyn RecurringTaskStore>,
     pub templates: Arc<dyn IssueTemplateStore>,
@@ -109,6 +111,7 @@ impl Stores {
             project_updates: postgres.clone(),
             initiatives: postgres.clone(),
             docs: postgres.clone(),
+            search: postgres.clone(),
             cycles: postgres.clone(),
             recurring: postgres.clone(),
             templates: postgres.clone(),
@@ -287,6 +290,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .route("/projects", get().to(client_page))
             .route("/initiatives", get().to(client_page))
             .route("/docs", get().to(client_page))
+            .route("/search", get().to(client_page))
             .route("/{workspace}/initiative/{id}", get().to(client_page))
             .route("/{workspace}/doc/{id}", get().to(client_page))
             .route("/{workspace}/team/{key}/cycles", get().to(client_page))

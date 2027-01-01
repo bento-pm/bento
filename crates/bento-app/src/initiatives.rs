@@ -395,7 +395,7 @@ fn keep_typed(draft: &mut TextEdit, saved: &str, before: Option<&str>) {
     }
 }
 
-fn header(t: &Theme, title: &str, action: Option<El>) -> El {
+pub(crate) fn header(t: &Theme, title: &str, action: Option<El>) -> El {
     let mut header = row()
         .key("pages-header")
         .h(44.0)
@@ -410,7 +410,7 @@ fn header(t: &Theme, title: &str, action: Option<El>) -> El {
     header
 }
 
-fn page_frame(s: &State, t: &Theme, key: &str, header: El, body: El) -> El {
+pub(crate) fn page_frame(s: &State, t: &Theme, key: &str, header: El, body: El) -> El {
     let mut page = col().key(key.to_owned()).h_full().child(header).child(line(t, "pages-line"));
     if let Some(message) = &s.notice {
         page = page.child(col().px(16.0).pt(16.0).child(notice(t, message)));
@@ -418,11 +418,11 @@ fn page_frame(s: &State, t: &Theme, key: &str, header: El, body: El) -> El {
     page.child(body)
 }
 
-fn loading(t: &Theme, words: &'static str) -> El {
+pub(crate) fn loading(t: &Theme, words: &'static str) -> El {
     col().grow(1.0).center().child(label(words, UI, t.text_secondary).role("status"))
 }
 
-fn list_of(key: &str, name: &str, rows: impl IntoIterator<Item = El>) -> El {
+pub(crate) fn list_of(key: &str, name: &str, rows: impl IntoIterator<Item = El>) -> El {
     col()
         .key(key.to_owned())
         .grow(1.0)
@@ -440,12 +440,12 @@ fn with_columns(t: &Theme, names: &[(&str, f32)], list: El) -> El {
     col().grow(1.0).min_h(0.0).child(columns(t, names)).child(list)
 }
 
-fn row_line(t: &Theme) -> El {
+pub(crate) fn row_line(t: &Theme) -> El {
     row().h(40.0).grow(1.0).min_w(0.0).px(16.0).gap(16.0).center_y().radius(radius::CONTROL).hover_fill(t.translucent)
 }
 
 /// A row of a list, as a link.
-fn linked(line: El, key: String, words: String, to: Option<Route>) -> El {
+pub(crate) fn linked(line: El, key: String, words: String, to: Option<Route>) -> El {
     let line = row().key(key).h(44.0).px(8.0).center_y().label(words).child(line);
     let line = match to {
         Some(to) => link(line, to),

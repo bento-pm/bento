@@ -61,6 +61,8 @@ pub enum Route {
         workspace: String,
         id: String,
     },
+    /// `/search?q={words}`: what these words find in the workspace.
+    Search(String),
     /// The URL key of a workspace and the id of one of its projects: its overview, or its issues.
     Project {
         workspace: String,
@@ -102,6 +104,8 @@ pub enum Route {
     ApiKeys,
     /// The applications the signed-in member let act as them over OAuth, in the current workspace.
     ConnectedApps,
+    /// Where they are signed in. Not the sessions of agents.
+    OpenSessions,
     /// `/oauth/consent?request={token}`: an application asks to act as the signed-in person.
     Consent(String),
     /// Where the events of the current workspace are sent.
@@ -175,6 +179,7 @@ impl Route {
             ["projects"] => Self::Projects,
             ["initiatives"] => Self::Initiatives,
             ["docs"] => Self::Docs,
+            ["search"] => Self::Search(query_value(url, "q").unwrap_or_default()),
             [workspace, "initiative", id] => {
                 Self::Initiative { workspace: (*workspace).to_owned(), id: (*id).to_owned() }
             }
@@ -193,6 +198,7 @@ impl Route {
             ["settings", "members"] => Self::Members,
             ["settings", "api-keys"] => Self::ApiKeys,
             ["settings", "connected-apps"] => Self::ConnectedApps,
+            ["settings", "open-sessions"] => Self::OpenSessions,
             ["oauth", "consent"] => Self::Consent(query_value(url, "request").unwrap_or_default()),
             ["settings", "webhooks"] => Self::Webhooks,
             ["settings", "github"] => Self::GitHub,
@@ -267,6 +273,7 @@ impl Route {
                 | Self::Initiative { .. }
                 | Self::Docs
                 | Self::Doc { .. }
+                | Self::Search(_)
                 | Self::Cycles { .. }
                 | Self::Cycle { .. }
                 | Self::Insights { .. }
@@ -318,6 +325,8 @@ impl Route {
             Self::Projects => "/projects",
             Self::Initiatives => "/initiatives",
             Self::Docs => "/docs",
+            Self::Search(words) if words.is_empty() => "/search",
+            Self::Search(words) => return format!("/search?q={}", encode(words)),
             Self::Initiative { workspace, id } => return format!("/{workspace}/initiative/{id}"),
             Self::Doc { workspace, id } => return format!("/{workspace}/doc/{id}"),
             Self::Project { workspace, id, issues } => {
@@ -357,6 +366,7 @@ impl Route {
             Self::Members => "/settings/members",
             Self::ApiKeys => "/settings/api-keys",
             Self::ConnectedApps => "/settings/connected-apps",
+            Self::OpenSessions => "/settings/open-sessions",
             Self::Consent(token) => return format!("/oauth/consent?request={}", encode(token)),
             Self::Webhooks => "/settings/webhooks",
             Self::GitHub => "/settings/github",
@@ -388,6 +398,7 @@ impl Route {
             Self::Projects => t!("route.projects"),
             Self::Initiatives | Self::Initiative { .. } => t!("route.initiatives"),
             Self::Docs | Self::Doc { .. } => t!("route.docs"),
+            Self::Search(_) => t!("shell.search"),
             Self::Project { .. } => t!("common.project"),
             Self::Cycles { .. } => t!("route.cycles"),
             Self::Cycle { .. } => t!("route.cycle"),
@@ -412,6 +423,7 @@ impl Route {
             Self::Members => t!("common.members"),
             Self::ApiKeys => t!("route.api-keys"),
             Self::ConnectedApps => t!("route.connected-apps"),
+            Self::OpenSessions => t!("route.open-sessions"),
             Self::Consent(_) => t!("route.allow-an-application"),
             Self::Webhooks => t!("route.webhooks"),
             Self::GitHub => "GitHub",
@@ -452,6 +464,7 @@ impl Route {
             | Self::Initiative { .. }
             | Self::Docs
             | Self::Doc { .. }
+            | Self::Search(_)
             | Self::Issues
             | Self::CreatedIssues
             | Self::View { .. }
@@ -542,6 +555,7 @@ mod tests {
             Route::Members,
             Route::ApiKeys,
             Route::ConnectedApps,
+            Route::OpenSessions,
             Route::Webhooks,
             Route::GitHub,
             Route::Ai,
@@ -565,6 +579,10 @@ mod tests {
         assert_eq!(Route::parse(&consent.url()), consent);
         assert_eq!(Route::parse("https://bento.example/oauth/consent?x=1&request=ab12#top"), consent);
         assert_eq!(Route::parse("/oauth/consent"), Route::Consent(String::new()));
+        for words in ["", "login error", "BEN-1 a&b=c%d/é#?"] {
+            let search = Route::Search(words.into());
+            assert_eq!(Route::parse(&search.url()), search);
+        }
         assert_eq!(Route::parse("/settings"), Route::Preferences);
         assert_eq!(Route::parse("https://bento.example"), Route::Issues);
         assert_eq!(Route::parse("/settings/billing"), Route::NotFound);
