@@ -11,8 +11,8 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use crate::api::{
     self, Refusal, agent_sessions, agents, api_keys, attachments, budgets, comments, cycles, drafts, exports,
     extension_actions, extensions, first_steps, flow, github, identity, inbox, initiatives, insights, issues, labels,
-    links, live, mail, members, merge_rules, oauth, projects, recurring_tasks, reviews, runners, sign_up, teams, views,
-    webhooks, why,
+    links, live, mail, members, merge_rules, oauth, projects, recurring_tasks, reviews, runners, sign_up, snoozes,
+    teams, views, webhooks, why,
 };
 
 #[derive(OpenApi)]
@@ -315,6 +315,10 @@ pub fn routes(cfg: &mut ServiceConfig) {
         .service(inbox::read_all)
         .service(inbox::change_notification)
         .service(inbox::archive_notification)
+        .service(snoozes::read_snoozed)
+        .service(snoozes::snooze_notification)
+        .service(snoozes::unsnooze_notification)
+        .service(snoozes::set_reminder)
         .service(inbox::read_subscription)
         .service(inbox::change_subscription);
 }

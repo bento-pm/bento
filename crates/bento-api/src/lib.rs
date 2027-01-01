@@ -3183,6 +3183,8 @@ pub enum NotificationKind {
     BudgetNear,
     /// Someone named them, with `@`, in a comment, then in `comment`, or in the description of the issue.
     Mentioned,
+    /// They asked to be reminded of the issue.
+    Reminder,
 }
 
 /// Something someone is told about, in their inbox.
@@ -3204,6 +3206,20 @@ pub struct Notification {
     pub created_at: String,
     /// None: unread.
     pub read_at: Option<String>,
+    /// Out of the inbox until then. RFC 3339, in UTC.
+    #[serde(default)]
+    pub snoozed_until: Option<String>,
+    /// When it last came back from being snoozed.
+    #[serde(default)]
+    pub returned_at: Option<String>,
+}
+
+/// When a snoozed notification comes back, or a reminder arrives.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Snooze {
+    /// RFC 3339, with any offset, such as `2026-12-31T09:00:00+01:00`. In the future.
+    pub until: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

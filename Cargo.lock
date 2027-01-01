@@ -485,6 +485,8 @@ dependencies = [
  "base64 0.23.1",
  "bento-api",
  "bento-collab",
+ "chrono",
+ "chrono-tz",
  "js-sys",
  "minisign-verify",
  "rune",

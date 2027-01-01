@@ -111,6 +111,7 @@ fn line(language: Option<&str>, n: &Notification) -> String {
         Kind::SlaNear => say("sla-near"),
         Kind::BudgetNear => say("budget-near"),
         Kind::SlaMissed => say("sla-missed"),
+        Kind::Reminder => say("reminder"),
     }
 }
 
@@ -152,6 +153,8 @@ mod tests {
             payload: json!({ "from": "Todo", "to": "Done" }),
             created_at: Utc::now(),
             read_at: None,
+            snoozed_until: None,
+            returned_at: None,
         }
     }
 
@@ -235,6 +238,18 @@ mod tests {
             Err(StoreError::NotFound)
         }
         async fn dismiss(&self, _: WorkspaceId, _: MemberId, _: bento_domain::AgentSessionId) -> Result<()> {
+            Err(StoreError::NotFound)
+        }
+        async fn snoozed(&self, _: WorkspaceId, _: MemberId, _: u16) -> Result<Vec<Notification>> {
+            Err(StoreError::NotFound)
+        }
+        async fn snooze(&self, _: WorkspaceId, _: MemberId, _: NotificationId, _: Option<DateTime<Utc>>) -> Result<()> {
+            Err(StoreError::NotFound)
+        }
+        async fn remind(&self, _: WorkspaceId, _: MemberId, _: IssueId, _: DateTime<Utc>) -> Result<()> {
+            Err(StoreError::NotFound)
+        }
+        async fn wake(&self, _: DateTime<Utc>) -> Result<u64> {
             Err(StoreError::NotFound)
         }
         async fn subscribed(&self, _: WorkspaceId, _: MemberId, _: IssueId) -> Result<bool> {

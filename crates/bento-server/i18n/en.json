@@ -22,6 +22,7 @@
   "budget-near": "80% of the agents’ budget for this month is spent: {{what}}",
   "sla-near": "The deadline of {{what}} is near",
   "sla-missed": "The deadline of {{what}} was missed",
+  "reminder": "You asked to be reminded of {{what}}",
   "footer.all": "You get an email for each notification of what you have not read in Bento. To change it, open {{link}}",
   "footer.hourly": "You get an email an hour at most of what you have not read in Bento. To change it, open {{link}}",
   "footer.daily": "You get an email a day at most of what you have not read in Bento. To change it, open {{link}}",

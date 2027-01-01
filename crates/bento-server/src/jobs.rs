@@ -100,6 +100,19 @@ pub async fn alert_slas(stores: Data<Stores>) {
     }
 }
 
+/// Puts back in the inboxes what was snoozed until now, every minute (ADR-0058).
+pub async fn wake_snoozed(stores: Data<Stores>) {
+    let mut each_minute = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        each_minute.tick().await;
+        match stores.inbox.wake(Utc::now()).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("{n} snoozed notifications came back"),
+            Err(e) => tracing::error!(error = ?e, "cannot wake the snoozed notifications, next try in a minute"),
+        }
+    }
+}
+
 fn days_ago(days: u16) -> Option<DateTime<Utc>> {
     Utc::now().checked_sub_signed(TimeDelta::days(days.into()))
 }

@@ -944,16 +944,33 @@ pub trait LabelStore: Send + Sync {
 }
 
 /// What one person is told, and the issues they follow. Notifications themselves are written by the operation that
-/// causes them, in its transaction (ADR-0007): the stores call `inbox::notify`, so nothing here creates one.
+/// causes them, in its transaction (ADR-0007): the stores call `inbox::notify`, so nothing here creates one, but for
+/// the reminders people set themselves.
 #[async_trait]
 pub trait InboxStore: Send + Sync {
-    /// Not archived, the last first, at most `limit`. Only about issues they may still see.
+    /// Neither archived nor snoozed, the last first, at most `limit`. Only about issues they may still see.
     async fn notifications(&self, workspace: WorkspaceId, member: MemberId, limit: u16) -> Result<Vec<Notification>>;
     /// `NotFound`: not theirs.
     async fn set_read(&self, workspace: WorkspaceId, member: MemberId, id: NotificationId, read: bool) -> Result<()>;
     /// Out of the inbox. `NotFound`: not theirs.
     async fn archive(&self, workspace: WorkspaceId, member: MemberId, id: NotificationId) -> Result<()>;
     async fn read_all(&self, workspace: WorkspaceId, member: MemberId) -> Result<()>;
+    /// What is snoozed, the first to come back first, at most `limit`. Only about issues they may still see.
+    async fn snoozed(&self, workspace: WorkspaceId, member: MemberId, limit: u16) -> Result<Vec<Notification>>;
+    /// Out of the inbox until then, or until another time for one already snoozed. `None`: back in it now, unread.
+    /// `NotFound`: not theirs, archived, or not snoozed when there is no time.
+    async fn snooze(
+        &self,
+        workspace: WorkspaceId,
+        member: MemberId,
+        id: NotificationId,
+        until: Option<DateTime<Utc>>,
+    ) -> Result<()>;
+    /// Tells them of the issue then. `NotFound`: they may not see it.
+    async fn remind(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId, at: DateTime<Utc>) -> Result<()>;
+    /// Puts back in the inboxes, unread, what was snoozed until `now` or before, in every workspace. Only about issues
+    /// they may still see. Returns how many; two servers never wake the same one.
+    async fn wake(&self, now: DateTime<Utc>) -> Result<u64>;
     async fn subscribed(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId) -> Result<bool>;
     async fn subscribe(&self, workspace: WorkspaceId, member: MemberId, issue: IssueId, on: bool) -> Result<()>;
     /// What waits for them now, by `AttentionItem::rank`. Only about issues they see.

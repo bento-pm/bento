@@ -68,6 +68,7 @@ mod sessions;
 mod settings;
 mod shell;
 mod shortcuts;
+mod snooze;
 mod state;
 mod teams;
 #[cfg(test)]
