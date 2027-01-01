@@ -93,7 +93,11 @@ fn query(file: &str) -> Option<String> {
                          FROM project_teams pt WHERE pt.project_id = t.id) AS teams,
                         (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', m.id, 'name', m.name,
                                  'target_date', m.target_date) ORDER BY m.position), '[]')
-                         FROM project_milestones m WHERE m.project_id = t.id) AS milestones
+                         FROM project_milestones m WHERE m.project_id = t.id) AS milestones,
+                        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', u.id, 'author', u.author_id,
+                                 'health', u.health, 'body', u.body, 'created_at', u.created_at,
+                                 'edited_at', u.edited_at) ORDER BY u.created_at, u.id), '[]')
+                         FROM project_updates u WHERE u.project_id = t.id) AS updates
                  FROM projects t WHERE t.workspace_id = $1",
                 description = text("t.description_id")
             ),

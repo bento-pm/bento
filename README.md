@@ -25,8 +25,8 @@ open. It runs on your server, with Postgres and nothing else.
 
 ## What is in the box
 
-- **All the planning.** Boards and lists, projects with milestones, cycles, initiatives, triage, saved views, an inbox.
-  A command palette and shortcuts for most of it.
+- **All the planning.** Boards and lists, projects with milestones and updates, cycles, initiatives, triage, saved views, an
+  inbox. A command palette and shortcuts for most of it.
 - **Writing together.** Several people edit a description at once, in Markdown, with diagrams, math and files.
 - **Agents that take issues.** Assign one like a colleague. Its steps, cost, questions and pull request show on the
   issue. Run it with [caffeine](https://github.com/bento-pm/bento/wiki/Caffeine),

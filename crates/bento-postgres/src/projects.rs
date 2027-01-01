@@ -4,8 +4,8 @@
 use async_trait::async_trait;
 use bento_domain::ports::{ProjectStore, Result, StoreError};
 use bento_domain::{
-    ChangeOp, Description, DocumentId, InitiativeId, IssueId, MemberId, Milestone, MilestoneChange, MilestoneId,
-    Progress, Project, ProjectChange, ProjectDetails, ProjectId, ProjectStatus, TeamId, WorkspaceId,
+    ChangeOp, Description, DocumentId, Health, InitiativeId, IssueId, MemberId, Milestone, MilestoneChange,
+    MilestoneId, Progress, Project, ProjectChange, ProjectDetails, ProjectId, ProjectStatus, TeamId, WorkspaceId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -39,7 +39,10 @@ macro_rules! select {
                     ARRAY(SELECT x.team_id FROM project_teams x WHERE x.project_id = p.id ORDER BY x.team_id) AS teams,
                     ",
             progress!("i.project_id = p.id"),
-            " AS progress FROM projects p ",
+            " AS progress,
+                    (SELECT u.health FROM project_updates u WHERE u.project_id = p.id
+                     ORDER BY u.created_at DESC, u.id DESC LIMIT 1) AS health
+             FROM projects p ",
             $rest
         )
     };
@@ -63,8 +66,13 @@ struct Row {
     canceled_at: Option<DateTime<Utc>>,
     teams: Vec<Uuid>,
     progress: String,
+    health: Option<String>,
     initiative_id: Option<Uuid>,
     repositories: Vec<String>,
+}
+
+pub(crate) fn health(health: &str) -> Result<Health> {
+    Health::parse(health).ok_or_else(|| StoreError::backend(format!("unknown health {health}")))
 }
 
 /// `issues/started/completed`, as `progress!` writes it.
@@ -97,6 +105,7 @@ impl TryFrom<Row> for Project {
             },
             creator: row.creator_id.map(MemberId),
             progress: progress(&row.progress)?,
+            health: row.health.as_deref().map(health).transpose()?,
             created_at: row.created_at,
             updated_at: row.updated_at,
             started_at: row.started_at,
@@ -120,7 +129,7 @@ fn milestone((id, project, name, target_date, position, counts): MilestoneRow) -
 }
 
 /// Reads a project that is not deleted, and keeps others from changing it until the end of the transaction.
-async fn lock(tx: &mut PgConnection, workspace: WorkspaceId, id: ProjectId) -> Result<Project> {
+pub(crate) async fn lock(tx: &mut PgConnection, workspace: WorkspaceId, id: ProjectId) -> Result<Project> {
     let row = sqlx::query_as::<_, Row>(select!(
         "WHERE p.workspace_id = $1 AND p.id = $2 AND p.deleted_at IS NULL FOR UPDATE OF p"
     ))
@@ -284,8 +293,8 @@ async fn renumber(tx: &mut PgConnection, project: ProjectId, moved: Option<(Mile
     Ok(())
 }
 
-/// Says in the events what happened to a milestone, and tells the clients of its project.
-async fn milestone_logged(
+/// Says in the events what happened to a milestone or an update, and tells the clients of its project.
+pub(crate) async fn logged(
     tx: &mut PgConnection,
     workspace: WorkspaceId,
     by: MemberId,
@@ -545,6 +554,11 @@ impl ProjectStore for Postgres {
             .execute(&mut *tx)
             .await
             .map_err(error)?;
+        sqlx::query("DELETE FROM project_updates WHERE project_id = $1")
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
         sqlx::query("UPDATE projects SET deleted_at = now(), updated_at = clock_timestamp() WHERE id = $1")
             .bind(id.0)
             .execute(&mut *tx)
@@ -587,7 +601,7 @@ impl ProjectStore for Postgres {
         .await
         .map_err(error)?;
         let payload = json!({ "milestone": id, "name": name, "target_date": target_date });
-        milestone_logged(&mut tx, workspace, by, "milestone.created", &locked, &payload).await?;
+        logged(&mut tx, workspace, by, "milestone.created", &locked, &payload).await?;
         tx.commit().await.map_err(error)?;
         Ok(id)
     }
@@ -624,7 +638,7 @@ impl ProjectStore for Postgres {
             "before": { "name": old.name, "target_date": old.target_date, "position": old.position },
             "after": { "name": name, "target_date": target_date, "position": moved.unwrap_or(old.position) },
         });
-        milestone_logged(&mut tx, workspace, by, "milestone.updated", &project, &payload).await?;
+        logged(&mut tx, workspace, by, "milestone.updated", &project, &payload).await?;
         tx.commit().await.map_err(error)
     }
 
@@ -661,7 +675,7 @@ impl ProjectStore for Postgres {
             .map_err(error)?;
         renumber(&mut tx, project.id, None).await?;
         let payload = json!({ "milestone": id, "name": old.name, "issues": held.len(), "move_to": move_to });
-        milestone_logged(&mut tx, workspace, by, "milestone.deleted", &project, &payload).await?;
+        logged(&mut tx, workspace, by, "milestone.deleted", &project, &payload).await?;
         for issue in held {
             issues::retold(&mut tx, workspace, IssueId(issue)).await?;
         }
