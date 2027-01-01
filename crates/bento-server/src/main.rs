@@ -5,6 +5,7 @@ mod auth;
 mod config;
 mod export;
 mod github;
+mod github_sync;
 mod images;
 mod jobs;
 mod limits;
@@ -203,6 +204,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let seal = Data::new(seal);
     let allowed = Data::new(allowed);
     let github = Data::new(github::GitHub::new()?);
+    tokio::spawn(github_sync::run(stores.clone(), seal.clone(), github.clone()));
     tokio::spawn(jobs::empty_trash(stores.clone(), files.clone()));
     tokio::spawn(jobs::roll_cycles(stores.clone()));
     tokio::spawn(jobs::alert_slas(stores.clone()));

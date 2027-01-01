@@ -15,19 +15,20 @@ use crate::{
     AttentionItem, AuthRequest, Budget, BudgetUse, Changes, Comment, CommentId, Credentials, Criterion, CriterionId,
     Cycle, CycleId, CycleSettings, Delivery, Description, Doc, DocChange, DocId, DocParent, DocumentId, DueDelivery,
     DueSuggestion, EmailNotifications, ErrorTarget, Event, EventId, Export, ExportId, Extension, ExtensionId,
-    ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, GitHubApp, Granted, Grantee, Held,
-    IdentityProvider, IdentityProviderDetails, IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails,
-    InitiativeId, Invitation, InvitationId, InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef,
-    KeyBearer, Label, LabelDetails, LabelGroup, LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest,
-    Member, MemberId, MergeCandidate, MergeRule, MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone,
-    MilestoneChange, MilestoneId, NewAgent, NewApiKey, NewInvitation, NewIssue, NewReview, NewTokens, NewWebhook,
-    Notice, Notification, NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, PendingLink, Presence,
-    Project, ProjectChange, ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails,
-    RecurringTaskId, RegisteredRunner, Relation, ReportedError, Review, Role, Runner, RunnerDetails, RunnerId,
-    RunnerSign, SavedView, SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder,
-    SessionReport, SessionStatus, SignInAttempt, SignedIn, Step, StoredImage, Suggestion, SuggestionAnswer, Team,
-    TeamDetails, TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId,
-    Within, Worked, WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
+    ExternalIdentity, ExternalLink, ExternalRef, Fired, FirstSteps, Forge, GitHubApp, GitHubComment, GitHubIssue,
+    GitHubSync, GitHubSyncProblem, Granted, Grantee, Held, IdentityProvider, IdentityProviderDetails,
+    IdentityProviderId, Initiative, InitiativeChange, InitiativeDetails, InitiativeId, Invitation, InvitationId,
+    InvitationPreview, Issue, IssueChange, IssueFilter, IssueId, IssueRef, KeyBearer, Label, LabelDetails, LabelGroup,
+    LabelGroupId, LabelId, LinkAsks, LinkCommits, Mailing, Manifest, Member, MemberId, MergeCandidate, MergeRule,
+    MergeRuleDetails, MergeRuleId, MergeRuleSaid, MergeRuling, Milestone, MilestoneChange, MilestoneId, NewAgent,
+    NewApiKey, NewGitHubSync, NewInvitation, NewIssue, NewReview, NewTokens, NewWebhook, Notice, Notification,
+    NotificationId, OAuthClient, OAuthGrant, OAuthGrantId, Outcome, PendingLink, Presence, Project, ProjectChange,
+    ProjectDetails, ProjectId, Proof, PurgedIssues, RecurringTask, RecurringTaskDetails, RecurringTaskId,
+    RegisteredRunner, Relation, ReportedError, Review, Role, Runner, RunnerDetails, RunnerId, RunnerSign, SavedView,
+    SavedViewDetails, SavedViewId, Scopes, SentBack, SessionEnd, SessionFilter, SessionOrder, SessionReport,
+    SessionStatus, SignInAttempt, SignedIn, Step, StoredImage, Suggestion, SuggestionAnswer, Team, TeamDetails,
+    TeamFlow, TeamId, TeamPerson, Trigger, Usage, User, UserId, Webhook, WebhookDeliveryId, WebhookId, Within, Worked,
+    WorkflowState, Workspace, WorkspaceAi, WorkspaceDetails, WorkspaceId,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -520,6 +521,39 @@ pub trait GitHubStore: Send + Sync {
     async fn connect_github(&self, workspace: WorkspaceId, by: MemberId, app: &GitHubApp) -> Result<()>;
     /// `NotFound`: it has none. The app stays on GitHub.
     async fn disconnect_github(&self, workspace: WorkspaceId, by: MemberId) -> Result<()>;
+
+    /// Those of a project, by repository.
+    async fn github_syncs(&self, workspace: WorkspaceId, project: ProjectId) -> Result<Vec<GitHubSync>>;
+    /// Reads the repository, or reads it all again. `Conflict`: another project has it. `Invalid`: no app.
+    async fn start_github_sync(&self, workspace: WorkspaceId, by: MemberId, new: &NewGitHubSync) -> Result<()>;
+    /// Its issues stay. `NotFound`: the project has no such one.
+    async fn stop_github_sync(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        project: ProjectId,
+        repository: &str,
+    ) -> Result<()>;
+    /// Something changed there: reads it as soon as possible, if it is followed. Whether it is.
+    async fn hurry_github_sync(&self, workspace: WorkspaceId, repository: &str) -> Result<bool>;
+    /// The next one to read, of any workspace, kept for `lease` seconds from the last call about it.
+    async fn take_github_sync(&self, lease: u32) -> Result<Option<GitHubSync>>;
+    /// It is still being read. `NotFound`: it was stopped.
+    async fn keep_github_sync(&self, sync: &GitHubSync, total: Option<i32>) -> Result<()>;
+    /// It was read up to this date, or could not be. A followed one is read again `again` seconds later.
+    async fn finish_github_sync(
+        &self,
+        sync: &GitHubSync,
+        outcome: std::result::Result<DateTime<Utc>, GitHubSyncProblem>,
+        skipped: i32,
+        again: u32,
+    ) -> Result<()>;
+    /// Creates the issue, or changes what changed on GitHub since the last time. In the trash, it stays as it is. Tells
+    /// no one of the ones it creates. `NotFound`: the sync was stopped.
+    async fn take_github_issue(&self, sync: &GitHubSync, issue: &GitHubIssue) -> Result<()>;
+    /// The same for a comment. Those who follow the issue are told of a new one, but for those of the first reading.
+    /// One of something that is not in Bento is left.
+    async fn take_github_comment(&self, sync: &GitHubSync, comment: &GitHubComment) -> Result<()>;
 }
 
 /// The providers people sign in with, and who their accounts are there. Each change writes `events` (ADR-0004).

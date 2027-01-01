@@ -29,6 +29,11 @@ repositories and its last webhook are asked again each time, and each step says 
 **A server GitHub cannot reach works too.** It is asked for changes on a schedule; webhooks only make it faster. The app
 of such a server is made without a webhook.
 
+**One reader, once or for good.** An import and a sync are the same reading, of a repository of a project; a sync does it
+again from where it was. Bento keeps what GitHub last said of each issue, and changes only what GitHub changed since: that
+is why asking twice brings nothing twice. An issue has no creator, no one is told of it, and a comment is of the admin
+who asked, signed with the login of who wrote it.
+
 ## Alternatives considered
 
 - **One app for every Bento**, held by the project: whoever holds its key could read the repositories of every instance,
@@ -44,3 +49,5 @@ of such a server is made without a webhook.
 - Disconnecting forgets the keys. The app stays on GitHub, where only its owner can delete it.
 - GitHub.com only, not GitHub Enterprise Server.
 - An app belongs to one GitHub account, and reads the repositories of that account.
+- Assignees do not come: nothing says which member a GitHub login is.
+- What is deleted on GitHub stays in Bento.

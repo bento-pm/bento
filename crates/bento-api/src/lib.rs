@@ -4128,3 +4128,76 @@ pub struct DocChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_version: Option<i64>,
 }
+
+/// How the reading of a repository goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubSyncStatus {
+    Waiting,
+    Running,
+    Done,
+    Failed,
+}
+
+/// Why a repository could not be read. One that is followed is tried again by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubSyncProblem {
+    /// The app does not see the repository, or may not read its issues.
+    NoAccess,
+    /// GitHub did not answer, or refused.
+    Unreachable,
+    /// The project left the team its issues go to.
+    Team,
+    /// Bento could not do its part.
+    Failed,
+}
+
+/// The repositories of a project whose issues come from GitHub.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProjectGitHub {
+    /// The workspace has a GitHub App.
+    pub connected: bool,
+    pub syncs: Vec<GitHubSync>,
+}
+
+/// A repository whose issues come into a project, once or for good.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHubSync {
+    /// The one of the project.
+    pub address: String,
+    /// `owner/name`.
+    pub repository: String,
+    /// Id of the team its new issues go to.
+    pub team: String,
+    /// What changes on GitHub after the first reading comes too.
+    pub follow: bool,
+    pub status: GitHubSyncStatus,
+    pub problem: Option<GitHubSyncProblem>,
+    /// Issues it has on GitHub, when GitHub said so.
+    pub total: Option<i32>,
+    /// Those of them that are in Bento.
+    pub issues: i64,
+    /// Issues and comments that Bento could not keep.
+    pub skipped: i32,
+    /// When it was last read to the end: RFC 3339, in UTC.
+    pub read_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewGitHubSync {
+    /// One of the project's, on github.com.
+    pub address: String,
+    /// Id of a team of the project. Left out: its first one.
+    #[serde(default)]
+    pub team: Option<String>,
+    /// Goes on after the first reading.
+    #[serde(default)]
+    pub follow: bool,
+}

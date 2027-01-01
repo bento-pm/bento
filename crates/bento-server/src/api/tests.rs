@@ -134,6 +134,10 @@ struct Rows {
     /// With their sealed secret.
     webhooks: Vec<(WorkspaceId, bento_domain::Webhook, Vec<u8>)>,
     github: HashMap<WorkspaceId, bento_domain::GitHubApp>,
+    github_syncs: Vec<bento_domain::GitHubSync>,
+    /// What came, in order. What becomes of it is tested with the database.
+    from_github: Vec<bento_domain::GitHubIssue>,
+    said_on_github: Vec<bento_domain::GitHubComment>,
     exports: Vec<bento_domain::Export>,
     recurring: Vec<bento_domain::RecurringTask>,
     /// The followers of a task who follow its every issue.
@@ -4810,6 +4814,97 @@ impl bento_domain::ports::GitHubStore for Memory {
     }
     async fn disconnect_github(&self, workspace: WorkspaceId, _: MemberId) -> Result<()> {
         self.data().github.remove(&workspace).map(|_| ()).ok_or(StoreError::NotFound)
+    }
+    async fn github_syncs(&self, _: WorkspaceId, project: ProjectId) -> Result<Vec<bento_domain::GitHubSync>> {
+        Ok(self.data().github_syncs.iter().filter(|sync| sync.project == project).cloned().collect())
+    }
+    async fn start_github_sync(
+        &self,
+        workspace: WorkspaceId,
+        by: MemberId,
+        new: &bento_domain::NewGitHubSync,
+    ) -> Result<()> {
+        let mut data = self.data();
+        if data.github_syncs.iter().any(|s| s.repository == new.repository && s.project != new.project) {
+            return Err(StoreError::Conflict("github_syncs_repository".into()));
+        }
+        data.github_syncs.retain(|sync| sync.repository != new.repository);
+        data.github_syncs.push(bento_domain::GitHubSync {
+            id: bento_domain::GitHubSyncId::new(),
+            workspace,
+            project: new.project,
+            team: new.team,
+            repository: new.repository.clone(),
+            by,
+            follow: new.follow,
+            status: bento_domain::GitHubSyncStatus::Waiting,
+            problem: None,
+            total: None,
+            issues: 0,
+            skipped: 0,
+            read_since: None,
+            read_at: None,
+        });
+        Ok(())
+    }
+    async fn stop_github_sync(&self, _: WorkspaceId, _: MemberId, project: ProjectId, repository: &str) -> Result<()> {
+        let mut data = self.data();
+        let before = data.github_syncs.len();
+        data.github_syncs.retain(|s| s.project != project || !s.repository.eq_ignore_ascii_case(repository));
+        if data.github_syncs.len() == before { Err(StoreError::NotFound) } else { Ok(()) }
+    }
+    async fn hurry_github_sync(&self, _: WorkspaceId, repository: &str) -> Result<bool> {
+        let mut data = self.data();
+        let Some(sync) = data.github_syncs.iter_mut().find(|s| s.follow && s.repository == repository) else {
+            return Ok(false);
+        };
+        sync.status = bento_domain::GitHubSyncStatus::Waiting;
+        Ok(true)
+    }
+    async fn take_github_sync(&self, _: u32) -> Result<Option<bento_domain::GitHubSync>> {
+        let mut data = self.data();
+        let waiting = |sync: &&mut bento_domain::GitHubSync| sync.status == bento_domain::GitHubSyncStatus::Waiting;
+        Ok(data.github_syncs.iter_mut().find(waiting).map(|sync| {
+            sync.status = bento_domain::GitHubSyncStatus::Running;
+            sync.clone()
+        }))
+    }
+    async fn keep_github_sync(&self, sync: &bento_domain::GitHubSync, total: Option<i32>) -> Result<()> {
+        let mut data = self.data();
+        let kept = data.github_syncs.iter_mut().find(|s| s.id == sync.id).ok_or(StoreError::NotFound)?;
+        kept.total = total.or(kept.total);
+        Ok(())
+    }
+    async fn finish_github_sync(
+        &self,
+        sync: &bento_domain::GitHubSync,
+        outcome: std::result::Result<DateTime<Utc>, bento_domain::GitHubSyncProblem>,
+        skipped: i32,
+        _: u32,
+    ) -> Result<()> {
+        let mut data = self.data();
+        let kept = data.github_syncs.iter_mut().find(|s| s.id == sync.id).ok_or(StoreError::NotFound)?;
+        use bento_domain::GitHubSyncStatus::{Done, Failed};
+        kept.status = if outcome.is_ok() { Done } else { Failed };
+        kept.read_since = outcome.ok().or(kept.read_since);
+        kept.problem = outcome.err();
+        kept.skipped = skipped;
+        Ok(())
+    }
+    async fn take_github_issue(&self, _: &bento_domain::GitHubSync, issue: &bento_domain::GitHubIssue) -> Result<()> {
+        if issue.title == "cannot be kept" {
+            return Err(StoreError::Invalid("size".into()));
+        }
+        self.data().from_github.push(issue.clone());
+        Ok(())
+    }
+    async fn take_github_comment(
+        &self,
+        _: &bento_domain::GitHubSync,
+        comment: &bento_domain::GitHubComment,
+    ) -> Result<()> {
+        self.data().said_on_github.push(comment.clone());
+        Ok(())
     }
 }
 

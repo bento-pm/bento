@@ -53,6 +53,7 @@ mod palette;
 mod people;
 mod preference;
 mod presence;
+mod project_github;
 mod projects;
 mod prose;
 mod providers;

@@ -14,6 +14,7 @@ use reqwest::{Client, Method, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use crate::webhooks::{Seal, outside};
 
@@ -28,11 +29,13 @@ const APP_NAME_MAX: usize = 34;
 pub struct GitHub {
     client: Client,
     api: String,
+    /// Something is to be read there now.
+    pub due: Notify,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Problem {
-    /// 401 or 404: GitHub does not know who asks, or what for.
+    /// 401, 404 or 410: GitHub does not know who asks, or what for.
     Unknown,
     /// Another answer than a success.
     Refused(u16),
@@ -73,6 +76,11 @@ struct Token {
 }
 
 #[derive(Deserialize)]
+struct Named {
+    full_name: String,
+}
+
+#[derive(Deserialize)]
 struct Repositories {
     total_count: u64,
     repositories: Vec<Repository>,
@@ -93,13 +101,18 @@ struct Delivery {
 
 impl GitHub {
     pub fn new() -> reqwest::Result<Self> {
-        Ok(Self { client: outside(true, "Bento")?, api: API.into() })
+        Ok(Self { client: outside(true, "Bento")?, api: API.into(), due: Notify::new() })
     }
 
     /// One that stands in for GitHub, on this computer.
     #[cfg(test)]
     pub fn at(api: String) -> Self {
-        Self { client: outside(false, "Bento").unwrap(), api }
+        Self { client: outside(false, "Bento").unwrap(), api, due: Notify::new() }
+    }
+
+    #[cfg(test)]
+    pub fn address(&self) -> &str {
+        &self.api
     }
 
     async fn ask<T: DeserializeOwned>(&self, method: Method, path: &str, bearer: Option<&str>) -> Result<T, Problem> {
@@ -118,7 +131,7 @@ impl GitHub {
         };
         let answer = request.send().await.map_err(silent)?;
         match answer.status() {
-            StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => return Err(Problem::Unknown),
+            StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND | StatusCode::GONE => return Err(Problem::Unknown),
             status if !status.is_success() => return Err(Problem::Refused(status.as_u16())),
             _ => {}
         }
@@ -132,6 +145,32 @@ impl GitHub {
     /// Trades the code GitHub gives after a manifest for the app and its keys: once, within an hour. `code` is checked.
     pub async fn convert(&self, code: &str) -> Result<Made, Problem> {
         self.ask(Method::POST, &format!("/app-manifests/{code}/conversions"), None).await
+    }
+
+    /// A token that reads the repositories of the account of `repository`, for an hour. `Unknown`: the app does not see it.
+    pub async fn token(&self, seal: &Seal, app: &GitHubApp, repository: &str) -> Result<String, Problem> {
+        #[derive(Deserialize)]
+        struct Installed {
+            id: i64,
+        }
+        let pem = seal.open(&app.sealed_key).ok_or(Problem::Unknown)?;
+        let jwt = jwt(&pem, app.app_id, Utc::now()).ok_or(Problem::Unknown)?;
+        let Installed { id } = self.ask(Method::GET, &format!("/repos/{repository}/installation"), Some(&jwt)).await?;
+        let at = format!("/app/installations/{id}/access_tokens");
+        Ok(self.ask::<Token>(Method::POST, &at, Some(&jwt)).await?.token)
+    }
+
+    pub async fn read<T: DeserializeOwned>(&self, path: &str, token: &str) -> Result<T, Problem> {
+        self.ask(Method::GET, path, Some(token)).await
+    }
+
+    /// `owner/name` as GitHub writes it, if the app may read its issues.
+    pub async fn repository(&self, seal: &Seal, app: &GitHubApp, repository: &str) -> Result<String, Problem> {
+        let token = self.token(seal, app, repository).await?;
+        let Named { full_name } = self.read(&format!("/repos/{repository}"), &token).await?;
+        // The app may see the repository without its issues, or they may be turned off.
+        self.read::<Value>(&format!("/repos/{full_name}/issues?per_page=1"), &token).await?;
+        Ok(full_name)
     }
 
     /// Asks GitHub about each step, up to the first that is not done.

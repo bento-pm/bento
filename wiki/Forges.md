@@ -109,7 +109,28 @@ The app reads issues and metadata, and writes nothing. It belongs to one GitHub 
 repositories, or leave the field empty for your own. The server needs `server.instance_key`, which seals the keys, and
 must reach `api.github.com`. GitHub does not need to reach the server: when it cannot, the app is made without a webhook.
 
-For now this only connects: `bento-git` and `bento-import` still bring the issues in.
+### Bring its issues into a project
+
+Add the repository to a project: Bento offers its issues. They can also be asked for later, by an admin, from the menu of
+the repository, **Bring the issues from GitHub…**, in one of two ways:
+
+- **Import once**: a copy as of today. Asked again, it changes what changed on GitHub since, and brings nothing twice.
+- **Keep in sync**: Bento then reads what changes, every five minutes, and at once when GitHub can reach the server.
+
+The page of the project shows how far it is, when it last read and what went wrong, and stops it. The issues that came
+stay.
+
+| Comes over | Stays on GitHub |
+|---|---|
+| Title, description, open, done or canceled | Pull requests, assignees, milestones, sub-issues, reactions, history, GitHub Projects |
+| Labels, dates, a link to the issue | What is deleted there: it stays in Bento |
+| Comments, signed with the GitHub login of who wrote them, under the name of the admin who asked | Images of a private repository: only their address comes |
+
+- **One way**: nothing is written on GitHub. What someone changes in Bento stays, until the same field changes there.
+- An issue in the trash stays there. One that `bento-git` or `bento-import` already brought is taken as it is.
+- Issues that come tell no one, nor do their comments at the first reading. Webhooks of the workspace do fire.
+- A repository goes to one project of the workspace at a time. Taken off the project, its sync stops.
+- Do not follow a repository here that `bento-git` also syncs both ways: pick one.
 
 ## Tested
 

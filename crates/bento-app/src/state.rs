@@ -772,6 +772,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.tell_place(now, tx);
     s.check_exports(now, tx);
     s.check_github(now, tx);
+    s.check_project_github(now, tx);
     changed |= s.prose.poll(tx);
     s.check_first_steps(now, tx);
     let wanted = crate::admin::is_admin(&s.route) || s.shows_first_steps();

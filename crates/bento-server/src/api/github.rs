@@ -6,18 +6,23 @@ use actix_web::web::{Bytes, Data, Json, Path, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use bento_api::{GitHub, GitHubApp, GitHubSetup, NewGitHubApp, Problem, rules};
+use bento_api::{
+    GitHub, GitHubApp, GitHubSetup, GitHubSync, GitHubSyncProblem, GitHubSyncStatus, NewGitHubApp, NewGitHubSync,
+    Problem, ProjectGitHub, rules,
+};
 use bento_domain::ports::StoreError;
-use bento_domain::{MemberId, Workspace, WorkspaceId};
+use bento_domain::{MemberId, ProjectId, TeamId, Workspace, WorkspaceId};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::issues::date;
 use super::members::admin;
-use super::teams::not_found;
+use super::projects::visible;
+use super::teams::{not_found, own_workspace};
 use super::{Answer, Refusal};
 use crate::github::{self, WEB};
+use crate::github_sync;
 use crate::webhooks::{Seal, url_problem};
 use crate::workspace::public_url;
 use crate::{Stores, words};
@@ -288,6 +293,7 @@ pub async fn hear_github(
     req: HttpRequest,
     stores: Data<Stores>,
     seal: Data<Option<Seal>>,
+    api: Data<github::GitHub>,
     id: Path<WorkspaceId>,
     sent: Bytes,
 ) -> Result<HttpResponse, Refusal> {
@@ -298,8 +304,163 @@ pub async fn hear_github(
     if !github::signed_by(&secret, header, &sent) {
         return Err(Refusal::new(StatusCode::UNAUTHORIZED, "This is not signed with the secret of the app."));
     }
-    // Nothing follows GitHub yet: this tells the check that what it sends arrives.
+    // What it says is not read, but what it is about: the repository is read again from where it was.
+    let about = serde_json::from_slice::<serde_json::Value>(&sent).unwrap_or_default();
+    if let Some(name) = about.pointer("/repository/full_name").and_then(serde_json::Value::as_str)
+        && stores.github.hurry_github_sync(*id, name).await.map_err(|e| refusal(&e))?
+    {
+        api.due.notify_one();
+    }
     Ok(HttpResponse::NoContent().finish())
+}
+
+/// Read what comes from GitHub into a project
+#[utoipa::path(tag = "github", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("project" = String, Path, description = "Id of the project"),
+), responses(
+    (status = 200, description = "Its repositories that were asked for, and how each goes", body = ProjectGitHub),
+    (status = 404, description = "No such project", body = Problem),
+), security(("session" = [])))]
+#[get("/api/v1/workspaces/{id}/projects/{project}/github")]
+pub async fn read_project_github(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, ProjectId)>,
+) -> Answer<ProjectGitHub> {
+    let (id, project) = path.into_inner();
+    super::signed_in(&req, &stores).await?;
+    syncs(&stores, &own_workspace(&req, &stores, id).await?, project).await
+}
+
+async fn syncs(stores: &Stores, workspace: &Workspace, id: ProjectId) -> Answer<ProjectGitHub> {
+    let (project, ..) = visible(stores, workspace, id).await?;
+    let connected = stores.github.github_app(workspace.id).await.map_err(|e| refusal(&e))?.is_some();
+    let all = stores.github.github_syncs(workspace.id, id).await.map_err(|e| refusal(&e))?;
+    let syncs = all.into_iter().filter_map(|sync| {
+        let of = |address: &&String| {
+            github_sync::name(address).is_some_and(|name| name.eq_ignore_ascii_case(&sync.repository))
+        };
+        // Taken off the project: it stops at the next reading.
+        let address = project.details.repositories.iter().find(of)?.clone();
+        Some(sync_body(address, sync))
+    });
+    Ok(Json(ProjectGitHub { connected, syncs: syncs.collect() }))
+}
+
+fn sync_body(address: String, sync: bento_domain::GitHubSync) -> GitHubSync {
+    use bento_domain::{GitHubSyncProblem as Why, GitHubSyncStatus as Status};
+    GitHubSync {
+        address,
+        repository: sync.repository,
+        team: sync.team.to_string(),
+        follow: sync.follow,
+        status: match sync.status {
+            Status::Waiting => GitHubSyncStatus::Waiting,
+            Status::Running => GitHubSyncStatus::Running,
+            Status::Done => GitHubSyncStatus::Done,
+            Status::Failed => GitHubSyncStatus::Failed,
+        },
+        problem: sync.problem.map(|why| match why {
+            Why::NoAccess => GitHubSyncProblem::NoAccess,
+            Why::Unreachable => GitHubSyncProblem::Unreachable,
+            Why::Team => GitHubSyncProblem::Team,
+            Why::Failed => GitHubSyncProblem::Failed,
+        }),
+        total: sync.total,
+        issues: sync.issues,
+        skipped: sync.skipped,
+        read_at: sync.read_at.map(date),
+    }
+}
+
+/// Bring the issues of a repository into a project
+///
+/// Admins only. Reads its issues and their comments, open or closed, in the background: once, or for good with
+/// `follow`. Asked again, it changes what changed on GitHub since, and brings nothing twice. Nothing is written on GitHub.
+#[utoipa::path(tag = "github", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("project" = String, Path, description = "Id of the project"),
+), responses(
+    (status = 200, description = "Started", body = ProjectGitHub),
+    (status = 403, description = "Not an admin of this workspace", body = Problem),
+    (status = 404, description = "No such project", body = Problem),
+    (status = 409, description = "The workspace is not connected to GitHub, its app does not see the repository, or another project has it", body = Problem),
+    (status = 422, description = "Not a repository of the project on github.com, or not one of its teams", body = Problem),
+    (status = 502, description = "GitHub did not answer", body = Problem),
+), security(("session" = [])))]
+#[post("/api/v1/workspaces/{id}/projects/{project}/github")]
+pub async fn start_github_sync(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    seal: Data<Option<Seal>>,
+    api: Data<github::GitHub>,
+    path: Path<(WorkspaceId, ProjectId)>,
+    sent: Json<NewGitHubSync>,
+) -> Answer<ProjectGitHub> {
+    let (id, project) = path.into_inner();
+    let workspace = admin(&req, &stores, id).await?;
+    let (found, ..) = visible(&stores, &workspace, project).await?;
+    let name = github_sync::name(&sent.address).filter(|_| found.details.repositories.contains(&sent.address));
+    let name = name.ok_or_else(|| Refusal::invalid("This is not a repository of the project on github.com."))?;
+    let team = match &sent.team {
+        Some(team) => found.details.teams.iter().find(|known| known.to_string() == *team),
+        None => found.details.teams.first(),
+    };
+    let team: TeamId = *team.ok_or_else(|| Refusal::invalid("This is not a team of the project."))?;
+    let conflict = |words: &str| Refusal::new(StatusCode::CONFLICT, words);
+    let app = stores.github.github_app(id).await.map_err(|e| refusal(&e))?;
+    let (Some(app), Some(seal)) = (app, seal.as_ref()) else {
+        return Err(conflict("This workspace is not connected to GitHub yet."));
+    };
+    let repository = api.repository(seal, &app, &name).await.map_err(|problem| match problem {
+        github::Problem::Unknown => {
+            conflict("The GitHub App of this workspace cannot read the issues of this repository.")
+        }
+        github::Problem::Refused(_) | github::Problem::Silent => {
+            Refusal::new(StatusCode::BAD_GATEWAY, "GitHub did not answer. Try again in a moment.")
+        }
+    })?;
+    let new = bento_domain::NewGitHubSync { project, team, repository, follow: sent.follow };
+    stores.github.start_github_sync(id, workspace.member, &new).await.map_err(|e| match e {
+        StoreError::Conflict(_) => conflict("The issues of this repository already go to another project."),
+        e => refusal(&e),
+    })?;
+    api.due.notify_one();
+    syncs(&stores, &workspace, project).await
+}
+
+#[derive(Deserialize)]
+pub struct Stopped {
+    /// Left out, it is no repository: who asks is looked at first.
+    #[serde(default)]
+    address: String,
+}
+
+/// Stop bringing the issues of a repository
+///
+/// Admins only. The issues that came stay.
+#[utoipa::path(tag = "github", params(
+    ("id" = String, Path, description = "Id of the workspace"),
+    ("project" = String, Path, description = "Id of the project"),
+    ("address" = String, Query, description = "The one of the project"),
+), responses(
+    (status = 200, description = "Stopped", body = ProjectGitHub),
+    (status = 403, description = "Not an admin of this workspace", body = Problem),
+    (status = 404, description = "No such project, or it was not asked for", body = Problem),
+), security(("session" = [])))]
+#[delete("/api/v1/workspaces/{id}/projects/{project}/github")]
+pub async fn stop_github_sync(
+    req: HttpRequest,
+    stores: Data<Stores>,
+    path: Path<(WorkspaceId, ProjectId)>,
+    query: Query<Stopped>,
+) -> Answer<ProjectGitHub> {
+    let (id, project) = path.into_inner();
+    let workspace = admin(&req, &stores, id).await?;
+    let name = github_sync::name(&query.address).ok_or_else(not_found)?;
+    stores.github.stop_github_sync(id, workspace.member, project, &name).await.map_err(|e| refusal(&e))?;
+    syncs(&stores, &workspace, project).await
 }
 
 fn escape(text: &str) -> String {
