@@ -68,9 +68,24 @@ pub(crate) async fn insert(
     parent: Option<CommentId>,
     body: &str,
 ) -> Result<CommentId> {
+    let id = write(tx, workspace, by, issue, parent, (body, None)).await?;
+    inbox::subscribe(tx, workspace, issue, &[by]).await?;
+    Ok(id)
+}
+
+/// `insert`, for a text `by` did not write: they do not follow the issue. `at`: when it was written, if not now.
+pub(crate) async fn write(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    issue: IssueId,
+    parent: Option<CommentId>,
+    (body, at): (&str, Option<DateTime<Utc>>),
+) -> Result<CommentId> {
     let id = CommentId::new();
     sqlx::query(
-        "INSERT INTO comments (id, workspace_id, issue_id, parent_id, author_id, body) VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO comments (id, workspace_id, issue_id, parent_id, author_id, body, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, coalesce($7, now()))",
     )
     .bind(id.0)
     .bind(workspace.0)
@@ -78,12 +93,35 @@ pub(crate) async fn insert(
     .bind(parent.map(|parent| parent.0))
     .bind(by.0)
     .bind(body)
+    .bind(at)
     .execute(&mut *tx)
     .await
     .map_err(error)?;
     logged(tx, workspace, by, "comment.created", id).await?;
-    inbox::subscribe(tx, workspace, issue, &[by]).await?;
     Ok(id)
+}
+
+/// `NotFound` too once deleted.
+pub(crate) async fn rewrite(
+    tx: &mut PgConnection,
+    workspace: WorkspaceId,
+    by: MemberId,
+    id: CommentId,
+    body: &str,
+) -> Result<()> {
+    let edited = sqlx::query(
+        "UPDATE comments SET body = $3, edited_at = now() WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL",
+    )
+    .bind(workspace.0)
+    .bind(id.0)
+    .bind(body)
+    .execute(&mut *tx)
+    .await
+    .map_err(error)?;
+    if edited.rows_affected() == 0 {
+        return Err(StoreError::NotFound);
+    }
+    logged(tx, workspace, by, "comment.edited", id).await
 }
 
 #[async_trait]
@@ -141,19 +179,7 @@ impl CommentStore for Postgres {
 
     async fn edit(&self, workspace: WorkspaceId, by: MemberId, id: CommentId, body: &str) -> Result<()> {
         let mut tx = self.tenant(workspace).await?;
-        let edited = sqlx::query(
-            "UPDATE comments SET body = $3, edited_at = now() WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL",
-        )
-        .bind(workspace.0)
-        .bind(id.0)
-        .bind(body)
-        .execute(&mut *tx)
-        .await
-        .map_err(error)?;
-        if edited.rows_affected() == 0 {
-            return Err(StoreError::NotFound);
-        }
-        logged(&mut tx, workspace, by, "comment.edited", id).await?;
+        rewrite(&mut tx, workspace, by, id, body).await?;
         tx.commit().await.map_err(error)
     }
 
